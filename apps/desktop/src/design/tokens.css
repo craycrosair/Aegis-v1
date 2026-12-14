@@ -1,20 +1,19 @@
 /*
- * Aegis design tokens. The single source for colour, type, spacing and motion.
- * Dark only: the window background (#07080a) and the launch animation are dark,
- * and a security workbench is read for hours. Documented in docs/ui/DESIGN_SYSTEM.md.
+ * Aegis design tokens: the single source for colour, type, spacing and motion.
  *
- * Brand: cyan (#00bffc) marks what is interactive or selected; orange (#ff9d03)
- * is reserved for caution, sample data and restricted actions. Neither is used
- * as decoration.
+ * Interim neutral theme. Plain greys with one system-like blue for what is
+ * interactive or selected; no brand colours and no decoration. Dark by default,
+ * light when the desktop asks for it (prefers-color-scheme). Documented in
+ * docs/ui/DESIGN_SYSTEM.md.
  */
 :root {
-  color-scheme: dark;
+  color-scheme: dark light;
 
-  /* Type */
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
-    "Noto Sans", Ubuntu, Cantarell, sans-serif;
-  --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco,
-    Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  /* Type: the desktop's own fonts. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Cantarell, "Noto Sans",
+    Ubuntu, "DejaVu Sans", sans-serif;
+  --font-mono: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono",
+    Menlo, Consolas, monospace;
   --text-xs: 11px;
   --text-sm: 12px;
   --text-md: 13px;
@@ -38,71 +37,119 @@
   --control-height: 28px;
   --row-height: 26px;
   --radius-sm: 3px;
-  --radius-md: 6px;
+  --radius-md: 5px;
 
-  /* Surfaces: each step is one notch lighter. */
-  --bg-app: #0c0e12;
-  --bg-sidebar: #10131a;
-  --bg-topbar: #0f1218;
-  --bg-surface: #151921;
-  --bg-raised: #1a1f29;
-  --bg-code: #0a0c10;
-  --bg-hover: #1c222d;
-  --bg-active: #1b2a3a;
-  --bg-selected: #16293a;
+  /* Surfaces (dark): each step is one notch lighter. */
+  --bg-app: #1e1e1e;
+  --bg-sidebar: #252526;
+  --bg-topbar: #252526;
+  --bg-surface: #2a2a2b;
+  --bg-raised: #333334;
+  --bg-code: #1a1a1a;
+  --bg-hover: #37373a;
+  --bg-active: #2f3a48;
+  --bg-selected: #283548;
 
-  --border: #252b37;
-  --border-strong: #353d4d;
-  /* Input outlines: 3.6:1 against the surface, the WCAG 1.4.11 floor is 3:1. */
-  --border-control: #66718a;
-  --border-focus: var(--accent);
+  --border: #3a3a3c;
+  --border-strong: #4a4a4d;
+  /* Input outlines: at least 3:1 against the surface (WCAG 1.4.11). */
+  --border-control: #7a7a80;
+  --border-focus: var(--accent-text);
 
-  /* Text. Contrast against --bg-surface: primary 14.7:1, secondary 7.6:1, tertiary 4.9:1. */
-  --text-primary: #e8ebf1;
-  --text-secondary: #a3abbb;
-  --text-tertiary: #7d8798;
-  --text-on-accent: #04202c;
+  /* Text. Contrast pairs are listed in docs/ui/DESIGN_SYSTEM.md. */
+  --text-primary: #e6e6e6;
+  --text-secondary: #b4b4b8;
+  --text-tertiary: #a3a3a9;
+  --text-on-accent: #ffffff;
 
-  /* Brand */
-  --accent: #1fc0f5;
-  --accent-hover: #5dd3fa;
-  --accent-dim: #0d4a63;
-  --accent-text: #6fd6fb;
-  --caution: #ff9d03;
-  --caution-bg: #2a1e07;
-  --caution-border: #6b4a0c;
-  --caution-text: #ffbd4d;
+  /* One interactive colour. */
+  --accent: #2f6cbf;
+  --accent-hover: #3a7acc;
+  --accent-dim: #2f5584;
+  --accent-text: #8ab6ee;
+
+  /* Caution: restricted or risky settings. */
+  --caution: #d39a2c;
+  --caution-bg: #3a3020;
+  --caution-border: #6e5a2e;
+  --caution-text: #e7bd6a;
 
   /* Status */
-  --status-ok: #3ecf8e;
-  --status-muted: #8d96a6;
-  --status-error: #f2706f;
-  --bg-error: #2a1619;
-  --border-error: #6e3137;
-  --text-error: #f7a1a1;
+  --status-ok: #5bb974;
+  --status-muted: #9a9aa0;
+  --status-error: #e57373;
+  --bg-error: #3b2526;
+  --border-error: #7a3a3c;
+  --border-ok: #3d6e4b;
+  --text-error: #f0a3a3;
 
-  /* Severity (finding ratings) */
-  --sev-critical: #ff5d73;
-  --sev-high: #ff9d03;
-  --sev-medium: #f2d14b;
-  --sev-low: #1fc0f5;
-  --sev-info: #8d96a6;
-
-  /* HTTP syntax */
-  --syn-method: #6fd6fb;
-  --syn-header-name: #9db4ff;
-  --syn-header-value: #d3d9e6;
-  --syn-status-ok: #3ecf8e;
-  --syn-status-redirect: #f2d14b;
-  --syn-status-error: #f2706f;
+  /* HTTP syntax: muted, readable for hours. */
+  --syn-method: #8ab6ee;
+  --syn-header-name: #a9b7c9;
+  --syn-header-value: var(--text-primary);
+  --syn-status-ok: #5bb974;
+  --syn-status-redirect: #d3b44a;
+  --syn-status-error: #e57373;
 
   /* Depth */
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-strong);
+  --backdrop: rgba(0, 0, 0, 0.5);
 
   /* Motion: short, only to explain a state change. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg-app: #f5f5f5;
+    --bg-sidebar: #ebebeb;
+    --bg-topbar: #ebebeb;
+    --bg-surface: #ffffff;
+    --bg-raised: #f0f0f0;
+    --bg-code: #fafafa;
+    --bg-hover: #e4e4e6;
+    --bg-active: #dce7f5;
+    --bg-selected: #d6e4f7;
+
+    --border: #d4d4d6;
+    --border-strong: #bdbdc0;
+    --border-control: #808086;
+    --border-focus: var(--accent);
+
+    --text-primary: #1d1d1f;
+    --text-secondary: #4a4a4f;
+    --text-tertiary: #5f5f65;
+    --text-on-accent: #ffffff;
+
+    --accent: #1f62b8;
+    --accent-hover: #2b72cc;
+    --accent-dim: #9dbbe3;
+    --accent-text: #1a56a3;
+
+    --caution: #a26a00;
+    --caution-bg: #fbf1dc;
+    --caution-border: #d9b26a;
+    --caution-text: #7a5000;
+
+    --status-ok: #2a7a3f;
+    --status-muted: #6b6b70;
+    --status-error: #c03a3a;
+    --bg-error: #fbe6e6;
+    --border-error: #e0a2a2;
+    --border-ok: #8cc49c;
+    --text-error: #a32b2b;
+
+    --syn-method: #1a56a3;
+    --syn-header-name: #4a5a70;
+    --syn-status-ok: #2a7a3f;
+    --syn-status-redirect: #8a6d00;
+    --syn-status-error: #c03a3a;
+
+    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--border-strong);
+    --backdrop: rgba(0, 0, 0, 0.25);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

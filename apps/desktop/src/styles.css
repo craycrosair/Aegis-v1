@@ -20,8 +20,7 @@ body,
 }
 
 body {
-  /* Matches the startup screen, so no colour flashes before it paints. */
-  background-color: #07080a;
+  background-color: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-md);
@@ -95,14 +94,8 @@ body {
   display: flex;
   flex-shrink: 0;
   font-size: var(--text-lg);
-  font-weight: 650;
+  font-weight: 600;
   gap: var(--space-2);
-  letter-spacing: 0.02em;
-}
-
-.brand-emblem {
-  height: 22px;
-  width: 22px;
 }
 
 .topbar-divider {
@@ -427,7 +420,7 @@ body {
 }
 
 .btn-danger:hover:not(:disabled) {
-  background-color: #35191d;
+  background-color: var(--bg-error);
   border-color: var(--status-error);
 }
 
@@ -518,7 +511,7 @@ input[type="radio"] {
 }
 
 .badge-include {
-  border-color: #1f6b4a;
+  border-color: var(--border-ok);
   color: var(--status-ok);
 }
 
@@ -544,17 +537,6 @@ input[type="radio"] {
   border-color: var(--accent-dim);
   color: var(--accent-text);
 }
-
-.badge-sev {
-  border-color: transparent;
-  color: #0b0d11;
-}
-
-.sev-critical { background: var(--sev-critical); }
-.sev-high { background: var(--sev-high); }
-.sev-medium { background: var(--sev-medium); }
-.sev-low { background: var(--sev-low); }
-.sev-info { background: var(--sev-info); }
 
 .kbd {
   background: var(--bg-raised);
@@ -657,7 +639,7 @@ input[type="radio"] {
 }
 
 .notice-ok {
-  border-color: #1f6b4a;
+  border-color: var(--border-ok);
 }
 
 .hint {
@@ -1308,7 +1290,7 @@ input[type="radio"] {
 
 .palette-backdrop {
   align-items: flex-start;
-  background: rgba(5, 6, 8, 0.6);
+  background: var(--backdrop);
   display: flex;
   inset: 0;
   justify-content: center;
@@ -1476,4 +1458,47 @@ input[type="radio"] {
   .status-mark-listening { background-color: Highlight; }
   .status-mark-error { background-color: LinkText; }
   .status-mark-disabled { border-color: GrayText; }
+}
+
+/* Loading screen */
+.startup {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  justify-content: center;
+}
+
+.startup-name {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  margin: 0;
+}
+
+.startup-loading {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.startup-error {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 480px;
+  text-align: center;
+}
+
+.startup-error p {
+  margin: 0;
+}
+
+.startup-error-title {
+  font-weight: 600;
+}
+
+.startup-error-detail {
+  color: var(--text-error);
+  overflow-wrap: anywhere;
 }

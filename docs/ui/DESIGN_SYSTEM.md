@@ -6,47 +6,50 @@ Source of truth: `apps/desktop/src/design/tokens.css` (tokens) and
 
 ## Identity
 
-Graphite surfaces, one cyan, one orange. Cyan (`#1fc0f5`, from the emblem's
-`#00bffc`) means *interactive or selected*. Orange (`#ff9d03`) means *caution,
-sample data, or a restricted action*. Neither decorates. There are no gradients,
-no glass, no card shadows; depth is a one-notch change in surface colour and a
-1px border. Dark only: the window and launch animation are dark and the app is
-read for hours. (The earlier light theme was removed; if it returns it needs its
-own contrast pass.)
+Interim neutral theme (owner, 2026-12-14: "make the app perfect with basic theme
+and ui after that we make the apps logo, ui and ux and theme"). Plain greys and
+one system-like blue that means *interactive or selected*. Amber is kept for
+caution only (a risky scope setting). No artwork, no gradients, no glass; depth
+is a one-notch change in surface colour and a 1px border. Dark by default; the
+light palette applies when the desktop asks for it (`prefers-color-scheme`).
+The product logo, mascot and final theme are later work (M2) and replace this.
 
-Where Burp is dense, grey and tab-driven, Aegis keeps the density and the
-tool-per-tab depth but groups navigation in a left rail with a cyan marker, puts
-safety state in the top bar, and explains each empty state in plain words.
+The app icon is a plain text-mark drawn by `scripts/make-icons.py`: the word
+"Aegis" in Inter Bold on a neutral rounded square, and the letter "A" alone below
+48 px, where the word is not legible.
 
 ## Tokens
 
 | Group | Tokens |
 |---|---|
-| Surface | `--bg-app` #0c0e12, `--bg-sidebar` #10131a, `--bg-topbar` #0f1218, `--bg-surface` #151921, `--bg-raised` #1a1f29, `--bg-code` #0a0c10, `--bg-hover`, `--bg-active`, `--bg-selected` |
-| Text | `--text-primary` #e8ebf1, `--text-secondary` #a3abbb, `--text-tertiary` #7d8798 |
-| Brand | `--accent`, `--accent-hover`, `--accent-text`, `--caution`, `--caution-text` |
-| Status | `--status-ok`, `--status-error`, `--status-muted` |
-| Severity | `--sev-critical` #ff5d73, `--sev-high` #ff9d03, `--sev-medium` #f2d14b, `--sev-low` #1fc0f5, `--sev-info` #8d96a6 (severity is always also written as a word) |
-| Type | system sans, system mono; 11 / 12 / 13 / 15 / 20 px. No web font is bundled (CSP `font-src 'self'`); `ui-monospace` and `DejaVu Sans Mono` render the mono. |
+| Surface | `--bg-app`, `--bg-sidebar`, `--bg-topbar`, `--bg-surface`, `--bg-raised`, `--bg-code`, `--bg-hover`, `--bg-active`, `--bg-selected` |
+| Text | `--text-primary`, `--text-secondary`, `--text-tertiary`, `--text-on-accent` |
+| Accent | `--accent`, `--accent-hover`, `--accent-dim`, `--accent-text`, `--border-focus` |
+| Caution | `--caution`, `--caution-bg`, `--caution-border`, `--caution-text` |
+| Status | `--status-ok`, `--status-error`, `--status-muted`, `--bg-error`, `--border-error`, `--border-ok`, `--text-error` |
+| Type | the desktop's own sans and mono (`system-ui`, `ui-monospace`, DejaVu fallbacks); 11 / 12 / 13 / 15 / 20 px. No web font is bundled (CSP `font-src 'self'`). |
 | Space | 4px grid: 4, 8, 12, 16, 20, 24, 32 |
 | Size | control 28px, table row 26px, top bar 44px, status bar 26px, sidebar 208px (52px collapsed) |
-| Motion | 120 ms and 180 ms, one easing; 0 ms under `prefers-reduced-motion`. Used only for hover, the sidebar width and the launch animation. |
+| Motion | 120 ms and 180 ms, one easing; 0 ms under `prefers-reduced-motion`. Used only for hover and the sidebar width. |
 
 ### Contrast (computed, WCAG 2.x relative luminance)
 
-| Pair | Ratio |
-|---|---|
-| primary on surface | 14.7 |
-| secondary on surface | 7.6 |
-| tertiary on surface / sidebar / app | 4.9 / 5.1 / 5.3 |
-| accent text on active | 8.8 |
-| dark text on accent button | 7.9 |
-| caution text on caution background | 9.8 |
-| error text on error background | 8.6 |
-| severity badge text (dark) on critical / high / medium / low / info | 6.5 / 9.3 / 13.0 / 9.2 / 6.5 |
-| input outline against surface (non-text) | 3.6 |
+| Pair | Dark | Light |
+|---|---|---|
+| primary on surface | 11.5 | 16.8 |
+| secondary on surface | 6.9 | 8.8 |
+| tertiary on surface, sidebar, app and code (lowest) | 5.7 | 5.3 |
+| tertiary on selected row | 4.9 | 4.9 |
+| accent text on active | 5.5 | 5.8 |
+| white on accent button | 5.2 | 6.0 |
+| caution text on caution background | 7.3 | 6.3 |
+| error text on error background | 7.1 | 6.0 |
+| error and ok text on surface | 4.8 / 5.9 | 5.4 / 5.3 |
+| HTTP syntax colours on code background (lowest) | 5.8 | 4.7 |
+| input outline against surface (non-text) | 3.4 | 3.9 |
 
-All text pairs clear 4.5:1; non-text boundaries clear 3:1.
+All text pairs clear 4.5:1; non-text boundaries clear 3:1. In the dark theme the
+focus ring uses `--accent-text`, because `--accent` is under 3:1 there.
 
 ## Components
 
@@ -57,7 +60,7 @@ All text pairs clear 4.5:1; non-text boundaries clear 3:1.
 | `EmptyState` | same | Icon, one sentence on why it is empty, one action. |
 | `Tabs` | same | WAI-ARIA tabs: arrows, Home, End, one tab stop. |
 | `SplitPane` | same | Draggable and keyboard separator (`role="separator"`, arrows, Home, End). Size is a CSS variable set through the DOM, which the strict `style-src` allows. |
-| `DataTable` | `ui/DataTable.tsx` | Dense, sticky header, one tab stop, Up/Down/Home/End selection, selected row marked by fill and a cyan edge (not colour alone: `aria-selected`). |
+| `DataTable` | `ui/DataTable.tsx` | Dense, sticky header, one tab stop, Up/Down/Home/End selection, selected row marked by fill and an accent edge (not colour alone: `aria-selected`). |
 | `HttpView` | `ui/HttpView.tsx` | Raw HTTP with line numbers and syntax colour. Builds React text nodes only; no HTML parsing, so hostile captures cannot inject markup (unit-tested). |
 | `CommandPalette` | `ui/CommandPalette.tsx` | Ctrl+K, combobox/listbox. |
 | Buttons, inputs, badges, notices, kv-list, form panels | `styles.css` | Class names unchanged from WP-2 so existing views keep working. |

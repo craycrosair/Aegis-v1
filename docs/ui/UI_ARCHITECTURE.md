@@ -22,7 +22,7 @@ guards).
 
 ### Shell
 
-Top bar: brand, project switcher, Guided/Expert, Ctrl+K. Left rail: two groups,
+Top bar: the plain "Aegis" word, project switcher, Guided/Expert, Ctrl+K. Left rail: two groups,
 Project (Overview, Scope, Settings) and Aegis (Projects, Claude Code). Main pane:
 a scrolling page. Status bar: agent channel, project, version.
 

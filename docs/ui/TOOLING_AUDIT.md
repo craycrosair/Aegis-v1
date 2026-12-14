@@ -8,7 +8,7 @@ Rust workspace, the Tauri configuration or the SEC-1 work in the working tree.
 | Item | Where | Use in the UI workstream |
 |---|---|---|
 | `frontend-design` skill | `~/.claude/skills/frontend-design` | Design direction. `SKILL.md` is byte-identical to `frontend-design` v1.1.1 in the `claude-plugins-official` marketplace (checked with `diff`). |
-| `ui-ux-pro-max` skill | `~/.claude/skills/ui-ux-pro-max` | Reference only. Its palettes and fonts were not adopted; Aegis uses its own brand colours. |
+| `ui-ux-pro-max` skill | `~/.claude/skills/ui-ux-pro-max` | Reference only. Its palettes and fonts were not adopted; Aegis uses its own neutral tokens. |
 | `a11y-audit`, `wcag-accessibility-audit` skills | `~/.claude/skills/` | Checklists for WP-UI-5. |
 | `accesslint` plugin 0.10.3 (`accesslint/skills`) | user scope | Its engine, `@accesslint/core` 0.21.0, ran in WP-UI-7 through `e2e/a11y-scan.mjs` (injected into the served build with the mocked IPC, which `audit_live` on a bare URL cannot do). Nothing was installed. |
 | `web-design-guidelines` plugin 0.6.0 (`mrclrchtr/skills`) | user scope | Review of the finished screens. |

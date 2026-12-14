@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import emblem from "../../../assets/branding/generated/aegis-emblem.png";
 import {
   agentBridgeStatus,
   appInfo,
@@ -656,10 +655,7 @@ function AppShell({ initial }: AppProps) {
   return (
     <div className="app-shell" data-collapsed={collapsed}>
       <header className="topbar">
-        <div className="brand">
-          <img className="brand-emblem" src={emblem} alt="" />
-          Aegis
-        </div>
+        <div className="brand">Aegis</div>
         <span className="topbar-divider" aria-hidden="true" />
         <div className="topbar-project">
           <label className="sr-only" htmlFor="sidebar-project-select">
