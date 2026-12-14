@@ -39,6 +39,7 @@
     "allow-env-save",
     "allow-env-delete",
     "allow-env-set-active",
+    "allow-import-parse",
     "allow-repeater-tabs",
     "allow-repeater-save",
     "allow-repeater-delete",

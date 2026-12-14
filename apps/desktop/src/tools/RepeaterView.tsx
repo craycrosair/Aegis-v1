@@ -15,6 +15,7 @@ import { EmptyState, SplitPane } from "../ui/primitives";
 import { useReportFocus } from "../kiro/context";
 import { formatBytes, parsePort, restoreLineEndings } from "./text";
 import { EnvironmentsPanel } from "./EnvironmentsPanel";
+import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
 
 const SAVE_DELAY_MS = 800;
@@ -85,6 +86,7 @@ export function RepeaterView(props: {
   const [portText, setPortText] = useState<Record<number, string>>({});
   const [envs, setEnvs] = useState<Environments>({ active: null, environments: [] });
   const [showEnvs, setShowEnvs] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const mounted = useRef(true);
   const saveTimers = useRef(new Map<number, number>());
   /** The text as loaded, to restore CRLF line ends in bodies after edits. */
@@ -242,6 +244,12 @@ export function RepeaterView(props: {
     setTabs((list) => [...(list ?? []), created]);
     setActive(id);
   };
+
+  const openImported = useCallback((opened: RepeaterTabView[]) => {
+    opened.forEach((t) => originals.current.set(t.id, t.request));
+    setTabs((list) => [...(list ?? []).filter((t) => !opened.some((o) => o.id === t.id)), ...opened]);
+    setActive((a) => opened[0]?.id ?? a);
+  }, []);
 
   const closeTab = async (id: number) => {
     setError(null);
@@ -414,7 +422,27 @@ export function RepeaterView(props: {
         >
           Variables
         </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-expanded={showImport}
+          aria-controls="repeater-import"
+          onClick={() => setShowImport((v) => !v)}
+        >
+          Import API
+        </button>
       </div>
+      {showImport && (
+        <div id="repeater-import">
+          <ImportPanel
+            projectId={projectId}
+            nextPosition={tabs.reduce((m, t) => Math.max(m, t.position + 1), 0)}
+            onOpened={openImported}
+            onEnvironments={setEnvs}
+            onClose={() => setShowImport(false)}
+          />
+        </div>
+      )}
       {showEnvs && (
         <div id="repeater-environments">
           <EnvironmentsPanel
@@ -456,7 +484,8 @@ export function RepeaterView(props: {
               </button>
             }
           >
-            Write a request here, or pick one in History and choose Send to Repeater.
+            Write a request here, pick one in History and choose Send to Repeater, or use Import API to open the
+            requests of an OpenAPI or Postman description.
           </EmptyState>
         </div>
       ) : (

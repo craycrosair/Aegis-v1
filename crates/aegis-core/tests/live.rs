@@ -584,3 +584,87 @@ async fn repeater_writes_the_active_environment_into_what_it_sends() {
         .unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound);
 }
+
+#[tokio::test]
+async fn an_imported_api_opens_in_repeater_and_sends_through_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("import").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let spec = r#"{
+      "openapi": "3.0.3",
+      "info": {"title": "Lab API"},
+      "servers": [{"url": "https://elsewhere.test"}],
+      "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}}},
+      "security": [{"key": []}],
+      "paths": {"/items/{id}": {"get": {"operationId": "getItem",
+        "parameters": [{"name": "id", "in": "path", "required": true, "example": 7},
+                       {"name": "verbose", "in": "query", "schema": {"type": "boolean", "default": true}}]}}}
+    }"#;
+
+    // As written, the server is outside the scope, and that is said up front.
+    let outside = aegis.import_parse(&id, spec, None).unwrap();
+    assert_eq!(outside.format, "OpenAPI 3.0.3");
+    assert_eq!(outside.requests.len(), 1);
+    assert_eq!(outside.requests[0].in_scope, Some(false));
+
+    // A base URL points the same requests at the lab.
+    let base = format!("http://lab.test:{}/v2", server.port);
+    let preview = aegis.import_parse(&id, spec, Some(&base)).unwrap();
+    let imported = &preview.requests[0];
+    assert_eq!(imported.in_scope, Some(true));
+    assert_eq!(
+        imported.request,
+        format!(
+            "GET /v2/items/7?verbose=true HTTP/1.1\r\nHost: lab.test:{}\r\nX-Key: {{{{key}}}}\r\n\
+             Accept: */*\r\n\r\n",
+            server.port
+        )
+    );
+
+    let tab = aegis
+        .repeater_save(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: imported.name.clone(),
+                scheme: imported.scheme,
+                host: imported.host.clone(),
+                port: imported.port,
+                version: RepeaterVersion::Http1,
+                request: imported.request.clone(),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .unwrap();
+    let saved = aegis
+        .environment_save(
+            &id,
+            EnvironmentView {
+                id: 0,
+                name: "Keys".to_owned(),
+                variables: vec![variable("key", "k-123", true)],
+            },
+        )
+        .unwrap();
+    aegis
+        .environment_set_active(&id, Some(saved.environments[0].id))
+        .unwrap();
+    let result = aegis.repeater_send(&id, tab).await.unwrap();
+    assert_eq!(result.response.unwrap().status, 200);
+    let sent = server.requests().last().unwrap().clone();
+    assert!(
+        sent.starts_with("GET /v2/items/7?verbose=true HTTP/1.1\r\n"),
+        "{sent}"
+    );
+    assert!(sent.contains("X-Key: k-123\r\n"), "{sent}");
+
+    // Junk is refused as bad input, and nothing is sent or saved.
+    let bad = aegis.import_parse(&id, "{\"x\":1}", None).unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidInput);
+    assert_eq!(aegis.repeater_tabs(&id).unwrap().len(), 1);
+}

@@ -13,11 +13,13 @@ import {
   historyExchange,
   historyQuery,
   historyTags,
+  importParse,
   interceptDecide,
   interceptGet,
   interceptList,
   proxyStatus,
   repeaterFromExchange,
+  repeaterSave,
   repeaterSend,
   repeaterTabs,
 } from "../api";
@@ -32,6 +34,8 @@ import { RepeaterView, syncHost } from "./RepeaterView";
 import { formatBytes, headerLines, parsePort, restoreLineEndings } from "./text";
 import { VirtualTable } from "./VirtualTable";
 import { environmentProblem } from "./EnvironmentsPanel";
+import { scopeLabel, tabFor } from "./ImportPanel";
+import type { ImportPreview } from "../bindings/ImportPreview";
 
 vi.mock("../api", () => ({
   caStatus: vi.fn(),
@@ -53,6 +57,7 @@ vi.mock("../api", () => ({
   envSave: vi.fn(),
   envDelete: vi.fn(),
   envSetActive: vi.fn(),
+  importParse: vi.fn(),
   historyTags: vi.fn(),
   repeaterTabs: vi.fn(),
   repeaterSave: vi.fn(),
@@ -534,6 +539,117 @@ describe("Repeater environments", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
     expect((await screen.findByRole("status")).textContent).toContain("variables: target");
     expect(screen.getByText(/Sent as written/).textContent).toContain("{{missing}}");
+  });
+});
+
+describe("API import", () => {
+  const PREVIEW: ImportPreview = {
+    format: "Postman collection",
+    title: "Shop",
+    requests: [
+      {
+        name: "Orders / Create",
+        method: "POST",
+        scheme: "https",
+        host: "shop.test",
+        port: 443,
+        request: "POST /orders HTTP/1.1\r\nHost: shop.test\r\n\r\n",
+        in_scope: true,
+      },
+      {
+        name: "Elsewhere",
+        method: "GET",
+        scheme: "https",
+        host: "other.test",
+        port: 443,
+        request: "GET / HTTP/1.1\r\nHost: other.test\r\n\r\n",
+        in_scope: false,
+      },
+      {
+        name: "Upload",
+        method: "PUT",
+        scheme: "https",
+        host: "{{host}}",
+        port: 443,
+        request: "PUT /up HTTP/1.1\r\nHost: {{host}}\r\n\r\n",
+        in_scope: null,
+      },
+    ],
+    variables: [{ name: "token", value: "abc", secret: true }],
+    warnings: ['Upload: the file field "f" was left out.'],
+  };
+
+  it("names the scope verdict and builds the tab", () => {
+    expect(PREVIEW.requests.map(scopeLabel)).toEqual(["In scope", "Out of scope", "Host from a variable"]);
+    const first = PREVIEW.requests[0];
+    if (first === undefined) throw new Error("fixture");
+    expect(tabFor(first, 3)).toEqual({
+      id: 0,
+      position: 3,
+      title: "POST Orders / Create",
+      scheme: "https",
+      host: "shop.test",
+      port: 443,
+      version: "http1",
+      request: first.request,
+      update_length: true,
+      last_exchange: null,
+    });
+    expect([...tabFor({ ...first, name: "x".repeat(200) }, 0).title].length).toBe(80);
+  });
+
+  it("reads a pasted description, leaves out-of-scope requests unticked and opens the rest", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(importParse).mockResolvedValue(PREVIEW);
+    vi.mocked(repeaterSave).mockImplementation((_id, tab) => Promise.resolve({ ...tab, id: tab.position + 10 }));
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Import API" }));
+    const panel = screen.getByRole("region", { name: "Import API" });
+    fireEvent.change(within(panel).getByLabelText("Or paste it"), { target: { value: '{"info":{}}' } });
+    fireEvent.change(within(panel).getByLabelText(/Base URL/), { target: { value: " https://shop.test " } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Read requests" }));
+    await waitFor(() => expect(importParse).toHaveBeenCalledWith("p1", '{"info":{}}', "https://shop.test"));
+    expect(await within(panel).findByText("Postman collection: Shop · 3 requests")).toBeTruthy();
+    expect(within(panel).getByRole("list", { name: "Import warnings" }).textContent).toContain("left out");
+    const boxes = within(panel).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, true]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Open 2 in Repeater" }));
+    expect(await within(panel).findByText("Opened 2 tabs in Repeater.")).toBeTruthy();
+    expect(vi.mocked(repeaterSave).mock.calls.map((c) => c[1].host)).toEqual(["shop.test", "{{host}}"]);
+    expect(screen.getByRole("button", { name: "POST Orders / Create" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "PUT Upload" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("turns the collection variables into an environment", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(importParse).mockResolvedValue(PREVIEW);
+    const saved = { active: null, environments: [{ id: 7, name: "Shop", variables: PREVIEW.variables }] };
+    vi.mocked(envSave).mockResolvedValue(saved);
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Import API" }));
+    const panel = screen.getByRole("region", { name: "Import API" });
+    fireEvent.change(within(panel).getByLabelText("Or paste it"), { target: { value: "{}" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Read requests" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Create environment" }));
+    await waitFor(() =>
+      expect(envSave).toHaveBeenCalledWith("p1", { id: 0, name: "Shop", variables: PREVIEW.variables }),
+    );
+    expect(await within(panel).findByText(/Saved the environment "Shop"/)).toBeTruthy();
+    expect(within(screen.getByLabelText("Environment")).getByRole("option", { name: "Shop" })).toBeTruthy();
+  });
+
+  it("shows the engine's refusal and asks for input before reading", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(importParse).mockRejectedValue({ code: "invalid_input", message: "this looks like YAML" });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Import API" }));
+    const panel = screen.getByRole("region", { name: "Import API" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Read requests" }));
+    expect(within(panel).getByRole("alert").textContent).toBe("Choose a file or paste a description first.");
+    expect(importParse).not.toHaveBeenCalled();
+    fireEvent.change(within(panel).getByLabelText("Or paste it"), { target: { value: "openapi: 3" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Read requests" }));
+    expect((await within(panel).findByRole("alert")).textContent).toContain("looks like YAML");
   });
 });
 

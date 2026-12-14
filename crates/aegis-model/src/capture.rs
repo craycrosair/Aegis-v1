@@ -382,3 +382,35 @@ pub struct BrowserStatus {
     /// A browser started by Aegis is still running.
     pub running: bool,
 }
+
+/// One request read from an API description, ready to open in Repeater.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportedRequest {
+    /// Its summary or operation id, or the folder path in a Postman collection.
+    pub name: String,
+    pub method: String,
+    pub scheme: Scheme,
+    /// A name, an address or a `{{variable}}` the environment supplies.
+    pub host: String,
+    pub port: u16,
+    /// The request exactly as Repeater will show it, with CRLF line ends.
+    pub request: String,
+    /// What the project scope says about its host; `None` while the host is
+    /// a variable.
+    pub in_scope: Option<bool>,
+}
+
+/// What an OpenAPI 3, Swagger 2 or Postman 2 description holds. Nothing has
+/// been sent or saved yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportPreview {
+    /// "OpenAPI 3.0.3", "Swagger 2.0" or "Postman collection".
+    pub format: String,
+    pub title: String,
+    pub requests: Vec<ImportedRequest>,
+    /// A Postman collection's variables, which can become an environment.
+    pub variables: Vec<EnvVariable>,
+    pub warnings: Vec<String>,
+}

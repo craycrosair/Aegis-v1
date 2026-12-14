@@ -14,15 +14,15 @@ use aegis_model::{
     CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable,
     EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
     HeldDetail, HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow,
-    HistorySource, HostKind, MessageView, Project, ProjectDetail, ProjectId, ProjectSettings,
-    ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction,
-    Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, TagCount,
+    HistorySource, HostKind, ImportPreview, ImportedRequest, MessageView, Project, ProjectDetail,
+    ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
+    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 53], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 55], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -73,6 +73,11 @@ fn generate_bindings() -> Result<[(&'static str, String); 53], ts_rs::ExportErro
             EnvironmentView::export_to_string(&cfg)?,
         ),
         ("Environments.ts", Environments::export_to_string(&cfg)?),
+        ("ImportPreview.ts", ImportPreview::export_to_string(&cfg)?),
+        (
+            "ImportedRequest.ts",
+            ImportedRequest::export_to_string(&cfg)?,
+        ),
         ("HeldDecision.ts", HeldDecision::export_to_string(&cfg)?),
         ("HeldDetail.ts", HeldDetail::export_to_string(&cfg)?),
         ("HeldDirection.ts", HeldDirection::export_to_string(&cfg)?),

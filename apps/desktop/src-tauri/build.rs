@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "env_save",
         "env_delete",
         "env_set_active",
+        "import_parse",
         "repeater_tabs",
         "repeater_save",
         "repeater_delete",

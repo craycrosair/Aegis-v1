@@ -19,6 +19,7 @@ import type { HeldItem } from "./bindings/HeldItem";
 import type { HistoryPage } from "./bindings/HistoryPage";
 import type { HistoryQuery } from "./bindings/HistoryQuery";
 import type { HistoryRow } from "./bindings/HistoryRow";
+import type { ImportPreview } from "./bindings/ImportPreview";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
@@ -197,6 +198,12 @@ export function envDelete(id: ProjectId, environmentId: number): Promise<Environ
 
 export function envSetActive(id: ProjectId, environmentId: number | null): Promise<Environments> {
   return invoke<Environments>("env_set_active", { id, environment_id: environmentId });
+}
+
+// API import: reads an OpenAPI 3, Swagger 2 or Postman 2 description (JSON).
+// Nothing is sent or saved; the operator opens what they pick in Repeater.
+export function importParse(id: ProjectId, text: string, baseUrl: string | null): Promise<ImportPreview> {
+  return invoke<ImportPreview>("import_parse", { id, text, base_url: baseUrl });
 }
 
 // Repeater: tabs are saved with the project.

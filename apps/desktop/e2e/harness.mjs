@@ -48,7 +48,7 @@ export const KNOWN_COMMANDS = new Set([
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
   "history_query", "history_exchange", "history_annotate", "history_tags",
-  "env_list", "env_save", "env_delete", "env_set_active",
+  "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
   "browser_status", "browser_open", "browser_remove_trust",
   "ai_settings_get", "ai_model_save", "ai_model_delete", "ai_set_active", "ai_models_discover",

@@ -11,9 +11,9 @@ use aegis_core::Aegis;
 use aegis_model::{
     AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext,
     ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
-    HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow, Project,
-    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
-    ScopeRuleInput, ScopeVerdict, TagCount,
+    HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow, ImportPreview,
+    Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
+    RepeaterTabView, ScopeRuleInput, ScopeVerdict, TagCount,
 };
 use tauri::State;
 
@@ -308,6 +308,20 @@ pub(crate) async fn env_set_active(
 ) -> Result<Environments, AegisError> {
     run(aegis, move |a| {
         a.environment_set_active(&id, environment_id)
+    })
+    .await
+}
+
+/// Reads an OpenAPI, Swagger or Postman description. Sends and saves nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn import_parse(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    text: String,
+    base_url: Option<String>,
+) -> Result<ImportPreview, AegisError> {
+    run(aegis, move |a| {
+        a.import_parse(&id, &text, base_url.as_deref())
     })
     .await
 }

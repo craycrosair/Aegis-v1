@@ -113,6 +113,7 @@ fn main() -> ExitCode {
             commands::env_save,
             commands::env_delete,
             commands::env_set_active,
+            commands::import_parse,
             commands::repeater_tabs,
             commands::repeater_save,
             commands::repeater_delete,
