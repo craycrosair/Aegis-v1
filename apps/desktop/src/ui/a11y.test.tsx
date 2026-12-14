@@ -6,7 +6,6 @@ import type { ProjectDetail } from "../bindings/ProjectDetail";
 import { SettingsView } from "../views/SettingsView";
 import { ScopeView } from "../views/ScopeView";
 import { CommandPalette } from "./CommandPalette";
-import { PrefsProvider } from "./prefs";
 import { EmptyState, Hint, Tabs } from "./primitives";
 
 vi.mock("../api", () => ({ projectVerify: vi.fn(() => Promise.resolve()), scopeCheck: vi.fn() }));
@@ -29,7 +28,6 @@ const DETAIL: ProjectDetail = {
 
 function settings() {
   render(
-    <PrefsProvider>
       <SettingsView
         detail={DETAIL}
         onSaveSettings={vi.fn(() => Promise.resolve())}
@@ -38,8 +36,7 @@ function settings() {
         appInfoState={{ status: "ready", data: { name: "Aegis", version: "0.1.0" } }}
         bridgeState={{ status: "ready", data: { state: "listening", detail: null } }}
         onNavigate={vi.fn()}
-      />
-    </PrefsProvider>,
+      />,
   );
 }
 
@@ -78,9 +75,7 @@ describe("Settings accessibility", () => {
 describe("Scope accessibility", () => {
   function scope() {
     render(
-      <PrefsProvider>
-        <ScopeView detail={DETAIL} onAddRule={vi.fn(() => Promise.resolve())} onRemoveRule={vi.fn(() => Promise.resolve())} />
-      </PrefsProvider>,
+        <ScopeView detail={DETAIL} onAddRule={vi.fn(() => Promise.resolve())} onRemoveRule={vi.fn(() => Promise.resolve())} />,
     );
   }
 
@@ -108,9 +103,7 @@ describe("Scope accessibility", () => {
 describe("Primitives", () => {
   it("guidance is a named group, not a nested landmark", () => {
     render(
-      <PrefsProvider>
-        <Hint>Text</Hint>
-      </PrefsProvider>,
+        <Hint>Text</Hint>,
     );
     expect(screen.getByRole("group", { name: "Guidance" })).toBeTruthy();
     expect(screen.queryByRole("complementary")).toBeNull();

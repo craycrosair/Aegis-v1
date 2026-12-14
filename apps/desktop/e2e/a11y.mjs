@@ -15,7 +15,8 @@ const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", arg
 const failures = [];
 const outbound = [];
 
-async function session(scenario, viewport = { width: 1280, height: 800 }, extra = {}) {
+/** Opens the app; unless `stayOnStart`, leaves the start screen the way an operator would. */
+async function session(scenario, viewport = { width: 1280, height: 800 }, extra = {}, stayOnStart = false) {
   const ctx = await browser.newContext({ viewport, reducedMotion: "reduce", ...extra });
   const page = await ctx.newPage();
   const errors = [];
@@ -24,12 +25,18 @@ async function session(scenario, viewport = { width: 1280, height: 800 }, extra 
   page.on("request", (r) => { if (!r.url().startsWith(origin) && !r.url().startsWith("data:")) outbound.push(r.url()); });
   await page.addInitScript(initScript(scenario));
   await page.goto(origin);
-  await page.getByRole("navigation", { name: "Primary" }).waitFor({ timeout: 15000 });
+  await page.locator(".start-screen").waitFor({ timeout: 15000 });
   await page.locator(".startup").waitFor({ state: "detached" }); // the aria-hidden splash fades out first
+  if (!stayOnStart) {
+    if (scenario === "empty") await page.getByRole("button", { name: "Continue without a project" }).click();
+    else await page.getByRole("button", { name: /^Continue with / }).click();
+    await page.getByRole("navigation", { name: "Tools" }).waitFor({ timeout: 15000 });
+    if (scenario !== "empty") await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  }
   const calls = () => page.evaluate(() => window.__calls);
   return { ctx, page, errors, calls };
 }
-const nav = (p, n) => p.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: new RegExp(`^${n}`) }).click();
+const nav = (p, n) => p.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: n, exact: true }).click();
 const shot = (p, n) => p.screenshot({ path: path.join(shots, `a11y-${n}.png`) });
 const active = (p) => p.evaluate(() => { const e = document.activeElement; return e ? `${e.tagName.toLowerCase()}${e.id ? "#" + e.id : ""}|${(e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 40)}` : "none"; });
 
@@ -67,17 +74,20 @@ async function uniqueIds(page, label) {
 /** One h1, one main, no skipped heading level, every landmark of a kind has a unique name. */
 async function structure(page, label) {
   const r = await page.evaluate(() => {
+    // Decoder and Comparer stay mounted under [hidden] so their work survives tab changes;
+    // hidden content is not in the accessibility tree, so it is left out here too.
+    const shown = (sel) => [...document.querySelectorAll(sel)].filter((e) => !e.closest("[hidden]"));
     const out = [];
-    if (document.querySelectorAll("h1").length !== 1) out.push(`h1 count ${document.querySelectorAll("h1").length}`);
-    if (document.querySelectorAll("main, [role=main]").length !== 1) out.push("main count");
+    if (shown("h1").length !== 1) out.push(`h1 count ${shown("h1").length}`);
+    if (shown("main, [role=main]").length !== 1) out.push("main count");
     let prev = 0;
-    for (const h of document.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+    for (const h of shown("h1,h2,h3,h4,h5,h6")) {
       const n = Number(h.tagName[1]);
       if (prev && n > prev + 1) out.push(`h${prev} -> h${n} (${h.textContent.trim().slice(0, 30)})`);
       prev = n;
     }
     const names = new Map();
-    for (const el of document.querySelectorAll("nav, aside, header, footer, main, section[aria-labelledby], section[aria-label], [role=region]")) {
+    for (const el of shown("nav, aside, header, footer, main, section[aria-labelledby], section[aria-label], [role=region]")) {
       const key = el.tagName + "|" + (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") || "");
       names.set(key, (names.get(key) ?? 0) + 1);
     }
@@ -153,18 +163,18 @@ await test("settings: choosing a section moves focus to its heading; search and 
   // Arrow keys only move between section buttons.
   await sections.getByRole("button", { name: "General", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert.match(await active(page), /Project/, "ArrowDown moves to the next section button");
+  assert.match(await active(page), /Kiro models/, "ArrowDown moves to the next section button");
   assert.equal(await page.getByRole("heading", { level: 2 }).first().innerText(), "Request limits", "arrows do not select");
   // Enter selects and moves focus to the new section's heading.
   await page.keyboard.press("Enter");
-  assert.match(await active(page), /^h2.*Project/, `focus on the Project heading, got ${await active(page)}`);
+  assert.match(await active(page), /^h2.*Kiro models/, `focus on the Kiro models heading, got ${await active(page)}`);
   assert.equal(await page.locator("h2:focus").count(), 1);
   // From the heading, Shift+Tab returns to the section list so keyboard navigation continues.
   await page.keyboard.press("Shift+Tab");
-  assert.match(await active(page), /button\|Project|button\|.*Project/, `Shift+Tab goes back to the list, got ${await active(page)}`);
+  assert.match(await active(page), /button\|.*Kiro models/, `Shift+Tab goes back to the list, got ${await active(page)}`);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  assert.match(await active(page), /^h2.*Request limits/);
+  assert.match(await active(page), /^h2.*Project/);
   // Mouse selection behaves the same.
   await sections.getByRole("button", { name: "About", exact: true }).click();
   assert.match(await active(page), /^h2.*About/);
@@ -226,15 +236,15 @@ await test("command palette: named, Escape closes, focus returns to the opener",
   await dlg.waitFor({ state: "detached" });
   assert.match(await active(page), /Go to/, `focus restored to the opener, got ${await active(page)}`);
   // Opened with the shortcut from elsewhere: focus returns to where it was.
-  await page.getByRole("button", { name: "Guided" }).focus();
+  await page.locator(".kiro-toggle").focus();
   await page.keyboard.press("Control+k");
   await dlg.waitFor();
   await page.keyboard.press("Escape");
-  assert.match(await active(page), /Guided/, `focus restored to previous element, got ${await active(page)}`);
+  assert.match(await active(page), /Kiro/, `focus restored to previous element, got ${await active(page)}`);
   // Picking a destination closes the dialog and moves focus to the new page, not back to the opener.
   await page.keyboard.press("Control+k");
   await dlg.waitFor();
-  await page.keyboard.type("scope");
+  await page.keyboard.type("target");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("main-pane")), true, `focus in the main pane after a pick, got ${await active(page)}`);
@@ -243,11 +253,11 @@ await test("command palette: named, Escape closes, focus returns to the opener",
 
 await test("keyboard: every tab stop on every screen shows a focus indicator and nothing traps", async () => {
   const { ctx, page } = await session("scoperich");
-  const screens = ["Overview", "Scope", "Settings", "Projects", "Claude Code"];
+  const screens = ["Dashboard", "Target", "Decoder", "Comparer", "Settings", "Projects", "Agents"];
   const missing = [];
   for (const name of screens) {
     await nav(page, name);
-    // Start from the first control in the page, so the sweep covers the top bar and rail too.
+    // Start from the first control in the page, so the sweep covers the top bar and tool tabs too.
     await page.locator(".topbar select, .topbar button").first().focus();
     await page.keyboard.press("Shift+Tab");
     const seen = new Set();
@@ -276,7 +286,7 @@ await test("keyboard: every tab stop on every screen shows a focus indicator and
 
 await test("structure: one h1 and main, no skipped heading level, unique landmark names, IDREFs resolve, ids unique", async () => {
   const { ctx, page } = await session("project");
-  for (const n of ["Overview", "Scope", "Settings", "Projects", "Claude Code"]) {
+  for (const n of ["Dashboard", "Target", "Proxy", "Repeater", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
     await nav(page, n);
     await structure(page, n);
     await idrefsResolve(page, n);
@@ -288,7 +298,7 @@ await test("structure: one h1 and main, no skipped heading level, unique landmar
 // ---------------------------------------------------------------- Scope
 await test("scope: table semantics, rule type in words, form labels, keyboard add and remove", async () => {
   const { ctx, page } = await session("scoperich");
-  await nav(page, "Scope");
+  await nav(page, "Target");
   const table = page.getByRole("table");
   assert.equal(await table.count(), 1);
   assert.ok((await table.getByRole("columnheader").count()) >= 4, "column headers");
@@ -313,7 +323,7 @@ await test("scope: table semantics, rule type in words, form labels, keyboard ad
 
 await test("scope: confirmation is announced and focus is kept on the confirm control", async () => {
   const { ctx, page } = await session("scoperich");
-  await nav(page, "Scope");
+  await nav(page, "Target");
   await page.getByRole("button", { name: "Remove", exact: true }).first().focus();
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("button", { name: "Confirm remove" });
@@ -328,7 +338,8 @@ await test("scope: confirmation is announced and focus is kept on the confirm co
 
 // ---------------------------------------------------------------- Wizard
 await test("wizard: step progress, labels, error alert, focus after each step", async () => {
-  const { ctx, page } = await session("empty");
+  const { ctx, page } = await session("empty", undefined, {}, true);
+  await page.getByRole("heading", { name: "Create your first project" }).waitFor();
   const steps = page.getByRole("list", { name: "Setup progress" });
   assert.equal(await steps.locator('[aria-current="step"]').count(), 1);
   await page.getByLabel("Project name").fill("Sample engagement");
@@ -351,8 +362,8 @@ await test("wizard: step progress, labels, error alert, focus after each step", 
 const ZOOM = { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 };
 await test("200% zoom (1280x800 screen = 640x400 CSS px): no sideways scrolling, nothing clipped, controls reachable", async () => {
   const shotsDone = [];
-  const run = async (scenario, label, steps) => {
-    const { ctx, page, errors } = await session(scenario, ZOOM.viewport, { deviceScaleFactor: 2 });
+  const run = async (scenario, label, steps, stayOnStart = false) => {
+    const { ctx, page, errors } = await session(scenario, ZOOM.viewport, { deviceScaleFactor: 2 }, stayOnStart);
     await steps(page);
     await page.waitForTimeout(80);
     await noOverflow(page, label);
@@ -363,9 +374,9 @@ await test("200% zoom (1280x800 screen = 640x400 CSS px): no sideways scrolling,
     shotsDone.push(label);
     await ctx.close();
   };
-  await run("empty", "wizard", async (p) => { await p.getByRole("heading", { name: "Set up your first project" }).waitFor(); });
+  await run("empty", "wizard", async (p) => { await p.getByRole("heading", { name: "Create your first project" }).waitFor(); }, true);
   await run("project", "dashboard", async () => {});
-  await run("scoperich", "scope", async (p) => { await nav(p, "Scope"); await p.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor(); });
+  await run("scoperich", "scope", async (p) => { await nav(p, "Target"); await p.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor(); });
   for (const s of ["General", "Request limits", "Security and privacy", "Data and storage"]) {
     await run("project", `settings-${s.toLowerCase().replace(/[^a-z]+/g, "-")}`, async (p) => {
       await nav(p, "Settings");
@@ -379,13 +390,13 @@ await test("200% zoom: every settings section is reachable (list wraps instead o
   const { ctx, page } = await session("project", ZOOM.viewport, { deviceScaleFactor: 2 });
   await nav(page, "Settings");
   const items = page.getByRole("navigation", { name: "Settings sections" }).getByRole("button");
-  assert.equal(await items.count(), 9);
+  assert.equal(await items.count(), 10);
   const out = await items.evaluateAll((els) => els.filter((e) => { const r = e.getBoundingClientRect(); return r.right > window.innerWidth + 1 || r.left < -1; }).length);
   assert.equal(out, 0, "no section button is beyond the viewport edge");
   await ctx.close();
 });
 
-await test("200% zoom: command palette and sidebar are usable", async () => {
+await test("200% zoom: command palette fits and the tool tabs are reachable", async () => {
   const { ctx, page } = await session("project", ZOOM.viewport, { deviceScaleFactor: 2 });
   await page.keyboard.press("Control+k");
   const dlg = page.getByRole("dialog", { name: "Go to" });
@@ -393,6 +404,13 @@ await test("200% zoom: command palette and sidebar are usable", async () => {
   const r = await dlg.evaluate((e) => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight; });
   assert.ok(r, "palette fits the zoomed viewport");
   await shot(page, "zoom200-palette");
+  await page.keyboard.press("Escape");
+  // The tab bar scrolls inside itself when it is wider than the window; every tab can be scrolled into view.
+  const tabs = page.getByRole("navigation", { name: "Tools" }).getByRole("button");
+  for (const t of await tabs.all()) {
+    await t.scrollIntoViewIfNeeded();
+    assert.ok(await t.evaluate((e) => { const b = e.getBoundingClientRect(); return b.left >= -1 && b.right <= window.innerWidth + 1; }), "tool tab reachable");
+  }
   await ctx.close();
 });
 
@@ -405,13 +423,15 @@ async function fcSel(page, selector) {
 await test("forced colours: current and pressed states differ from their neighbours", async () => {
   const { ctx, page } = await session("project", { width: 1280, height: 800 }, FC);
   assert.equal(await page.evaluate(() => window.matchMedia("(forced-colors: active)").matches), true, "forced colours emulated");
-  const cur = await fcSel(page, '.nav-item[aria-current="page"]');
-  const other = await fcSel(page, ".nav-item:not([aria-current]):not(:disabled)");
-  assert.notEqual(cur.bg, other.bg, "current nav item has a different fill");
-  assert.notEqual(cur.fg, cur.bg, "current nav item text contrasts with its fill");
-  const on = await fcSel(page, '.segmented button[aria-pressed="true"]');
-  const off = await fcSel(page, '.segmented button[aria-pressed="false"]');
-  assert.notEqual(on.bg, off.bg, "Guided/Expert pressed state differs");
+  const cur = await fcSel(page, '.tool-tab[aria-current="page"]');
+  const other = await fcSel(page, ".tool-tab:not([aria-current]):not(:disabled)");
+  assert.notEqual(cur.bg, other.bg, "current tool tab has a different fill");
+  assert.notEqual(cur.fg, cur.bg, "current tool tab text contrasts with its fill");
+  const off = await fcSel(page, '.kiro-toggle[aria-pressed="false"]');
+  await page.keyboard.press("Control+l");
+  await page.getByRole("complementary", { name: "Kiro" }).waitFor();
+  const on = await fcSel(page, '.kiro-toggle[aria-pressed="true"]');
+  assert.notEqual(on.bg, off.bg, "Kiro toggle pressed state differs");
   await shot(page, "05-forced-colours-dashboard");
   await ctx.close();
 });
@@ -423,7 +443,7 @@ await test("forced colours: settings, scope, wizard, palette and focus remain di
   const oth = await fcSel(page, ".settings-nav-item:not([aria-current])");
   assert.notEqual(cur.bg, oth.bg, "current settings section differs");
   await shot(page, "07-forced-colours-settings");
-  await nav(page, "Scope");
+  await nav(page, "Target");
   const badges = await page.locator(".badge, .scope-badge, [class*=action]").evaluateAll((els) => els.slice(0, 5).map((e) => getComputedStyle(e).borderTopStyle));
   assert.ok(badges.length === 0 || badges.some((b) => b !== "none"), "Include/Exclude badges keep a border");
   await shot(page, "08-forced-colours-scope");
@@ -433,15 +453,15 @@ await test("forced colours: settings, scope, wizard, palette and focus remain di
   assert.ok(ring, "palette input shows a focus indicator");
   await shot(page, "10-forced-colours-palette");
   await page.keyboard.press("Escape");
-  await nav(page, "Overview");
-  await page.getByRole("button", { name: "Expert" }).focus();
+  await nav(page, "Dashboard");
+  await page.locator(".kiro-toggle").focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   const f = await page.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 2; });
   assert.ok(f, "focus ring stays in forced colours");
   await ctx.close();
-  const w = await session("empty", { width: 1280, height: 800 }, FC);
-  await w.page.getByRole("heading", { name: "Set up your first project" }).waitFor();
+  const w = await session("empty", { width: 1280, height: 800 }, FC, true);
+  await w.page.getByRole("heading", { name: "Create your first project" }).waitFor();
   const step = await fcSel(w.page, '.wizard-steps li[aria-current="step"]');
   assert.ok(step.fw >= 700 || step.td.includes("underline"), "current wizard step is bold or underlined");
   await shot(w.page, "11-forced-colours-wizard");
@@ -452,7 +472,7 @@ await test("forced colours: settings, scope, wizard, palette and focus remain di
 await test("760x480: settings navigation, scope and palette remain usable", async () => {
   const vp = { width: 760, height: 480 };
   const a = await session("scoperich", vp);
-  await nav(a.page, "Scope");
+  await nav(a.page, "Target");
   await noOverflow(a.page, "scope@760");
   await noHiddenText(a.page, "scope@760");
   await a.page.keyboard.press("Control+k");

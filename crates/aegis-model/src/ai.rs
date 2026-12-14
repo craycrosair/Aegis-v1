@@ -111,6 +111,7 @@ pub struct AiAction {
     pub state: AiActionState,
     pub outcome: Option<String>,
     /// The history entry the send created.
+    #[ts(type = "number | null")]
     pub exchange_id: Option<i64>,
 }
 
@@ -122,6 +123,7 @@ pub struct ChatEntry {
     pub role: ChatRole,
     pub text: String,
     /// Unix milliseconds.
+    #[ts(type = "number")]
     pub at: i64,
     pub action: Option<AiAction>,
 }
@@ -132,6 +134,7 @@ pub struct ChatEntry {
 pub struct ChatContext {
     /// The open tool tab, such as `history` or `repeater`.
     pub tool: String,
+    #[ts(type = "number | null")]
     pub exchange_id: Option<i64>,
     /// A request as shown in an editor (Repeater), when one is open.
     pub request_text: Option<String>,

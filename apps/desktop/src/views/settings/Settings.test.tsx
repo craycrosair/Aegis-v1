@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectSettings } from "../../bindings/ProjectSettings";
-import { PrefsProvider } from "../../ui/prefs";
 import { SettingsView } from "../SettingsView";
 
 vi.mock("../../api", () => ({ projectVerify: vi.fn(() => Promise.resolve()) }));
@@ -32,9 +31,7 @@ function setup(over: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     ...over,
   };
   render(
-    <PrefsProvider>
-      <SettingsView {...props} />
-    </PrefsProvider>,
+      <SettingsView {...props} />,
   );
   return props;
 }
@@ -47,10 +44,10 @@ afterEach(() => {
 });
 
 describe("Settings structure", () => {
-  it("lists nine sections, marks the current one and shows its heading", () => {
+  it("lists ten sections, marks the current one and shows its heading", () => {
     setup();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(nav.querySelectorAll("li").length).toBe(9);
+    expect(nav.querySelectorAll("li").length).toBe(10);
     expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("page");
     open("Scope");
     expect(screen.getByRole("heading", { level: 2, name: "Scope" })).toBeTruthy();
@@ -66,7 +63,7 @@ describe("Settings structure", () => {
     fireEvent.change(search, { target: { value: "zzzz" } });
     expect(screen.getByText("No settings match")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(9);
+    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(10);
   });
 
   it("moves between sections with arrow keys", () => {
@@ -74,7 +71,7 @@ describe("Settings structure", () => {
     const general = screen.getByRole("button", { name: "General" });
     general.focus();
     fireEvent.keyDown(general, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Project" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Kiro models" }));
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "About" }));
   });
@@ -120,13 +117,13 @@ describe("honesty", () => {
     expect(screen.queryByText(/Not available yet/)).toBeNull();
   });
 
-  it("summarises scope from the project and links to the Scope page", () => {
+  it("summarises scope from the project and links to the Target tab", () => {
     const props = setup();
     open("Scope");
     const rows = screen.getAllByRole("definition").map((d) => d.textContent);
     expect(rows).toEqual(["2", "1", "3"]);
-    open("Open Scope");
-    expect(props.onNavigate).toHaveBeenCalledWith("scope");
+    open("Open Target");
+    expect(props.onNavigate).toHaveBeenCalledWith("target");
   });
 
   it("shows agent channel errors as alerts", () => {
@@ -142,15 +139,5 @@ describe("honesty", () => {
     expect(props.onArchive).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm archive" }));
     await waitFor(() => expect(props.onArchive).toHaveBeenCalledWith("p1"));
-  });
-
-  it("Guided/Expert hides hints only, never controls", () => {
-    setup();
-    expect(screen.queryByLabelText("Guidance")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Expert" }));
-    expect(screen.queryByLabelText("Guidance")).toBeNull();
-    expect(screen.getByRole("button", { name: "Expert" }).getAttribute("aria-pressed")).toBe("true");
-    open("Data and storage");
-    expect(screen.getByRole("button", { name: "Verify database" })).toBeTruthy();
   });
 });

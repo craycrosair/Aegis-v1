@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   agentBridgeStatus,
+  aiChatGet,
   appInfo,
   projectCreate,
   projectDelete,
@@ -29,61 +30,62 @@ import type { RepeaterTabView } from "./bindings/RepeaterTabView";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
-import { PrefsProvider, usePrefs } from "./ui/prefs";
-import { HistoryView } from "./tools/HistoryView";
+import { Tabs } from "./ui/primitives";
+import { ComparerView, EMPTY_COMPARER, takeIntoComparer, type ComparerItems } from "./tools/ComparerView";
+import { DecoderView } from "./tools/DecoderView";
+import { HistoryView, type ComparerItem } from "./tools/HistoryView";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
-import { ClaudeCodeView } from "./views/ClaudeCodeView";
-import { OnboardingView } from "./views/OnboardingView";
+import { KiroFocusProvider } from "./kiro/context";
+import { KiroMascot } from "./kiro/KiroMascot";
+import { KiroPanel } from "./kiro/KiroPanel";
+import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ScopeView } from "./views/ScopeView";
 import { SettingsView } from "./views/SettingsView";
+import { StartView } from "./views/StartView";
 
 export type ViewId =
-  | "overview"
+  | "dashboard"
+  | "target"
   | "proxy"
-  | "intercept"
-  | "history"
   | "repeater"
-  | "scope"
-  | "settings"
+  | "decoder"
+  | "comparer"
   | "projects"
-  | "claude-code";
+  | "agents"
+  | "settings";
 
-interface NavEntry {
+type ProxyTab = "intercept" | "history" | "settings";
+
+interface ToolTab {
   view: ViewId;
   label: string;
   icon: IconName;
   needsProject?: boolean;
+  /** Starts a new group in the tab bar. */
+  group?: boolean;
 }
 
-const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
-  {
-    label: "Project",
-    items: [
-      { view: "overview", label: "Overview", icon: "dashboard" },
-      { view: "scope", label: "Scope", icon: "scope", needsProject: true },
-      { view: "settings", label: "Settings", icon: "settings", needsProject: true },
-    ],
-  },
-  {
-    label: "Tools",
-    items: [
-      { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
-      { view: "intercept", label: "Intercept", icon: "target", needsProject: true },
-      { view: "history", label: "History", icon: "history", needsProject: true },
-      { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
-    ],
-  },
-  {
-    label: "Aegis",
-    items: [
-      { view: "projects", label: "Projects", icon: "projects" },
-      { view: "claude-code", label: "Claude Code", icon: "agent" },
-    ],
-  },
+/** The tool tabs, Burp-style: every tool is a top-level tab. */
+const TOOL_TABS: ToolTab[] = [
+  { view: "dashboard", label: "Dashboard", icon: "dashboard" },
+  { view: "target", label: "Target", icon: "target", needsProject: true },
+  { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
+  { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
+  { view: "decoder", label: "Decoder", icon: "command" },
+  { view: "comparer", label: "Comparer", icon: "list" },
+  { view: "projects", label: "Projects", icon: "projects", group: true },
+  { view: "agents", label: "Agents", icon: "agent" },
+  { view: "settings", label: "Settings", icon: "settings", needsProject: true },
+];
+
+const PROXY_TABS: Array<{ id: ProxyTab; label: string }> = [
+  { id: "intercept", label: "Intercept" },
+  { id: "history", label: "HTTP history" },
+  { id: "settings", label: "Proxy settings" },
 ];
 
 export type LoadState<T> =
@@ -100,18 +102,11 @@ export type CurrentProjectState =
 const BRIDGE_POLL_INTERVAL_MS = 5000;
 const PROXY_POLL_INTERVAL_MS = 2000;
 
-/** Views that show one project and close when it does. */
-const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
-  "scope",
-  "settings",
-  "proxy",
-  "intercept",
-  "history",
-  "repeater",
-]);
+/** How often the Kiro button checks for actions waiting on approval while the panel is closed. */
+const KIRO_PENDING_POLL_MS = 3000;
 
-/** Views that fill the main pane edge to edge. */
-const WORKSPACE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["intercept", "history", "repeater"]);
+/** Views that show one project and close when it does. */
+const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["target", "proxy", "repeater", "settings"]);
 
 function isAegisError(value: unknown): value is AegisError {
   return (
@@ -191,26 +186,29 @@ interface AppProps {
 
 export default function App(props: AppProps) {
   return (
-    <PrefsProvider>
+    <KiroFocusProvider>
       <AppShell {...props} />
-    </PrefsProvider>
+    </KiroFocusProvider>
   );
 }
 
 function AppShell({ initial }: AppProps) {
-  const { mode, setMode } = usePrefs();
-  const [collapsed, setCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [kiroOpen, setKiroOpen] = useState(false);
+  const [pendingPoll, setPendingPoll] = useState<{ id: ProjectId; count: number } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
   useEffect(() => {
     if (pickedTick > 0) mainRef.current?.focus();
   }, [pickedTick]);
-  const [onboarding, setOnboarding] = useState(false);
-  const onboardingDecidedRef = useRef(false);
+  // The start screen shows until a project is opened or made (D20).
+  const [started, setStarted] = useState(false);
+  const [lastOpened, setLastOpened] = useState<ProjectId | null>(null);
   const prefetched = initial !== undefined;
-  const [activeView, setActiveView] = useState<ViewId>("overview");
+  const [activeView, setActiveView] = useState<ViewId>("target");
+  const [proxyTab, setProxyTab] = useState<ProxyTab>("intercept");
+  const [comparerItems, setComparerItems] = useState<ComparerItems>(EMPTY_COMPARER);
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
   );
@@ -233,7 +231,6 @@ function AppShell({ initial }: AppProps) {
   const projectRequestSeqRef = useRef(0);
   const listRequestSeqRef = useRef(0);
   const activeProjectIdRef = useRef<ProjectId | null>(null);
-  const userSelectedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -243,10 +240,7 @@ function AppShell({ initial }: AppProps) {
   }, []);
 
   const openProjectById = useCallback(
-    async (id: ProjectId, fromUser = false): Promise<void> => {
-      if (fromUser) {
-        userSelectedRef.current = true;
-      }
+    async (id: ProjectId): Promise<void> => {
       const seq = ++projectRequestSeqRef.current;
       const previous = activeProjectIdRef.current;
       activeProjectIdRef.current = id;
@@ -340,10 +334,6 @@ function AppShell({ initial }: AppProps) {
       (projects) => {
         if (!cancelled && listSeq === listRequestSeqRef.current) {
           setProjectsState({ status: "ready", data: projects });
-          if (!onboardingDecidedRef.current) {
-            onboardingDecidedRef.current = true;
-            setOnboarding(projects.length === 0);
-          }
         }
       },
       (err: unknown) => {
@@ -355,22 +345,17 @@ function AppShell({ initial }: AppProps) {
 
     projectLastOpened().then(
       (lastId) => {
-        if (cancelled || lastId === null || userSelectedRef.current) {
-          return;
-        }
-        void openProjectById(lastId, false).catch(() => undefined);
+        if (!cancelled) setLastOpened(lastId);
       },
       (err: unknown) => {
-        if (!cancelled && !userSelectedRef.current) {
-          setStartupError(formatError(err));
-        }
+        if (!cancelled) setStartupError(formatError(err));
       },
     );
 
     return () => {
       cancelled = true;
     };
-  }, [openProjectById]);
+  }, []);
 
   const handleCreateProject = useCallback(async (name: string) => {
     const created = await projectCreate(name);
@@ -400,7 +385,7 @@ function AppShell({ initial }: AppProps) {
           ]),
         }));
       }
-      await openProjectById(created.id, true);
+      await openProjectById(created.id);
       return created.id;
     },
     [openProjectById],
@@ -421,7 +406,6 @@ function AppShell({ initial }: AppProps) {
           : prev,
       );
       if (archived && activeProjectIdRef.current === id) {
-        userSelectedRef.current = true;
         projectRequestSeqRef.current += 1;
         activeProjectIdRef.current = null;
         setCurrentProjectState({ status: "none" });
@@ -444,7 +428,6 @@ function AppShell({ initial }: AppProps) {
           : prev,
       );
       if (activeProjectIdRef.current === id) {
-        userSelectedRef.current = true;
         projectRequestSeqRef.current += 1;
         activeProjectIdRef.current = null;
         setCurrentProjectState({ status: "none" });
@@ -568,6 +551,10 @@ function AppShell({ initial }: AppProps) {
     setActiveView("repeater");
   }, []);
   const handleIncomingTaken = useCallback(() => setRepeaterIncoming(null), []);
+  const handleSendToComparer = useCallback((item: ComparerItem) => {
+    setComparerItems((items) => takeIntoComparer(items, item));
+    setActiveView("comparer");
+  }, []);
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -604,87 +591,180 @@ function AppShell({ initial }: AppProps) {
   })();
 
   const hasOpenProject = currentProjectState.status === "ready";
+  const currentProject = currentProjectState.status === "ready" ? currentProjectState.data.project : null;
+
+  const navigate = useCallback((view: ViewId) => {
+    setStarted(true);
+    setActiveView(view);
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+      } else if (key === "l") {
         event.preventDefault();
-        setCollapsed((c) => !c);
+        setKiroOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const paletteItems: PaletteItem[] = NAV_GROUPS.flatMap((g) =>
-    g.items.map((i) => ({
-      id: i.view,
-      label: i.label,
-      icon: i.icon,
-      hint: g.label,
-      disabled: i.needsProject === true && !hasOpenProject,
+  // While the panel is closed, the Kiro button shows how many actions wait for approval,
+  // including requests an agent proposed.
+  useEffect(() => {
+    if (currentProjectId === null || kiroOpen) return;
+    let cancelled = false;
+    const load = () => {
+      aiChatGet(currentProjectId).then(
+        (chat) => {
+          if (cancelled) return;
+          const count = chat.entries.filter((e) => e.action?.state === "pending").length;
+          setPendingPoll({ id: currentProjectId, count });
+        },
+        () => {
+          if (!cancelled) setPendingPoll(null);
+        },
+      );
+    };
+    load();
+    const timer = window.setInterval(load, KIRO_PENDING_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentProjectId, kiroOpen]);
+
+  const kiroPending =
+    !kiroOpen && pendingPoll !== null && pendingPoll.id === currentProjectId ? pendingPoll.count : 0;
+
+  const paletteItems: PaletteItem[] = [
+    ...TOOL_TABS.map((t) => ({
+      id: t.view,
+      label: t.label,
+      icon: t.icon,
+      hint: "Tool",
+      disabled: t.needsProject === true && !hasOpenProject,
     })),
+    { id: "kiro", label: "Kiro", icon: "agent" as IconName, hint: "Ctrl L", disabled: false },
+  ];
+
+  const openingNotice = (() => {
+    if (currentProjectState.status === "loading") {
+      return (
+        <div className="view-container">
+          <p className="muted">Opening project…</p>
+        </div>
+      );
+    }
+    if (currentProjectState.status === "error") {
+      return (
+        <div className="view-container">
+          <div className="notice notice-error" role="alert">
+            <span className="status-mark status-mark-error" aria-hidden="true" />
+            <span>Failed to open project: {currentProjectState.message}</span>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="view-container">
+        <p className="muted">Open a project in the Projects tab to use this tool.</p>
+      </div>
+    );
+  })();
+
+  const renderProxy = (projectId: ProjectId) => (
+    <>
+      <Tabs
+        label="Proxy"
+        active={`proxy-${proxyTab}`}
+        onChange={(id) => setProxyTab(id.replace("proxy-", "") as ProxyTab)}
+        tabs={PROXY_TABS.map((t) => ({ id: `proxy-${t.id}`, label: t.label }))}
+      />
+      <div
+        role="tabpanel"
+        id={`panel-proxy-${proxyTab}`}
+        aria-labelledby={`tab-proxy-${proxyTab}`}
+        className={proxyTab === "settings" ? "ws-scroll" : "ws-body"}
+      >
+        {proxyTab === "intercept" && (
+          <InterceptView key={projectId} projectId={projectId} onOpenProxy={() => setProxyTab("settings")} />
+        )}
+        {proxyTab === "history" && (
+          <HistoryView
+            key={projectId}
+            projectId={projectId}
+            onSendToRepeater={handleSendToRepeater}
+            onSendToComparer={handleSendToComparer}
+          />
+        )}
+        {proxyTab === "settings" && <ProxyView key={projectId} projectId={projectId} />}
+      </div>
+    </>
   );
 
   const renderMainView = () => {
-    if (activeView === "claude-code") {
-      return <ClaudeCodeView />;
-    }
-    if (activeView === "projects") {
-      return (
-        <ProjectsView
-          projectsState={projectsState}
-          currentProjectId={currentProjectId}
-          openingProjectId={openingProjectId}
-          onCreate={handleCreateProject}
-          onOpen={(id) => openProjectById(id, true)}
-          onRestore={(id) => handleArchiveProject(id, false)}
-          onDelete={handleDeleteProject}
-        />
-      );
-    }
-    if (PROJECT_VIEWS.has(activeView) && currentProjectState.status !== "ready") {
-      if (currentProjectState.status === "loading") {
+    switch (activeView) {
+      case "decoder":
+      case "comparer":
+        // Rendered below and kept mounted, so their work stays while other tools are open.
+        return null;
+      case "agents":
         return (
-          <div className="view-container">
-            <p className="muted">Opening project…</p>
-          </div>
-        );
-      }
-      if (currentProjectState.status === "error") {
-        return (
-          <div className="view-container">
-            <div className="notice notice-error" role="alert">
-              <span className="status-mark status-mark-error" aria-hidden="true" />
-              <span>Failed to open project: {currentProjectState.message}</span>
-            </div>
-          </div>
-        );
-      }
-    }
-    if (currentProjectState.status === "ready") {
-      const projectId = currentProjectState.data.project.id;
-      if (activeView === "proxy") {
-        return <ProxyView key={projectId} projectId={projectId} />;
-      }
-      if (activeView === "intercept") {
-        return (
-          <InterceptView
-            key={projectId}
-            projectId={projectId}
-            onOpenProxy={() => setActiveView("proxy")}
+          <AgentsView
+            bridgeState={bridgeState}
+            projects={projectsState.status === "ready" ? projectsState.data : []}
+            currentProject={currentProject}
           />
         );
-      }
-      if (activeView === "history") {
+      case "projects":
         return (
-          <HistoryView key={projectId} projectId={projectId} onSendToRepeater={handleSendToRepeater} />
+          <ProjectsView
+            projectsState={projectsState}
+            currentProjectId={currentProjectId}
+            openingProjectId={openingProjectId}
+            onCreate={handleCreateProject}
+            onOpen={async (id) => {
+              await openProjectById(id);
+              if (mountedRef.current) setActiveView("target");
+            }}
+            onRestore={(id) => handleArchiveProject(id, false)}
+            onDelete={handleDeleteProject}
+          />
         );
-      }
-      if (activeView === "repeater") {
+      case "dashboard":
+        return (
+          <OverviewView
+            appInfoState={appInfoState}
+            bridgeState={bridgeState}
+            currentProjectState={currentProjectState}
+            onGoToProjects={() => setActiveView("projects")}
+            onNavigate={setActiveView}
+            onOpenHistory={() => {
+              setProxyTab("history");
+              setActiveView("proxy");
+            }}
+          />
+        );
+      default:
+        break;
+    }
+    if (currentProjectState.status !== "ready") return openingNotice;
+    const detail = currentProjectState.data;
+    const projectId = detail.project.id;
+    switch (activeView) {
+      case "target":
+        return (
+          <ScopeView key={projectId} detail={detail} onAddRule={handleAddRule} onRemoveRule={handleRemoveRule} />
+        );
+      case "proxy":
+        return renderProxy(projectId);
+      case "repeater":
         return (
           <RepeaterView
             key={projectId}
@@ -693,43 +773,11 @@ function AppShell({ initial }: AppProps) {
             onIncomingTaken={handleIncomingTaken}
           />
         );
-      }
-    }
-    if (activeView === "scope") {
-      if (currentProjectState.status === "ready") {
-        return (
-          <ScopeView
-            key={currentProjectState.data.project.id}
-            detail={currentProjectState.data}
-            onAddRule={handleAddRule}
-            onRemoveRule={handleRemoveRule}
-          />
-        );
-      }
-      if (currentProjectState.status === "loading") {
-        return (
-          <div className="view-container">
-            <p className="muted">Opening project…</p>
-          </div>
-        );
-      }
-      if (currentProjectState.status === "error") {
-        return (
-          <div className="view-container">
-            <div className="notice notice-error" role="alert">
-              <span className="status-mark status-mark-error" aria-hidden="true" />
-              <span>Failed to open project: {currentProjectState.message}</span>
-            </div>
-          </div>
-        );
-      }
-    }
-    if (activeView === "settings") {
-      if (currentProjectState.status === "ready") {
+      case "settings":
         return (
           <SettingsView
-            key={currentProjectState.data.project.id}
-            detail={currentProjectState.data}
+            key={projectId}
+            detail={detail}
             onSaveSettings={handleSaveSettings}
             onRename={handleRenameProject}
             onArchive={(id) => handleArchiveProject(id, true)}
@@ -738,77 +786,71 @@ function AppShell({ initial }: AppProps) {
             onNavigate={setActiveView}
           />
         );
-      }
-      if (currentProjectState.status === "loading") {
-        return (
-          <div className="view-container">
-            <p className="muted">Opening project…</p>
-          </div>
-        );
-      }
-      if (currentProjectState.status === "error") {
-        return (
-          <div className="view-container">
-            <div className="notice notice-error" role="alert">
-              <span className="status-mark status-mark-error" aria-hidden="true" />
-              <span>Failed to open project: {currentProjectState.message}</span>
-            </div>
-          </div>
-        );
-      }
+      default:
+        return openingNotice;
     }
-    return (
-      <OverviewView
-        appInfoState={appInfoState}
-        bridgeState={bridgeState}
-        currentProjectState={currentProjectState}
-        onGoToProjects={() => setActiveView("projects")}
-        onNavigate={setActiveView}
-        setup={
-          onboarding && activeView === "overview" ? (
-            <OnboardingView
-              onCreate={handleOnboardingCreate}
-              onAddRule={handleAddRule}
-              onFinish={() => setOnboarding(false)}
-            />
-          ) : undefined
-        }
-      />
-    );
   };
 
+  const workspace =
+    hasOpenProject && (activeView === "repeater" || (activeView === "proxy" && proxyTab !== "settings"));
+  const proxyLayout = hasOpenProject && activeView === "proxy";
+
+  if (!started) {
+    return (
+      <StartView
+        projectsState={projectsState}
+        lastOpened={lastOpened}
+        openingProjectId={openingProjectId}
+        onOpen={openProjectById}
+        onCreate={handleOnboardingCreate}
+        onAddRule={handleAddRule}
+        onStarted={() => {
+          setActiveView("target");
+          setStarted(true);
+        }}
+        onSkip={() => {
+          setActiveView("dashboard");
+          setStarted(true);
+        }}
+        version={appInfoState.status === "ready" ? appInfoState.data.version : null}
+      />
+    );
+  }
+
+  const kiroLabel =
+    kiroPending > 0
+      ? `Kiro, ${kiroPending} ${kiroPending === 1 ? "action waits" : "actions wait"} for approval (Ctrl+L)`
+      : "Kiro (Ctrl+L)";
+
   return (
-    <div className="app-shell" data-collapsed={collapsed}>
+    <div className="app-shell" data-kiro={kiroOpen ? "open" : "closed"}>
       <header className="topbar">
-        <div className="brand">Aegis</div>
+        <div className="brand">
+          <KiroMascot mood="idle" size={26} />
+          <span>Aegis</span>
+        </div>
         <span className="topbar-divider" aria-hidden="true" />
         <div className="topbar-project">
-          <label className="sr-only" htmlFor="sidebar-project-select">
+          <label className="sr-only" htmlFor="topbar-project-select">
             Project
           </label>
           <select
-            id="sidebar-project-select"
+            id="topbar-project-select"
             className="select-input"
             value={selectedProjectId}
             disabled={activeProjects.length === 0}
             onChange={(e) => {
               const nextId = e.target.value;
               if (nextId) {
-                void openProjectById(nextId, true).catch(() => undefined);
+                void openProjectById(nextId).catch(() => undefined);
               }
             }}
           >
             {activeProjects.length === 0 ? (
-              <option value="">
-                {projectsState.status === "loading"
-                  ? "Loading…"
-                  : "No projects"}
-              </option>
+              <option value="">{projectsState.status === "loading" ? "Loading…" : "No projects"}</option>
             ) : (
               <>
-                {selectedProjectId === "" && (
-                  <option value="">Select a project…</option>
-                )}
+                {selectedProjectId === "" && <option value="">Select a project…</option>}
                 {activeProjects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -820,14 +862,6 @@ function AppShell({ initial }: AppProps) {
         </div>
         <span className="topbar-spacer" />
         <div className="topbar-group">
-          <div className="segmented" role="group" aria-label="Interface level">
-            <button type="button" aria-pressed={mode === "guided"} onClick={() => setMode("guided")}>
-              Guided
-            </button>
-            <button type="button" aria-pressed={mode === "expert"} onClick={() => setMode("expert")}>
-              Expert
-            </button>
-          </div>
           <button
             type="button"
             className="btn btn-sm"
@@ -837,48 +871,50 @@ function AppShell({ initial }: AppProps) {
             <Icon name="search" size={13} />
             <span className="kbd">Ctrl K</span>
           </button>
+          <button
+            type="button"
+            className="kiro-toggle"
+            aria-pressed={kiroOpen}
+            aria-label={kiroLabel}
+            title={kiroLabel}
+            onClick={() => setKiroOpen((open) => !open)}
+          >
+            <KiroMascot mood={kiroPending > 0 ? "curious" : kiroOpen ? "content" : "idle"} size={24} />
+            <span>Kiro</span>
+            {kiroPending > 0 && (
+              <span className="kiro-toggle-count" aria-hidden="true">
+                {kiroPending}
+              </span>
+            )}
+            <span className="kbd">Ctrl L</span>
+          </button>
         </div>
       </header>
 
-      <aside className="sidebar">
-        <nav aria-label="Primary">
-          {NAV_GROUPS.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map((item) => (
-                <button
-                  key={item.view}
-                  type="button"
-                  className="nav-item"
-                  title={collapsed ? item.label : undefined}
-                  aria-current={activeView === item.view ? "page" : undefined}
-                  disabled={item.needsProject === true && !hasOpenProject}
-                  onClick={() => setActiveView(item.view)}
-                >
-                  <Icon name={item.icon} />
-                  <span className="nav-text">{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <button
-            type="button"
-            className="nav-item"
-            onClick={() => setCollapsed((c) => !c)}
-          >
-            <Icon name="sidebar" />
-            <span className="nav-text">{collapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
-          </button>
-        </div>
-      </aside>
+      <nav className="tabbar" aria-label="Tools">
+        {TOOL_TABS.map((tab) => (
+          <Fragment key={tab.view}>
+            {tab.group === true && <span className="tabbar-sep" aria-hidden="true" />}
+            <button
+              type="button"
+              className="tool-tab"
+              title={tab.label}
+              aria-current={activeView === tab.view ? "page" : undefined}
+              disabled={tab.needsProject === true && !hasOpenProject}
+              onClick={() => setActiveView(tab.view)}
+            >
+              <Icon name={tab.icon} />
+              <span className="nav-text">{tab.label}</span>
+            </button>
+          </Fragment>
+        ))}
+      </nav>
 
       <main
         ref={mainRef}
         tabIndex={-1}
         className="main-pane"
-        data-ws={WORKSPACE_VIEWS.has(activeView) && hasOpenProject ? "true" : undefined}
+        data-ws={workspace || proxyLayout ? "true" : undefined}
       >
         {startupError !== null && (
           <div className="notice notice-error section-alert" role="alert">
@@ -887,7 +923,26 @@ function AppShell({ initial }: AppProps) {
           </div>
         )}
         {renderMainView()}
+        <div hidden={activeView !== "decoder"}>
+          <DecoderView />
+        </div>
+        <div hidden={activeView !== "comparer"}>
+          <ComparerView items={comparerItems} onChange={setComparerItems} />
+        </div>
       </main>
+
+      {kiroOpen && (
+        <KiroPanel
+          key={currentProjectId ?? "none"}
+          projectId={currentProjectId}
+          projectName={currentProject?.name ?? null}
+          tool={activeView}
+          onClose={() => {
+            setKiroOpen(false);
+            mainRef.current?.focus();
+          }}
+        />
+      )}
 
       <footer className="status-bar" aria-label="Status">
         <div className="status-bar-group">
@@ -904,11 +959,7 @@ function AppShell({ initial }: AppProps) {
               />
               <span>
                 Proxy:{" "}
-                {proxyState?.running === true ? (
-                  <span className="mono">{proxyState.address}</span>
-                ) : (
-                  "Stopped"
-                )}
+                {proxyState?.running === true ? <span className="mono">{proxyState.address}</span> : "Stopped"}
                 {proxyState?.running === true &&
                   (proxyState.intercept_requests || proxyState.intercept_responses) &&
                   ` · intercept on, ${proxyState.held} held`}
@@ -917,13 +968,9 @@ function AppShell({ initial }: AppProps) {
           )}
         </div>
         <span className="status-bar-item">
-          {appInfoState.status === "ready" && (
-            <span className="mono">v{appInfoState.data.version}</span>
-          )}
+          {appInfoState.status === "ready" && <span className="mono">v{appInfoState.data.version}</span>}
           {appInfoState.status === "loading" && <span>Version: Loading…</span>}
-          {appInfoState.status === "error" && (
-            <span className="status-error">Version: Unavailable</span>
-          )}
+          {appInfoState.status === "error" && <span className="status-error">Version: Unavailable</span>}
         </span>
       </footer>
 
@@ -932,8 +979,12 @@ function AppShell({ initial }: AppProps) {
           items={paletteItems}
           onClose={() => setPaletteOpen(false)}
           onPick={(id) => {
-            setActiveView(id as ViewId);
             setPaletteOpen(false);
+            if (id === "kiro") {
+              setKiroOpen(true);
+              return;
+            }
+            navigate(id as ViewId);
             setPickedTick((n) => n + 1);
           }}
         />

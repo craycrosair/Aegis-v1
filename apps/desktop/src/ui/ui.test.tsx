@@ -5,7 +5,6 @@ import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { DataTable } from "./DataTable";
 import { HttpView } from "./HttpView";
-import { PrefsProvider, usePrefs } from "./prefs";
 import { Hint, SplitPane, Tabs } from "./primitives";
 
 afterEach(() => {
@@ -96,33 +95,10 @@ describe("HttpView", () => {
   });
 });
 
-describe("guided and expert modes", () => {
-  function Toggle() {
-    const { mode, setMode } = usePrefs();
-    return (
-      <>
-        <button type="button" onClick={() => setMode(mode === "guided" ? "expert" : "guided")}>
-          toggle
-        </button>
-        <Hint>explanation</Hint>
-      </>
-    );
-  }
-  it("defaults to guided, hides hints in expert, and remembers the choice", () => {
-    const first = render(
-      <PrefsProvider>
-        <Toggle />
-      </PrefsProvider>,
-    );
-    expect(screen.queryByText("explanation")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
-    expect(screen.queryByText("explanation")).toBeNull();
-    first.unmount();
-    render(
-      <PrefsProvider>
-        <Toggle />
-      </PrefsProvider>,
-    );
-    expect(screen.queryByText("explanation")).toBeNull();
+describe("Hint", () => {
+  it("shows its title and text next to the controls it explains", () => {
+    render(<Hint title="Tip.">Scope limits every request.</Hint>);
+    expect(screen.getByText("Tip.")).toBeTruthy();
+    expect(screen.getByText("Scope limits every request.")).toBeTruthy();
   });
 });

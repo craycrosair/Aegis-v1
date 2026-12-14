@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
 // Loading screen: shown until the two read-only startup commands have answered.
-// Plain on purpose: no animation and no artwork.
+// Plain on purpose: Kiro and the name, no animation.
 import { useEffect, useState } from "react";
 import App, { formatError, type LoadState } from "../App";
 import { agentBridgeStatus, appInfo } from "../api";
 import type { AppInfo } from "../bindings/AppInfo";
 import type { BridgeStatus } from "../bindings/BridgeStatus";
+import { KiroMascot } from "../kiro/KiroMascot";
 
 /** A command that has not answered by now is reported as failed. */
 export const COMMAND_TIMEOUT_MS = 10_000;
@@ -60,6 +61,7 @@ export function Startup() {
 
   return (
     <div className="startup">
+      <KiroMascot mood={backend.status === "error" ? "worried" : "idle"} size={96} />
       <h1 className="startup-name">Aegis</h1>
       {backend.status === "error" ? (
         <div className="startup-error" role="alert">

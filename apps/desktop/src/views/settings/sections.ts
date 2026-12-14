@@ -4,6 +4,7 @@ import type { IconName } from "../../ui/Icon";
 
 export type SettingsSectionId =
   | "general"
+  | "kiro"
   | "project"
   | "limits"
   | "scope"
@@ -25,7 +26,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     id: "general",
     title: "General",
     icon: "settings",
-    keywords: "interface level guided expert hints appearance dark theme density startup",
+    keywords: "appearance dark theme kiro startup shortcuts panel",
+  },
+  {
+    id: "kiro",
+    title: "Kiro models",
+    icon: "agent",
+    keywords: "ai kiro chat model models ollama openai anthropic api key keyring local cloud assistant",
   },
   {
     id: "project",
@@ -55,7 +62,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     id: "integrations",
     title: "Integrations",
     icon: "agent",
-    keywords: "claude code mcp agent channel bridge listening disabled",
+    keywords: "claude code antigravity agy mcp agent agents channel bridge listening disabled share",
   },
   {
     id: "data",

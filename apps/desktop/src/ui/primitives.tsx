@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
-import { usePrefs } from "./prefs";
 
-/** Explanation shown to beginners only. */
+/** A short explanation next to the controls it explains. */
 export function Hint({ title, children }: { title?: string; children: ReactNode }) {
-  const { mode } = usePrefs();
-  if (mode !== "guided") return null;
   return (
     <div className="hint" role="group" aria-label="Guidance">
       <Icon name="info" />

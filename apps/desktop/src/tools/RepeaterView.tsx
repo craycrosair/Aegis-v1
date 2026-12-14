@@ -11,6 +11,7 @@ import type { Scheme } from "../bindings/Scheme";
 import { HttpView } from "../ui/HttpView";
 import { Icon } from "../ui/Icon";
 import { EmptyState, SplitPane } from "../ui/primitives";
+import { useReportFocus } from "../kiro/context";
 import { formatBytes, parsePort, restoreLineEndings } from "./text";
 
 const SAVE_DELAY_MS = 800;
@@ -106,6 +107,10 @@ export function RepeaterView(props: {
   }, [incoming, tabs, onIncomingTaken]);
 
   const tab = tabs?.find((t) => t.id === active) ?? null;
+  useReportFocus({
+    request_text: tab === null ? null : tab.request,
+    target: tab === null || tab.host.trim() === "" ? null : `${tab.scheme}://${authority(tab.host.trim(), tab.port, tab.scheme)}`,
+  });
 
   // Show the last response of a reopened tab from history.
   useEffect(() => {

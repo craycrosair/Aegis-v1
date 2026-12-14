@@ -21,7 +21,7 @@ there (D1 to D9) are open.
             │ $XDG_RUNTIME_DIR/aegis/agent.sock (0600, peer UID checked)
       aegis-mcp (stdio bridge, no network, no database)
             ▲ stdio (MCP)
-        Claude Code
+        Claude Code, Antigravity or any MCP client
 ```
 
 - The engine runs only inside the desktop app. There is no daemon, so nothing
@@ -49,6 +49,8 @@ there (D1 to D9) are open.
 | `aegis-http` | Byte-preserving HTTP/1.1 codec, HTTP/2 adapter. | model | 3 |
 | `aegis-ca` | CA lifecycle, leaf issuance, key storage. | model | 3 |
 | `aegis-proxy` | Listener, CONNECT, tunnels, interception queue. Emits capture events through a trait that `aegis-core` implements; it never depends on `aegis-store`. | model, scope, net, http, ca | 3 |
+| `aegis-browser` | Dedicated Firefox ESR and Chromium profiles that use the Aegis proxy and trust the Aegis CA (ADR-0017). Starts programs only from `run.rs`. | model | M1 |
+| `aegis-ai` | Kiro's model conversations: request building for the supported wire formats, reply parsing and the tool loop. No I/O: the engine passes a transport (through `aegis-net`) and a toolbox (project reads, actions queued for approval). | model | M2 |
 | `aegis-desktop` (`apps/desktop/src-tauri`) | Tauri shell, commands, agent socket server. | core, ipc, model | 1 |
 
 Crates are created in the WP that first needs them. No empty placeholders.

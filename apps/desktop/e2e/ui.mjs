@@ -16,7 +16,8 @@ const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", arg
 const failures = [];
 let outbound = [];
 
-async function session(scenario, viewport = { width: 1280, height: 800 }) {
+/** Opens the app; unless `stayOnStart`, leaves the start screen the way an operator would. */
+async function session(scenario, viewport = { width: 1280, height: 800 }, stayOnStart = false) {
   const ctx = await browser.newContext({ viewport, reducedMotion: "reduce" });
   const page = await ctx.newPage();
   const errors = [];
@@ -27,7 +28,14 @@ async function session(scenario, viewport = { width: 1280, height: 800 }) {
   });
   await page.addInitScript(initScript(scenario));
   await page.goto(origin);
-  await page.getByRole("navigation", { name: "Primary" }).waitFor({ timeout: 15000 });
+  await page.locator(".start-screen").waitFor({ timeout: 15000 });
+  if (!stayOnStart) {
+    const resume = page.getByRole("button", { name: /^Continue with / });
+    if (scenario === "empty") await page.getByRole("button", { name: "Continue without a project" }).click();
+    else await resume.click();
+    await page.getByRole("navigation", { name: "Tools" }).waitFor({ timeout: 15000 });
+    if (scenario !== "empty") await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  }
   return { ctx, page, errors };
 }
 
@@ -73,9 +81,9 @@ async function test(name, fn) {
   }
 }
 
-await test("first launch: wizard creates a project, adds scope, checks a URL", async () => {
-  const { ctx, page, errors } = await session("empty");
-  await page.getByRole("heading", { name: "Set up your first project" }).waitFor();
+await test("first launch: start screen creates a project, adds scope, checks a URL", async () => {
+  const { ctx, page, errors } = await session("empty", undefined, true);
+  await page.getByRole("heading", { name: "Create your first project" }).waitFor();
   await shot(page, "01-onboarding-name");
   await page.getByLabel("Project name").fill("Sample engagement");
   await page.getByRole("button", { name: /Create project/ }).click();
@@ -87,6 +95,9 @@ await test("first launch: wizard creates a project, adds scope, checks a URL", a
   await page.getByRole("button", { name: "Check URL" }).click();
   await page.getByRole("status").filter({ hasText: "Allowed" }).waitFor();
   await shot(page, "03-onboarding-check");
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Target", exact: true }).getAttribute("aria-current"), "page");
   await noOverflow(page, "onboarding");
   assert.deepEqual(errors, [], errors.join(" | "));
   await ctx.close();
@@ -94,10 +105,10 @@ await test("first launch: wizard creates a project, adds scope, checks a URL", a
 
 await test("dashboard and project views render without console errors", async () => {
   const { ctx, page, errors } = await session("project");
-  await page.getByRole("heading", { name: "Overview" }).waitFor();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   await page.getByText("Targets in scope").waitFor();
   await shot(page, "04-dashboard");
-  for (const [name, file] of [["Scope", "05-scope"], ["Settings", "06-settings"], ["Projects", "07-projects"], ["Claude Code", "08-claude-code"]]) {
+  for (const [name, file] of [["Target", "05-target"], ["Proxy", "05b-proxy"], ["Repeater", "05c-repeater"], ["Decoder", "05d-decoder"], ["Comparer", "05e-comparer"], ["Settings", "06-settings"], ["Projects", "07-projects"], ["Agents", "08-agents"]]) {
     await page.getByRole("button", { name, exact: true }).click();
     await page.waitForTimeout(100);
     await noOverflow(page, name);
@@ -110,11 +121,11 @@ await test("dashboard and project views render without console errors", async ()
 
 await test("settings: sections, search, validation, save, keyboard, no overflow", async () => {
   const { ctx, page, errors } = await session("project");
-  const nav = page.getByRole("navigation", { name: "Primary" });
+  const nav = page.getByRole("navigation", { name: "Tools" });
   await nav.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: /^Settings/ }).waitFor();
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  const names = ["General", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"];
+  const names = ["General", "Kiro models", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"];
   let i = 0;
   for (const n of names) {
     await sections.getByRole("button", { name: n, exact: true }).click();
@@ -148,7 +159,7 @@ await test("settings: sections, search, validation, save, keyboard, no overflow"
   // Arrow keys move between sections.
   await sections.getByRole("button", { name: "General", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Project");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Kiro models");
   const ring = await page.evaluate(() => {
     const cs = getComputedStyle(document.activeElement);
     return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) };
@@ -160,7 +171,7 @@ await test("settings: sections, search, validation, save, keyboard, no overflow"
 
 await test("settings at the minimum window size", async () => {
   const { ctx, page } = await session("project", { width: 760, height: 480 });
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: /^Settings/ }).waitFor();
   await noOverflow(page, "settings@min");
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Request limits", exact: true }).click();
@@ -194,11 +205,11 @@ await test(`scope (${phase}): empty, populated and long values at two sizes`, as
     for (const [scenario, kind] of [["scoperich", "rules"], ["empty-with-project", "empty"]]) {
       const { ctx, page, errors } = await session(scenario === "empty-with-project" ? "project" : scenario, vp);
       if (kind === "empty") {
-        await page.getByRole("button", { name: "Scope", exact: true }).click();
+        await page.getByRole("button", { name: "Target", exact: true }).click();
         await page.getByRole("button", { name: "Remove" }).first().click();
         await page.getByRole("button", { name: "Confirm remove" }).click();
       } else {
-        await page.getByRole("button", { name: "Scope", exact: true }).click();
+        await page.getByRole("button", { name: "Target", exact: true }).click();
       }
       await page.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor();
       await page.waitForTimeout(80);
@@ -214,7 +225,7 @@ await test(`scope (${phase}): empty, populated and long values at two sizes`, as
 
 await test("scope: keyboard removal flow and visible focus", async () => {
   const { ctx, page } = await session("scoperich");
-  await page.getByRole("button", { name: "Scope", exact: true }).click();
+  await page.getByRole("button", { name: "Target", exact: true }).click();
   const remove = page.getByRole("button", { name: "Remove" }).first();
   await remove.focus();
   // Keyboard modality: :focus-visible does not match script focus after a mouse click.
@@ -235,30 +246,38 @@ await test("keyboard: palette opens and navigates", async () => {
   const { ctx, page } = await session("project");
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Go to" }).waitFor();
-  await page.keyboard.type("scop");
+  await page.keyboard.type("targ");
   await shot(page, "15-command-palette");
   await page.keyboard.press("Enter");
-  await page.getByRole("heading", { name: "Scope", exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: /^Scope/ }).waitFor();
   await ctx.close();
 });
 
-await test("guided/expert toggle hides guidance; sidebar collapses", async () => {
-  const { ctx, page } = await session("project");
-  assert.ok((await page.getByLabel("Guidance").count()) > 0, "guided shows hints");
-  await page.getByRole("button", { name: "Expert" }).click();
-  assert.equal(await page.getByLabel("Guidance").count(), 0);
-  await shot(page, "16-dashboard-expert");
-  await page.keyboard.press("Control+b");
-  await page.waitForTimeout(50);
-  assert.equal(await page.locator(".app-shell").getAttribute("data-collapsed"), "true");
-  await shot(page, "17-sidebar-collapsed");
+await test("Kiro: closed until Ctrl+L or the button, closes with Esc, no layout overflow", async () => {
+  const { ctx, page, errors } = await session("project");
+  const panel = page.getByRole("complementary", { name: "Kiro" });
+  assert.equal(await panel.count(), 0, "panel starts closed");
+  await page.keyboard.press("Control+l");
+  await panel.waitFor();
+  await page.getByText("Add a model").waitFor();
+  await noOverflow(page, "kiro open");
+  await allNamed(page, "kiro open");
+  await shot(page, "16-kiro-panel");
+  await page.getByLabel("Message Kiro").press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: /^Kiro/ }).click();
+  await panel.waitFor();
+  await page.getByRole("button", { name: "Models and access" }).click();
+  await page.getByRole("switch", { name: "Allow cloud models" }).waitFor();
+  await shot(page, "17-kiro-options");
+  assert.deepEqual(errors, [], errors.join(" | "));
   await ctx.close();
 });
 
 await test("minimum window size (760x480) has no overflow", async () => {
   const { ctx, page } = await session("project", { width: 760, height: 480 });
   await noOverflow(page, "dashboard@min");
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: /^Scope/ }).click();
+  await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: "Target", exact: true }).click();
   await noOverflow(page, "scope@min");
   await shot(page, "18-scope-minimum-window");
   await ctx.close();
@@ -266,9 +285,11 @@ await test("minimum window size (760x480) has no overflow", async () => {
 
 await test("only known commands were called and nothing left localhost", async () => {
   const { ctx, page } = await session("project");
-  for (const n of ["Scope", "Settings", "Projects", "Claude Code"]) {
-    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: new RegExp(`^${n}`) }).click();
+  for (const n of ["Target", "Proxy", "Repeater", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
+    await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: n, exact: true }).click();
   }
+  await page.keyboard.press("Control+l");
+  await page.getByRole("complementary", { name: "Kiro" }).waitFor();
   const calls = await page.evaluate(() => window.__calls);
   for (const c of calls) assert.ok(KNOWN_COMMANDS.has(c), `unexpected command ${c}`);
   assert.deepEqual(outbound, [], "outbound requests");

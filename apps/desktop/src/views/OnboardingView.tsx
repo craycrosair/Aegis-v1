@@ -17,10 +17,16 @@ interface Props {
   onCreate: (name: string) => Promise<ProjectId>;
   onAddRule: (projectId: ProjectId, rule: ScopeRuleInput) => Promise<void>;
   onFinish: () => void;
+  /** The heading; the start screen calls it a new project. */
+  title?: string;
+  /** The label of the last step's main button. */
+  finishLabel?: string;
+  /** The first step's way out; null leaves it out. */
+  skipLabel?: string | null;
 }
 
 /** First launch: a project, one in-scope target, and proof that scope works. All on existing commands. */
-export function OnboardingView({ onCreate, onAddRule, onFinish }: Props) {
+export function OnboardingView({ onCreate, onAddRule, onFinish, title = "Set up your first project", finishLabel = "Open dashboard", skipLabel = "Skip setup" }: Props) {
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
@@ -82,7 +88,7 @@ export function OnboardingView({ onCreate, onAddRule, onFinish }: Props) {
 
   return (
     <div className="wizard">
-      <h1>Set up your first project</h1>
+      <h2 className="wizard-title">{title}</h2>
       <p className="muted">
         A project holds your scope and, later, your traffic. This takes about a minute and sends nothing.
       </p>
@@ -120,7 +126,9 @@ export function OnboardingView({ onCreate, onAddRule, onFinish }: Props) {
             <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ""}>
               Create project <Icon name="chevron" size={14} />
             </button>
-            <button type="button" className="btn btn-ghost" onClick={onFinish}>Skip setup</button>
+            {skipLabel !== null && (
+              <button type="button" className="btn btn-ghost" onClick={onFinish}>{skipLabel}</button>
+            )}
           </div>
         </form>
       )}
@@ -187,7 +195,7 @@ export function OnboardingView({ onCreate, onAddRule, onFinish }: Props) {
           <div className="form-actions">
             <button type="submit" className="btn" disabled={busy || url.trim() === ""}>Check URL</button>
             <button type="button" className="btn btn-primary" onClick={onFinish}>
-              Open dashboard
+              {finishLabel}
             </button>
           </div>
           {verdict !== null && (

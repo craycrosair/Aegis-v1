@@ -21,7 +21,16 @@ vi.mock("./api", () => ({
   scopeAddRule: vi.fn(),
   scopeRemoveRule: vi.fn(),
   scopeCheck: vi.fn(),
+  agentShared: vi.fn(() => Promise.resolve(null)),
+  agentShare: vi.fn(() => Promise.resolve(null)),
+  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
+  aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false })),
 }));
+
+/** Leaves the start screen for the dashboard, as with no project. */
+async function enterWorkspace() {
+  fireEvent.click(await screen.findByRole("button", { name: "Continue without a project" }));
+}
 
 const mockAppInfo = vi.mocked(appInfo);
 const mockAgentBridgeStatus = vi.mocked(agentBridgeStatus);
@@ -43,6 +52,7 @@ describe("App", () => {
 
   it("shows the version returned by appInfo", async () => {
     render(<App />);
+    await enterWorkspace();
 
     const overviewVersion = await screen.findByText("0.1.0");
     await screen.findByText("Listening");
@@ -57,6 +67,7 @@ describe("App", () => {
     });
 
     render(<App />);
+    await enterWorkspace();
 
     await screen.findByText("0.1.0");
     const detail = await screen.findByText("XDG_RUNTIME_DIR is not set");
@@ -71,6 +82,7 @@ describe("App", () => {
     );
 
     render(<App />);
+    await enterWorkspace();
 
     await screen.findByText("0.1.0");
     const errorAlert = await screen.findByRole("alert");
@@ -78,20 +90,55 @@ describe("App", () => {
     expect(screen.queryByText(/listening/i)).toBeNull();
   });
 
-  it("switches to the Claude Code view and shows aegis_status", async () => {
+  it("opens the Agents tab with the command to connect Claude Code", async () => {
     render(<App />);
+    await enterWorkspace();
     await screen.findByText("0.1.0");
-    await screen.findByText("Listening");
 
-    const claudeButton = screen.getByRole("button", { name: "Claude Code" });
-    fireEvent.click(claudeButton);
+    const agentsTab = screen.getByRole("button", { name: "Agents" });
+    fireEvent.click(agentsTab);
 
-    expect(claudeButton.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByText("aegis_status").textContent).toBe("aegis_status");
+    expect(agentsTab.getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByText("aegis_status")).toBeTruthy();
     expect(
-      screen.getByText("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp")
-        .textContent,
+      screen.getByText("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp").textContent,
     ).toBe("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp");
+  });
+
+  it("starts on the start screen with no tool tabs", async () => {
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Create your first project" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Tools" })).toBeNull();
+  });
+
+  it("keeps Kiro closed until the Kiro button or Ctrl+L opens it", async () => {
+    render(<App />);
+    await enterWorkspace();
+    await screen.findByText("0.1.0");
+    const toggle = screen.getByRole("button", { name: "Kiro (Ctrl+L)" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("complementary", { name: /Kiro/ })).toBeNull();
+
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByRole("complementary", { name: /Kiro/ })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    expect(screen.queryByRole("complementary", { name: /Kiro/ })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("complementary", { name: /Kiro/ })).toBeTruthy();
+  });
+
+  it("keeps Decoder work while another tool is open", async () => {
+    render(<App />);
+    await enterWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: "Decoder" }));
+    const input = screen.getByRole("textbox", { name: "Text of pane 1" });
+    fireEvent.change(input, { target: { value: "a%20b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decoder" }));
+    expect((screen.getByRole("textbox", { name: "Text of pane 1" }) as HTMLTextAreaElement).value).toBe("a%20b");
   });
 
   it("polls bridge status every 5 seconds and clears the timer on unmount", async () => {
@@ -99,6 +146,7 @@ describe("App", () => {
     const clearIntervalSpy = vi.spyOn(window, "clearInterval");
 
     const { unmount } = render(<App />);
+    await enterWorkspace();
     await screen.findByText("0.1.0");
     await screen.findByText("Listening");
 

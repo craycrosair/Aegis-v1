@@ -20,7 +20,6 @@ import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HeldItem } from "../bindings/HeldItem";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
-import { PrefsProvider } from "../ui/prefs";
 import { HistoryView, toQuery } from "./HistoryView";
 import { InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
@@ -203,9 +202,7 @@ describe("InterceptView", () => {
     vi.mocked(interceptGet).mockResolvedValue({ item, text: TEXT });
     vi.mocked(interceptDecide).mockResolvedValue();
     render(
-      <PrefsProvider>
-        <InterceptView projectId="p1" onOpenProxy={vi.fn()} />
-      </PrefsProvider>,
+        <InterceptView projectId="p1" onOpenProxy={vi.fn()} />,
     );
   }
 
@@ -247,9 +244,7 @@ describe("InterceptView", () => {
     vi.mocked(proxyStatus).mockResolvedValue({ ...RUNNING, running: false, address: null });
     const onOpenProxy = vi.fn();
     render(
-      <PrefsProvider>
-        <InterceptView projectId="p1" onOpenProxy={onOpenProxy} />
-      </PrefsProvider>,
+        <InterceptView projectId="p1" onOpenProxy={onOpenProxy} />,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open Proxy" }));
     expect(onOpenProxy).toHaveBeenCalled();
@@ -283,9 +278,7 @@ describe("HistoryView", () => {
     vi.mocked(historyExchange).mockResolvedValue(VIEW);
     const onSend = vi.fn();
     render(
-      <PrefsProvider>
-        <HistoryView projectId="p1" onSendToRepeater={onSend} />
-      </PrefsProvider>,
+        <HistoryView projectId="p1" onSendToRepeater={onSend} />,
     );
     return { onSend };
   }
@@ -331,9 +324,7 @@ describe("RepeaterView", () => {
       error: null,
     });
     render(
-      <PrefsProvider>
-        <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />
-      </PrefsProvider>,
+        <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />,
     );
     const [newTab] = await screen.findAllByRole("button", { name: "New tab" });
     if (newTab === undefined) throw new Error("no New tab button");
@@ -356,9 +347,7 @@ describe("ProxyView certificate", () => {
     vi.mocked(browserStatus).mockResolvedValue([]);
     vi.mocked(caCreate).mockResolvedValue({ state: "unlocked", protection: "secret_service", fingerprint: "AA:BB", subject: "Aegis Interception CA", not_before: "2026-12-14T00:00:00Z", not_after: "2036-12-14T00:00:00Z", root_pem: "-----BEGIN CERTIFICATE-----" });
     render(
-      <PrefsProvider>
-        <ProxyView projectId="p1" />
-      </PrefsProvider>,
+        <ProxyView projectId="p1" />,
     );
     const form = (await screen.findByRole("button", { name: "Create certificate" })).closest("form");
     if (form === null) throw new Error("no form");
@@ -403,7 +392,7 @@ describe("tool screens accessibility", () => {
       <ProxyView projectId="p1" />,
     ];
     for (const view of views) {
-      render(<PrefsProvider>{view}</PrefsProvider>);
+      render(view);
       await waitFor(() => expect(screen.queryByText(/^Loading/)).toBeNull());
       everyControlNamed();
       cleanup();

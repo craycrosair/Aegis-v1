@@ -46,7 +46,25 @@ vi.mock("./api", () => ({
   scopeAddRule: vi.fn(),
   scopeRemoveRule: vi.fn(),
   scopeCheck: vi.fn(),
+  agentShared: vi.fn(() => Promise.resolve(null)),
+  agentShare: vi.fn(() => Promise.resolve(null)),
+  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
+  aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false })),
 }));
+
+/** Leaves the start screen with no project open. */
+async function startWithoutProject() {
+  fireEvent.click(await screen.findByRole("button", { name: "Continue without a project" }));
+  await screen.findByText("No project");
+}
+
+/** Continues with the last project from the start screen and waits for the tools to open. */
+async function continueWith(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Continue with ${name}` }));
+  await waitFor(() => {
+    expect((screen.getByRole("button", { name: "Target" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+}
 
 const mockAppInfo = vi.mocked(appInfo);
 const mockAgentBridgeStatus = vi.mocked(agentBridgeStatus);
@@ -125,10 +143,9 @@ describe("Projects and Scope UI", () => {
 
   it("disables Scope and Settings when no project is open", async () => {
     render(<App />);
-
-    await screen.findByText("No project");
+    await startWithoutProject();
     const scopeButton = screen.getByRole("button", {
-      name: "Scope",
+      name: "Target",
     }) as HTMLButtonElement;
     const settingsButton = screen.getByRole("button", {
       name: "Settings",
@@ -146,7 +163,7 @@ describe("Projects and Scope UI", () => {
     mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
 
     render(<App />);
-    await screen.findByText("No project");
+    await startWithoutProject();
 
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
 
@@ -168,7 +185,7 @@ describe("Projects and Scope UI", () => {
 
     await waitFor(() => {
       expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+        (screen.getByRole("button", { name: "Target" }) as HTMLButtonElement)
           .disabled,
       ).toBe(false);
     });
@@ -220,15 +237,9 @@ describe("Projects and Scope UI", () => {
     );
 
     render(<App />);
+    await continueWith("Alpha");
 
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
     expect(screen.getByText("alpha.example.com")).toBeTruthy();
     expect(screen.queryByText("beta.example.com")).toBeNull();
 
@@ -284,7 +295,7 @@ describe("Projects and Scope UI", () => {
     );
 
     render(<App />);
-    await screen.findByText("No project");
+    await startWithoutProject();
 
     const projectSelect = screen.getByLabelText("Project") as HTMLSelectElement;
     fireEvent.change(projectSelect, { target: { value: PROJECT_A.id } });
@@ -292,11 +303,11 @@ describe("Projects and Scope UI", () => {
 
     await waitFor(() => {
       expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+        (screen.getByRole("button", { name: "Target" }) as HTMLButtonElement)
           .disabled,
       ).toBe(false);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
     expect(screen.getByText("fresh.example.com")).toBeTruthy();
 
     await act(async () => {
@@ -330,14 +341,9 @@ describe("Projects and Scope UI", () => {
     mockScopeAddRule.mockResolvedValue(updatedDetail);
 
     render(<App />);
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await continueWith("Alpha");
 
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
 
     fireEvent.change(screen.getByLabelText("Action"), {
       target: { value: "include" },
@@ -387,14 +393,9 @@ describe("Projects and Scope UI", () => {
     });
 
     render(<App />);
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await continueWith("Alpha");
 
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
     fireEvent.change(screen.getByLabelText("Host"), {
       target: { value: "*.example.com" },
     });
@@ -417,14 +418,9 @@ describe("Projects and Scope UI", () => {
     mockScopeAddRule.mockResolvedValue(makeDetail(PROJECT_A));
 
     render(<App />);
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await continueWith("Alpha");
 
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
 
     const allowPrivateCheckbox = screen.getByLabelText(
       "Allow private and loopback addresses",
@@ -480,14 +476,9 @@ describe("Projects and Scope UI", () => {
     });
 
     render(<App />);
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await continueWith("Alpha");
 
-    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
     fireEvent.change(screen.getByLabelText("URL"), {
       target: { value: "https://bücher.example/login" },
     });
@@ -516,7 +507,7 @@ describe("Projects and Scope UI", () => {
     mockProjectLastOpened.mockResolvedValue(null);
 
     render(<App />);
-    await screen.findByText("No project");
+    await startWithoutProject();
 
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
     const deleteButton = await screen.findByRole("button", { name: "Delete" });
@@ -551,12 +542,7 @@ describe("Projects and Scope UI", () => {
     mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
 
     render(<App />);
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "Settings" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await continueWith("Alpha");
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Data and storage" }));
@@ -569,7 +555,7 @@ describe("Projects and Scope UI", () => {
 
     await screen.findByText("No project");
     expect(
-      (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Target" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
     expect(
@@ -584,8 +570,7 @@ describe("Projects and Scope UI", () => {
     mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
     mockProjectVerify.mockResolvedValueOnce(undefined);
     render(<App />);
-
-    await screen.findAllByText("Alpha");
+    await continueWith("Alpha");
     const settings = screen.getByRole("button", { name: "Settings" });
     await waitFor(() => expect(settings).toHaveProperty("disabled", false));
     fireEvent.click(settings);

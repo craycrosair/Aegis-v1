@@ -1,0 +1,447 @@
+/* SPDX-FileCopyrightText: 2026 craycrosair */
+/* SPDX-License-Identifier: LicenseRef-Proprietary */
+/* Kiro's panel and model settings. */
+
+.kiro-panel {
+  grid-area: kiro;
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--border);
+  box-shadow: -1px 0 0 rgba(74, 56, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: var(--kiro-panel-width);
+}
+
+@media (max-width: 1100px) {
+  .kiro-panel {
+    width: 340px;
+  }
+}
+
+.kiro-head {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.kiro-head .kiro-mascot {
+  filter: drop-shadow(0 0 8px rgba(74, 56, 255, 0.5));
+}
+
+.kiro-head-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kiro-title {
+  font-size: var(--text-lg);
+  font-weight: 650;
+  margin: 0;
+}
+
+.kiro-sub {
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-icon {
+  height: 28px;
+  padding: 0;
+  width: 28px;
+}
+
+.btn-icon[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--accent-text);
+}
+
+.kiro-error {
+  align-items: center;
+  flex-shrink: 0;
+  margin: var(--space-2) var(--space-3) 0;
+}
+
+.kiro-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+}
+
+.kiro-entry {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.kiro-mine {
+  justify-content: flex-end;
+}
+
+.kiro-avatar {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.kiro-bubble {
+  border-radius: var(--radius-lg);
+  max-width: 88%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.kiro-mine .kiro-bubble {
+  background: var(--accent);
+  border-bottom-right-radius: var(--radius-sm);
+  color: var(--text-on-accent);
+}
+
+.kiro-theirs .kiro-bubble {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.kiro-notice {
+  color: var(--text-secondary);
+  flex-direction: column;
+  font-size: var(--text-sm);
+}
+
+.kiro-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.kiro-text + .kiro-text,
+.kiro-text + .kiro-code,
+.kiro-code + .kiro-text {
+  margin-top: var(--space-2);
+}
+
+.kiro-code {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-2);
+  white-space: pre;
+}
+
+.kiro-thinking {
+  align-items: center;
+}
+
+.kiro-empty {
+  align-items: center;
+  color: var(--text-secondary);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  justify-content: center;
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+}
+
+.kiro-empty p {
+  margin: 0;
+  max-width: 300px;
+}
+
+.kiro-empty .kiro-mascot {
+  filter: drop-shadow(0 0 18px rgba(74, 56, 255, 0.45));
+}
+
+/* Action cards */
+
+.kiro-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--kiro-sheen);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.kiro-card[data-state="done"] {
+  border-left-color: var(--status-ok);
+}
+
+.kiro-card[data-state="failed"],
+.kiro-card[data-state="rejected"] {
+  border-left-color: var(--status-error);
+}
+
+.kiro-card-head {
+  align-items: center;
+  color: var(--accent-text);
+  display: flex;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  gap: var(--space-1);
+}
+
+.kiro-card-kind {
+  flex: 1;
+}
+
+.kiro-card-pending {
+  background: var(--caution-bg);
+  border-color: var(--caution-border);
+  color: var(--caution-text);
+}
+
+.kiro-card-done {
+  border-color: var(--border-ok);
+  color: var(--status-ok);
+}
+
+.kiro-card-failed,
+.kiro-card-rejected {
+  border-color: var(--border-error);
+  color: var(--text-error);
+}
+
+.kiro-card-title {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.kiro-card-detail {
+  max-height: 220px;
+}
+
+.kiro-card-digest,
+.kiro-card-outcome {
+  font-size: var(--text-xs);
+  margin: 0;
+}
+
+.kiro-card-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* Composer */
+
+.kiro-composer {
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.kiro-model-pick {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.kiro-model-pick .select-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.kiro-warn {
+  color: var(--caution-text);
+  font-size: var(--text-xs);
+}
+
+.kiro-input {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font: inherit;
+  min-height: 64px;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.kiro-input:focus-visible {
+  border-color: var(--kiro-sheen);
+  box-shadow: var(--kiro-glow);
+  outline: none;
+}
+
+.kiro-composer-bar {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.kiro-context {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  min-width: 0;
+}
+
+.kiro-context span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Options view */
+
+.kiro-options {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+}
+
+.kiro-section-title {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  margin: var(--space-2) 0 0;
+  text-transform: uppercase;
+}
+
+.kiro-toggle-row {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.kiro-toggle-label {
+  font-weight: 600;
+}
+
+.kiro-toggle-desc {
+  font-size: var(--text-xs);
+  margin: 2px 0 0;
+}
+
+.kiro-switch {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  height: 18px;
+  margin-top: 2px;
+  width: 18px;
+}
+
+/* Models */
+
+.kiro-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kiro-model-row {
+  align-items: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+}
+
+.kiro-model-row[data-active="true"] {
+  border-color: var(--kiro-sheen);
+  box-shadow: var(--kiro-glow);
+}
+
+.kiro-model-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kiro-model-name {
+  font-weight: 600;
+}
+
+.kiro-model-detail {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.kiro-model-badges,
+.kiro-model-actions,
+.kiro-add-row,
+.kiro-key-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kiro-key-row .text-input {
+  flex: 1;
+  min-width: 160px;
+}
+
+.badge-ok {
+  border-color: var(--border-ok);
+  color: var(--status-ok);
+}
+
+.kiro-model-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.kiro-form-grid {
+  align-items: center;
+  display: grid;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.kiro-models-compact .kiro-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.form-note {
+  font-size: var(--text-xs);
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .kiro-mine .kiro-bubble,
+  .kiro-theirs .kiro-bubble,
+  .kiro-card {
+    border: 1px solid CanvasText;
+  }
+}

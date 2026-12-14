@@ -23,4 +23,4 @@ digest: string, state: AiActionState, outcome: string | null,
 /**
  * The history entry the send created.
  */
-exchange_id: bigint | null, };
+exchange_id: number | null, };

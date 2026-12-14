@@ -50,6 +50,9 @@ export const KNOWN_COMMANDS = new Set([
   "history_query", "history_exchange",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
   "browser_status", "browser_open", "browser_remove_trust",
+  "ai_settings_get", "ai_model_save", "ai_model_delete", "ai_set_active", "ai_models_discover",
+  "ai_set_cloud_allowed", "ai_chat_get", "ai_chat_send", "ai_chat_clear", "ai_action_decide",
+  "agent_share", "agent_shared",
 ]);
 
 export function initScript(scenario) {
@@ -95,6 +98,15 @@ export function initScript(scenario) {
           case "scope_add_rule": rules = [...rules, (${rule})(rules.length + 1, args.rule.host)]; return detail(rules);
           case "proxy_status": return { running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false };
           case "proxy_stop": return null;
+          case "intercept_list": return [];
+          case "history_query": return { rows: [], next: null };
+          case "repeater_tabs": return [];
+          case "browser_status": return [];
+          case "ca_status": return { state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null };
+          case "ai_settings_get": return { models: [], active: null };
+          case "ai_chat_get": return { entries: [], busy: false, cloud_allowed: false };
+          case "agent_shared": return null;
+          case "agent_share": return args.id ?? null;
           case "scope_check": return { allowed: rules.length > 0, canonical: args.url, reason: rules.length > 0 ? "Matches include rule 1" : "No include rule matches" };
           default: throw { code: "unknown", message: "unmocked command " + cmd };
         }

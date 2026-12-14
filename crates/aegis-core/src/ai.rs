@@ -78,7 +78,7 @@ operator is clearly allowed to test.
 - To hand a request to the operator for manual work, call open_in_repeater.
 - Explain findings with evidence (exchange ids, status codes, the relevant lines), impact, and \
 next steps. Rate severity honestly and say when something is only a lead.
-- Values shown as [masked by Aegis] were removed before reaching you. Keep the placeholder as is \
+- Values shown as [masked by Aegis] were removed before reaching you. Keep that marker as is \
 in requests you propose; Aegis puts the real value back.";
 
 /// What `ai.json` holds. No secrets.

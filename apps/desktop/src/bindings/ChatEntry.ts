@@ -9,4 +9,4 @@ export type ChatEntry = { id: number, role: ChatRole, text: string,
 /**
  * Unix milliseconds.
  */
-at: bigint, action: AiAction | null, };
+at: number, action: AiAction | null, };

@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { invoke } from "@tauri-apps/api/core";
+import type { AiModelInput } from "./bindings/AiModelInput";
+import type { AiSettings } from "./bindings/AiSettings";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { BrowserKind } from "./bindings/BrowserKind";
 import type { BrowserStatus } from "./bindings/BrowserStatus";
 import type { CaStatus } from "./bindings/CaStatus";
+import type { ChatContext } from "./bindings/ChatContext";
+import type { ChatView } from "./bindings/ChatView";
 import type { ExchangeView } from "./bindings/ExchangeView";
 import type { HeldDecision } from "./bindings/HeldDecision";
 import type { HeldDetail } from "./bindings/HeldDetail";
@@ -197,4 +201,65 @@ export function browserOpen(
 
 export function browserRemoveTrust(): Promise<BrowserStatus[]> {
   return invoke<BrowserStatus[]>("browser_remove_trust");
+}
+
+// Kiro: models, keys (kept in the desktop keyring) and the per-project chat.
+
+export function aiSettingsGet(): Promise<AiSettings> {
+  return invoke<AiSettings>("ai_settings_get");
+}
+
+/** The key, when given, goes to the desktop keyring and never to a file. */
+export function aiModelSave(model: AiModelInput): Promise<AiSettings> {
+  return invoke<AiSettings>("ai_model_save", { model });
+}
+
+export function aiModelDelete(modelId: string): Promise<AiSettings> {
+  return invoke<AiSettings>("ai_model_delete", { model_id: modelId });
+}
+
+export function aiSetActive(modelId: string): Promise<AiSettings> {
+  return invoke<AiSettings>("ai_set_active", { model_id: modelId });
+}
+
+/** Asks the model server which models it offers. */
+export function aiModelsDiscover(model: AiModelInput): Promise<string[]> {
+  return invoke<string[]>("ai_models_discover", { model });
+}
+
+export function aiSetCloudAllowed(id: ProjectId, allowed: boolean): Promise<ChatView> {
+  return invoke<ChatView>("ai_set_cloud_allowed", { id, allowed });
+}
+
+export function aiChatGet(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_get", { id });
+}
+
+/** Resolves when Kiro has answered. */
+export function aiChatSend(id: ProjectId, text: string, context: ChatContext | null): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_send", { id, text, context });
+}
+
+export function aiChatClear(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_clear", { id });
+}
+
+/** Approval names the digest of what the card showed; a changed action is refused. */
+export function aiActionDecide(
+  id: ProjectId,
+  actionId: number,
+  digest: string,
+  approve: boolean,
+): Promise<ChatView> {
+  return invoke<ChatView>("ai_action_decide", { id, action_id: actionId, digest, approve });
+}
+
+// Outside agents (MCP) see one shared project, chosen here.
+
+export function agentShare(id: ProjectId | null): Promise<ProjectId | null> {
+  return invoke<ProjectId | null>("agent_share", { id });
+}
+
+export function agentShared(): Promise<ProjectId | null> {
+  return invoke<ProjectId | null>("agent_shared");
 }

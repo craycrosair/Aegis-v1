@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ScopeRuleInput } from "../../bindings/ScopeRuleInput";
-import { PrefsProvider } from "../../ui/prefs";
 import { ScopeView } from "../ScopeView";
 
 vi.mock("../../api", () => ({ scopeCheck: vi.fn() }));
@@ -34,9 +33,7 @@ function detailWith(rules: ScopeRuleInput[]): ProjectDetail {
 function setup(rules: ScopeRuleInput[]) {
   const onRemoveRule = vi.fn(() => Promise.resolve());
   render(
-    <PrefsProvider>
-      <ScopeView detail={detailWith(rules)} onAddRule={vi.fn(() => Promise.resolve())} onRemoveRule={onRemoveRule} />
-    </PrefsProvider>,
+      <ScopeView detail={detailWith(rules)} onAddRule={vi.fn(() => Promise.resolve())} onRemoveRule={onRemoveRule} />,
   );
   return { onRemoveRule };
 }
@@ -88,13 +85,8 @@ describe("Scope page", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("Expert mode keeps the precedence rule visible as plain text", () => {
-    setup([]);
-    fireEvent.keyDown(window, { key: "x" });
-    window.localStorage.setItem("aegis.ui.mode", "expert");
-    cleanup();
+  it("states the precedence rule next to the rules", () => {
     setup([]);
     expect(screen.getByText("Exclude rules always win. Anything not included is out of scope.")).toBeTruthy();
-    expect(screen.queryByLabelText("Guidance")).toBeNull();
   });
 });

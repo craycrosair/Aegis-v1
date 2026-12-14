@@ -50,7 +50,7 @@ describe("Startup", () => {
 
   it("opens the workspace as soon as both startup commands have answered", async () => {
     await renderStartup();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue without a project" })).toBeTruthy();
     expect(mockAppInfo).toHaveBeenCalledTimes(1);
     expect(mockAgentBridgeStatus).toHaveBeenCalledTimes(1);
     expect(screen.getByText("v0.1.0").textContent).toBe("v0.1.0");
@@ -61,7 +61,7 @@ describe("Startup", () => {
     await renderStartup();
     expect(screen.getByRole("progressbar")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Aegis" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue without a project" })).toBeNull();
   });
 
   it("shows an alert with Retry when appInfo rejects and opens after Retry succeeds", async () => {
@@ -69,12 +69,12 @@ describe("Startup", () => {
     await renderStartup();
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("IPC channel unavailable");
-    expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue without a project" })).toBeNull();
 
     mockAppInfo.mockResolvedValue({ name: "Aegis", version: "0.1.0" });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue without a project" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -85,19 +85,19 @@ describe("Startup", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByRole("alert").textContent).toContain("No answer from the Rust backend");
-    expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue without a project" })).toBeNull();
   });
 
   it("still opens the workspace when the agent channel is disabled", async () => {
     mockAgentBridgeStatus.mockResolvedValue({ state: "disabled", detail: "XDG_RUNTIME_DIR is not set" });
     await renderStartup();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue without a project" })).toBeTruthy();
   });
 
   it("still opens the workspace when agentBridgeStatus rejects", async () => {
     mockAgentBridgeStatus.mockRejectedValue(new Error("agent socket check failed"));
     await renderStartup();
     expect(screen.queryByText("Aegis could not start")).toBeNull();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue without a project" })).toBeTruthy();
   });
 });

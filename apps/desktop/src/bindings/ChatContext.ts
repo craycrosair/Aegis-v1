@@ -7,7 +7,7 @@ export type ChatContext = {
 /**
  * The open tool tab, such as `history` or `repeater`.
  */
-tool: string, exchange_id: bigint | null, 
+tool: string, exchange_id: number | null, 
 /**
  * A request as shown in an editor (Repeater), when one is open.
  */

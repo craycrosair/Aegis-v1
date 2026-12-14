@@ -60,24 +60,22 @@ body {
   background: var(--accent-dim);
 }
 
-/* ---------- Application shell ---------- */
+/* ---------- Application shell ----------
+   Burp-style: a top bar, one row of tool tabs, the open tool, Kiro's panel on
+   the right when it is open, and a status bar. */
 
 .app-shell {
   background-color: var(--bg-app);
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--statusbar-height);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: var(--topbar-height) var(--tabbar-height) minmax(0, 1fr) var(--statusbar-height);
   grid-template-areas:
     "topbar topbar"
-    "sidebar main"
+    "tabbar tabbar"
+    "main kiro"
     "statusbar statusbar";
   height: 100%;
   min-height: 100vh;
-  transition: grid-template-columns var(--motion-base) var(--ease);
-}
-
-.app-shell[data-collapsed="true"] {
-  grid-template-columns: var(--sidebar-width-collapsed) minmax(0, 1fr);
 }
 
 .topbar {
@@ -96,8 +94,13 @@ body {
   display: flex;
   flex-shrink: 0;
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 650;
   gap: var(--space-2);
+  letter-spacing: 0.01em;
+}
+
+.brand .kiro-mascot {
+  filter: drop-shadow(0 0 6px rgba(74, 56, 255, 0.45));
 }
 
 .topbar-divider {
@@ -130,114 +133,91 @@ body {
   gap: var(--space-2);
 }
 
-.sidebar {
-  grid-area: sidebar;
-  background-color: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: var(--space-2) 0;
-}
-
-.nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: var(--space-2) var(--space-2) var(--space-1);
-}
-
-.nav-group-label {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
+.kiro-toggle {
+  align-items: center;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  padding: 0 var(--space-2) var(--space-1);
-  text-transform: uppercase;
-  white-space: nowrap;
+  gap: var(--space-1);
+  height: 32px;
+  padding: 0 var(--space-3) 0 var(--space-1);
+  transition: box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
 }
 
-.app-shell[data-collapsed="true"] .nav-group-label {
-  display: none;
+.kiro-toggle:hover {
+  background: var(--bg-hover);
+  box-shadow: var(--kiro-glow);
 }
 
-/* Hidden visually but still the button's accessible name. */
-.app-shell[data-collapsed="true"] .nav-text {
-  clip: rect(0 0 0 0);
-  height: 1px;
-  overflow: hidden;
-  position: absolute;
-  width: 1px;
+.kiro-toggle[aria-pressed="true"] {
+  background: var(--bg-selected);
+  border-color: var(--kiro-sheen);
+  box-shadow: var(--kiro-glow);
 }
 
-.nav-item {
+.tabbar {
+  grid-area: tabbar;
+  align-items: stretch;
+  background-color: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0 var(--space-2);
+  scrollbar-width: thin;
+}
+
+.tool-tab {
   appearance: none;
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
+  flex-shrink: 0;
   font-family: inherit;
   font-size: var(--text-md);
   font-weight: 500;
-  gap: var(--space-2);
-  height: 30px;
-  padding: 0 var(--space-2);
-  position: relative;
-  text-align: left;
-  transition: background-color var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-  width: 100%;
+  gap: 6px;
+  padding: 0 var(--space-3);
+  transition: color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease),
+    background-color var(--motion-fast) var(--ease);
 }
 
-.nav-item .icon {
-  flex-shrink: 0;
-}
-
-.nav-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nav-item:hover:not(:disabled) {
+.tool-tab:hover:not(:disabled) {
   background-color: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.nav-item[aria-current="page"] {
-  background-color: var(--bg-active);
+.tool-tab[aria-current="page"] {
+  border-bottom-color: var(--kiro-sheen);
   color: var(--text-primary);
 }
 
-.nav-item[aria-current="page"]::before {
-  background: var(--accent);
-  border-radius: 2px;
-  bottom: 6px;
-  content: "";
-  left: -8px;
-  position: absolute;
-  top: 6px;
-  width: 3px;
+.tool-tab[aria-current="page"] .icon {
+  color: var(--accent-text);
 }
 
-.nav-item[aria-current="page"] .icon {
-  color: var(--accent);
-}
-
-.nav-item:disabled {
+.tool-tab:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
-.sidebar-foot {
-  margin-top: auto;
-  padding: var(--space-2);
+.tabbar-sep {
+  align-self: center;
+  background: var(--border);
+  flex-shrink: 0;
+  height: 18px;
+  margin: 0 var(--space-1);
+  width: 1px;
 }
 
 .main-pane:focus { outline: none; } /* programmatic focus target only, never a tab stop */
@@ -891,7 +871,7 @@ input[type="radio"] {
   background: var(--bg-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  color: var(--accent);
+  color: var(--accent-text);
   display: flex;
   height: 44px;
   justify-content: center;
@@ -1285,7 +1265,8 @@ input[type="radio"] {
   content: "\2713";
 }
 
-.wizard h1 {
+.wizard h1,
+.wizard-title {
   font-size: var(--text-xl);
   margin: 0 0 var(--space-1);
 }
@@ -1546,17 +1527,9 @@ input[type="radio"] {
   padding: 0;
 }
 
-/* Narrow windows: the sidebar becomes an icon rail on its own. */
+/* Narrow windows: tool tabs show their icons only. */
 @media (max-width: 900px) {
-  .app-shell {
-    grid-template-columns: var(--sidebar-width-collapsed) minmax(0, 1fr);
-  }
-
-  .nav-group-label {
-    display: none;
-  }
-
-  .nav-text {
+  .tool-tab .nav-text {
     clip: rect(0 0 0 0);
     height: 1px;
     overflow: hidden;
@@ -1575,7 +1548,8 @@ input[type="radio"] {
    current marks that were drawn with background colour are redrawn with
    system colours. Nothing here changes the normal appearance. */
 @media (forced-colors: active) {
-  .nav-item[aria-current="page"],
+  .tool-tab[aria-current="page"],
+  .kiro-toggle[aria-pressed="true"],
   .settings-nav-item[aria-current="page"],
   .segmented button[aria-pressed="true"],
   .data-table tbody tr[aria-selected="true"],
@@ -1586,14 +1560,15 @@ input[type="radio"] {
     forced-color-adjust: none;
   }
 
-  .nav-item[aria-current="page"],
+  .tool-tab[aria-current="page"],
   .settings-nav-item[aria-current="page"],
   .segmented button[aria-pressed="true"],
   .tree-row[aria-current="true"] {
     font-weight: 700;
   }
 
-  .nav-item[aria-current="page"] *,
+  .tool-tab[aria-current="page"] *,
+  .kiro-toggle[aria-pressed="true"] *,
   .settings-nav-item[aria-current="page"] *,
   .segmented button[aria-pressed="true"] *,
   .data-table tbody tr[aria-selected="true"] *,
@@ -1602,14 +1577,9 @@ input[type="radio"] {
     color: inherit;
   }
 
-  .nav-item[aria-current="page"] .icon,
+  .tool-tab[aria-current="page"] .icon,
   .settings-nav-item[aria-current="page"] .icon {
     color: HighlightText;
-  }
-
-  .nav-item[aria-current="page"]::before {
-    background-color: Highlight;
-    forced-color-adjust: none;
   }
 
   .tab[aria-selected="true"],
@@ -1680,4 +1650,149 @@ input[type="radio"] {
 .startup-error-detail {
   color: var(--text-error);
   overflow-wrap: anywhere;
+}
+
+/* Proxy sub-tab that scrolls like a normal page inside the workspace layout. */
+.ws-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-5) var(--space-6);
+}
+
+.kiro-toggle .kbd {
+  margin-left: var(--space-1);
+}
+
+.kiro-toggle-count {
+  background: var(--accent);
+  border-radius: 999px;
+  color: var(--text-on-accent);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 18px;
+  min-width: 18px;
+  padding: 0 5px;
+  text-align: center;
+}
+
+/* Start screen (D20). */
+.start-screen {
+  align-items: flex-start;
+  background: radial-gradient(ellipse at 50% -10%, rgba(27, 0, 255, 0.22), transparent 60%), var(--bg-app);
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  overflow: auto;
+  padding: var(--space-6) var(--space-4);
+}
+
+.start-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--kiro-glow);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: 6vh;
+  max-width: 680px;
+  padding: var(--space-6);
+  width: 100%;
+}
+
+.start-hero {
+  align-items: center;
+  display: flex;
+  gap: var(--space-4);
+}
+
+.start-hero .kiro-mascot {
+  filter: drop-shadow(0 0 14px rgba(74, 56, 255, 0.55));
+  flex-shrink: 0;
+}
+
+.start-title {
+  font-size: 28px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.start-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.start-continue {
+  align-self: flex-start;
+}
+
+.start-section-head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.start-section-head h2 {
+  font-size: var(--text-md);
+  margin: 0;
+}
+
+.start-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  list-style: none;
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 0;
+}
+
+.start-list li {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.start-list li:last-child {
+  border-bottom: 0;
+}
+
+.start-list-name {
+  flex: 1;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-list-date {
+  font-size: var(--text-sm);
+}
+
+.start-foot {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+}
+
+.start-screen .wizard {
+  margin: 0;
+}
+
+.start-version {
+  font-size: var(--text-sm);
+  margin-left: auto;
+}
+
+.startup .kiro-mascot {
+  filter: drop-shadow(0 0 14px rgba(74, 56, 255, 0.5));
 }

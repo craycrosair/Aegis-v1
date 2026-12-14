@@ -12,7 +12,6 @@ import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
 import type { ScopeVerdict } from "../bindings/ScopeVerdict";
 import { Icon } from "../ui/Icon";
 import { EmptyState } from "../ui/primitives";
-import { usePrefs } from "../ui/prefs";
 import { RuleRow } from "./scope/RuleRow";
 import "./scope/scope.css";
 
@@ -23,7 +22,6 @@ interface ScopeViewProps {
 }
 
 export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
-  const { mode } = usePrefs();
   const projectId = detail.project.id;
   const mountedRef = useRef(true);
   const checkSeqRef = useRef(0);
@@ -208,18 +206,12 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
           </span>
         </div>
 
-        {mode === "guided" ? (
-          <div className="hint scope-policy-hint" role="group" aria-label="Guidance">
-            <Icon name="info" />
-            <span>
-              Exclude rules always win. Anything not included is out of scope.
-            </span>
-          </div>
-        ) : (
-          <p className="muted scope-policy">
+        <div className="hint scope-policy-hint" role="group" aria-label="Guidance">
+          <Icon name="info" />
+          <span>
             Exclude rules always win. Anything not included is out of scope.
-          </p>
-        )}
+          </span>
+        </div>
       </div>
 
       <section className="section" aria-labelledby="section-rules">

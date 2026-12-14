@@ -28,6 +28,7 @@ import {
   SecuritySection,
 } from "./settings/SecurityIntegrationsSections";
 import { SettingsNav } from "./settings/SettingsNav";
+import { AiModelsManager } from "../kiro/AiModelsManager";
 import "./settings/settings.css";
 
 interface SettingsViewProps {
@@ -82,6 +83,8 @@ export function SettingsView({
     switch (id) {
       case "general":
         return <GeneralSection />;
+      case "kiro":
+        return <AiModelsManager />;
       case "project":
         return <ProjectSection detail={detail} onRename={onRename} />;
       case "limits":

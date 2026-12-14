@@ -68,7 +68,7 @@ export function IntegrationsSection({
       )}
 
       <div>
-        <h3 className="settings-subsection-title">Claude Code / agent channel</h3>
+        <h3 className="settings-subsection-title">Agent channel (MCP)</h3>
         <dl className="kv-list">
           <div className="kv-row">
             <dt>State</dt>
@@ -91,9 +91,9 @@ export function IntegrationsSection({
         <button
           type="button"
           className="btn btn-primary"
-          onClick={() => onNavigate("claude-code")}
+          onClick={() => onNavigate("agents")}
         >
-          Open Claude Code
+          Open Agents
         </button>
       </div>
     </div>

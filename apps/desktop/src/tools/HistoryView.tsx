@@ -14,6 +14,7 @@ import type { Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
+import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
 
 const PAGE_SIZE = 200;
@@ -187,9 +188,21 @@ function MessagePanel({ message, label }: { message: MessageView; label: string 
   );
 }
 
+/** A message as text, as the Raw view shows it. */
+export function messageText(message: MessageView): string {
+  const head = message.head.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  return message.body === null ? head : `${head}\n\n${message.body.raw}`;
+}
+
+export interface ComparerItem {
+  label: string;
+  text: string;
+}
+
 function ExchangeDetail(props: {
   view: ExchangeView;
   onSendToRepeater: () => void;
+  onSendToComparer?: (item: ComparerItem) => void;
   sending: boolean;
 }) {
   const { view } = props;
@@ -209,6 +222,22 @@ function ExchangeDetail(props: {
         <button type="button" className="btn btn-sm" disabled={props.sending} onClick={props.onSendToRepeater}>
           Send to Repeater
         </button>
+        {props.onSendToComparer !== undefined && (active === "request" || (active === "response" && view.response !== null)) && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              const message = active === "request" ? view.request : view.response;
+              if (message === null) return;
+              props.onSendToComparer?.({
+                label: `#${view.row.id} ${active} ${view.row.method} ${view.row.host}${view.row.path}`,
+                text: messageText(message),
+              });
+            }}
+          >
+            Send to Comparer
+          </button>
+        )}
       </div>
       {view.row.error !== null && (
         <div className="notice notice-error ws-alert" role="status">
@@ -239,6 +268,7 @@ function ExchangeDetail(props: {
 export function HistoryView(props: {
   projectId: ProjectId;
   onSendToRepeater: (tab: RepeaterTabView) => void;
+  onSendToComparer?: (item: ComparerItem) => void;
 }) {
   const { projectId } = props;
   const [form, setForm] = useState<Filters>(NO_FILTERS);
@@ -255,6 +285,7 @@ export function HistoryView(props: {
   const [loadedDetail, setDetail] = useState<ExchangeView | null>(null);
   const detail = loadedDetail !== null && loadedDetail.row.id === selected ? loadedDetail : null;
   const [sending, setSending] = useState(false);
+  useReportFocus({ exchange_id: selected });
   const querySeq = useRef(0);
   const detailSeq = useRef(0);
   const loadingMore = useRef(false);
@@ -520,6 +551,7 @@ export function HistoryView(props: {
                 view={detail}
                 sending={sending}
                 onSendToRepeater={() => void sendToRepeater()}
+                onSendToComparer={props.onSendToComparer}
               />
             )
           }
