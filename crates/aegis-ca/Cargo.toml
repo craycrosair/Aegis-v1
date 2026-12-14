@@ -1,0 +1,32 @@
+[package]
+name = "aegis-ca"
+description = "The interception certificate authority: generation, sealed key storage and leaf issuance."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+rcgen = { workspace = true, features = ["x509-parser"] }
+rustix.workspace = true
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+time = "0.3"
+tokio.workspace = true
+tracing.workspace = true
+x509-parser = "0.18"
+zeroize = { version = "1", features = ["zeroize_derive"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

@@ -23,6 +23,7 @@ ALLOWED = {
     "aegis-store": {"aegis-model"},
     "aegis-net": {"aegis-model", "aegis-scope"},
     "aegis-http": set(),
+    "aegis-ca": set(),
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-core": {"aegis-model", "aegis-net", "aegis-scope", "aegis-store"},
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
@@ -31,6 +32,8 @@ ALLOWED = {
 # Direct external dependencies of each crate. A list of what is allowed, so that
 # a network library nobody thought to ban still needs a reviewed change here.
 EXTERNAL = {
+    "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
+    " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-core": "tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
@@ -57,16 +60,20 @@ MINTERS = {"aegis-scope", "aegis-core"}
 TEST_MINTERS = {"aegis-net"}
 
 # Belong to later work packages.
-NOT_YET = {"aegis-ca", "aegis-policy", "aegis-proxy", "aegis-redact"}
+NOT_YET = {"aegis-policy", "aegis-proxy", "aegis-redact"}
 
-# Only the named crate may depend on these directly.
+# Only the named crates may depend on these directly. The CA issues
+# certificates; the proxy terminates the browser's TLS with them.
 OWNED = {
     **dict.fromkeys(
-        ["http-body-util", "hyper", "hyper-util", "rcgen", "rustls",
-         "rustls-native-certs", "tokio-rustls"],
-        "aegis-net",
+        ["http-body-util", "hyper", "hyper-util", "rustls-native-certs"],
+        {"aegis-net"},
     ),
-    "rusqlite": "aegis-store",
+    "rcgen": {"aegis-net", "aegis-ca"},
+    "rustls": {"aegis-net", "aegis-proxy"},
+    "tokio-rustls": {"aegis-net", "aegis-proxy"},
+    "secret-service": {"aegis-ca"},
+    "rusqlite": {"aegis-store"},
 }
 
 # Other ways to reach a network or a database, allowed nowhere.
@@ -177,8 +184,9 @@ def main() -> int:
                 problems.append(f"{name}: {target} is not a listed dependency")
             if target in NEVER:
                 problems.append(f"{name}: direct dependency on {target} is not allowed")
-            if target in OWNED and name != OWNED[target]:
-                problems.append(f"{name}: only {OWNED[target]} may depend on {target}")
+            if target in OWNED and name not in OWNED[target]:
+                owners = ", ".join(sorted(OWNED[target]))
+                problems.append(f"{name}: only {owners} may depend on {target}")
             if target == "rustix" and "net" in dependency["features"]:
                 problems.append(f"{name}: rustix sockets are not allowed")
 
