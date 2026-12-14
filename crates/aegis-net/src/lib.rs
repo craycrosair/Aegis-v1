@@ -184,13 +184,53 @@ pub enum Protocol {
 /// A connection to an in-scope target, opened by [`Egress::open`]. Every read
 /// and write on it runs under the lease it was decided with, so a scope change
 /// ends it (SEC-1). TLS has been verified against the destination's host.
+/// The stream holds one of the open-stream slots until it is dropped.
 pub struct Opened {
     pub stream: Box<dyn Stream>,
     pub connected: SocketAddr,
     pub protocol: Protocol,
     pub scope_revision: i64,
     pub lease: Lease,
+}
+
+/// A stream that frees its open-stream slot when dropped.
+struct Slotted {
+    inner: Box<dyn Stream>,
     _slot: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Slotted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Slotted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 impl fmt::Debug for Opened {
@@ -333,12 +373,14 @@ impl Egress {
             "stream opened"
         );
         Ok(Opened {
-            stream,
+            stream: Box::new(Slotted {
+                inner: stream,
+                _slot: slot,
+            }),
             connected,
             protocol,
             scope_revision: target.scope_revision(),
             lease,
-            _slot: slot,
         })
     }
 

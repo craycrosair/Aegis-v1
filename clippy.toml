@@ -6,8 +6,8 @@ disallowed-methods = [
     { path = "tokio::net::TcpStream::connect", reason = "only aegis-net opens outbound connections", allow-invalid = true },
     { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "only aegis-net resolves names" },
     { path = "tokio::net::lookup_host", reason = "only aegis-net resolves names", allow-invalid = true },
-    { path = "std::net::TcpListener::bind", reason = "Aegis opens no TCP listener before the proxy (WP-3)" },
-    { path = "tokio::net::TcpListener::bind", reason = "Aegis opens no TCP listener before the proxy (WP-3)", allow-invalid = true },
+    { path = "std::net::TcpListener::bind", reason = "only the proxy listener (aegis-proxy/src/listener.rs) opens a TCP listener" },
+    { path = "tokio::net::TcpListener::bind", reason = "only the proxy listener (aegis-proxy/src/listener.rs) opens a TCP listener", allow-invalid = true },
     { path = "std::process::Command::new", reason = "a spawned program could reach the network" },
     { path = "tokio::process::Command::new", reason = "a spawned program could reach the network", allow-invalid = true },
 ]

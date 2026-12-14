@@ -146,6 +146,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-proxy"
+version = "0.1.0"
+dependencies = [
+ "aegis-ca",
+ "aegis-http",
+ "aegis-lease",
+ "aegis-model",
+ "aegis-net",
+ "aegis-scope",
+ "bytes",
+ "h2",
+ "http",
+ "rustls",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "aegis-scope"
 version = "0.1.0"
 dependencies = [
@@ -1722,6 +1744,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "h2"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap 2.14.2",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

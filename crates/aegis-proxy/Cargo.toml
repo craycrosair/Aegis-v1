@@ -1,0 +1,32 @@
+[package]
+name = "aegis-proxy"
+description = "The intercepting proxy: loopback listener, CONNECT, TLS interception, tunnels, the Intercept queue and Repeater transports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-ca.workspace = true
+aegis-http.workspace = true
+aegis-model.workspace = true
+aegis-net.workspace = true
+aegis-scope.workspace = true
+bytes.workspace = true
+h2.workspace = true
+http.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Test fixtures stand in for the engine; the boundary check allows this and nothing else.
+aegis-lease.workspace = true
+tempfile.workspace = true

@@ -1,0 +1,643 @@
+//! Intercepted HTTP/2: the browser and the server both speak h2 (ALPN is
+//! mirrored), and each browser stream becomes one upstream stream on a single
+//! connection opened for this browser connection only. Streams are checked
+//! against the host the connection was decided for, may be held, and are
+//! recorded like HTTP/1.1 exchanges.
+
+use std::future::poll_fn;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use aegis_http::parse_text_message;
+use aegis_net::{CancellationToken, Opened};
+use aegis_scope::Destination;
+use bytes::{Bytes, BytesMut};
+use h2::{RecvStream, SendStream, client::SendRequest, server::SendResponse};
+use http::{HeaderMap, Request, Response};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::task::JoinSet;
+
+use crate::Shared;
+use crate::edit;
+use crate::intercept::{Direction, HeldSummary, Outcome};
+use crate::record::{
+    BODY_KEEP, Body, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of, now_ms,
+};
+
+const MAX_STREAMS: u32 = 128;
+const MAX_HEADER_LIST: u32 = 64 * 1024;
+const STREAM_WINDOW: u32 = 1024 * 1024;
+const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
+const HANDSHAKE: Duration = Duration::from_secs(15);
+const RESPONSE_WAIT: Duration = Duration::from_secs(300);
+
+/// Aborts the upstream connection's driver when the browser side ends.
+struct Driver(tokio::task::JoinHandle<()>);
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(crate) async fn serve<S>(
+    shared: &Arc<Shared>,
+    browser: S,
+    opened: Opened,
+    origin: &Destination,
+    cancel: &CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let connected = opened.connected;
+    let upstream = h2::client::Builder::new()
+        .max_header_list_size(MAX_HEADER_LIST)
+        .initial_window_size(STREAM_WINDOW)
+        .initial_connection_window_size(CONNECTION_WINDOW)
+        .enable_push(false)
+        .handshake::<_, Bytes>(opened.stream);
+    let Ok(Ok((sender, connection))) = tokio::time::timeout(HANDSHAKE, upstream).await else {
+        return;
+    };
+    let mut driver = Driver(tokio::spawn(async move {
+        let _ = connection.await;
+    }));
+    let server = h2::server::Builder::new()
+        .max_concurrent_streams(MAX_STREAMS)
+        .max_header_list_size(MAX_HEADER_LIST)
+        .initial_window_size(STREAM_WINDOW)
+        .initial_connection_window_size(CONNECTION_WINDOW)
+        .handshake::<_, Bytes>(browser);
+    let Ok(Ok(mut server)) = tokio::time::timeout(HANDSHAKE, server).await else {
+        return;
+    };
+    let mut streams = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => break,
+            // The server closed, or a scope change ended the connection.
+            _ = &mut driver.0 => break,
+            Some(_) = streams.join_next(), if !streams.is_empty() => {}
+            next = server.accept() => match next {
+                Some(Ok((request, respond))) => {
+                    let stream = Stream {
+                        shared: shared.clone(),
+                        origin: origin.clone(),
+                        connected,
+                        sender: sender.clone(),
+                        cancel: cancel.clone(),
+                    };
+                    streams.spawn(stream.run(request, respond));
+                }
+                _ => break,
+            },
+        }
+    }
+    server.graceful_shutdown();
+}
+
+struct Stream {
+    shared: Arc<Shared>,
+    origin: Destination,
+    connected: SocketAddr,
+    sender: SendRequest<Bytes>,
+    cancel: CancellationToken,
+}
+
+/// Bytes kept for history.
+#[derive(Default)]
+struct Kept {
+    data: Vec<u8>,
+    size: u64,
+    truncated: bool,
+}
+
+impl Kept {
+    fn push(&mut self, bytes: &[u8]) {
+        self.size += bytes.len() as u64;
+        let room = BODY_KEEP.saturating_sub(self.data.len());
+        if bytes.len() > room {
+            self.truncated = true;
+        }
+        self.data.extend_from_slice(&bytes[..bytes.len().min(room)]);
+    }
+
+    fn of(bytes: &[u8]) -> Self {
+        let mut kept = Self::default();
+        kept.push(bytes);
+        kept
+    }
+
+    fn into_body(self) -> Option<Body> {
+        (self.size > 0).then_some(Body {
+            data: self.data,
+            size: self.size,
+            truncated: self.truncated,
+        })
+    }
+}
+
+fn closed() -> String {
+    "the stream closed".to_owned()
+}
+
+async fn send_all(out: &mut SendStream<Bytes>, mut data: Bytes) -> Result<(), String> {
+    while !data.is_empty() {
+        out.reserve_capacity(data.len());
+        let capacity = match poll_fn(|cx| out.poll_capacity(cx)).await {
+            Some(Ok(capacity)) => capacity,
+            Some(Err(e)) => return Err(e.to_string()),
+            None => return Err(closed()),
+        };
+        if capacity == 0 {
+            continue;
+        }
+        let part = data.split_to(capacity.min(data.len()));
+        out.send_data(part, false).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Copies the rest of `input` to `out`, keeping a copy for history, then
+/// ends `out` with the trailers if any.
+async fn pipe(
+    input: &mut RecvStream,
+    out: &mut SendStream<Bytes>,
+    kept: &mut Kept,
+) -> Result<(), String> {
+    while let Some(chunk) = input.data().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        let n = chunk.len();
+        kept.push(&chunk);
+        send_all(out, chunk).await?;
+        let _ = input.flow_control().release_capacity(n);
+    }
+    finish(input, out).await
+}
+
+async fn finish(input: &mut RecvStream, out: &mut SendStream<Bytes>) -> Result<(), String> {
+    match input.trailers().await.map_err(|e| e.to_string())? {
+        Some(trailers) => out.send_trailers(trailers).map_err(|e| e.to_string()),
+        None => out.send_data(Bytes::new(), true).map_err(|e| e.to_string()),
+    }
+}
+
+/// Reads a body into memory up to [`BODY_KEEP`]. `true` when it ended.
+async fn collect(input: &mut RecvStream, into: &mut BytesMut) -> Result<bool, String> {
+    while into.len() <= BODY_KEEP {
+        match input.data().await {
+            None => return Ok(true),
+            Some(Ok(chunk)) => {
+                let _ = input.flow_control().release_capacity(chunk.len());
+                into.extend_from_slice(&chunk);
+            }
+            Some(Err(e)) => return Err(e.to_string()),
+        }
+    }
+    Ok(input.is_end_stream())
+}
+
+fn without_alt_svc(mut headers: HeaderMap) -> HeaderMap {
+    headers.remove("alt-svc");
+    headers
+}
+
+fn is_text(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok()
+}
+
+async fn error_reply(respond: &mut SendResponse<Bytes>, status: u16, message: &str) {
+    let Ok(response) = Response::builder()
+        .status(status)
+        .header("content-type", "text/plain; charset=utf-8")
+        .header("cache-control", "no-store")
+        .body(())
+    else {
+        return;
+    };
+    if let Ok(mut out) = respond.send_response(response, false) {
+        let _ = out.send_data(Bytes::from(format!("Aegis: {message}\n")), true);
+    }
+}
+
+impl Stream {
+    async fn begin(&self, request: RecordedRequest) -> Result<i64, String> {
+        self.shared.recorder.begin(request).await.map_err(|e| {
+            let reason = e.to_string();
+            self.shared.report(reason.clone());
+            reason
+        })
+    }
+
+    async fn finish(&self, id: i64, response: RecordedResponse) {
+        if let Err(e) = self.shared.recorder.complete(id, response).await {
+            self.shared.report(e.to_string());
+        }
+    }
+
+    fn record(&self, head: &[u8], method: &str, path: &str) -> RecordedRequest {
+        RecordedRequest {
+            origin: Origin::Proxy,
+            started_at: now_ms(),
+            scheme: self.origin.scheme(),
+            host: self.origin.host().to_string(),
+            port: self.origin.port(),
+            http_version: "HTTP/2".to_owned(),
+            method: method.to_owned(),
+            path: path.to_owned(),
+            head: head.to_vec(),
+            body: None,
+            in_scope: true,
+            original: None,
+            note: None,
+        }
+    }
+
+    async fn record_failure(&self, record: RecordedRequest, reason: &str, started: Instant) {
+        if let Ok(id) = self.begin(record).await {
+            self.finish(id, crate::h1::failed(reason.to_owned(), started))
+                .await;
+        }
+    }
+
+    async fn still_in_scope(&self) -> bool {
+        match self.shared.policy.current().await {
+            Ok((scope, _)) => scope.admit(&self.origin).is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
+    async fn run(mut self, request: Request<RecvStream>, mut respond: SendResponse<Bytes>) {
+        let started = Instant::now();
+        let (parts, mut body) = request.into_parts();
+        let authority = parts
+            .uri
+            .authority()
+            .map(|a| a.as_str().to_owned())
+            .or_else(|| {
+                parts
+                    .headers
+                    .get(http::header::HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
+        let path = parts
+            .uri
+            .path_and_query()
+            .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
+        let head_text = edit::h2_request_text(&parts, &authority, &[]);
+        let method_name = parts.method.to_string();
+        if parts.method == http::Method::CONNECT {
+            respond.send_reset(h2::Reason::REFUSED_STREAM);
+            return;
+        }
+        let host_agrees = parts
+            .headers
+            .get_all(http::header::HOST)
+            .iter()
+            .all(|host| edit::same_authority(host.as_bytes(), &self.origin));
+        if !host_agrees || !edit::same_authority(authority.as_bytes(), &self.origin) {
+            let reason = format!(
+                "the request names {authority}, not {}, the host this connection is for",
+                self.origin.authority()
+            );
+            error_reply(&mut respond, 421, &reason).await;
+            self.record_failure(
+                self.record(&head_text, parts.method.as_str(), &path),
+                &reason,
+                started,
+            )
+            .await;
+            return;
+        }
+        if !self.still_in_scope().await {
+            // Safe for the browser to retry on a new connection, which the
+            // new scope decides.
+            respond.send_reset(h2::Reason::REFUSED_STREAM);
+            return;
+        }
+
+        let mut buffered = BytesMut::new();
+        let complete = match collect(&mut body, &mut buffered).await {
+            Ok(complete) => complete,
+            Err(_) => return,
+        };
+        let mut trailers = None;
+        if complete {
+            match body.trailers().await {
+                Ok(t) => trailers = t,
+                Err(_) => return,
+            }
+        }
+        let request_text = edit::h2_request_text(&parts, &authority, &buffered);
+
+        let mut original = None;
+        let mut note = None;
+        let mut send_text = None;
+        if complete && self.shared.intercept.enabled(Direction::Request) {
+            let summary = HeldSummary {
+                id: 0,
+                direction: Direction::Request,
+                exchange_id: None,
+                method: parts.method.to_string(),
+                url: format!("{}{path}", self.origin.origin()),
+                status: None,
+                http_version: "HTTP/2".to_owned(),
+                held_at: now_ms(),
+                binary_body: !is_text(&buffered),
+            };
+            let origin = self.origin.clone();
+            let outcome = self
+                .shared
+                .intercept
+                .hold(
+                    summary,
+                    request_text.clone(),
+                    Box::new(move |text, update| edit::h2_request_check(text, update, &origin)),
+                    &self.cancel,
+                )
+                .await;
+            match outcome {
+                Outcome::Forward => {}
+                Outcome::Edited(text) => {
+                    original = Some(request_text.clone());
+                    note = Some("edited in Intercept".to_owned());
+                    send_text = Some(text);
+                }
+                Outcome::Drop | Outcome::Expired => {
+                    let (status, reason) = if matches!(outcome, Outcome::Drop) {
+                        (502, "dropped in Intercept; not sent")
+                    } else {
+                        (504, "not decided in Intercept within 5 minutes; not sent")
+                    };
+                    let mut record = self.record(&head_text, parts.method.as_str(), &path);
+                    record.body = Kept::of(&buffered).into_body();
+                    record.note = Some(reason.to_owned());
+                    error_reply(&mut respond, status, reason).await;
+                    self.record_failure(record, reason, started).await;
+                    return;
+                }
+            }
+        }
+
+        // The request as it will be sent.
+        let (upstream_request, send_body, record) = match send_text {
+            Some(text) => {
+                let Ok(message) = parse_text_message(&text) else {
+                    return;
+                };
+                let Ok(request) = edit::h2_request(&message, "https", &authority, false) else {
+                    return;
+                };
+                let mut record =
+                    self.record(edit::head_of(&text), request.method().as_str(), &path);
+                record.path = request
+                    .uri()
+                    .path_and_query()
+                    .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
+                let body = Bytes::from(message.body);
+                record.body = Kept::of(&body).into_body();
+                (request, body, record)
+            }
+            None => {
+                let mut forwarded = Request::from_parts(parts.clone(), ());
+                *forwarded.version_mut() = http::Version::HTTP_2;
+                let mut record = self.record(&head_text, parts.method.as_str(), &path);
+                let body = buffered.freeze();
+                if complete {
+                    record.body = Kept::of(&body).into_body();
+                } else {
+                    record.note = Some(
+                        "request body over 32 MiB: forwarded, only the first 32 MiB stored"
+                            .to_owned(),
+                    );
+                }
+                (forwarded, body, record)
+            }
+        };
+        let mut record = record;
+        record.original = original;
+        if note.is_some() {
+            record.note = note;
+        }
+        let streaming_request = !complete;
+        let body_size_known = send_body.len();
+        let id = match self.begin(record).await {
+            Ok(id) => id,
+            Err(reason) => {
+                error_reply(&mut respond, 502, &format!("{reason}; nothing was sent")).await;
+                return;
+            }
+        };
+
+        let sender = match self.sender.clone().ready().await {
+            Ok(sender) => sender,
+            Err(e) => {
+                let reason = format!("the connection to the server ended ({e})");
+                error_reply(&mut respond, 502, &reason).await;
+                self.finish(id, crate::h1::failed(reason, started)).await;
+                return;
+            }
+        };
+        self.sender = sender;
+        let end = complete && body_size_known == 0 && trailers.is_none();
+        let (response, mut upload) = match self.sender.send_request(upstream_request, end) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let reason = format!("the request could not be sent ({e})");
+                error_reply(&mut respond, 502, &reason).await;
+                self.finish(id, crate::h1::failed(reason, started)).await;
+                return;
+            }
+        };
+        if !end {
+            let mut sent = send_all(&mut upload, send_body).await;
+            if sent.is_ok() {
+                sent = if streaming_request {
+                    pipe(&mut body, &mut upload, &mut Kept::default()).await
+                } else {
+                    match trailers {
+                        Some(t) => upload.send_trailers(t).map_err(|e| e.to_string()),
+                        None => upload
+                            .send_data(Bytes::new(), true)
+                            .map_err(|e| e.to_string()),
+                    }
+                };
+            }
+            if let Err(e) = sent {
+                let reason = format!("the request body could not be sent ({e})");
+                error_reply(&mut respond, 502, &reason).await;
+                self.finish(id, crate::h1::failed(reason, started)).await;
+                return;
+            }
+        }
+
+        let answer = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return,
+            answer = tokio::time::timeout(RESPONSE_WAIT, response) => answer,
+        };
+        let (rparts, mut rbody) = match answer {
+            Ok(Ok(response)) => response.into_parts(),
+            Ok(Err(e)) => {
+                let reason = format!("the server's response could not be read ({e})");
+                error_reply(&mut respond, 502, &reason).await;
+                self.finish(id, crate::h1::failed(reason, started)).await;
+                return;
+            }
+            Err(_) => {
+                let reason = "the server did not answer within 5 minutes";
+                error_reply(&mut respond, 504, reason).await;
+                self.finish(id, crate::h1::failed(reason.to_owned(), started))
+                    .await;
+                return;
+            }
+        };
+        let response_head = edit::h2_response_text(&rparts, &[]);
+        let mut recorded = RecordedResponse {
+            remote_ip: Some(self.connected.ip().to_string()),
+            http_version: Some("HTTP/2".to_owned()),
+            status: Some(rparts.status.as_u16()),
+            mime: mime_of(
+                rparts
+                    .headers
+                    .get(http::header::CONTENT_TYPE)
+                    .map(http::HeaderValue::as_bytes),
+            ),
+            head: Some(response_head),
+            ..RecordedResponse::default()
+        };
+
+        if self.shared.intercept.enabled(Direction::Response) {
+            let mut received = BytesMut::new();
+            let ended = match collect(&mut rbody, &mut received).await {
+                Ok(ended) => ended,
+                Err(e) => {
+                    let reason = format!("the server's response body could not be read ({e})");
+                    error_reply(&mut respond, 502, &reason).await;
+                    recorded.error = Some(reason);
+                    recorded.duration_ms = Some(elapsed_ms(started));
+                    self.finish(id, recorded).await;
+                    return;
+                }
+            };
+            if !ended {
+                let reason = "the response is over 32 MiB and cannot be held in Intercept; \
+                              switch response interception off to receive it";
+                error_reply(&mut respond, 502, reason).await;
+                recorded.error = Some(reason.to_owned());
+                recorded.duration_ms = Some(elapsed_ms(started));
+                self.finish(id, recorded).await;
+                return;
+            }
+            let response_trailers = rbody.trailers().await.ok().flatten();
+            let text = edit::h2_response_text(&rparts, &received);
+            let summary = HeldSummary {
+                id: 0,
+                direction: Direction::Response,
+                exchange_id: Some(id),
+                method: method_name.clone(),
+                url: format!("{}{path}", self.origin.origin()),
+                status: Some(rparts.status.as_u16()),
+                http_version: "HTTP/2".to_owned(),
+                held_at: now_ms(),
+                binary_body: !is_text(&received),
+            };
+            let outcome = self
+                .shared
+                .intercept
+                .hold(
+                    summary,
+                    text.clone(),
+                    Box::new(edit::h2_response_check),
+                    &self.cancel,
+                )
+                .await;
+            let (out_parts, out_body) = match outcome {
+                Outcome::Forward => {
+                    recorded.body = Kept::of(&received).into_body();
+                    (rparts, received.freeze())
+                }
+                Outcome::Edited(edited) => {
+                    let Ok(message) = parse_text_message(&edited) else {
+                        return;
+                    };
+                    let Ok(response) = edit::h2_response(&message, false) else {
+                        return;
+                    };
+                    recorded.original = Some(text);
+                    recorded.note = Some("response edited in Intercept".to_owned());
+                    recorded.head = Some(edit::head_of(&edited).to_vec());
+                    recorded.status = Some(response.status().as_u16());
+                    recorded.mime = mime_of(
+                        response
+                            .headers()
+                            .get(http::header::CONTENT_TYPE)
+                            .map(http::HeaderValue::as_bytes),
+                    );
+                    recorded.body = Kept::of(&message.body).into_body();
+                    (response.into_parts().0, Bytes::from(message.body))
+                }
+                Outcome::Drop | Outcome::Expired => {
+                    let (status, reason) = if matches!(outcome, Outcome::Drop) {
+                        (502, "response dropped in Intercept")
+                    } else {
+                        (504, "response not decided in Intercept within 5 minutes")
+                    };
+                    error_reply(&mut respond, status, reason).await;
+                    recorded.note = Some(reason.to_owned());
+                    recorded.duration_ms = Some(elapsed_ms(started));
+                    self.finish(id, recorded).await;
+                    return;
+                }
+            };
+            let mut out = Response::from_parts(out_parts, ());
+            *out.headers_mut() = without_alt_svc(std::mem::take(out.headers_mut()));
+            let empty = out_body.is_empty() && response_trailers.is_none();
+            let delivered = match respond.send_response(out, empty) {
+                Ok(mut stream) if !empty => {
+                    let mut result = send_all(&mut stream, out_body).await;
+                    if result.is_ok() {
+                        result = match response_trailers {
+                            Some(t) => stream.send_trailers(t).map_err(|e| e.to_string()),
+                            None => stream
+                                .send_data(Bytes::new(), true)
+                                .map_err(|e| e.to_string()),
+                        };
+                    }
+                    result
+                }
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+            recorded.error = delivered
+                .err()
+                .map(|e| format!("the browser stopped the stream ({e})"));
+            recorded.duration_ms = Some(elapsed_ms(started));
+            self.finish(id, recorded).await;
+            return;
+        }
+
+        let status = rparts.status;
+        let mut out = Response::from_parts(rparts, ());
+        *out.headers_mut() = without_alt_svc(std::mem::take(out.headers_mut()));
+        let empty = rbody.is_end_stream();
+        let mut kept = Kept::default();
+        let delivered = match respond.send_response(out, empty) {
+            Ok(mut stream) if !empty => pipe(&mut rbody, &mut stream, &mut kept).await,
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+        recorded.body = kept.into_body();
+        recorded.status = Some(status.as_u16());
+        recorded.error = delivered
+            .err()
+            .map(|e| format!("the transfer stopped ({e})"));
+        recorded.duration_ms = Some(elapsed_ms(started));
+        self.finish(id, recorded).await;
+    }
+}

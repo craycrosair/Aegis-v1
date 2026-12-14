@@ -25,6 +25,7 @@ ALLOWED = {
     "aegis-http": set(),
     "aegis-ca": set(),
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
+    "aegis-proxy": {"aegis-model", "aegis-scope", "aegis-net", "aegis-http", "aegis-ca"},
     "aegis-core": {"aegis-model", "aegis-net", "aegis-scope", "aegis-store"},
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
 }
@@ -44,6 +45,7 @@ EXTERNAL = {
     "aegis-model": "serde serde_json ts-rs",
     "aegis-net": "http-body-util hyper hyper-util rcgen rustls rustls-native-certs"
     " thiserror tokio tokio-rustls tokio-util tracing",
+    "aegis-proxy": "bytes h2 http rustls tempfile thiserror tokio tokio-rustls tokio-util tracing",
     "aegis-scope": "idna ipnet proptest psl thiserror",
     "aegis-store": "rusqlite sha2 tempfile thiserror uuid",
 }
@@ -57,10 +59,10 @@ EXTERNAL = {
 # for the engine, and nowhere else.
 LEASE = "aegis-lease"
 MINTERS = {"aegis-scope", "aegis-core"}
-TEST_MINTERS = {"aegis-net"}
+TEST_MINTERS = {"aegis-net", "aegis-proxy"}
 
 # Belong to later work packages.
-NOT_YET = {"aegis-policy", "aegis-proxy", "aegis-redact"}
+NOT_YET = {"aegis-policy", "aegis-redact"}
 
 # Only the named crates may depend on these directly. The CA issues
 # certificates; the proxy terminates the browser's TLS with them.
@@ -70,6 +72,9 @@ OWNED = {
         {"aegis-net"},
     ),
     "rcgen": {"aegis-net", "aegis-ca"},
+    # HTTP/2 framing, to the browser and to in-scope servers through
+    # connections that aegis-net opened. It never opens a socket itself.
+    "h2": {"aegis-proxy"},
     "rustls": {"aegis-net", "aegis-proxy"},
     "tokio-rustls": {"aegis-net", "aegis-proxy"},
     "secret-service": {"aegis-ca"},
@@ -79,7 +84,7 @@ OWNED = {
 # Other ways to reach a network or a database, allowed nowhere.
 NEVER = {
     # HTTP clients and servers
-    "attohttpc", "awc", "axum", "curl", "h2", "hudsucker", "isahc", "reqwest",
+    "attohttpc", "awc", "axum", "curl", "hudsucker", "isahc", "reqwest",
     "surf", "ureq", "warp",
     # Sockets below the standard library, and other resolvers
     "hickory-resolver", "libc", "mio", "nix", "quinn", "socket2",
@@ -89,15 +94,25 @@ NEVER = {
     "diesel", "libsqlite3-sys", "sea-orm", "sqlite", "sqlx",
 }
 
-# The only files that may switch the bans off: two that open sockets, one that
-# runs the program it is testing, and one test that needs a loopback server to
-# drive the real engine through the real egress layer (SEC-1 F4). It cannot live
-# in aegis-net, which must not depend on aegis-core, and it binds 127.0.0.1 only.
+# The only files that may switch the bans off: the outbound dialler, the
+# proxy's listener (127.0.0.1 only, ADR-0016), one that runs the program it is
+# testing, and tests that need loopback servers to drive the real engine or
+# proxy through the real egress layer (SEC-1 F4). They bind 127.0.0.1 only.
 BAN_LIFTED = {
     "crates/aegis-core/tests/engine_revocation.rs",
     "crates/aegis-mcp/tests/protocol.rs",
     "crates/aegis-net/src/dial.rs",
     "crates/aegis-net/tests/support/mod.rs",
+    "crates/aegis-proxy/src/listener.rs",
+    "crates/aegis-proxy/tests/support/mod.rs",
+}
+
+# Opening a tunnel the scope did not admit belongs to the proxy, which does it
+# only for its own loopback clients' out-of-scope traffic (ADR-0012).
+PASSTHROUGH = re.compile(r"\bpassthrough\s*\(")
+PASSTHROUGH_HOMES = {
+    "crates/aegis-proxy/src/tunnel.rs",
+    "crates/aegis-scope/src/lib.rs",
 }
 
 # Mentioning any of these in workspace code is how the bans get switched off, so
@@ -210,6 +225,8 @@ def main() -> int:
                     problems.append(f"{relative}: may not create or name permission to send")
                 if relative not in CRATE_HOMES and CRATE_NAMING.search(code):
                     problems.append(f"{relative}: may not create or name permission to send")
+                if relative not in PASSTHROUGH_HOMES and PASSTHROUGH.search(code):
+                    problems.append(f"{relative}: may not open an unscoped tunnel")
             if HIDDEN_SOURCE.search(text):
                 problems.append(f"{relative}: compiles source from elsewhere")
             if TLS_WEAKENING.search(text):

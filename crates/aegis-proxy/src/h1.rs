@@ -1,0 +1,726 @@
+//! One HTTP/1.1 exchange on an in-scope connection, for intercepted TLS and
+//! for plain HTTP alike: read the request strictly, optionally hold it,
+//! record it, forward it over a connection from `aegis-net`, read the
+//! response strictly, optionally hold it, forward it and record it.
+
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
+
+use aegis_http::{
+    BodyCapture, Framing, HeadReader, Limits, ParseError, RequestHead, ResponseHead, copy_body,
+    header_value, parse_request_head, parse_response_head, request_framing, response_framing,
+};
+use aegis_net::{Alpn, CancellationToken, NetError, Opened, Stream};
+use aegis_scope::Destination;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+
+use crate::Shared;
+use crate::edit;
+use crate::intercept::{Direction, HeldSummary, Outcome};
+use crate::io::{Prefixed, error_response, reply, without_header};
+use crate::record::{
+    BODY_KEEP, Body, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of, now_ms,
+};
+
+/// Waiting for the browser's next request on a kept-alive connection.
+pub(crate) const IDLE: Duration = Duration::from_secs(120);
+/// Waiting for the server's response head.
+const RESPONSE_WAIT: Duration = Duration::from_secs(300);
+/// Bodies are streamed, so this only bounds what one message may carry.
+pub(crate) const MAX_FORWARD: u64 = 64 * 1024 * 1024 * 1024;
+
+/// A connection to the target, split for reading heads and writing.
+pub(crate) struct Upstream {
+    reader: HeadReader<ReadHalf<Box<dyn Stream>>>,
+    writer: WriteHalf<Box<dyn Stream>>,
+    connected: SocketAddr,
+    /// Has carried an exchange already; the server may have closed it.
+    reused: bool,
+}
+
+impl Upstream {
+    pub(crate) fn new(opened: Opened) -> Self {
+        let connected = opened.connected;
+        let (reader, writer) = tokio::io::split(opened.stream);
+        // The slot and lease travel with the stream inside `Opened`; keeping
+        // the stream keeps them. The lease guards every poll already.
+        Self {
+            reader: HeadReader::new(reader),
+            writer,
+            connected,
+            reused: false,
+        }
+    }
+
+    pub(crate) fn into_stream(self) -> Prefixed<Box<dyn Stream>> {
+        let (read, leftover) = self.reader.into_parts();
+        Prefixed::new(leftover, read.unsplit(self.writer))
+    }
+}
+
+pub(crate) enum After {
+    KeepAlive,
+    Close,
+    /// The server switched protocols (WebSocket); carry bytes untouched.
+    Upgrade(Upstream),
+}
+
+pub(crate) struct Exchange<'a> {
+    pub(crate) shared: &'a Shared,
+    /// Scheme, host and port this connection was decided for.
+    pub(crate) origin: &'a Destination,
+    pub(crate) cancel: &'a CancellationToken,
+}
+
+fn wants_close(head: &RequestHead) -> bool {
+    let tokens = header_value(&head.headers, "connection").unwrap_or_default();
+    let has = |t: &[u8]| {
+        tokens
+            .split(|&b| b == b',')
+            .any(|x| x.trim_ascii().eq_ignore_ascii_case(t))
+    };
+    match head.version {
+        aegis_http::Version::Http10 => !has(b"keep-alive"),
+        aegis_http::Version::Http11 => has(b"close"),
+    }
+}
+
+fn response_closes(head: &ResponseHead) -> bool {
+    header_value(&head.headers, "connection").is_some_and(|v| {
+        v.split(|&b| b == b',')
+            .any(|x| x.trim_ascii().eq_ignore_ascii_case(b"close"))
+    }) || head.version == aegis_http::Version::Http10
+}
+
+fn is_text(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok()
+}
+
+/// Decoded body bytes of an in-memory message, for history.
+async fn capture_of(body: &[u8], framing: Framing) -> Result<BodyCapture, ParseError> {
+    let mut reader = HeadReader::new(body);
+    let mut capture = BodyCapture::new(BODY_KEEP);
+    copy_body(
+        &mut reader,
+        framing,
+        None::<&mut tokio::io::Sink>,
+        &mut capture,
+        MAX_FORWARD,
+    )
+    .await?;
+    Ok(capture)
+}
+
+impl Exchange<'_> {
+    fn request_record(&self, head: &[u8], method: &str, path: &str) -> RecordedRequest {
+        RecordedRequest {
+            origin: Origin::Proxy,
+            started_at: now_ms(),
+            scheme: self.origin.scheme(),
+            host: self.origin.host().to_string(),
+            port: self.origin.port(),
+            http_version: "HTTP/1.1".to_owned(),
+            method: method.to_owned(),
+            path: path.to_owned(),
+            head: head.to_vec(),
+            body: None,
+            in_scope: true,
+            original: None,
+            note: None,
+        }
+    }
+
+    /// Records an attempt that ends here with `error`.
+    pub(crate) async fn record_failure(
+        &self,
+        request: RecordedRequest,
+        error: String,
+        started: Instant,
+    ) {
+        match self.shared.recorder.begin(request).await {
+            Ok(id) => self.finish(id, failed(error, started)).await,
+            Err(e) => self.shared.report(e.to_string()),
+        }
+    }
+
+    async fn finish(&self, id: i64, response: RecordedResponse) {
+        if let Err(e) = self.shared.recorder.complete(id, response).await {
+            self.shared.report(e.to_string());
+        }
+    }
+
+    async fn open(&self) -> Result<Upstream, NetError> {
+        self.shared
+            .egress
+            .open(&*self.shared.policy, self.origin, Alpn::Http1, self.cancel)
+            .await
+            .map(Upstream::new)
+    }
+
+    /// True while the scope still admits this connection's origin.
+    pub(crate) async fn still_in_scope(&self) -> bool {
+        match self.shared.policy.current().await {
+            Ok((scope, _)) => scope.admit(self.origin).is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// Runs one exchange. `head` is the request as it will be sent (its raw
+    /// bytes are the wire head).
+    #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
+    pub(crate) async fn run<CR, CW>(
+        &self,
+        client: &mut HeadReader<CR>,
+        out: &mut CW,
+        head: RequestHead,
+        upstream: &mut Option<Upstream>,
+    ) -> After
+    where
+        CR: AsyncRead + Unpin,
+        CW: AsyncWrite + Unpin,
+    {
+        let started = Instant::now();
+        if !self.still_in_scope().await {
+            // Decided under an older scope; the browser reconnects and the
+            // new scope decides. Nothing is sent or recorded.
+            return After::Close;
+        }
+        let framing = match request_framing(&head) {
+            Ok(framing) => framing,
+            Err(e) => {
+                let record = self.request_record(&head.raw, &head.method, &head.target);
+                let reason = format!("the request was not forwarded: {e}");
+                reply(out, 400, &reason).await;
+                self.record_failure(record, reason, started).await;
+                return After::Close;
+            }
+        };
+
+        // Buffer the body unless it is known to be large; a buffered request
+        // can be held, retried on a stale connection and recorded whole.
+        let streamed = matches!(framing, Framing::Length(n) if n > BODY_KEEP as u64);
+        let mut wire = head.raw.clone();
+        let mut decoded = Vec::new();
+        if !streamed {
+            let mut capture = BodyCapture::new(BODY_KEEP).with_raw();
+            if let Err(e) = copy_body(
+                client,
+                framing,
+                None::<&mut tokio::io::Sink>,
+                &mut capture,
+                BODY_KEEP as u64,
+            )
+            .await
+            {
+                let record = self.request_record(&head.raw, &head.method, &head.target);
+                let reason = match e {
+                    ParseError::BodyTooLarge(_) => "chunked request bodies over 32 MiB are not \
+                        forwarded; send it with a Content-Length"
+                        .to_owned(),
+                    other => format!("the request body could not be read: {other}"),
+                };
+                reply(out, 413, &reason).await;
+                self.record_failure(record, reason, started).await;
+                return After::Close;
+            }
+            wire.extend_from_slice(capture.raw.as_deref().unwrap_or_default());
+            decoded = capture.data;
+        }
+
+        // Intercept: requests.
+        let mut original = None;
+        let mut note = None;
+        if !streamed && self.shared.intercept.enabled(Direction::Request) {
+            let summary = HeldSummary {
+                id: 0,
+                direction: Direction::Request,
+                exchange_id: None,
+                method: head.method.clone(),
+                url: format!("{}{}", self.origin.origin(), head.target),
+                status: None,
+                http_version: "HTTP/1.1".to_owned(),
+                held_at: now_ms(),
+                binary_body: !is_text(&decoded),
+            };
+            let origin = self.origin.clone();
+            let outcome = self
+                .shared
+                .intercept
+                .hold(
+                    summary,
+                    edit::h1_text(&head.raw, &decoded),
+                    Box::new(move |text, update| edit::h1_request(text, update, &origin)),
+                    self.cancel,
+                )
+                .await;
+            match outcome {
+                Outcome::Forward => {}
+                Outcome::Edited(edited) => {
+                    original = Some(std::mem::replace(&mut wire, edited));
+                    note = Some("edited in Intercept".to_owned());
+                }
+                Outcome::Drop | Outcome::Expired => {
+                    let (status, reason) = if outcome == Outcome::Drop {
+                        (502, "dropped in Intercept; not sent")
+                    } else {
+                        (504, "not decided in Intercept within 5 minutes; not sent")
+                    };
+                    let mut record = self.request_record(&head.raw, &head.method, &head.target);
+                    let size = decoded.len() as u64;
+                    record.body = (size > 0).then_some(Body {
+                        size,
+                        data: decoded,
+                        truncated: false,
+                    });
+                    record.note = Some(reason.to_owned());
+                    reply(out, status, reason).await;
+                    self.record_failure(record, reason.to_owned(), started)
+                        .await;
+                    return After::Close;
+                }
+            }
+        }
+
+        // What is sent, parsed again so history shows exactly that.
+        let (sent, used) = match parse_request_head(&wire, &Limits::default()) {
+            Ok(Some(parsed)) => parsed,
+            _ => {
+                reply(out, 400, "the request could not be read back").await;
+                return After::Close;
+            }
+        };
+        let mut record = self.request_record(&wire[..used], &sent.method, &sent.target);
+        record.original = original;
+        record.note = note;
+        if streamed {
+            if let Framing::Length(n) = framing {
+                record.note = Some(format!(
+                    "request body of {n} bytes forwarded but not stored (over 32 MiB)"
+                ));
+            }
+        } else {
+            let body_framing = request_framing(&sent).unwrap_or(Framing::Empty);
+            match capture_of(&wire[used..], body_framing).await {
+                Ok(capture) => record.body = Body::from_capture(capture),
+                Err(_) => {
+                    reply(out, 400, "the edited body could not be read").await;
+                    return After::Close;
+                }
+            }
+        }
+        let id = match self.shared.recorder.begin(record).await {
+            Ok(id) => id,
+            Err(e) => {
+                let reason = e.to_string();
+                self.shared.report(reason.clone());
+                reply(out, 502, &format!("{reason}; nothing was sent")).await;
+                return After::Close;
+            }
+        };
+
+        // Send, retrying once on a kept-alive connection the server closed.
+        let response_head;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            if upstream.is_none() {
+                match self.open().await {
+                    Ok(opened) => *upstream = Some(opened),
+                    Err(e) => {
+                        if !crate::scope_moved(&e) {
+                            reply(out, 502, &e.to_string()).await;
+                        }
+                        self.finish(id, failed(e.to_string(), started)).await;
+                        return After::Close;
+                    }
+                }
+            }
+            let Some(up) = upstream.as_mut() else {
+                return After::Close;
+            };
+            let reused = up.reused;
+            up.reused = true;
+            let sent_ok = if streamed {
+                match up.writer.write_all(&wire).await {
+                    Ok(()) => copy_body(
+                        client,
+                        framing,
+                        Some(&mut up.writer),
+                        &mut BodyCapture::new(0),
+                        MAX_FORWARD,
+                    )
+                    .await
+                    .map_err(|e| e.to_string()),
+                    Err(e) => Err(e.kind().to_string()),
+                }
+            } else {
+                up.writer
+                    .write_all(&wire)
+                    .await
+                    .map_err(|e| e.kind().to_string())
+            };
+            let _ = up.writer.flush().await;
+            let read = match sent_ok {
+                Ok(()) => read_final_head(up, out, self.cancel).await,
+                Err(e) => Err(ReadFailure::Send(e)),
+            };
+            match read {
+                Ok(head) => {
+                    response_head = head;
+                    break;
+                }
+                Err(ReadFailure::Stale) | Err(ReadFailure::Send(_))
+                    if reused && !streamed && attempt == 1 =>
+                {
+                    *upstream = None;
+                }
+                Err(failure) => {
+                    *upstream = None;
+                    let reason = failure.describe();
+                    reply(out, 502, &reason).await;
+                    self.finish(id, failed(reason, started)).await;
+                    return After::Close;
+                }
+            }
+        }
+        let Some(up) = upstream.as_mut() else {
+            return After::Close;
+        };
+        let remote_ip = Some(up.connected.ip().to_string());
+
+        let mut response = RecordedResponse {
+            remote_ip,
+            http_version: Some(response_head.version.as_str().to_owned()),
+            status: Some(response_head.status),
+            mime: mime_of(header_value(&response_head.headers, "content-type")),
+            head: Some(response_head.raw.clone()),
+            ..RecordedResponse::default()
+        };
+
+        if response_head.status == 101 {
+            let forwarded =
+                out.write_all(&response_head.raw).await.is_ok() && out.flush().await.is_ok();
+            response.duration_ms = Some(elapsed_ms(started));
+            response.note = Some(
+                "switched protocols (WebSocket): carried through untouched; \
+                 its messages are not recorded"
+                    .to_owned(),
+            );
+            self.finish(id, response).await;
+            return match (forwarded, upstream.take()) {
+                (true, Some(up)) => After::Upgrade(up),
+                _ => After::Close,
+            };
+        }
+
+        let framing = match response_framing(&response_head, &sent.method) {
+            Ok(framing) => framing,
+            Err(e) => {
+                *upstream = None;
+                let reason = format!("the server's response was not forwarded: {e}");
+                reply(out, 502, &reason).await;
+                response.error = Some(reason);
+                response.duration_ms = Some(elapsed_ms(started));
+                self.finish(id, response).await;
+                return After::Close;
+            }
+        };
+
+        let hold = self.shared.intercept.enabled(Direction::Response)
+            && !matches!(framing, Framing::Length(n) if n > BODY_KEEP as u64);
+        let upstream_reusable = framing != Framing::UntilClose && !response_closes(&response_head);
+        let mut client_must_close = framing == Framing::UntilClose;
+        let delivered: Result<(), String> = if hold {
+            let mut capture = BodyCapture::new(BODY_KEEP).with_raw();
+            if let Err(e) = copy_body(
+                &mut up.reader,
+                framing,
+                None::<&mut tokio::io::Sink>,
+                &mut capture,
+                BODY_KEEP as u64,
+            )
+            .await
+            {
+                *upstream = None;
+                let reason = match e {
+                    ParseError::BodyTooLarge(_) => {
+                        "the response is over 32 MiB and cannot be held \
+                        in Intercept; switch response interception off to receive it"
+                            .to_owned()
+                    }
+                    other => format!("the server's response body could not be read: {other}"),
+                };
+                reply(out, 502, &reason).await;
+                response.error = Some(reason);
+                response.duration_ms = Some(elapsed_ms(started));
+                self.finish(id, response).await;
+                return After::Close;
+            }
+            let raw_body = capture.raw.take().unwrap_or_default();
+            let summary = HeldSummary {
+                id: 0,
+                direction: Direction::Response,
+                exchange_id: Some(id),
+                method: sent.method.clone(),
+                url: format!("{}{}", self.origin.origin(), sent.target),
+                status: Some(response_head.status),
+                http_version: response_head.version.as_str().to_owned(),
+                held_at: now_ms(),
+                binary_body: !is_text(&capture.data),
+            };
+            let method = sent.method.clone();
+            let outcome = self
+                .shared
+                .intercept
+                .hold(
+                    summary,
+                    edit::h1_text(&response_head.raw, &capture.data),
+                    Box::new(move |text, update| edit::h1_response(text, update, &method)),
+                    self.cancel,
+                )
+                .await;
+            let mut received = response_head.raw.clone();
+            received.extend_from_slice(&raw_body);
+            let dropped = matches!(outcome, Outcome::Drop);
+            let to_send = match outcome {
+                Outcome::Forward => {
+                    response.body = Body::from_capture(capture);
+                    Some(received)
+                }
+                Outcome::Edited(edited) => {
+                    response.original = Some(received);
+                    response.note = Some("response edited in Intercept".to_owned());
+                    if let Ok(Some((edited_head, used))) =
+                        parse_response_head(&edited, &Limits::default())
+                    {
+                        response.status = Some(edited_head.status);
+                        response.mime = mime_of(header_value(&edited_head.headers, "content-type"));
+                        response.head = Some(edited[..used].to_vec());
+                        let body_framing =
+                            response_framing(&edited_head, &sent.method).unwrap_or(Framing::Empty);
+                        if let Ok(edited_capture) = capture_of(&edited[used..], body_framing).await
+                        {
+                            response.body = Body::from_capture(edited_capture);
+                        }
+                        // The browser reads to close if the edit says so.
+                        if body_framing == Framing::UntilClose {
+                            client_must_close = true;
+                        }
+                    }
+                    Some(edited)
+                }
+                Outcome::Drop | Outcome::Expired => {
+                    response.body = Body::from_capture(capture);
+                    None
+                }
+            };
+            match to_send {
+                Some(bytes) => {
+                    let (head_part, body_part) = split_head(&bytes);
+                    let mut forwarded = without_header(head_part, "alt-svc");
+                    forwarded.extend_from_slice(body_part);
+                    let sent_back = out.write_all(&forwarded).await;
+                    let _ = out.flush().await;
+                    sent_back
+                        .map_err(|e| format!("the browser closed the connection ({})", e.kind()))
+                }
+                None => {
+                    let reason = if dropped {
+                        "response dropped in Intercept"
+                    } else {
+                        "response not decided in Intercept within 5 minutes"
+                    };
+                    let _ = out
+                        .write_all(&error_response(if dropped { 502 } else { 504 }, reason))
+                        .await;
+                    let _ = out.flush().await;
+                    response.note = Some(reason.to_owned());
+                    response.duration_ms = Some(elapsed_ms(started));
+                    self.finish(id, response).await;
+                    *upstream = None;
+                    return After::Close;
+                }
+            }
+        } else {
+            let head_out = without_header(&response_head.raw, "alt-svc");
+            match out.write_all(&head_out).await {
+                Ok(()) => {
+                    let mut capture = BodyCapture::new(BODY_KEEP);
+                    let copied = copy_body(
+                        &mut up.reader,
+                        framing,
+                        Some(out),
+                        &mut capture,
+                        MAX_FORWARD,
+                    )
+                    .await;
+                    let _ = out.flush().await;
+                    response.body = Body::from_capture(capture);
+                    copied.map_err(|e| match e {
+                        ParseError::Io(kind) => format!("the transfer stopped ({kind})"),
+                        other => format!("the server's response body could not be read: {other}"),
+                    })
+                }
+                Err(e) => Err(format!("the browser closed the connection ({})", e.kind())),
+            }
+        };
+        response.duration_ms = Some(elapsed_ms(started));
+        let keep_upstream = delivered.is_ok() && upstream_reusable;
+        if let Err(reason) = delivered {
+            response.error = Some(reason);
+        }
+        let failed_delivery = response.error.is_some();
+        self.finish(id, response).await;
+        if !keep_upstream {
+            *upstream = None;
+        }
+        // A body that ends at close, a browser that asked to close, or a
+        // broken transfer all end the browser's connection too.
+        if failed_delivery || client_must_close || wants_close(&sent) {
+            let _ = out.shutdown().await;
+            return After::Close;
+        }
+        After::KeepAlive
+    }
+}
+
+fn split_head(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let at = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(bytes.len(), |at| at + 4);
+    bytes.split_at(at)
+}
+
+pub(crate) fn failed(error: String, started: Instant) -> RecordedResponse {
+    RecordedResponse {
+        duration_ms: Some(elapsed_ms(started)),
+        error: Some(error),
+        ..RecordedResponse::default()
+    }
+}
+
+enum ReadFailure {
+    /// The connection closed before any byte of a response.
+    Stale,
+    Send(String),
+    Parse(ParseError),
+    Timeout,
+    Cancelled,
+}
+
+impl ReadFailure {
+    fn describe(&self) -> String {
+        match self {
+            Self::Stale => "the server closed the connection without answering".to_owned(),
+            Self::Send(kind) => format!("the request could not be sent ({kind})"),
+            Self::Parse(e) => format!("the server's response could not be read: {e}"),
+            Self::Timeout => "the server did not answer within 5 minutes".to_owned(),
+            Self::Cancelled => "the proxy stopped".to_owned(),
+        }
+    }
+}
+
+/// Reads response heads, passing interim (1xx) ones to the browser, until a
+/// final one or a protocol switch.
+async fn read_final_head<CW: AsyncWrite + Unpin>(
+    up: &mut Upstream,
+    out: &mut CW,
+    cancel: &CancellationToken,
+) -> Result<ResponseHead, ReadFailure> {
+    loop {
+        let limits = Limits::default();
+        let read = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(ReadFailure::Cancelled),
+            read = tokio::time::timeout(RESPONSE_WAIT, up.reader.response_head(&limits)) => read,
+        };
+        let head = match read {
+            Err(_) => return Err(ReadFailure::Timeout),
+            Ok(Err(ParseError::Truncated)) if up.reader.buffered().is_empty() => {
+                return Err(ReadFailure::Stale);
+            }
+            Ok(Err(ParseError::Io(_))) if up.reader.buffered().is_empty() => {
+                return Err(ReadFailure::Stale);
+            }
+            Ok(Err(e)) => return Err(ReadFailure::Parse(e)),
+            Ok(Ok(head)) => head,
+        };
+        if (100..200).contains(&head.status) && head.status != 101 {
+            let _ = out.write_all(&head.raw).await;
+            let _ = out.flush().await;
+            continue;
+        }
+        return Ok(head);
+    }
+}
+
+/// Serves an intercepted HTTP/1.1 connection until it ends.
+pub(crate) async fn serve<S>(
+    shared: &Shared,
+    stream: S,
+    upstream: Result<Opened, NetError>,
+    origin: &Destination,
+    cancel: &CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let exchange = Exchange {
+        shared,
+        origin,
+        cancel,
+    };
+    let (read, mut write) = tokio::io::split(stream);
+    let mut client = HeadReader::new(read);
+    let (mut up, mut open_error) = match upstream {
+        Ok(opened) => (Some(Upstream::new(opened)), None),
+        Err(e) => (None, Some(e)),
+    };
+    loop {
+        let limits = Limits::default();
+        let next = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return,
+            next = tokio::time::timeout(IDLE, client.request_head(&limits)) => next,
+        };
+        let head = match next {
+            Ok(Ok(Some(head))) => head,
+            Ok(Err(e)) => {
+                reply(
+                    &mut write,
+                    400,
+                    &format!("the request was not forwarded: {e}"),
+                )
+                .await;
+                return;
+            }
+            _ => return,
+        };
+        let started = Instant::now();
+        if let Some(e) = open_error.take() {
+            // The connection to the server failed when the browser
+            // connected (for example its certificate was not trusted).
+            let reason = e.to_string();
+            let record = exchange.request_record(&head.raw, &head.method, &head.target);
+            reply(&mut write, 502, &reason).await;
+            exchange.record_failure(record, reason, started).await;
+            return;
+        }
+        if let Err(reason) = edit::check_request(&head, origin) {
+            let record = exchange.request_record(&head.raw, &head.method, &head.target);
+            reply(&mut write, 421, &reason).await;
+            exchange.record_failure(record, reason, started).await;
+            return;
+        }
+        match exchange.run(&mut client, &mut write, head, &mut up).await {
+            After::KeepAlive => {}
+            After::Close => return,
+            After::Upgrade(upstream) => {
+                let (read, leftover) = client.into_parts();
+                let browser = Prefixed::new(leftover, read.unsplit(write));
+                crate::tunnel::bridge(browser, upstream.into_stream(), cancel).await;
+                return;
+            }
+        }
+    }
+}
