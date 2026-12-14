@@ -310,3 +310,30 @@ fn a_version_1_project_is_upgraded_in_place() {
         .unwrap();
     assert_eq!(version, 2);
 }
+
+#[test]
+fn history_cursors_survive_a_round_trip_through_the_ui() {
+    let (_dir, _store, db) = open();
+    for i in 0..5 {
+        let mut r = request("a.test", &format!("/{i}"), None, "x");
+        r.started_at = 1_000 + i;
+        db.begin_exchange(&r).unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = db.history(&HistoryFilter::default(), cursor, 2).unwrap();
+        seen.extend(page.entries.iter().map(|e| e.id));
+        let Some(next) = page.next else { break };
+        let token = next.to_token();
+        cursor = Some(aegis_store::HistoryCursor::from_token(&token).unwrap());
+        assert_eq!(cursor, Some(next));
+    }
+    assert_eq!(seen.len(), 5);
+    for bad in ["", "t", "t1", "tx.1", "i", "ix", "z1", "t1.2.3"] {
+        assert!(
+            aegis_store::HistoryCursor::from_token(bad).is_none(),
+            "{bad}"
+        );
+    }
+}

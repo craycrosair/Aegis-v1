@@ -88,8 +88,10 @@ pub struct AegisError {
     pub message: String,
 }
 
+mod capture;
 mod project;
 
+pub use capture::*;
 pub use project::*;
 
 #[cfg(test)]

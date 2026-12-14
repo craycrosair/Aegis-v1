@@ -1,0 +1,303 @@
+//! Proxy, interception CA, history detail, Intercept, Repeater and browser
+//! types exchanged with the UI (M1). Captured bytes cross as display text:
+//! invalid UTF-8 and control characters are escaped by the engine.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::Scheme;
+
+/// Where the interception CA's private key is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CaProtection {
+    /// The desktop keyring (Secret Service).
+    SecretService,
+    /// A file sealed with the operator's passphrase.
+    Passphrase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CaState {
+    /// No CA has been created.
+    Missing,
+    /// A CA exists but its key is not loaded, so HTTPS cannot be intercepted.
+    Locked,
+    Unlocked,
+}
+
+/// The interception CA as the UI shows it. Never carries key material.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct CaStatus {
+    pub state: CaState,
+    pub protection: Option<CaProtection>,
+    /// SHA-256 of the certificate, colon-separated hex.
+    pub fingerprint: Option<String>,
+    pub subject: Option<String>,
+    /// RFC 3339, UTC.
+    pub not_before: Option<String>,
+    pub not_after: Option<String>,
+    /// The certificate in PEM form, for the operator to inspect or export.
+    pub root_pem: Option<String>,
+}
+
+/// The proxy of one project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ProxyStatus {
+    pub running: bool,
+    /// `127.0.0.1:port` while running.
+    pub address: Option<String>,
+    /// The latest problem the operator must see, such as history that could
+    /// not be written.
+    pub problem: Option<String>,
+    pub intercept_requests: bool,
+    pub intercept_responses: bool,
+    pub held: u32,
+    /// True when HTTPS cannot be intercepted because the CA is missing or locked.
+    pub ca_needed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum HistorySource {
+    Proxy,
+    Repeater,
+    Operation,
+    Import,
+}
+
+/// History filters. Every field that is set must match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct HistoryQuery {
+    pub host: Option<String>,
+    pub method: Option<String>,
+    pub status: Option<u16>,
+    /// 1 to 5 for 1xx to 5xx.
+    pub status_class: Option<u8>,
+    /// Media type prefix, such as `text/html` or `image/`.
+    pub mime: Option<String>,
+    pub in_scope: Option<bool>,
+    /// Unix milliseconds, inclusive.
+    #[ts(type = "number | null")]
+    pub from: Option<i64>,
+    #[ts(type = "number | null")]
+    pub to: Option<i64>,
+    pub url_contains: Option<String>,
+    /// Full-text search over the URL, headers and text bodies; at least three
+    /// characters.
+    pub text: Option<String>,
+}
+
+/// One row of the history table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HistoryRow {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub source: HistorySource,
+    #[ts(type = "number")]
+    pub started_at: i64,
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<i64>,
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub remote_ip: Option<String>,
+    pub http_version: String,
+    pub method: String,
+    pub path: String,
+    pub status: Option<u16>,
+    pub mime: Option<String>,
+    #[ts(type = "number")]
+    pub request_size: i64,
+    #[ts(type = "number | null")]
+    pub response_size: Option<i64>,
+    pub in_scope: bool,
+    pub error: Option<String>,
+    pub note: Option<String>,
+    pub edited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HistoryPage {
+    pub rows: Vec<HistoryRow>,
+    /// Pass back to get the next page; absent on the last page.
+    pub next: Option<String>,
+}
+
+/// A body as stored and, where it has a content coding, as decoded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct BodyView {
+    /// Size on the wire, with content coding.
+    #[ts(type = "number")]
+    pub size: u64,
+    /// Fewer bytes were kept than were sent.
+    pub truncated: bool,
+    /// The body was counted but not stored (project storage full).
+    pub stored: bool,
+    /// The kept bytes as display text, up to the display limit.
+    pub raw: String,
+    /// Only the first part of the kept bytes is shown in `raw`.
+    pub raw_shortened: bool,
+    /// Content coding removed, when the body had one and it could be removed.
+    pub decoded: Option<String>,
+    pub decoded_shortened: bool,
+    /// Why the body could not be decoded, when it could not.
+    pub decode_problem: Option<String>,
+    /// The body (decoded when it was encoded) is not UTF-8 text.
+    pub binary: bool,
+}
+
+/// One message of an exchange: start line and headers, then the body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct MessageView {
+    pub head: String,
+    pub body: Option<BodyView>,
+}
+
+/// Everything stored for one exchange.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ExchangeView {
+    pub row: HistoryRow,
+    pub request: MessageView,
+    pub response: Option<MessageView>,
+    /// The messages as received, when they were edited in Intercept.
+    pub original_request: Option<String>,
+    pub original_response: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDirection {
+    Request,
+    Response,
+}
+
+/// A message held by Intercept, as listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HeldItem {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub direction: HeldDirection,
+    /// The history entry of a held response.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    pub method: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub http_version: String,
+    #[ts(type = "number")]
+    pub held_at: i64,
+    /// The body is not text, so the message can be forwarded or dropped but
+    /// not edited.
+    pub binary_body: bool,
+}
+
+/// A held message with its editable text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HeldDetail {
+    pub item: HeldItem,
+    /// Exact text when `binary_body` is false; escaped for display otherwise.
+    pub text: String,
+}
+
+/// The operator's choice for a held message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum HeldDecision {
+    Forward,
+    Drop,
+    /// Send this text instead; with `update_length` Content-Length is set to
+    /// the body's size.
+    Edit {
+        text: String,
+        update_length: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeaterVersion {
+    Http1,
+    Http2,
+}
+
+/// A Repeater tab, saved with the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct RepeaterTabView {
+    /// 0 for a tab not saved yet.
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub position: i64,
+    pub title: String,
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub version: RepeaterVersion,
+    /// The request exactly as it will be sent (HTTP/2: as text).
+    pub request: String,
+    pub update_length: bool,
+    #[ts(type = "number | null")]
+    pub last_exchange: Option<i64>,
+}
+
+/// The response a Repeater send received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct RepeaterResponse {
+    pub http_version: String,
+    pub status: u16,
+    /// Status line, headers and body as display text.
+    pub text: String,
+    #[ts(type = "number")]
+    pub body_size: u64,
+    pub body_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct RepeaterResult {
+    /// The tab as saved before sending; a new tab gets its id here.
+    #[ts(type = "number")]
+    pub tab_id: i64,
+    /// The history entry of this send.
+    #[ts(type = "number")]
+    pub exchange_id: i64,
+    #[ts(type = "number")]
+    pub duration_ms: i64,
+    pub response: Option<RepeaterResponse>,
+    /// Why no response was received, when none was.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserKind {
+    Firefox,
+    Chromium,
+}
+
+/// One of the browsers Aegis launches with its own profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct BrowserStatus {
+    pub kind: BrowserKind,
+    /// The executable that will be started, when one was found.
+    pub executable: Option<String>,
+    /// The Aegis profile trusts the current CA.
+    pub trusts_ca: bool,
+    /// A browser started by Aegis is still running.
+    pub running: bool,
+}

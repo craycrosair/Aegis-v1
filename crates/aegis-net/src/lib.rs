@@ -31,7 +31,9 @@ use aegis_scope::{AuthorizedTarget, Destination, Host, Lease, Scope};
 use http_body_util::{BodyExt, Empty};
 use hyper::{Method, body::Bytes, body::Incoming, header};
 use hyper_util::rt::TokioIo;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::ClientConfig;
+/// The trust store type [`Egress::new`] takes, so callers need no TLS crate.
+pub use rustls::RootCertStore;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,

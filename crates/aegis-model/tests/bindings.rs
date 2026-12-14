@@ -7,14 +7,18 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use aegis_model::{
-    AegisError, AppInfo, BridgeState, BridgeStatus, ErrorCode, HostKind, Project, ProjectDetail,
-    ProjectId, ProjectSettings, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    AegisError, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
+    CaProtection, CaState, CaStatus, ErrorCode, ExchangeView, HeldDecision, HeldDetail,
+    HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind,
+    MessageView, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
+    RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRule,
+    ScopeRuleInput, ScopeVerdict,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 15], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 36], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -35,6 +39,36 @@ fn generate_bindings() -> Result<[(&'static str, String); 15], ts_rs::ExportErro
         ("ScopeRule.ts", ScopeRule::export_to_string(&cfg)?),
         ("ScopeRuleInput.ts", ScopeRuleInput::export_to_string(&cfg)?),
         ("ScopeVerdict.ts", ScopeVerdict::export_to_string(&cfg)?),
+        ("BodyView.ts", BodyView::export_to_string(&cfg)?),
+        ("BrowserKind.ts", BrowserKind::export_to_string(&cfg)?),
+        ("BrowserStatus.ts", BrowserStatus::export_to_string(&cfg)?),
+        ("CaProtection.ts", CaProtection::export_to_string(&cfg)?),
+        ("CaState.ts", CaState::export_to_string(&cfg)?),
+        ("CaStatus.ts", CaStatus::export_to_string(&cfg)?),
+        ("ExchangeView.ts", ExchangeView::export_to_string(&cfg)?),
+        ("HeldDecision.ts", HeldDecision::export_to_string(&cfg)?),
+        ("HeldDetail.ts", HeldDetail::export_to_string(&cfg)?),
+        ("HeldDirection.ts", HeldDirection::export_to_string(&cfg)?),
+        ("HeldItem.ts", HeldItem::export_to_string(&cfg)?),
+        ("HistoryPage.ts", HistoryPage::export_to_string(&cfg)?),
+        ("HistoryQuery.ts", HistoryQuery::export_to_string(&cfg)?),
+        ("HistoryRow.ts", HistoryRow::export_to_string(&cfg)?),
+        ("HistorySource.ts", HistorySource::export_to_string(&cfg)?),
+        ("MessageView.ts", MessageView::export_to_string(&cfg)?),
+        ("ProxyStatus.ts", ProxyStatus::export_to_string(&cfg)?),
+        (
+            "RepeaterResponse.ts",
+            RepeaterResponse::export_to_string(&cfg)?,
+        ),
+        ("RepeaterResult.ts", RepeaterResult::export_to_string(&cfg)?),
+        (
+            "RepeaterTabView.ts",
+            RepeaterTabView::export_to_string(&cfg)?,
+        ),
+        (
+            "RepeaterVersion.ts",
+            RepeaterVersion::export_to_string(&cfg)?,
+        ),
     ])
 }
 

@@ -1,0 +1,396 @@
+//! M1 through the real engine: CA lifecycle, the proxy of a project writing
+//! history, history search and detail with decoding, Intercept, Repeater and
+//! scope refusal, archive stopping the proxy, and projects kept apart.
+//! HTTPS interception itself is covered by `aegis-proxy`'s tests.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods
+)]
+
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aegis_ca::MemoryKeyring;
+use aegis_core::Aegis;
+use aegis_model::{
+    CaState, ErrorCode, HeldDecision, HistoryQuery, HostKind, ProjectId, RuleAction, ScopeRuleInput,
+};
+use aegis_net::{Egress, Resolver, RootCertStore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// "hello from gzip, needle-in-body", gzip-compressed.
+const GZ: [u8; 51] = [
+    31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 87, 72, 43, 202, 207, 85, 72, 175,
+    202, 44, 208, 81, 200, 75, 77, 77, 201, 73, 213, 205, 204, 211, 77, 202, 79, 169, 4, 0, 215,
+    44, 221, 62, 31, 0, 0, 0,
+];
+
+#[derive(Debug)]
+struct Loopback;
+
+impl Resolver for Loopback {
+    fn resolve<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>> {
+        Box::pin(async { Ok(vec![IpAddr::from([127, 0, 0, 1])]) })
+    }
+}
+
+/// An HTTP/1.1 server that records each request and answers with the gzip
+/// body.
+struct Origin {
+    port: u16,
+    seen: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Origin {
+    fn requests(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| String::from_utf8_lossy(r).into_owned())
+            .collect()
+    }
+}
+
+async fn origin() -> Origin {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let record = record.clone();
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                let head_end = loop {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                    if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&data[..head_end]).to_ascii_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse().unwrap());
+                while data.len() < head_end + length {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                record.lock().unwrap().push(data);
+                let mut answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    GZ.len()
+                )
+                .into_bytes();
+                answer.extend_from_slice(&GZ);
+                let _ = stream.write_all(&answer).await;
+            });
+        }
+    });
+    Origin { port, seen }
+}
+
+fn lab(host: &str) -> ScopeRuleInput {
+    ScopeRuleInput {
+        action: RuleAction::Include,
+        scheme: None,
+        host_kind: HostKind::Exact,
+        host: host.to_owned(),
+        port: None,
+        path_prefix: None,
+        allow_private: true,
+        note: None,
+    }
+}
+
+fn engine(dir: &std::path::Path) -> Aegis {
+    let egress = Egress::new(Arc::new(Loopback), RootCertStore::empty(), Vec::new()).unwrap();
+    Aegis::open_with(
+        dir,
+        Arc::new(MemoryKeyring::default()),
+        Ok(Arc::new(egress)),
+    )
+}
+
+/// Sends one request through the proxy and returns the whole answer.
+async fn through(proxy: SocketAddr, request: String) -> String {
+    let mut stream = TcpStream::connect(proxy).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(20), stream.read_to_end(&mut answer)).await;
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+fn get(port: u16, path: &str) -> String {
+    format!(
+        "GET http://lab.test:{port}{path} HTTP/1.1\r\nHost: lab.test:{port}\r\n\
+         Connection: close\r\n\r\n"
+    )
+}
+
+async fn rows(aegis: &Aegis, id: &ProjectId, query: HistoryQuery) -> Vec<aegis_model::HistoryRow> {
+    aegis.history(id, query, None, 100).unwrap().rows
+}
+
+/// Waits until `n` exchanges are complete.
+async fn completed(aegis: &Aegis, id: &ProjectId, n: usize) -> Vec<aegis_model::HistoryRow> {
+    for _ in 0..200 {
+        let rows = rows(aegis, id, HistoryQuery::default()).await;
+        if rows.len() >= n && rows.iter().all(|r| r.status.is_some() || r.error.is_some()) {
+            return rows;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("history did not reach {n} complete exchanges");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_interception_ca_is_created_locked_and_unlocked() {
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(MemoryKeyring::default());
+    let aegis = Aegis::open_with(
+        dir.path(),
+        keyring.clone(),
+        Err("no network in this test".to_owned()),
+    );
+    assert_eq!(aegis.ca_status().unwrap().state, CaState::Missing);
+    let weak = aegis.ca_create(Some("short".to_owned())).await.unwrap_err();
+    assert_eq!(weak.code, ErrorCode::InvalidInput);
+    let created = aegis.ca_create(None).await.unwrap();
+    assert_eq!(created.state, CaState::Unlocked);
+    assert!(created.root_pem.unwrap().contains("BEGIN CERTIFICATE"));
+    assert_eq!(aegis.ca_lock().unwrap().state, CaState::Locked);
+    assert_eq!(
+        aegis.ca_unlock(None).await.unwrap().state,
+        CaState::Unlocked
+    );
+    // The next run sees the CA, locked until it is unlocked.
+    drop(aegis);
+    let aegis = Aegis::open_with(
+        dir.path(),
+        keyring.clone(),
+        Err("no network in this test".to_owned()),
+    );
+    assert_eq!(aegis.ca_status().unwrap().state, CaState::Locked);
+    assert_eq!(
+        aegis.ca_unlock(None).await.unwrap().state,
+        CaState::Unlocked
+    );
+    // No key in the clear anywhere under the data directory.
+    for entry in walk(dir.path()) {
+        let bytes = std::fs::read(&entry).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("PRIVATE KEY"), "{}", entry.display());
+    }
+    assert_eq!(aegis.ca_delete().await.unwrap().state, CaState::Missing);
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proxy_history_intercept_and_repeater_work_through_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let other = aegis.create_project("other").unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    assert!(status.running);
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    assert!(proxy.ip().is_loopback());
+
+    // Proxied and recorded, with the body stored raw and shown decoded.
+    let answer = through(proxy, get(server.port, "/a")).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let rows = completed(&aegis, &id, 1).await;
+    assert_eq!(rows[0].host, "lab.test");
+    assert_eq!(rows[0].path, "/a");
+    assert_eq!(rows[0].status, Some(200));
+    let view = aegis.exchange(&id, rows[0].id).unwrap();
+    let body = view.response.unwrap().body.unwrap();
+    assert_eq!(body.size, GZ.len() as u64);
+    assert!(body.raw.contains("\\x8b"), "raw keeps the gzip bytes");
+    assert_eq!(
+        body.decoded.as_deref(),
+        Some("hello from gzip, needle-in-body")
+    );
+    assert!(!body.binary);
+
+    // Full-text search over the decoded body, and its minimum length.
+    let search = |text: &str| HistoryQuery {
+        text: Some(text.to_owned()),
+        ..HistoryQuery::default()
+    };
+    assert_eq!(rows_len(&aegis, &id, search("needle-in-body")).await, 1);
+    assert_eq!(rows_len(&aegis, &id, search("absent-term")).await, 0);
+    let short = aegis.history(&id, search("ab"), None, 10).unwrap_err();
+    assert_eq!(short.code, ErrorCode::InvalidInput);
+    let bad = aegis
+        .history(&id, HistoryQuery::default(), Some("zz".to_owned()), 10)
+        .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidInput);
+
+    // Intercept: an edited request goes out as edited.
+    aegis.intercept_set(&id, true, false).unwrap();
+    let pending = tokio::spawn(through(proxy, get(server.port, "/held")));
+    let held = wait_held(&aegis, &id).await;
+    let detail = aegis.intercept_get(&id, held).unwrap();
+    assert!(
+        detail.text.starts_with("GET /held HTTP/1.1"),
+        "{}",
+        detail.text
+    );
+    let edited = detail.text.replacen("/held", "/edited", 1).replacen(
+        "\r\n\r\n",
+        "\r\nX-Edited: yes\r\n\r\n",
+        1,
+    );
+    aegis
+        .intercept_decide(
+            &id,
+            held,
+            HeldDecision::Edit {
+                text: edited,
+                update_length: false,
+            },
+        )
+        .unwrap();
+    assert!(pending.await.unwrap().starts_with("HTTP/1.1 200"));
+    let sent = server.requests();
+    assert!(
+        sent.iter()
+            .any(|r| r.starts_with("GET /edited") && r.contains("X-Edited: yes"))
+    );
+    assert!(!sent.iter().any(|r| r.starts_with("GET /held")));
+
+    // A dropped request never reaches the server.
+    let before = server.requests().len();
+    let pending = tokio::spawn(through(proxy, get(server.port, "/dropped")));
+    let held = wait_held(&aegis, &id).await;
+    aegis
+        .intercept_decide(&id, held, HeldDecision::Drop)
+        .unwrap();
+    assert!(pending.await.unwrap().starts_with("HTTP/1.1 502"));
+    assert_eq!(server.requests().len(), before);
+    let gone = aegis
+        .intercept_decide(&id, held, HeldDecision::Forward)
+        .unwrap_err();
+    assert_eq!(gone.code, ErrorCode::NotFound);
+    aegis.intercept_set(&id, false, false).unwrap();
+    // The setting is saved with the project.
+    assert!(!aegis.proxy_status(&id).unwrap().intercept_requests);
+
+    // Repeater from history, saved as a tab, sent and recorded.
+    let first = rows.last().unwrap().id;
+    let tab = aegis.repeater_from_exchange(&id, first).unwrap();
+    assert!(tab.id > 0);
+    assert!(tab.request.starts_with("GET /a HTTP/1.1"));
+    let before = server.requests().len();
+    let result = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    assert_eq!(result.tab_id, tab.id);
+    assert_eq!(result.response.unwrap().status, 200);
+    assert_eq!(server.requests().len(), before + 1);
+    let tabs = aegis.repeater_tabs(&id).unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].last_exchange, Some(result.exchange_id));
+    let repeated = aegis.exchange(&id, result.exchange_id).unwrap();
+    assert_eq!(repeated.row.source, aegis_model::HistorySource::Repeater);
+
+    // Out of scope: refused before any packet, and not recorded.
+    let count = aegis
+        .history(&id, HistoryQuery::default(), None, 500)
+        .unwrap()
+        .rows
+        .len();
+    let mut outside = tab.clone();
+    outside.id = 0;
+    outside.host = "elsewhere.test".to_owned();
+    outside.request = format!(
+        "GET / HTTP/1.1\r\nHost: elsewhere.test:{}\r\n\r\n",
+        server.port
+    );
+    let before = server.requests().len();
+    let refused = aegis.repeater_send(&id, outside).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert_eq!(server.requests().len(), before);
+    assert_eq!(
+        aegis
+            .history(&id, HistoryQuery::default(), None, 500)
+            .unwrap()
+            .rows
+            .len(),
+        count
+    );
+
+    // Projects do not mix.
+    assert_eq!(
+        rows_len(&aegis, &other.id, HistoryQuery::default()).await,
+        0
+    );
+    assert!(!aegis.proxy_status(&other.id).unwrap().running);
+
+    // Starting another project's proxy stops this one.
+    let switched = aegis.proxy_start(&other.id, 0).await.unwrap();
+    assert!(switched.running);
+    assert!(!aegis.proxy_status(&id).unwrap().running);
+    aegis.proxy_stop(&other.id).await.unwrap();
+
+    // Archiving stops a running proxy.
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    aegis.set_archived(&id, true).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(TcpStream::connect(proxy).await.is_err(), "listener closed");
+}
+
+async fn rows_len(aegis: &Aegis, id: &ProjectId, query: HistoryQuery) -> usize {
+    rows(aegis, id, query).await.len()
+}
+
+async fn wait_held(aegis: &Aegis, id: &ProjectId) -> u64 {
+    for _ in 0..400 {
+        if let Some(item) = aegis.intercept_list(id).unwrap().first() {
+            return item.id;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("nothing was held");
+}

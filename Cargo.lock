@@ -19,6 +19,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-browser"
+version = "0.1.0"
+dependencies = [
+ "aegis-model",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "aegis-ca"
 version = "0.1.0"
 dependencies = [
@@ -44,9 +54,13 @@ dependencies = [
 name = "aegis-core"
 version = "0.1.0"
 dependencies = [
+ "aegis-browser",
+ "aegis-ca",
+ "aegis-http",
  "aegis-lease",
  "aegis-model",
  "aegis-net",
+ "aegis-proxy",
  "aegis-scope",
  "aegis-store",
  "tempfile",

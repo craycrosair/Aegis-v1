@@ -3,6 +3,9 @@
 //!
 //! Every operation that depends on a project names it explicitly.
 
+mod browsers;
+mod capture;
+mod live;
 mod policy;
 
 use std::{
@@ -10,6 +13,10 @@ use std::{
     path::Path,
     sync::{Arc, Mutex, PoisonError},
 };
+
+use aegis_browser::Browsers;
+use aegis_ca::{CaStore, CertificateAuthority, Keyring, SecretServiceKeyring};
+use aegis_net::Egress;
 
 use tokio::sync::Semaphore;
 
@@ -66,6 +73,18 @@ struct Inner {
     authorities: Mutex<HashMap<ProjectId, Authority>>,
     /// Bounds the policy reads running on the blocking pool at once.
     policy_reads: Arc<Semaphore>,
+    /// The interception CA's files, and its key once unlocked.
+    ca: CaStore,
+    ca_key: Mutex<Option<Arc<CertificateAuthority>>>,
+    /// Every connection the proxy and Repeater make goes through this.
+    egress: std::result::Result<Arc<Egress>, String>,
+    /// The proxy that is running, if any, and whose it is.
+    proxy: Mutex<Option<live::Running>>,
+    /// Starting and stopping the proxy happen one at a time.
+    proxy_ops: tokio::sync::Mutex<()>,
+    /// Bounds the history writes running on the blocking pool at once.
+    record_slots: Arc<Semaphore>,
+    browsers: Browsers,
 }
 
 impl Inner {
@@ -133,7 +152,22 @@ pub struct Aegis {
 }
 
 impl Aegis {
+    /// The engine for the desktop: the Secret Service keyring and the system
+    /// resolver and trust store.
     pub fn open(data_dir: &Path) -> Self {
+        let egress = Egress::system()
+            .map(Arc::new)
+            .map_err(|e| format!("the network layer could not start: {e}"));
+        Self::open_with(data_dir, Arc::new(SecretServiceKeyring), egress)
+    }
+
+    /// The engine with the given keyring and network layer (tests use local
+    /// ones).
+    pub fn open_with(
+        data_dir: &Path,
+        keyring: Arc<dyn Keyring>,
+        egress: std::result::Result<Arc<Egress>, String>,
+    ) -> Self {
         let inner = Store::open(data_dir)
             .map(|store| {
                 Arc::new(Inner {
@@ -142,6 +176,13 @@ impl Aegis {
                     writes: Mutex::default(),
                     authorities: Mutex::default(),
                     policy_reads: Arc::new(Semaphore::new(policy::MAX_POLICY_READS)),
+                    ca: CaStore::new(data_dir.join("ca"), keyring),
+                    ca_key: Mutex::default(),
+                    egress,
+                    proxy: Mutex::default(),
+                    proxy_ops: tokio::sync::Mutex::default(),
+                    record_slots: Arc::new(Semaphore::new(capture::MAX_RECORD_WRITES)),
+                    browsers: Browsers::new(data_dir.join("browsers")),
                 })
             })
             .map_err(from_store);
@@ -235,6 +276,9 @@ impl Aegis {
     pub fn set_archived(&self, id: &ProjectId, archived: bool) -> Result<()> {
         let inner = self.inner()?;
         let result = inner.changing(id, || {
+            if archived {
+                inner.drop_proxy_of(id);
+            }
             let result = inner.store.set_archived(id, archived).map_err(from_store);
             inner.forget(id);
             result
@@ -251,6 +295,7 @@ impl Aegis {
     pub fn delete_project(&self, id: &ProjectId, confirm_name: &str) -> Result<()> {
         let inner = self.inner()?;
         let result = inner.changing(id, || {
+            inner.drop_proxy_of(id);
             inner.forget(id);
             inner
                 .store

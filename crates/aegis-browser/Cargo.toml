@@ -1,0 +1,19 @@
+[package]
+name = "aegis-browser"
+description = "Starts Firefox ESR and Chromium with Aegis-only profiles that use the proxy and trust the Aegis CA."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-model.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

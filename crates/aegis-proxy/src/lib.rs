@@ -158,7 +158,7 @@ impl Shared {
 pub struct Proxy {
     shared: Arc<Shared>,
     cancel: CancellationToken,
-    task: Option<JoinHandle<()>>,
+    task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl fmt::Debug for Proxy {
@@ -206,7 +206,7 @@ impl Proxy {
         Ok(Self {
             shared,
             cancel,
-            task: Some(task),
+            task: Mutex::new(Some(task)),
         })
     }
 
@@ -249,10 +249,15 @@ impl Proxy {
 
     /// Stops accepting, forwards anything held unchanged, and closes every
     /// connection.
-    pub async fn stop(mut self) {
+    pub async fn stop(&self) {
         self.cancel.cancel();
         self.shared.intercept.release_all();
-        if let Some(task) = self.task.take() {
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = task {
             let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
         }
         tracing::info!(bind = %self.shared.bind, "proxy stopped");
@@ -262,7 +267,12 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.cancel.cancel();
-        if let Some(task) = self.task.take() {
+        let task = self
+            .task
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = task {
             task.abort();
         }
     }

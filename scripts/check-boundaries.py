@@ -26,7 +26,11 @@ ALLOWED = {
     "aegis-ca": set(),
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-proxy": {"aegis-model", "aegis-scope", "aegis-net", "aegis-http", "aegis-ca"},
-    "aegis-core": {"aegis-model", "aegis-net", "aegis-scope", "aegis-store"},
+    "aegis-browser": {"aegis-model"},
+    "aegis-core": {
+        "aegis-model", "aegis-net", "aegis-scope", "aegis-store", "aegis-proxy", "aegis-ca",
+        "aegis-http", "aegis-browser",
+    },
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
 }
 
@@ -35,6 +39,7 @@ ALLOWED = {
 EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
+    "aegis-browser": "tempfile thiserror tracing",
     "aegis-core": "tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
@@ -99,7 +104,9 @@ NEVER = {
 # testing, and tests that need loopback servers to drive the real engine or
 # proxy through the real egress layer (SEC-1 F4). They bind 127.0.0.1 only.
 BAN_LIFTED = {
+    "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/engine_revocation.rs",
+    "crates/aegis-core/tests/live.rs",
     "crates/aegis-mcp/tests/protocol.rs",
     "crates/aegis-net/src/dial.rs",
     "crates/aegis-net/tests/support/mod.rs",

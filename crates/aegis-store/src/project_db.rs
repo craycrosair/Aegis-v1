@@ -134,6 +134,33 @@ enum CursorKind {
     Id(i64),
 }
 
+impl HistoryCursor {
+    /// An opaque form the UI can hand back unchanged.
+    #[must_use]
+    pub fn to_token(&self) -> String {
+        match self.kind {
+            CursorKind::Time { started_at, id } => format!("t{started_at}.{id}"),
+            CursorKind::Id(id) => format!("i{id}"),
+        }
+    }
+
+    /// Reads a token made by [`HistoryCursor::to_token`]. Anything else is
+    /// refused rather than guessed at.
+    #[must_use]
+    pub fn from_token(token: &str) -> Option<Self> {
+        let kind = if let Some(rest) = token.strip_prefix('t') {
+            let (started_at, id) = rest.split_once('.')?;
+            CursorKind::Time {
+                started_at: started_at.parse().ok()?,
+                id: id.parse().ok()?,
+            }
+        } else {
+            CursorKind::Id(token.strip_prefix('i')?.parse().ok()?)
+        };
+        Some(Self { kind })
+    }
+}
+
 /// Metadata-only history row returned by [`ProjectDb::history`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {

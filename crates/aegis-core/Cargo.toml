@@ -11,9 +11,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aegis-browser.workspace = true
+aegis-ca.workspace = true
+aegis-http.workspace = true
 aegis-lease.workspace = true
 aegis-model.workspace = true
 aegis-net.workspace = true
+aegis-proxy.workspace = true
 aegis-scope.workspace = true
 aegis-store.workspace = true
 tokio.workspace = true
@@ -21,3 +25,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio.workspace = true
