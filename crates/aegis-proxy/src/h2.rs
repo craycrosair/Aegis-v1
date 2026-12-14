@@ -340,7 +340,7 @@ impl Stream {
         let mut original = None;
         let mut note = None;
         let mut send_text = None;
-        if complete && self.shared.intercept.enabled(Direction::Request) {
+        if complete && self.shared.intercept.wants(Direction::Request) {
             let summary = HeldSummary {
                 id: 0,
                 direction: Direction::Request,
@@ -368,6 +368,11 @@ impl Stream {
                 Outcome::Edited(text) => {
                     original = Some(request_text.clone());
                     note = Some("edited in Intercept".to_owned());
+                    send_text = Some(text);
+                }
+                Outcome::Rewritten(text) => {
+                    original = Some(request_text.clone());
+                    note = Some(crate::h1::REWRITTEN.to_owned());
                     send_text = Some(text);
                 }
                 Outcome::Drop | Outcome::Expired => {
@@ -514,7 +519,8 @@ impl Stream {
             ..RecordedResponse::default()
         };
 
-        if self.shared.intercept.enabled(Direction::Response) {
+        if self.shared.intercept.wants(Direction::Response) {
+            let intercepting = self.shared.intercept.enabled(Direction::Response);
             let mut received = BytesMut::new();
             let ended = match collect(&mut rbody, &mut received).await {
                 Ok(ended) => ended,
@@ -528,8 +534,13 @@ impl Stream {
                 }
             };
             if !ended {
-                let reason = "the response is over 32 MiB and cannot be held in Intercept; \
-                              switch response interception off to receive it";
+                let reason = if intercepting {
+                    "the response is over 32 MiB and cannot be held in Intercept; \
+                     switch response interception off to receive it"
+                } else {
+                    "the response is over 32 MiB, too large for match and replace; \
+                     switch off the response rules to receive it"
+                };
                 error_reply(&mut respond, 502, reason).await;
                 recorded.error = Some(reason.to_owned());
                 recorded.duration_ms = Some(elapsed_ms(started));
@@ -559,12 +570,13 @@ impl Stream {
                     &self.cancel,
                 )
                 .await;
+            let by_rules = matches!(outcome, Outcome::Rewritten(_));
             let (out_parts, out_body) = match outcome {
                 Outcome::Forward => {
                     recorded.body = Kept::of(&received).into_body();
                     (rparts, received.freeze())
                 }
-                Outcome::Edited(edited) => {
+                Outcome::Edited(edited) | Outcome::Rewritten(edited) => {
                     let Ok(message) = parse_text_message(&edited) else {
                         return;
                     };
@@ -572,7 +584,11 @@ impl Stream {
                         return;
                     };
                     recorded.original = Some(text);
-                    recorded.note = Some("response edited in Intercept".to_owned());
+                    recorded.note = Some(if by_rules {
+                        crate::h1::REWRITTEN.to_owned()
+                    } else {
+                        "response edited in Intercept".to_owned()
+                    });
                     recorded.head = Some(edit::head_of(&edited).to_vec());
                     recorded.status = Some(response.status().as_u16());
                     recorded.mime = mime_of(

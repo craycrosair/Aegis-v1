@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aegis_model::Scheme;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
-use aegis_proxy::{Decision, Direction, Origin};
+use aegis_proxy::{Decision, Direction, Origin, RewriteRule, RewriteTarget};
 use bytes::Bytes;
 use support::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -545,4 +545,106 @@ async fn large_bodies_pass_whole_both_ways() {
         done[0].1.body.as_ref().unwrap().data == download,
         "recorded download differs"
     );
+}
+
+#[tokio::test]
+async fn match_and_replace_changes_both_ways_and_history_keeps_the_original() {
+    let origins = Origins::new();
+    let origin = h1_origin(Some(origins.tls("a.test", &[b"http/1.1"])), |_| {
+        ok("hello admin=false", &["Content-Type: text/plain"])
+    })
+    .await;
+    let running = start(&origins, &["a.test"], true).await;
+    let rule = |target, regex, pattern: &str, replacement: &str| RewriteRule {
+        enabled: true,
+        target,
+        regex,
+        pattern: pattern.to_owned(),
+        replacement: replacement.to_owned(),
+    };
+    running
+        .intercept
+        .set_rules(&[
+            rule(
+                RewriteTarget::RequestHead,
+                true,
+                "^User-Agent:.*$",
+                "User-Agent: Aegis",
+            ),
+            rule(RewriteTarget::RequestHead, false, "", "X-Added: 1"),
+            rule(
+                RewriteTarget::ResponseBody,
+                false,
+                "admin=false",
+                "admin=true",
+            ),
+            // Naming another host is refused when checked: never applied.
+            rule(
+                RewriteTarget::RequestHead,
+                true,
+                "^Host:.*$",
+                "Host: elsewhere.test",
+            ),
+        ])
+        .unwrap();
+    let authority = format!("a.test:{}", origin.port);
+    let (tunnel, _) = connect(running.proxy.address(), &authority).await;
+    let mut tls = tls_via(tunnel, running.ca.root_der(), "a.test", &[b"http/1.1"])
+        .await
+        .unwrap();
+    tls.write_all(
+        format!("GET /x HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: Firefox\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let (_, body) = read_response(&mut tls).await;
+    // The Host rule makes the request invalid, so no request rule applied.
+    assert_eq!(body, b"hello admin=true");
+    let seen = String::from_utf8(origin.seen.requests()[0].clone()).unwrap();
+    assert!(seen.contains("User-Agent: Firefox"), "{seen}");
+
+    // Without the Host rule the request rules apply.
+    running
+        .intercept
+        .set_rules(&[
+            rule(
+                RewriteTarget::RequestHead,
+                true,
+                "^User-Agent:.*$",
+                "User-Agent: Aegis",
+            ),
+            rule(RewriteTarget::RequestHead, false, "", "X-Added: 1"),
+        ])
+        .unwrap();
+    tls.write_all(
+        format!("GET /y HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: Firefox\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let (_, body) = read_response(&mut tls).await;
+    assert_eq!(body, b"hello admin=false");
+    let seen = String::from_utf8(origin.seen.requests()[1].clone()).unwrap();
+    assert!(
+        seen.contains("User-Agent: Aegis\r\nX-Added: 1\r\n"),
+        "{seen}"
+    );
+    assert!(!seen.contains("Firefox"), "{seen}");
+
+    let done = running.history.completed(2).await;
+    let (_, first_response) = &done[0];
+    assert_eq!(
+        first_response.note.as_deref(),
+        Some("changed by match and replace")
+    );
+    assert!(first_response.original.is_some());
+    assert_eq!(
+        first_response.body.as_ref().unwrap().data,
+        b"hello admin=true"
+    );
+    let (second_request, _) = &done[1];
+    assert_eq!(
+        second_request.note.as_deref(),
+        Some("changed by match and replace")
+    );
+    assert!(String::from_utf8_lossy(second_request.original.as_ref().unwrap()).contains("Firefox"));
 }

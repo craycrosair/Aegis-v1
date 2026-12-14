@@ -120,7 +120,7 @@ const nav = (p, name) => p.getByRole("navigation", { name: "Tools" }).getByRole(
   await page.keyboard.press("Escape");
   // Proxy sub-tabs.
   await nav(page, "Proxy");
-  for (const t of ["HTTP history", "Proxy settings"]) {
+  for (const t of ["HTTP history", "Match and replace", "Proxy settings"]) {
     await page.getByRole("tab", { name: t }).click();
     await audit(page, `proxy-${t.toLowerCase().replace(/[^a-z]+/g, "-")}`);
   }

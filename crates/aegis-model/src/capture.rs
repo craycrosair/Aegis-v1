@@ -528,3 +528,49 @@ pub struct SiteMap {
     /// More endpoints exist than were listed.
     pub truncated: bool,
 }
+
+/// What a match-and-replace rule changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchTarget {
+    RequestHead,
+    RequestBody,
+    ResponseHead,
+    ResponseBody,
+}
+
+/// A rule the proxy applies to messages as they pass. A head rule is tried
+/// on each line of the head; a line it empties is removed, and an empty
+/// pattern adds the replacement as a new line.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct MatchRule {
+    pub enabled: bool,
+    pub target: MatchTarget,
+    /// The pattern is a regular expression; otherwise literal text.
+    pub regex: bool,
+    pub pattern: String,
+    pub replacement: String,
+    pub comment: String,
+}
+
+impl std::fmt::Debug for MatchRule {
+    // Patterns and replacements can hold tokens; keep them out of logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MatchRule")
+            .field("enabled", &self.enabled)
+            .field("target", &self.target)
+            .field("regex", &self.regex)
+            .field("pattern_bytes", &self.pattern.len())
+            .field("replacement_bytes", &self.replacement.len())
+            .finish()
+    }
+}
+
+/// What the rules make of a sample message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct MatchTestResult {
+    /// The message after the rules, or None when no rule changed it.
+    pub changed: Option<String>,
+}

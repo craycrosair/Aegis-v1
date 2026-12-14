@@ -8,6 +8,7 @@ mod capture;
 mod db;
 mod environment;
 mod error;
+mod match_rule;
 mod project_db;
 mod sitemap;
 mod store;
@@ -26,6 +27,7 @@ pub use environment::{
     valid_variable_name,
 };
 pub use error::StoreError;
+pub use match_rule::{MAX_MATCH_RULES, MAX_RULE_COMMENT_CHARS};
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };

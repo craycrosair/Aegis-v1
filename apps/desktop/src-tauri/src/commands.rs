@@ -11,9 +11,10 @@ use aegis_core::Aegis;
 use aegis_model::{
     AccessReport, AccessRoleView, AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus,
     CaStatus, ChatContext, ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
-    ExchangeView, HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
-    ImportPreview, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
-    RepeaterTabView, ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
+    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
+    HistoryRow, ImportPreview, MatchRule, MatchTestResult, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScopeRuleInput, ScopeVerdict,
+    SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -280,6 +281,36 @@ pub(crate) async fn site_map(
     id: ProjectId,
 ) -> Result<SiteMap, AegisError> {
     run(aegis, move |a| a.site_map(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn match_rules(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<MatchRule>, AegisError> {
+    run(aegis, move |a| a.match_rules(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn match_rules_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rules: Vec<MatchRule>,
+) -> Result<Vec<MatchRule>, AegisError> {
+    run(aegis, move |a| a.match_rules_set(&id, rules)).await
+}
+
+#[tauri::command]
+pub(crate) async fn match_rules_test(
+    aegis: State<'_, Aegis>,
+    rules: Vec<MatchRule>,
+    direction: HeldDirection,
+    sample: String,
+) -> Result<MatchTestResult, AegisError> {
+    run(aegis, move |a| {
+        a.match_rules_test(&rules, direction, &sample)
+    })
+    .await
 }
 
 #[tauri::command]

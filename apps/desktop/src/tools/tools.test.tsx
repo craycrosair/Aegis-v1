@@ -26,6 +26,9 @@ import {
   repeaterSend,
   repeaterTabs,
   siteMap,
+  matchRules,
+  matchRulesSet,
+  matchRulesTest,
 } from "../api";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HeldItem } from "../bindings/HeldItem";
@@ -44,9 +47,13 @@ import { AccessView, MAX_ACCESS_REQUESTS, accessItem, addToQueue, roleProblem, t
 import type { AccessReport } from "../bindings/AccessReport";
 import { SiteMapView, buildTree, endpointsUnder, matchesFilter, origin } from "./SiteMapView";
 import type { SiteMapEntry } from "../bindings/SiteMapEntry";
+import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchReplaceView";
 
 vi.mock("../api", () => ({
   siteMap: vi.fn(),
+  matchRules: vi.fn(),
+  matchRulesSet: vi.fn(),
+  matchRulesTest: vi.fn(),
   accessRoles: vi.fn(),
   accessRoleSave: vi.fn(),
   accessRoleDelete: vi.fn(),
@@ -914,5 +921,63 @@ describe("Site map", () => {
     vi.mocked(siteMap).mockResolvedValue({ entries: [], truncated: false });
     render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
     expect(await screen.findByText("Nothing seen yet")).toBeTruthy();
+  });
+});
+
+describe("Match and replace", () => {
+  it("checks what it can before asking the engine", () => {
+    const head = blankRule();
+    expect(ruleProblem(head, 1)).toContain("give one");
+    expect(ruleProblem({ ...head, replacement: "X-A: 1" }, 1)).toBeNull();
+    expect(ruleProblem({ ...head, pattern: "a", replacement: "b\r\nX: 1" }, 2)).toContain("one line");
+    expect(ruleProblem({ ...head, target: "response_body" }, 3)).toContain("needs something to match");
+    expect(ruleProblem({ ...head, target: "response_body", pattern: "a", replacement: "b\nc" }, 3)).toBeNull();
+  });
+
+  it("moves a rule and leaves the ends alone", () => {
+    const a = { ...blankRule(), pattern: "a" };
+    const b = { ...blankRule(), pattern: "b" };
+    expect(moveRule([a, b], 0, 1).map((r) => r.pattern)).toEqual(["b", "a"]);
+    expect(moveRule([a, b], 0, -1).map((r) => r.pattern)).toEqual(["a", "b"]);
+    expect(moveRule([a, b], 1, 1).map((r) => r.pattern)).toEqual(["a", "b"]);
+  });
+
+  it("adds, saves and tries rules", async () => {
+    vi.mocked(matchRules).mockResolvedValue([]);
+    vi.mocked(matchRulesSet).mockImplementation((_id, rules) => Promise.resolve(rules));
+    vi.mocked(matchRulesTest).mockResolvedValue({ changed: "GET / HTTP/1.1\r\nX-A: 1\r\n\r\n" });
+    render(<MatchReplaceView projectId="p1" />);
+    await screen.findByText("No rules");
+    const save = screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(screen.getByLabelText("Rule 1 replace"), { target: { value: "X-A: 1" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(matchRulesSet).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(matchRulesSet).mock.calls[0]?.[1]).toEqual([
+      { enabled: true, target: "request_head", regex: false, pattern: "", replacement: "X-A: 1", comment: "" },
+    ]);
+    await screen.findByText(/Saved\./);
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Message to try"), { target: { value: "GET / HTTP/1.1\r\n\r\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Try rules" }));
+    const after = await screen.findByLabelText("Message after the rules");
+    expect(after.textContent).toContain("X-A: 1");
+    expect(vi.mocked(matchRulesTest).mock.calls[0]?.[1]).toBe("request");
+  });
+
+  it("shows the engine's reason when it refuses a rule", async () => {
+    vi.mocked(matchRules).mockResolvedValue([]);
+    vi.mocked(matchRulesSet).mockRejectedValue({ code: "invalid_input", message: "rule 1: the regular expression is not valid" });
+    render(<MatchReplaceView projectId="p1" />);
+    await screen.findByText("No rules");
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(screen.getByLabelText("Rule 1 applies to"), { target: { value: "request_body" } });
+    fireEvent.change(screen.getByLabelText("Rule 1 match"), { target: { value: "(" } });
+    fireEvent.click(screen.getByLabelText("Rule 1 is a regular expression"));
+    fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("rule 1");
   });
 });

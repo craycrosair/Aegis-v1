@@ -30,6 +30,7 @@ const PATHS = {
   file: "M6 3h8l4 4v14H6zM14 3v4h4",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   bug: "M9 8a3 3 0 0 1 6 0v1H9zM7 11h10v4a5 5 0 0 1-10 0zM3 11h4M17 11h4M4 18l3-2M20 18l-3-2",
+  swap: "M4 8h15l-3-3M20 16H5l3 3",
   list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
 } as const;

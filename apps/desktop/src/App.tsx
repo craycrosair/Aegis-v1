@@ -46,6 +46,7 @@ import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ScopeView } from "./views/ScopeView";
+import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { StartView } from "./views/StartView";
@@ -62,7 +63,7 @@ export type ViewId =
   | "agents"
   | "settings";
 
-type ProxyTab = "intercept" | "history" | "settings";
+type ProxyTab = "intercept" | "history" | "match" | "settings";
 type TargetTab = "sitemap" | "scope";
 
 interface ToolTab {
@@ -96,6 +97,7 @@ const TARGET_TABS: Array<{ id: TargetTab; label: string }> = [
 const PROXY_TABS: Array<{ id: ProxyTab; label: string }> = [
   { id: "intercept", label: "Intercept" },
   { id: "history", label: "HTTP history" },
+  { id: "match", label: "Match and replace" },
   { id: "settings", label: "Proxy settings" },
 ];
 
@@ -753,7 +755,7 @@ function AppShell({ initial }: AppProps) {
         role="tabpanel"
         id={`panel-proxy-${proxyTab}`}
         aria-labelledby={`tab-proxy-${proxyTab}`}
-        className={proxyTab === "settings" ? "ws-scroll" : "ws-body"}
+        className={proxyTab === "settings" || proxyTab === "match" ? "ws-scroll" : "ws-body"}
       >
         {proxyTab === "intercept" && (
           <InterceptView key={projectId} projectId={projectId} onOpenProxy={() => setProxyTab("settings")} />
@@ -767,6 +769,7 @@ function AppShell({ initial }: AppProps) {
             onSendToAccess={handleSendToAccess}
           />
         )}
+        {proxyTab === "match" && <MatchReplaceView key={projectId} projectId={projectId} />}
         {proxyTab === "settings" && <ProxyView key={projectId} projectId={projectId} />}
       </div>
     </>
@@ -857,7 +860,7 @@ function AppShell({ initial }: AppProps) {
   };
 
   const workspace =
-    hasOpenProject && (activeView === "repeater" || (activeView === "proxy" && proxyTab !== "settings"));
+    hasOpenProject && (activeView === "repeater" || (activeView === "proxy" && proxyTab !== "settings" && proxyTab !== "match"));
   const proxyLayout = hasOpenProject && (activeView === "proxy" || activeView === "target");
 
   if (!started) {

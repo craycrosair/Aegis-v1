@@ -24,6 +24,7 @@ mod io;
 mod listener;
 mod record;
 pub mod repeater;
+mod rewrite;
 mod tunnel;
 
 use std::collections::HashMap;
@@ -43,6 +44,10 @@ pub use intercept::{
 };
 pub use record::{
     BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder,
+};
+pub use rewrite::{
+    MAX_PATTERN_BYTES, MAX_REPLACEMENT_BYTES, MAX_RULES, RewriteRule, RewriteTarget, Rewriter,
+    RuleError,
 };
 
 /// True when a failure only means the scope changed since the connection was

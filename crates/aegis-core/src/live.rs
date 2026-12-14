@@ -13,13 +13,14 @@ use aegis_http::escape_for_display;
 use aegis_model::{
     AegisError, CaProtection, CaState, CaStatus, ErrorCode, ExchangeAnnotation, ExchangeView,
     HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
-    ProjectId, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion,
-    SiteMap, TagCount,
+    MatchRule, MatchTarget, MatchTestResult, ProjectId, ProxyStatus, RepeaterResponse,
+    RepeaterResult, RepeaterTabView, RepeaterVersion, SiteMap, TagCount,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldSummary, Intercept, Proxy, ProxyDeps,
+    RewriteRule, RewriteTarget, Rewriter,
 };
 use aegis_store::{
     Annotation, ExchangeDetail, HistoryCursor, InterceptSettings, ProjectDb, RepeaterTab,
@@ -41,6 +42,29 @@ pub(crate) struct Running {
     project: ProjectId,
     proxy: Arc<Proxy>,
     intercept: Arc<Intercept>,
+}
+
+fn rewrite_rules(rules: &[MatchRule]) -> Vec<RewriteRule> {
+    rules
+        .iter()
+        .map(|r| RewriteRule {
+            enabled: r.enabled,
+            target: match r.target {
+                MatchTarget::RequestHead => RewriteTarget::RequestHead,
+                MatchTarget::RequestBody => RewriteTarget::RequestBody,
+                MatchTarget::ResponseHead => RewriteTarget::ResponseHead,
+                MatchTarget::ResponseBody => RewriteTarget::ResponseBody,
+            },
+            regex: r.regex,
+            pattern: r.pattern.clone(),
+            replacement: r.replacement.clone(),
+        })
+        .collect()
+}
+
+/// Compiles match-and-replace rules, or says which rule is wrong and why.
+fn rewriter(rules: &[MatchRule]) -> Result<Rewriter> {
+    Rewriter::new(&rewrite_rules(rules)).map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))
 }
 
 fn ca_error(e: CaError) -> AegisError {
@@ -362,14 +386,18 @@ impl Aegis {
             }
             let this = self.clone();
             let owned = id.clone();
-            let (db, settings) = blocking(move || {
+            let (db, settings, rules) = blocking(move || {
                 let db = this.db(&owned)?;
                 let settings = db.intercept_settings().map_err(from_store)?;
-                Ok((db, settings))
+                let rules = db.match_rules().map_err(from_store)?;
+                Ok((db, settings, rules))
             })
             .await?;
             let intercept = Arc::new(Intercept::new(HOLD_TIMEOUT));
             intercept.set(settings.requests, settings.responses);
+            intercept
+                .set_rules(&rewrite_rules(&rules))
+                .map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))?;
             let deps = ProxyDeps {
                 egress,
                 policy: Arc::new(self.policy(id)?),
@@ -440,6 +468,50 @@ impl Aegis {
             self.proxy_status(id)
         })();
         self.audited("intercept_set", Some(id), result)
+    }
+
+    // ---- Match and replace -------------------------------------------------
+
+    /// The project's match-and-replace rules, in the order they apply.
+    pub fn match_rules(&self, id: &ProjectId) -> Result<Vec<MatchRule>> {
+        self.db(id)?.match_rules().map_err(from_store)
+    }
+
+    /// Checks, saves and, if the project's proxy runs, applies the rules at
+    /// once. Nothing is saved when a rule is wrong.
+    pub fn match_rules_set(&self, id: &ProjectId, rules: Vec<MatchRule>) -> Result<Vec<MatchRule>> {
+        let result = (|| {
+            let compiled = rewrite_rules(&rules);
+            Rewriter::new(&compiled).map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))?;
+            let db = self.db(id)?;
+            db.set_match_rules(&rules).map_err(from_store)?;
+            if let Some(running) = self.inner()?.running_for(id) {
+                running
+                    .intercept
+                    .set_rules(&compiled)
+                    .map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))?;
+            }
+            Ok(rules)
+        })();
+        self.audited("match_rules_set", Some(id), result)
+    }
+
+    /// What the rules, saved or not, make of a sample message. Sends nothing.
+    pub fn match_rules_test(
+        &self,
+        rules: &[MatchRule],
+        direction: HeldDirection,
+        sample: &str,
+    ) -> Result<MatchTestResult> {
+        let engine = rewriter(rules)?;
+        let direction = match direction {
+            HeldDirection::Request => Direction::Request,
+            HeldDirection::Response => Direction::Response,
+        };
+        let changed = engine
+            .apply(direction, sample.as_bytes())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        Ok(MatchTestResult { changed })
     }
 
     pub fn intercept_list(&self, id: &ProjectId) -> Result<Vec<HeldItem>> {

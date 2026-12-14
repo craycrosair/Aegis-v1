@@ -7,11 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio_util::sync::CancellationToken;
+
+use crate::rewrite::{RewriteRule, Rewriter, RuleError};
 
 /// At most this many messages are held at once; a client that would hold
 /// another waits (back-pressure, never loss).
@@ -96,6 +98,8 @@ pub(crate) enum Outcome {
     Forward,
     /// The edited message, already checked and in wire form.
     Edited(Vec<u8>),
+    /// Changed by match and replace only, already checked and in wire form.
+    Rewritten(Vec<u8>),
     Drop,
     Expired,
 }
@@ -129,6 +133,7 @@ struct State {
 /// The queue shared by every proxy connection and the engine.
 pub struct Intercept {
     state: Mutex<State>,
+    rewriter: RwLock<Arc<Rewriter>>,
     slots: Arc<Semaphore>,
     changed: watch::Sender<u64>,
     timeout: Duration,
@@ -171,10 +176,35 @@ impl Intercept {
     pub fn new(timeout: Duration) -> Self {
         Self {
             state: Mutex::new(State::default()),
+            rewriter: RwLock::new(Arc::new(Rewriter::default())),
             slots: Arc::new(Semaphore::new(MAX_HELD)),
             changed: watch::channel(0).0,
             timeout,
         }
+    }
+
+    /// Replaces the match-and-replace rules; messages already passing keep
+    /// the rules they started with.
+    pub fn set_rules(&self, rules: &[RewriteRule]) -> Result<(), RuleError> {
+        let compiled = Arc::new(Rewriter::new(rules)?);
+        *self
+            .rewriter
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = compiled;
+        Ok(())
+    }
+
+    fn rewriter(&self) -> Arc<Rewriter> {
+        self.rewriter
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// True when messages going this way must be read whole and passed to
+    /// [`Self::hold`]: interception is on, or a rule changes them.
+    pub(crate) fn wants(&self, direction: Direction) -> bool {
+        self.enabled(direction) || self.rewriter().applies_to(direction)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -281,8 +311,20 @@ impl Intercept {
         validate: Validator,
         cancel: &CancellationToken,
     ) -> Outcome {
+        // Match and replace first, so Intercept shows the changed message.
+        let (text, rewritten) = match self.rewriter().apply(summary.direction, &text) {
+            // A rule that makes the message invalid (or names another host)
+            // is not applied; the message goes as received.
+            Some(changed) => match validate(&changed, true) {
+                Ok(wire) => (changed, Some(wire)),
+                Err(_) => (text, None),
+            },
+            None => (text, None),
+        };
+        let unchanged =
+            |rewritten: Option<Vec<u8>>| rewritten.map_or(Outcome::Forward, Outcome::Rewritten);
         if !self.enabled(summary.direction) {
-            return Outcome::Forward;
+            return unchanged(rewritten);
         }
         let permit = tokio::select! {
             biased;
@@ -301,7 +343,7 @@ impl Intercept {
                 Direction::Response => state.responses,
             };
             if !on {
-                return Outcome::Forward;
+                return unchanged(rewritten);
             }
             state.next += 1;
             let id = state.next;
@@ -328,7 +370,10 @@ impl Intercept {
             },
         };
         drop(permit);
-        outcome
+        match outcome {
+            Outcome::Forward => unchanged(rewritten),
+            other => other,
+        }
     }
 }
 

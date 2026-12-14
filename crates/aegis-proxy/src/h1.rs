@@ -24,6 +24,9 @@ use crate::record::{
     BODY_KEEP, Body, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of, now_ms,
 };
 
+/// The history note on a message that match and replace changed.
+pub(crate) const REWRITTEN: &str = "changed by match and replace";
+
 /// Waiting for the browser's next request on a kept-alive connection.
 pub(crate) const IDLE: Duration = Duration::from_secs(120);
 /// Waiting for the server's response head.
@@ -232,7 +235,7 @@ impl Exchange<'_> {
         // Intercept: requests.
         let mut original = None;
         let mut note = None;
-        if !streamed && self.shared.intercept.enabled(Direction::Request) {
+        if !streamed && self.shared.intercept.wants(Direction::Request) {
             let summary = HeldSummary {
                 id: 0,
                 direction: Direction::Request,
@@ -260,6 +263,10 @@ impl Exchange<'_> {
                 Outcome::Edited(edited) => {
                     original = Some(std::mem::replace(&mut wire, edited));
                     note = Some("edited in Intercept".to_owned());
+                }
+                Outcome::Rewritten(edited) => {
+                    original = Some(std::mem::replace(&mut wire, edited));
+                    note = Some(REWRITTEN.to_owned());
                 }
                 Outcome::Drop | Outcome::Expired => {
                     let (status, reason) = if outcome == Outcome::Drop {
@@ -428,7 +435,8 @@ impl Exchange<'_> {
             }
         };
 
-        let hold = self.shared.intercept.enabled(Direction::Response)
+        let intercepting = self.shared.intercept.enabled(Direction::Response);
+        let hold = self.shared.intercept.wants(Direction::Response)
             && !matches!(framing, Framing::Length(n) if n > BODY_KEEP as u64);
         let upstream_reusable = framing != Framing::UntilClose && !response_closes(&response_head);
         let mut client_must_close = framing == Framing::UntilClose;
@@ -445,11 +453,14 @@ impl Exchange<'_> {
             {
                 *upstream = None;
                 let reason = match e {
-                    ParseError::BodyTooLarge(_) => {
+                    ParseError::BodyTooLarge(_) if intercepting => {
                         "the response is over 32 MiB and cannot be held \
                         in Intercept; switch response interception off to receive it"
                             .to_owned()
                     }
+                    ParseError::BodyTooLarge(_) => "the response is over 32 MiB, too large for \
+                        match and replace; switch off the response rules to receive it"
+                        .to_owned(),
                     other => format!("the server's response body could not be read: {other}"),
                 };
                 reply(out, 502, &reason).await;
@@ -484,14 +495,19 @@ impl Exchange<'_> {
             let mut received = response_head.raw.clone();
             received.extend_from_slice(&raw_body);
             let dropped = matches!(outcome, Outcome::Drop);
+            let by_rules = matches!(outcome, Outcome::Rewritten(_));
             let to_send = match outcome {
                 Outcome::Forward => {
                     response.body = Body::from_capture(capture);
                     Some(received)
                 }
-                Outcome::Edited(edited) => {
+                Outcome::Edited(edited) | Outcome::Rewritten(edited) => {
                     response.original = Some(received);
-                    response.note = Some("response edited in Intercept".to_owned());
+                    response.note = Some(if by_rules {
+                        REWRITTEN.to_owned()
+                    } else {
+                        "response edited in Intercept".to_owned()
+                    });
                     if let Ok(Some((edited_head, used))) =
                         parse_response_head(&edited, &Limits::default())
                     {

@@ -10,6 +10,9 @@ import type { BrowserKind } from "./bindings/BrowserKind";
 import type { BrowserStatus } from "./bindings/BrowserStatus";
 import type { CaStatus } from "./bindings/CaStatus";
 import type { ChatContext } from "./bindings/ChatContext";
+import type { HeldDirection } from "./bindings/HeldDirection";
+import type { MatchRule } from "./bindings/MatchRule";
+import type { MatchTestResult } from "./bindings/MatchTestResult";
 import type { ChatView } from "./bindings/ChatView";
 import type { EnvironmentView } from "./bindings/EnvironmentView";
 import type { Environments } from "./bindings/Environments";
@@ -188,6 +191,24 @@ export function historyTags(id: ProjectId): Promise<TagCount[]> {
 /** Every endpoint in history, grouped by origin, method and path. */
 export function siteMap(id: ProjectId): Promise<SiteMap> {
   return invoke<SiteMap>("site_map", { id });
+}
+
+// Match and replace: rules the proxy applies to messages as they pass.
+
+export function matchRules(id: ProjectId): Promise<MatchRule[]> {
+  return invoke<MatchRule[]>("match_rules", { id });
+}
+
+export function matchRulesSet(id: ProjectId, rules: MatchRule[]): Promise<MatchRule[]> {
+  return invoke<MatchRule[]>("match_rules_set", { id, rules });
+}
+
+export function matchRulesTest(
+  rules: MatchRule[],
+  direction: HeldDirection,
+  sample: string,
+): Promise<MatchTestResult> {
+  return invoke<MatchTestResult>("match_rules_test", { rules, direction, sample });
 }
 
 // Environments: variables Repeater writes into a request where it says {{name}}.

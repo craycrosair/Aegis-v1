@@ -22,8 +22,9 @@ use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
 use aegis_model::{
     AccessHeader, AccessRoleView, AccessVerdict, CaState, EnvVariable, EnvironmentView, ErrorCode,
-    ExchangeAnnotation, HeldDecision, Highlight, HistoryQuery, HostKind, ProjectId,
-    RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput, TagCount,
+    ExchangeAnnotation, HeldDecision, HeldDirection, Highlight, HistoryQuery, HostKind, MatchRule,
+    MatchTarget, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput,
+    TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -847,4 +848,104 @@ async fn access_testing_replays_history_as_each_role() {
         "{:?}",
         refused.rows[0].problem
     );
+}
+
+fn match_rule(target: MatchTarget, regex: bool, pattern: &str, replacement: &str) -> MatchRule {
+    MatchRule {
+        enabled: true,
+        target,
+        regex,
+        pattern: pattern.to_owned(),
+        replacement: replacement.to_owned(),
+        comment: String::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn match_and_replace_rules_are_saved_checked_and_applied_to_the_running_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let project = aegis.create_project("rules").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    // A wrong rule is refused with its position, and nothing is saved.
+    let bad = aegis
+        .match_rules_set(
+            &id,
+            vec![
+                match_rule(MatchTarget::RequestHead, false, "", "X-Added: 1"),
+                match_rule(MatchTarget::RequestBody, true, "(", "x"),
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidInput);
+    assert!(bad.message.contains("rule 2"), "{}", bad.message);
+    assert!(aegis.match_rules(&id).unwrap().is_empty());
+
+    // The preview needs no project and sends nothing.
+    let preview = aegis
+        .match_rules_test(
+            &[match_rule(
+                MatchTarget::ResponseBody,
+                false,
+                "needle",
+                "thread",
+            )],
+            HeldDirection::Response,
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nneedle",
+        )
+        .unwrap();
+    assert_eq!(
+        preview.changed.as_deref(),
+        Some("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nthread")
+    );
+    let untouched = aegis
+        .match_rules_test(
+            &[match_rule(MatchTarget::RequestBody, false, "zzz", "y")],
+            HeldDirection::Request,
+            "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+        )
+        .unwrap();
+    assert_eq!(untouched.changed, None);
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+
+    // Saved while the proxy runs: applied to the next request at once.
+    let rules = vec![match_rule(
+        MatchTarget::RequestHead,
+        false,
+        "",
+        "X-Aegis-Rule: added",
+    )];
+    assert_eq!(aegis.match_rules_set(&id, rules.clone()).unwrap(), rules);
+    assert_eq!(aegis.match_rules(&id).unwrap(), rules);
+    let answer = through(proxy, get(server.port, "/ruled")).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    completed(&aegis, &id, 1).await;
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.contains("/ruled") && r.contains("X-Aegis-Rule: added")),
+        "{:?}",
+        server.requests()
+    );
+
+    // Loaded again when the proxy starts.
+    aegis.proxy_stop(&id).await.unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let answer = through(proxy, get(server.port, "/again")).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    completed(&aegis, &id, 2).await;
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.contains("/again") && r.contains("X-Aegis-Rule: added"))
+    );
+    aegis.proxy_stop(&id).await.unwrap();
 }

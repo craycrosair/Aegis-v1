@@ -186,6 +186,7 @@ dependencies = [
  "bytes",
  "h2",
  "http",
+ "regex",
  "rustls",
  "tempfile",
  "thiserror 2.0.21",

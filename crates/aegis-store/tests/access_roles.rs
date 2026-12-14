@@ -142,7 +142,7 @@ fn a_version_4_project_is_upgraded_in_place() {
     {
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TABLE access_role_header; DROP TABLE access_role; PRAGMA user_version = 4;",
+            "DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role; PRAGMA user_version = 4;",
         )
         .unwrap();
     }
@@ -154,5 +154,5 @@ fn a_version_4_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }

@@ -15,20 +15,26 @@ use aegis_model::{
     CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
     HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow, HistorySource,
-    HostKind, ImportPreview, ImportedRequest, MessageView, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
-    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SiteMap,
-    SiteMapEntry, TagCount,
+    HostKind, ImportPreview, ImportedRequest, MatchRule, MatchTarget, MatchTestResult, MessageView,
+    Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
+    RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRule,
+    ScopeRuleInput, ScopeVerdict, SiteMap, SiteMapEntry, TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 63], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 66], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
         ("SiteMap.ts", SiteMap::export_to_string(&cfg)?),
+        ("MatchRule.ts", MatchRule::export_to_string(&cfg)?),
+        ("MatchTarget.ts", MatchTarget::export_to_string(&cfg)?),
+        (
+            "MatchTestResult.ts",
+            MatchTestResult::export_to_string(&cfg)?,
+        ),
         ("SiteMapEntry.ts", SiteMapEntry::export_to_string(&cfg)?),
         ("AccessCell.ts", AccessCell::export_to_string(&cfg)?),
         ("AccessHeader.ts", AccessHeader::export_to_string(&cfg)?),
