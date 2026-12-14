@@ -1,3 +1,13 @@
+aegis (0.7.0) unstable; urgency=medium
+
+  * New aegis-oob out-of-band interaction server: a standalone,
+    self-hosted binary with authoritative DNS, HTTP and HTTPS
+    listeners and a loopback-only polling API guarded by a shared
+    secret, for detecting blind out-of-band callbacks. It is off the
+    application's egress path and not launched by the desktop app.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 02:10:00 +0530
+
 aegis (0.6.0) unstable; urgency=medium
 
   * Scanner: active checks now cover server-side template injection,
