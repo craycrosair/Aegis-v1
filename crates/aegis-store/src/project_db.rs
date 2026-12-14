@@ -21,7 +21,7 @@ use crate::{
 
 const MAX_HISTORY_LIMIT: u32 = 500;
 
-pub(crate) const HISTORY_COLUMNS: &str = "e.id, e.source, e.redirect_of, e.started_at, e.duration_ms, \
+pub(crate) const HISTORY_COLUMNS: &str = "e.id, coalesce(e.tool, e.source), e.redirect_of, e.started_at, e.duration_ms, \
     e.scheme, e.host, e.port, e.remote_ip, e.http_version, e.method, e.path, \
     e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error, e.note, \
     (e.original_request IS NOT NULL OR e.original_response IS NOT NULL), e.comment, e.highlight, \
@@ -38,6 +38,9 @@ pub enum ExchangeSource {
     Repeater,
     Operation,
     Import,
+    Intruder,
+    Scanner,
+    Sequencer,
 }
 
 impl ExchangeSource {
@@ -48,6 +51,17 @@ impl ExchangeSource {
             Self::Repeater => "repeater",
             Self::Operation => "operation",
             Self::Import => "import",
+            Self::Intruder => "intruder",
+            Self::Scanner => "scanner",
+            Self::Sequencer => "sequencer",
+        }
+    }
+
+    /// The `source` and `tool` columns this origin is stored as.
+    pub(crate) const fn columns(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Intruder | Self::Scanner | Self::Sequencer => ("repeater", Some(self.as_str())),
+            other => (other.as_str(), None),
         }
     }
 
@@ -57,6 +71,9 @@ impl ExchangeSource {
             "repeater" => Ok(Self::Repeater),
             "operation" => Ok(Self::Operation),
             "import" => Ok(Self::Import),
+            "intruder" => Ok(Self::Intruder),
+            "scanner" => Ok(Self::Scanner),
+            "sequencer" => Ok(Self::Sequencer),
             _ => Err(StoreError::Corrupt),
         }
     }
@@ -133,6 +150,8 @@ pub struct HistoryFilter {
     pub highlight: Option<Highlight>,
     /// Has a comment, a highlight or a tag (true), or none of them (false).
     pub annotated: Option<bool>,
+    /// Made by this tool, or captured by the proxy.
+    pub source: Option<ExchangeSource>,
 }
 
 /// Keyset pagination cursor returned by [`ProjectDb::history`].
@@ -551,12 +570,13 @@ fn insert_exchange(tx: &rusqlite::Transaction<'_>, ex: &NewExchange) -> Result<i
                 "INSERT INTO exchange (
                     source, started_at, duration_ms, scheme, host, port, remote_ip,
                     http_version, method, path, status, mime, request_size,
-                    response_size, request_head, response_head, in_scope, error
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    response_size, request_head, response_head, in_scope, error, tool
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )
             .map_err(map_sqlite_err)?;
+        let (source, tool) = ex.source.columns();
         stmt.execute(rusqlite::params![
-            ex.source.as_str(),
+            source,
             ex.started_at,
             ex.duration_ms,
             ex.scheme.as_str(),
@@ -574,6 +594,7 @@ fn insert_exchange(tx: &rusqlite::Transaction<'_>, ex: &NewExchange) -> Result<i
             ex.response_head,
             i64::from(ex.in_scope),
             ex.error,
+            tool,
         ])
         .map_err(map_sqlite_err)?;
         tx.last_insert_rowid()
@@ -707,6 +728,19 @@ fn build_history_query(
     if let Some(tag) = filter.tag.as_deref() {
         conditions.push("e.id IN (SELECT exchange_id FROM exchange_tag WHERE tag = ?)");
         params.push(Value::Text(tag.to_owned()));
+    }
+    if let Some(source) = filter.source {
+        let (column, tool) = source.columns();
+        match tool {
+            Some(tool) => {
+                conditions.push("e.tool = ?");
+                params.push(Value::Text(tool.to_owned()));
+            }
+            None => {
+                conditions.push("e.source = ? AND e.tool IS NULL");
+                params.push(Value::Text(column.to_owned()));
+            }
+        }
     }
     if let Some(highlight) = filter.highlight {
         conditions.push("e.highlight = ?");

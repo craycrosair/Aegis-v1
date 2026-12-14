@@ -38,7 +38,7 @@ until one is open.
 
 Top bar: Kiro and the "Aegis" name, the project switcher, Ctrl+K and the Kiro
 button. Tool tabs (D19), in Burp's order: Dashboard, Target, Proxy, Repeater,
-Access, Decoder, Comparer, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
+Access, Decoder, Comparer, Logger, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
 opens first, since a new project is set up there). Proxy has four sub-tabs:
 Intercept, HTTP history, Match and replace, and Proxy settings. Main pane: a scrolling page, or for
 Proxy and Repeater a workspace that fills the pane. Status bar: agent channel,
@@ -49,6 +49,10 @@ The UI keeps no current project in the backend: every tool command names its
 project. The shell polls `proxy_status` every 2 seconds, because the app grants
 no Tauri event permissions. Opening another project stops the previous project's
 proxy.
+
+Proxy's HTTP history lists what the proxy captured. Logger is the same view
+(`HistoryView` with `logger`) over every request any tool made, with a Tool column
+and a Tool filter (`HistoryQuery.source`).
 
 Match and replace (`tools/MatchReplaceView.tsx`) edits the project's ordered rule
 list and saves it as a whole (`match_rules_set`); the engine checks every rule

@@ -19,6 +19,10 @@ pub const BODY_KEEP: usize = 32 * 1024 * 1024;
 pub enum Origin {
     Proxy,
     Repeater,
+    /// Sent by an Aegis tool on the operator's behalf, as Repeater sends.
+    Intruder,
+    Scanner,
+    Sequencer,
 }
 
 /// A body as it was sent: content coding kept, transfer coding removed.

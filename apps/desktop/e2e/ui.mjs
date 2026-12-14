@@ -108,7 +108,7 @@ await test("dashboard and project views render without console errors", async ()
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   await page.getByText("Targets in scope").waitFor();
   await shot(page, "04-dashboard");
-  for (const [name, file] of [["Target", "05-target"], ["Proxy", "05b-proxy"], ["Repeater", "05c-repeater"], ["Access", "05c2-access"], ["Decoder", "05d-decoder"], ["Comparer", "05e-comparer"], ["Settings", "06-settings"], ["Projects", "07-projects"], ["Agents", "08-agents"]]) {
+  for (const [name, file] of [["Target", "05-target"], ["Proxy", "05b-proxy"], ["Repeater", "05c-repeater"], ["Access", "05c2-access"], ["Decoder", "05d-decoder"], ["Comparer", "05e-comparer"], ["Logger", "05f-logger"], ["Settings", "06-settings"], ["Projects", "07-projects"], ["Agents", "08-agents"]]) {
     await page.getByRole("button", { name, exact: true }).click();
     await page.waitForTimeout(100);
     await noOverflow(page, name);
@@ -285,7 +285,7 @@ await test("minimum window size (760x480) has no overflow", async () => {
 
 await test("only known commands were called and nothing left localhost", async () => {
   const { ctx, page } = await session("project");
-  for (const n of ["Target", "Proxy", "Repeater", "Access", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
+  for (const n of ["Target", "Proxy", "Repeater", "Access", "Decoder", "Comparer", "Logger", "Settings", "Projects", "Agents"]) {
     await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: n, exact: true }).click();
   }
   await page.keyboard.press("Control+l");

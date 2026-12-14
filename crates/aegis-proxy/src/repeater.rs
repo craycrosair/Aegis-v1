@@ -315,6 +315,18 @@ pub async fn send(
     request: &RepeaterRequest,
     cancel: &CancellationToken,
 ) -> Result<Sent, RepeaterError> {
+    send_as(Origin::Repeater, egress, policy, recorder, request, cancel).await
+}
+
+/// [`send`] for another tool, which history names as the sender.
+pub async fn send_as(
+    origin: Origin,
+    egress: &Egress,
+    policy: &dyn Policy,
+    recorder: &dyn Recorder,
+    request: &RepeaterRequest,
+    cancel: &CancellationToken,
+) -> Result<Sent, RepeaterError> {
     let prepared = prepare(request)?;
     let (scope, settings) = policy
         .current()
@@ -330,7 +342,7 @@ pub async fn send(
 
     let started = Instant::now();
     let record = RecordedRequest {
-        origin: Origin::Repeater,
+        origin,
         started_at: now_ms(),
         scheme: request.scheme,
         host: prepared.destination.host().to_string(),

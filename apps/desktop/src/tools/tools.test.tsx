@@ -182,7 +182,13 @@ describe("history filters", () => {
     tag: "",
     highlight: "" as const,
     annotated: "" as const,
+    source: "" as const,
   };
+
+  it("maps the tool filter", () => {
+    expect(toQuery(empty)).toMatchObject({ source: null });
+    expect(toQuery({ ...empty, source: "intruder" })).toMatchObject({ source: "intruder" });
+  });
 
   it("maps the form to a query", () => {
     expect(toQuery({ ...empty, status: "4xx", host: " Shop.Example.Test ", scope: "in" })).toMatchObject({

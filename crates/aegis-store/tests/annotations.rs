@@ -258,7 +258,7 @@ fn a_version_2_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.3.0 wrote.
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag;
              DROP INDEX exchange_highlight;
@@ -291,5 +291,5 @@ fn a_version_2_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
 }

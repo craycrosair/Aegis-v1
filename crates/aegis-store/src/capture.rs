@@ -256,10 +256,10 @@ impl ProjectDb {
         tx.execute(
             "INSERT INTO exchange (
                 source, started_at, scheme, host, port, http_version, method, path,
-                request_size, request_head, request_body, in_scope, note, original_request
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                request_size, request_head, request_body, in_scope, note, original_request, tool
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             rusqlite::params![
-                request.source.as_str(),
+                request.source.columns().0,
                 request.started_at,
                 request.scheme.as_str(),
                 request.host,
@@ -273,6 +273,7 @@ impl ProjectDb {
                 i64::from(request.in_scope),
                 note,
                 request.original,
+                request.source.columns().1,
             ],
         )
         .map_err(map_sqlite_err)?;

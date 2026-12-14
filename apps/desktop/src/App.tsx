@@ -31,8 +31,18 @@ import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
-import { AccessView, accessItem, addToQueue, type AccessItem } from "./tools/AccessView";
-import { ComparerView, EMPTY_COMPARER, takeIntoComparer, type ComparerItems } from "./tools/ComparerView";
+import {
+  AccessView,
+  accessItem,
+  addToQueue,
+  type AccessItem,
+} from "./tools/AccessView";
+import {
+  ComparerView,
+  EMPTY_COMPARER,
+  takeIntoComparer,
+  type ComparerItems,
+} from "./tools/ComparerView";
 import { DecoderView } from "./tools/DecoderView";
 import { HistoryView, type ComparerItem } from "./tools/HistoryView";
 import type { HistoryRow } from "./bindings/HistoryRow";
@@ -59,6 +69,7 @@ export type ViewId =
   | "access"
   | "decoder"
   | "comparer"
+  | "logger"
   | "projects"
   | "agents"
   | "settings";
@@ -84,6 +95,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "access", label: "Access", icon: "lock", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
+  { view: "logger", label: "Logger", icon: "history", needsProject: true },
   { view: "projects", label: "Projects", icon: "projects", group: true },
   { view: "agents", label: "Agents", icon: "agent" },
   { view: "settings", label: "Settings", icon: "settings", needsProject: true },
@@ -119,7 +131,14 @@ const PROXY_POLL_INTERVAL_MS = 2000;
 const KIRO_PENDING_POLL_MS = 3000;
 
 /** Views that show one project and close when it does. */
-const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["target", "proxy", "repeater", "access", "settings"]);
+const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
+  "target",
+  "proxy",
+  "repeater",
+  "access",
+  "logger",
+  "settings",
+]);
 
 function isAegisError(value: unknown): value is AegisError {
   return (
@@ -208,7 +227,10 @@ export default function App(props: AppProps) {
 function AppShell({ initial }: AppProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [kiroOpen, setKiroOpen] = useState(false);
-  const [pendingPoll, setPendingPoll] = useState<{ id: ProjectId; count: number } | null>(null);
+  const [pendingPoll, setPendingPoll] = useState<{
+    id: ProjectId;
+    count: number;
+  } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
@@ -223,8 +245,12 @@ function AppShell({ initial }: AppProps) {
   const [proxyTab, setProxyTab] = useState<ProxyTab>("intercept");
   // Scope first: a new project is set up there, and the site map is empty until traffic arrives.
   const [targetTab, setTargetTab] = useState<TargetTab>("scope");
-  const [comparerItems, setComparerItems] = useState<ComparerItems>(EMPTY_COMPARER);
-  const [accessQueue, setAccessQueue] = useState<{ projectId: ProjectId | null; items: AccessItem[] }>({
+  const [comparerItems, setComparerItems] =
+    useState<ComparerItems>(EMPTY_COMPARER);
+  const [accessQueue, setAccessQueue] = useState<{
+    projectId: ProjectId | null;
+    items: AccessItem[];
+  }>({
     projectId: null,
     items: [],
   });
@@ -241,10 +267,12 @@ function AppShell({ initial }: AppProps) {
   const [currentProjectState, setCurrentProjectState] =
     useState<CurrentProjectState>({ status: "none" });
   const [startupError, setStartupError] = useState<string | null>(null);
-  const [repeaterIncoming, setRepeaterIncoming] = useState<RepeaterTabView | null>(null);
-  const [proxyPoll, setProxyPoll] = useState<{ id: ProjectId; status: ProxyStatus | null } | null>(
-    null,
-  );
+  const [repeaterIncoming, setRepeaterIncoming] =
+    useState<RepeaterTabView | null>(null);
+  const [proxyPoll, setProxyPoll] = useState<{
+    id: ProjectId;
+    status: ProxyStatus | null;
+  } | null>(null);
 
   const mountedRef = useRef(true);
   const projectRequestSeqRef = useRef(0);
@@ -258,41 +286,40 @@ function AppShell({ initial }: AppProps) {
     };
   }, []);
 
-  const openProjectById = useCallback(
-    async (id: ProjectId): Promise<void> => {
-      const seq = ++projectRequestSeqRef.current;
-      const previous = activeProjectIdRef.current;
-      activeProjectIdRef.current = id;
-      // Only the project on screen records traffic.
-      if (previous !== null && previous !== id) {
-        proxyStop(previous).catch((err: unknown) => {
-          if (mountedRef.current) {
-            setStartupError(`The previous project's proxy could not be stopped: ${formatError(err)}`);
-          }
-        });
-      }
-      setRepeaterIncoming(null);
-      setStartupError(null);
-      setCurrentProjectState({ status: "loading", projectId: id });
+  const openProjectById = useCallback(async (id: ProjectId): Promise<void> => {
+    const seq = ++projectRequestSeqRef.current;
+    const previous = activeProjectIdRef.current;
+    activeProjectIdRef.current = id;
+    // Only the project on screen records traffic.
+    if (previous !== null && previous !== id) {
+      proxyStop(previous).catch((err: unknown) => {
+        if (mountedRef.current) {
+          setStartupError(
+            `The previous project's proxy could not be stopped: ${formatError(err)}`,
+          );
+        }
+      });
+    }
+    setRepeaterIncoming(null);
+    setStartupError(null);
+    setCurrentProjectState({ status: "loading", projectId: id });
 
-      try {
-        const detail = await projectOpen(id);
-        if (!mountedRef.current || seq !== projectRequestSeqRef.current) {
-          return;
-        }
-        setCurrentProjectState({ status: "ready", data: detail });
-      } catch (err: unknown) {
-        if (!mountedRef.current || seq !== projectRequestSeqRef.current) {
-          return;
-        }
-        const message = formatError(err);
-        activeProjectIdRef.current = null;
-        setCurrentProjectState({ status: "error", projectId: id, message });
-        throw err;
+    try {
+      const detail = await projectOpen(id);
+      if (!mountedRef.current || seq !== projectRequestSeqRef.current) {
+        return;
       }
-    },
-    [],
-  );
+      setCurrentProjectState({ status: "ready", data: detail });
+    } catch (err: unknown) {
+      if (!mountedRef.current || seq !== projectRequestSeqRef.current) {
+        return;
+      }
+      const message = formatError(err);
+      activeProjectIdRef.current = null;
+      setCurrentProjectState({ status: "error", projectId: id, message });
+      throw err;
+    }
+  }, []);
 
   useEffect(() => {
     if (prefetched) return;
@@ -399,7 +426,9 @@ function AppShell({ initial }: AppProps) {
         setProjectsState((prev) => ({
           status: "ready",
           data: sortProjects([
-            ...(prev.status === "ready" ? prev.data : []).filter((p) => p.id !== created.id),
+            ...(prev.status === "ready" ? prev.data : []).filter(
+              (p) => p.id !== created.id,
+            ),
             created,
           ]),
         }));
@@ -456,38 +485,43 @@ function AppShell({ initial }: AppProps) {
     [],
   );
 
-  const handleRenameProject = useCallback(async (id: ProjectId, name: string) => {
-    const seqAtStart = projectRequestSeqRef.current;
-    await projectRename(id, name);
-    if (!mountedRef.current) return;
-    const trimmed = name.trim();
-    setProjectsState((prev) =>
-      prev.status === "ready"
-        ? {
-            status: "ready",
-            data: sortProjects(
-              prev.data.map((p) => (p.id === id ? { ...p, name: trimmed } : p)),
-            ),
-          }
-        : prev,
-    );
-    if (
-      seqAtStart === projectRequestSeqRef.current &&
-      activeProjectIdRef.current === id
-    ) {
-      setCurrentProjectState((prev) =>
-        prev.status === "ready" && prev.data.project.id === id
+  const handleRenameProject = useCallback(
+    async (id: ProjectId, name: string) => {
+      const seqAtStart = projectRequestSeqRef.current;
+      await projectRename(id, name);
+      if (!mountedRef.current) return;
+      const trimmed = name.trim();
+      setProjectsState((prev) =>
+        prev.status === "ready"
           ? {
               status: "ready",
-              data: {
-                ...prev.data,
-                project: { ...prev.data.project, name: trimmed },
-              },
+              data: sortProjects(
+                prev.data.map((p) =>
+                  p.id === id ? { ...p, name: trimmed } : p,
+                ),
+              ),
             }
           : prev,
       );
-    }
-  }, []);
+      if (
+        seqAtStart === projectRequestSeqRef.current &&
+        activeProjectIdRef.current === id
+      ) {
+        setCurrentProjectState((prev) =>
+          prev.status === "ready" && prev.data.project.id === id
+            ? {
+                status: "ready",
+                data: {
+                  ...prev.data,
+                  project: { ...prev.data.project, name: trimmed },
+                },
+              }
+            : prev,
+        );
+      }
+    },
+    [],
+  );
 
   const handleSaveSettings = useCallback(
     async (id: ProjectId, settings: ProjectSettings) => {
@@ -525,18 +559,21 @@ function AppShell({ initial }: AppProps) {
     [],
   );
 
-  const handleRemoveRule = useCallback(async (id: ProjectId, ruleId: number) => {
-    const seqAtStart = projectRequestSeqRef.current;
-    const updated = await scopeRemoveRule(id, ruleId);
-    if (
-      !mountedRef.current ||
-      seqAtStart !== projectRequestSeqRef.current ||
-      activeProjectIdRef.current !== id
-    ) {
-      return;
-    }
-    setCurrentProjectState({ status: "ready", data: updated });
-  }, []);
+  const handleRemoveRule = useCallback(
+    async (id: ProjectId, ruleId: number) => {
+      const seqAtStart = projectRequestSeqRef.current;
+      const updated = await scopeRemoveRule(id, ruleId);
+      if (
+        !mountedRef.current ||
+        seqAtStart !== projectRequestSeqRef.current ||
+        activeProjectIdRef.current !== id
+      ) {
+        return;
+      }
+      setCurrentProjectState({ status: "ready", data: updated });
+    },
+    [],
+  );
 
   const currentProjectId =
     currentProjectState.status === "ready"
@@ -563,7 +600,10 @@ function AppShell({ initial }: AppProps) {
     };
   }, [currentProjectId]);
 
-  const proxyState = proxyPoll !== null && proxyPoll.id === currentProjectId ? proxyPoll.status : null;
+  const proxyState =
+    proxyPoll !== null && proxyPoll.id === currentProjectId
+      ? proxyPoll.status
+      : null;
 
   const handleSendToRepeater = useCallback((tab: RepeaterTabView) => {
     setRepeaterIncoming(tab);
@@ -579,7 +619,10 @@ function AppShell({ initial }: AppProps) {
       if (currentProjectId === null) return;
       setAccessQueue((q) => {
         const base = q.projectId === currentProjectId ? q.items : [];
-        return { projectId: currentProjectId, items: addToQueue(base, [accessItem(row)]).queue };
+        return {
+          projectId: currentProjectId,
+          items: addToQueue(base, [accessItem(row)]).queue,
+        };
       });
       setActiveView("access");
     },
@@ -621,7 +664,10 @@ function AppShell({ initial }: AppProps) {
   })();
 
   const hasOpenProject = currentProjectState.status === "ready";
-  const currentProject = currentProjectState.status === "ready" ? currentProjectState.data.project : null;
+  const currentProject =
+    currentProjectState.status === "ready"
+      ? currentProjectState.data.project
+      : null;
 
   const navigate = useCallback((view: ViewId) => {
     setStarted(true);
@@ -630,7 +676,8 @@ function AppShell({ initial }: AppProps) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+        return;
       const key = event.key.toLowerCase();
       if (key === "k") {
         event.preventDefault();
@@ -653,7 +700,9 @@ function AppShell({ initial }: AppProps) {
       aiChatGet(currentProjectId).then(
         (chat) => {
           if (cancelled) return;
-          const count = chat.entries.filter((e) => e.action?.state === "pending").length;
+          const count = chat.entries.filter(
+            (e) => e.action?.state === "pending",
+          ).length;
           setPendingPoll({ id: currentProjectId, count });
         },
         () => {
@@ -670,7 +719,9 @@ function AppShell({ initial }: AppProps) {
   }, [currentProjectId, kiroOpen]);
 
   const kiroPending =
-    !kiroOpen && pendingPoll !== null && pendingPoll.id === currentProjectId ? pendingPoll.count : 0;
+    !kiroOpen && pendingPoll !== null && pendingPoll.id === currentProjectId
+      ? pendingPoll.count
+      : 0;
 
   const paletteItems: PaletteItem[] = [
     ...TOOL_TABS.map((t) => ({
@@ -680,7 +731,13 @@ function AppShell({ initial }: AppProps) {
       hint: "Tool",
       disabled: t.needsProject === true && !hasOpenProject,
     })),
-    { id: "kiro", label: "Kiro", icon: "agent" as IconName, hint: "Ctrl L", disabled: false },
+    {
+      id: "kiro",
+      label: "Kiro",
+      icon: "agent" as IconName,
+      hint: "Ctrl L",
+      disabled: false,
+    },
   ];
 
   const openingNotice = (() => {
@@ -695,7 +752,10 @@ function AppShell({ initial }: AppProps) {
       return (
         <div className="view-container">
           <div className="notice notice-error" role="alert">
-            <span className="status-mark status-mark-error" aria-hidden="true" />
+            <span
+              className="status-mark status-mark-error"
+              aria-hidden="true"
+            />
             <span>Failed to open project: {currentProjectState.message}</span>
           </div>
         </div>
@@ -703,7 +763,9 @@ function AppShell({ initial }: AppProps) {
     }
     return (
       <div className="view-container">
-        <p className="muted">Open a project in the Projects tab to use this tool.</p>
+        <p className="muted">
+          Open a project in the Projects tab to use this tool.
+        </p>
       </div>
     );
   })();
@@ -714,7 +776,10 @@ function AppShell({ initial }: AppProps) {
         label="Target"
         active={`target-${targetTab}`}
         onChange={(id) => setTargetTab(id.replace("target-", "") as TargetTab)}
-        tabs={TARGET_TABS.map((t) => ({ id: `target-${t.id}`, label: t.label }))}
+        tabs={TARGET_TABS.map((t) => ({
+          id: `target-${t.id}`,
+          label: t.label,
+        }))}
       />
       <div
         role="tabpanel"
@@ -755,10 +820,18 @@ function AppShell({ initial }: AppProps) {
         role="tabpanel"
         id={`panel-proxy-${proxyTab}`}
         aria-labelledby={`tab-proxy-${proxyTab}`}
-        className={proxyTab === "settings" || proxyTab === "match" ? "ws-scroll" : "ws-body"}
+        className={
+          proxyTab === "settings" || proxyTab === "match"
+            ? "ws-scroll"
+            : "ws-body"
+        }
       >
         {proxyTab === "intercept" && (
-          <InterceptView key={projectId} projectId={projectId} onOpenProxy={() => setProxyTab("settings")} />
+          <InterceptView
+            key={projectId}
+            projectId={projectId}
+            onOpenProxy={() => setProxyTab("settings")}
+          />
         )}
         {proxyTab === "history" && (
           <HistoryView
@@ -769,8 +842,12 @@ function AppShell({ initial }: AppProps) {
             onSendToAccess={handleSendToAccess}
           />
         )}
-        {proxyTab === "match" && <MatchReplaceView key={projectId} projectId={projectId} />}
-        {proxyTab === "settings" && <ProxyView key={projectId} projectId={projectId} />}
+        {proxyTab === "match" && (
+          <MatchReplaceView key={projectId} projectId={projectId} />
+        )}
+        {proxyTab === "settings" && (
+          <ProxyView key={projectId} projectId={projectId} />
+        )}
       </div>
     </>
   );
@@ -785,7 +862,9 @@ function AppShell({ initial }: AppProps) {
         return (
           <AgentsView
             bridgeState={bridgeState}
-            projects={projectsState.status === "ready" ? projectsState.data : []}
+            projects={
+              projectsState.status === "ready" ? projectsState.data : []
+            }
             currentProject={currentProject}
           />
         );
@@ -829,6 +908,17 @@ function AppShell({ initial }: AppProps) {
         return renderTarget(detail);
       case "proxy":
         return renderProxy(projectId);
+      case "logger":
+        return (
+          <HistoryView
+            key={`logger-${projectId}`}
+            logger
+            projectId={projectId}
+            onSendToRepeater={handleSendToRepeater}
+            onSendToComparer={handleSendToComparer}
+            onSendToAccess={handleSendToAccess}
+          />
+        );
       case "access":
         // Rendered below and kept mounted, so a test and its results stay while other tools are open.
         return null;
@@ -860,8 +950,14 @@ function AppShell({ initial }: AppProps) {
   };
 
   const workspace =
-    hasOpenProject && (activeView === "repeater" || (activeView === "proxy" && proxyTab !== "settings" && proxyTab !== "match"));
-  const proxyLayout = hasOpenProject && (activeView === "proxy" || activeView === "target");
+    hasOpenProject &&
+    (activeView === "repeater" ||
+      activeView === "logger" ||
+      (activeView === "proxy" &&
+        proxyTab !== "settings" &&
+        proxyTab !== "match"));
+  const proxyLayout =
+    hasOpenProject && (activeView === "proxy" || activeView === "target");
 
   if (!started) {
     return (
@@ -880,7 +976,9 @@ function AppShell({ initial }: AppProps) {
           setActiveView("dashboard");
           setStarted(true);
         }}
-        version={appInfoState.status === "ready" ? appInfoState.data.version : null}
+        version={
+          appInfoState.status === "ready" ? appInfoState.data.version : null
+        }
       />
     );
   }
@@ -915,10 +1013,16 @@ function AppShell({ initial }: AppProps) {
             }}
           >
             {activeProjects.length === 0 ? (
-              <option value="">{projectsState.status === "loading" ? "Loading…" : "No projects"}</option>
+              <option value="">
+                {projectsState.status === "loading"
+                  ? "Loading…"
+                  : "No projects"}
+              </option>
             ) : (
               <>
-                {selectedProjectId === "" && <option value="">Select a project…</option>}
+                {selectedProjectId === "" && (
+                  <option value="">Select a project…</option>
+                )}
                 {activeProjects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -947,7 +1051,10 @@ function AppShell({ initial }: AppProps) {
             title={kiroLabel}
             onClick={() => setKiroOpen((open) => !open)}
           >
-            <KiroMascot mood={kiroPending > 0 ? "curious" : kiroOpen ? "content" : "idle"} size={24} />
+            <KiroMascot
+              mood={kiroPending > 0 ? "curious" : kiroOpen ? "content" : "idle"}
+              size={24}
+            />
             <span>Kiro</span>
             {kiroPending > 0 && (
               <span className="kiro-toggle-count" aria-hidden="true">
@@ -962,7 +1069,9 @@ function AppShell({ initial }: AppProps) {
       <nav className="tabbar" aria-label="Tools">
         {TOOL_TABS.map((tab) => (
           <Fragment key={tab.view}>
-            {tab.group === true && <span className="tabbar-sep" aria-hidden="true" />}
+            {tab.group === true && (
+              <span className="tabbar-sep" aria-hidden="true" />
+            )}
             <button
               type="button"
               className="tool-tab"
@@ -986,7 +1095,10 @@ function AppShell({ initial }: AppProps) {
       >
         {startupError !== null && (
           <div className="notice notice-error section-alert" role="alert">
-            <span className="status-mark status-mark-error" aria-hidden="true" />
+            <span
+              className="status-mark status-mark-error"
+              aria-hidden="true"
+            />
             <span>{startupError}</span>
           </div>
         )}
@@ -1002,8 +1114,14 @@ function AppShell({ initial }: AppProps) {
             <AccessView
               key={currentProject.id}
               projectId={currentProject.id}
-              queue={accessQueue.projectId === currentProject.id ? accessQueue.items : []}
-              onQueueChange={(items) => setAccessQueue({ projectId: currentProject.id, items })}
+              queue={
+                accessQueue.projectId === currentProject.id
+                  ? accessQueue.items
+                  : []
+              }
+              onQueueChange={(items) =>
+                setAccessQueue({ projectId: currentProject.id, items })
+              }
             />
           </div>
         )}
@@ -1037,18 +1155,27 @@ function AppShell({ initial }: AppProps) {
               />
               <span>
                 Proxy:{" "}
-                {proxyState?.running === true ? <span className="mono">{proxyState.address}</span> : "Stopped"}
+                {proxyState?.running === true ? (
+                  <span className="mono">{proxyState.address}</span>
+                ) : (
+                  "Stopped"
+                )}
                 {proxyState?.running === true &&
-                  (proxyState.intercept_requests || proxyState.intercept_responses) &&
+                  (proxyState.intercept_requests ||
+                    proxyState.intercept_responses) &&
                   ` · intercept on, ${proxyState.held} held`}
               </span>
             </span>
           )}
         </div>
         <span className="status-bar-item">
-          {appInfoState.status === "ready" && <span className="mono">v{appInfoState.data.version}</span>}
+          {appInfoState.status === "ready" && (
+            <span className="mono">v{appInfoState.data.version}</span>
+          )}
           {appInfoState.status === "loading" && <span>Version: Loading…</span>}
-          {appInfoState.status === "error" && <span className="status-error">Version: Unavailable</span>}
+          {appInfoState.status === "error" && (
+            <span className="status-error">Version: Unavailable</span>
+          )}
         </span>
       </footer>
 

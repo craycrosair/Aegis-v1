@@ -104,6 +104,7 @@ function blankQuery(urlContains: string): HistoryQuery {
     tag: null,
     highlight: null,
     annotated: null,
+    source: null,
   };
 }
 

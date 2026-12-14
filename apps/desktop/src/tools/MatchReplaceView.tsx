@@ -21,23 +21,43 @@ export const TARGET_WORDS: Record<MatchTarget, string> = {
   response_body: "Response body",
 };
 
-const TARGETS: MatchTarget[] = ["request_head", "request_body", "response_head", "response_body"];
+const TARGETS: MatchTarget[] = [
+  "request_head",
+  "request_body",
+  "response_head",
+  "response_body",
+];
 
 export function blankRule(): MatchRule {
-  return { enabled: true, target: "request_head", regex: false, pattern: "", replacement: "", comment: "" };
+  return {
+    enabled: true,
+    target: "request_head",
+    regex: false,
+    pattern: "",
+    replacement: "",
+    comment: "",
+  };
 }
 
 /** Swaps rule `i` with its neighbour; rules apply top to bottom. */
-export function moveRule(rules: MatchRule[], i: number, by: -1 | 1): MatchRule[] {
+export function moveRule(
+  rules: MatchRule[],
+  i: number,
+  by: -1 | 1,
+): MatchRule[] {
   const j = i + by;
   if (j < 0 || j >= rules.length) return rules;
-  return rules.map((r, k) => (k === i ? rules[j] : k === j ? rules[i] : r)) as MatchRule[];
+  return rules.map((r, k) =>
+    k === i ? rules[j] : k === j ? rules[i] : r,
+  ) as MatchRule[];
 }
 
 /** What the form can say before asking the engine, which checks the rest. */
 export function ruleProblem(rule: MatchRule, position: number): string | null {
-  const isHead = rule.target === "request_head" || rule.target === "response_head";
-  if (rule.pattern === "" && !isHead) return `Rule ${position}: a body rule needs something to match.`;
+  const isHead =
+    rule.target === "request_head" || rule.target === "response_head";
+  if (rule.pattern === "" && !isHead)
+    return `Rule ${position}: a body rule needs something to match.`;
   if (rule.pattern === "" && rule.replacement.trim() === "")
     return `Rule ${position}: with nothing to match, the rule adds its replacement as a header line, so give one.`;
   if (isHead && /[\r\n\0]/.test(rule.replacement))
@@ -61,8 +81,10 @@ function RuleRow(props: {
 }) {
   const { rule, index: i } = props;
   const n = i + 1;
-  const set = (patch: Partial<MatchRule>) => props.onChange({ ...rule, ...patch });
-  const isHead = rule.target === "request_head" || rule.target === "response_head";
+  const set = (patch: Partial<MatchRule>) =>
+    props.onChange({ ...rule, ...patch });
+  const isHead =
+    rule.target === "request_head" || rule.target === "response_head";
   return (
     <tr className={rule.enabled ? undefined : "muted"}>
       <td>
@@ -103,7 +125,9 @@ function RuleRow(props: {
           className="text-input mono"
           aria-label={`Rule ${n} replace`}
           value={rule.replacement}
-          placeholder={isHead ? "(empty: remove the line)" : "(empty: remove the match)"}
+          placeholder={
+            isHead ? "(empty: remove the line)" : "(empty: remove the match)"
+          }
           spellCheck={false}
           autoComplete="off"
           onChange={(e) => set({ replacement: e.target.value })}
@@ -127,7 +151,13 @@ function RuleRow(props: {
         />
       </td>
       <td className="mr-actions">
-        <button type="button" className="btn btn-sm" aria-label={`Move rule ${n} up`} disabled={i === 0} onClick={() => props.onMove(-1)}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-label={`Move rule ${n} up`}
+          disabled={i === 0}
+          onClick={() => props.onMove(-1)}
+        >
           Up
         </button>
         <button
@@ -139,7 +169,12 @@ function RuleRow(props: {
         >
           Down
         </button>
-        <button type="button" className="btn btn-sm" aria-label={`Remove rule ${n}`} onClick={props.onRemove}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-label={`Remove rule ${n}`}
+          onClick={props.onRemove}
+        >
           Remove
         </button>
       </td>
@@ -158,7 +193,9 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
   const [direction, setDirection] = useState<HeldDirection>("request");
   const [sample, setSample] = useState("");
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ changed: string | null } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    changed: string | null;
+  } | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const mounted = useRef(true);
 
@@ -189,7 +226,9 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
   };
 
   const save = useCallback(async () => {
-    const problem = rules.map((r, i) => ruleProblem(r, i + 1)).find((p) => p !== null);
+    const problem = rules
+      .map((r, i) => ruleProblem(r, i + 1))
+      .find((p) => p !== null);
     if (problem) {
       setSaveError(problem);
       return;
@@ -242,13 +281,16 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           Match and replace
         </h2>
         <p className="field-hint">
-          The proxy applies these rules, top to bottom, to every request and response it passes, before Intercept
-          shows them. Header rules work line by line: a rule with nothing to match adds its replacement as a new line,
-          and a line replaced with nothing is removed. History keeps the message as it was before the rules.
+          The proxy applies these rules, top to bottom, to every request and
+          response it passes, before Intercept shows them. Header rules work
+          line by line: a rule with nothing to match adds its replacement as a
+          new line, and a line replaced with nothing is removed. History keeps
+          the message as it was before the rules.
         </p>
         {rules.length === 0 ? (
           <EmptyState icon="swap" title="No rules">
-            Add a rule to change traffic as it passes, for example to swap a header or hide a value.
+            Add a rule to change traffic as it passes, for example to swap a
+            header or hide a value.
           </EmptyState>
         ) : (
           <table className="data-table mr-table">
@@ -281,16 +323,33 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           </table>
         )}
         <div className="inline-confirm">
-          <button type="button" className="btn" disabled={full} onClick={() => edit([...rules, blankRule()])}>
+          <button
+            type="button"
+            className="btn"
+            disabled={full}
+            onClick={() => edit([...rules, blankRule()])}
+          >
             Add rule
           </button>
-          <button type="button" className="btn btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!dirty || saving}
+            onClick={() => void save()}
+          >
             {saving ? "Saving…" : "Save rules"}
           </button>
-          <button type="button" className="btn" disabled={!dirty || saving} onClick={() => edit(saved)}>
+          <button
+            type="button"
+            className="btn"
+            disabled={!dirty || saving}
+            onClick={() => edit(saved)}
+          >
             Discard changes
           </button>
-          {full && <span className="muted">At most {MAX_MATCH_RULES} rules.</span>}
+          {full && (
+            <span className="muted">At most {MAX_MATCH_RULES} rules.</span>
+          )}
         </div>
         {saveError !== null && (
           <p className="notice notice-error" role="alert">
@@ -309,8 +368,8 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           Try the rules
         </h2>
         <p className="field-hint">
-          Paste a whole request or response to see what the rules on this page, saved or not, would make of it.
-          Nothing is sent.
+          Paste a whole request or response to see what the rules on this page,
+          saved or not, would make of it. Nothing is sent.
         </p>
         <div className="inline-confirm">
           <label className="form-field">
@@ -324,7 +383,12 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
               <option value="response">Response</option>
             </select>
           </label>
-          <button type="button" className="btn" disabled={testing || sample === ""} onClick={() => void test()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={testing || sample === ""}
+            onClick={() => void test()}
+          >
             {testing ? "Trying…" : "Try rules"}
           </button>
         </div>
@@ -352,7 +416,10 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           ) : (
             <div role="status">
               <p className="form-label">After the rules</p>
-              <pre className="mono mr-result" aria-label="Message after the rules">
+              <pre
+                className="mono mr-result"
+                aria-label="Message after the rules"
+              >
                 {testResult.changed}
               </pre>
             </div>

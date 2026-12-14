@@ -88,6 +88,9 @@ fn captured_request(r: RecordedRequest) -> CapturedRequest {
         source: match r.origin {
             Origin::Proxy => ExchangeSource::Proxy,
             Origin::Repeater => ExchangeSource::Repeater,
+            Origin::Intruder => ExchangeSource::Intruder,
+            Origin::Scanner => ExchangeSource::Scanner,
+            Origin::Sequencer => ExchangeSource::Sequencer,
         },
         started_at: r.started_at,
         scheme: r.scheme,
@@ -203,6 +206,21 @@ fn source(source: ExchangeSource) -> HistorySource {
         ExchangeSource::Repeater => HistorySource::Repeater,
         ExchangeSource::Operation => HistorySource::Operation,
         ExchangeSource::Import => HistorySource::Import,
+        ExchangeSource::Intruder => HistorySource::Intruder,
+        ExchangeSource::Scanner => HistorySource::Scanner,
+        ExchangeSource::Sequencer => HistorySource::Sequencer,
+    }
+}
+
+fn source_in(source: HistorySource) -> ExchangeSource {
+    match source {
+        HistorySource::Proxy => ExchangeSource::Proxy,
+        HistorySource::Repeater => ExchangeSource::Repeater,
+        HistorySource::Operation => ExchangeSource::Operation,
+        HistorySource::Import => ExchangeSource::Import,
+        HistorySource::Intruder => ExchangeSource::Intruder,
+        HistorySource::Scanner => ExchangeSource::Scanner,
+        HistorySource::Sequencer => ExchangeSource::Sequencer,
     }
 }
 
@@ -287,6 +305,7 @@ pub(crate) fn filter(query: HistoryQuery) -> Result<HistoryFilter, AegisError> {
         tag: trimmed(query.tag).map(|t| t.to_lowercase()),
         highlight: query.highlight.map(highlight_in),
         annotated: query.annotated,
+        source: query.source.map(source_in),
     })
 }
 

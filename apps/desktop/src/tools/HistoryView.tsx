@@ -1,13 +1,26 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { formatError } from "../App";
-import { historyAnnotate, historyExchange, historyQuery, historyTags, repeaterFromExchange } from "../api";
+import {
+  historyAnnotate,
+  historyExchange,
+  historyQuery,
+  historyTags,
+  repeaterFromExchange,
+} from "../api";
 import type { BodyView } from "../bindings/BodyView";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { Highlight } from "../bindings/Highlight";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { HistoryRow } from "../bindings/HistoryRow";
+import type { HistorySource } from "../bindings/HistorySource";
 import type { MessageView } from "../bindings/MessageView";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
@@ -40,7 +53,8 @@ export const HIGHLIGHTS: { id: Highlight; label: string }[] = [
   { id: "gray", label: "Gray" },
 ];
 
-const highlightLabel = (h: Highlight) => HIGHLIGHTS.find((x) => x.id === h)?.label ?? h;
+const highlightLabel = (h: Highlight) =>
+  HIGHLIGHTS.find((x) => x.id === h)?.label ?? h;
 
 interface Filters {
   text: string;
@@ -55,6 +69,7 @@ interface Filters {
   tag: string;
   highlight: "" | Highlight;
   annotated: "" | "yes" | "no";
+  source: "" | HistorySource;
 }
 
 const NO_FILTERS: Filters = {
@@ -70,18 +85,32 @@ const NO_FILTERS: Filters = {
   tag: "",
   highlight: "",
   annotated: "",
+  source: "",
+};
+
+/** What made an exchange, as Logger's Tool column and filter name it. */
+export const SOURCE_WORDS: Record<HistorySource, string> = {
+  proxy: "Proxy",
+  repeater: "Repeater",
+  intruder: "Intruder",
+  scanner: "Scanner",
+  sequencer: "Sequencer",
+  operation: "Kiro",
+  import: "Import",
 };
 
 /** Turns the form into a query, or explains what is wrong with it. */
 export function toQuery(f: Filters): HistoryQuery | string {
   const text = f.text.trim();
-  if (text !== "" && text.length < 3) return "A search needs at least three characters.";
+  if (text !== "" && text.length < 3)
+    return "A search needs at least three characters.";
   let status: number | null = null;
   let statusClass: number | null = null;
   const s = f.status.trim().toLowerCase();
   if (/^[1-5]xx$/.test(s)) statusClass = Number(s[0]);
   else if (/^\d{3}$/.test(s)) status = Number(s);
-  else if (s !== "") return "Status is a code such as 404, or a class such as 4xx.";
+  else if (s !== "")
+    return "Status is a code such as 404, or a class such as 4xx.";
   const time = (value: string): number | null | string => {
     if (value === "") return null;
     const ms = new Date(value).getTime();
@@ -107,6 +136,7 @@ export function toQuery(f: Filters): HistoryQuery | string {
     tag: f.tag.trim() === "" ? null : f.tag.trim().toLowerCase(),
     highlight: f.highlight === "" ? null : f.highlight,
     annotated: f.annotated === "" ? null : f.annotated === "yes",
+    source: f.source === "" ? null : f.source,
   };
 }
 
@@ -115,10 +145,19 @@ export function toQuery(f: Filters): HistoryQuery | string {
  * lower case, without repeats. Returns why the field cannot be saved instead.
  */
 export function parseTags(text: string): string[] | string {
-  const tags = [...new Set(text.split(",").map((t) => t.trim().toLowerCase()).filter((t) => t !== ""))].sort();
-  if (tags.length > MAX_TAGS) return `An exchange can carry at most ${MAX_TAGS} tags.`;
+  const tags = [
+    ...new Set(
+      text
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter((t) => t !== ""),
+    ),
+  ].sort();
+  if (tags.length > MAX_TAGS)
+    return `An exchange can carry at most ${MAX_TAGS} tags.`;
   const long = tags.find((t) => [...t].length > MAX_TAG_CHARS);
-  if (long !== undefined) return `A tag can be at most ${MAX_TAG_CHARS} characters.`;
+  if (long !== undefined)
+    return `A tag can be at most ${MAX_TAG_CHARS} characters.`;
   return tags;
 }
 
@@ -139,41 +178,120 @@ const COLUMNS: Column<HistoryRow>[] = [
         </>
       ),
   },
-  { key: "time", header: "Time", width: "104px", mono: true, render: (r) => formatTime(r.started_at).slice(11) },
-  { key: "method", header: "Method", width: "72px", mono: true, render: (r) => r.method },
-  { key: "host", header: "Host", width: "22%", clip: true, render: (r) => (r.port === (r.scheme === "https" ? 443 : 80) ? r.host : `${r.host}:${r.port}`) },
-  { key: "path", header: "Path", clip: true, mono: true, render: (r) => r.path },
+  {
+    key: "time",
+    header: "Time",
+    width: "104px",
+    mono: true,
+    render: (r) => formatTime(r.started_at).slice(11),
+  },
+  {
+    key: "method",
+    header: "Method",
+    width: "72px",
+    mono: true,
+    render: (r) => r.method,
+  },
+  {
+    key: "host",
+    header: "Host",
+    width: "22%",
+    clip: true,
+    render: (r) =>
+      r.port === (r.scheme === "https" ? 443 : 80)
+        ? r.host
+        : `${r.host}:${r.port}`,
+  },
+  {
+    key: "path",
+    header: "Path",
+    clip: true,
+    mono: true,
+    render: (r) => r.path,
+  },
   {
     key: "status",
     header: "Status",
     width: "64px",
     numeric: true,
-    render: (r) => (r.error !== null ? <span className="status-error" title={r.error}>Error</span> : (r.status ?? "")),
+    render: (r) =>
+      r.error !== null ? (
+        <span className="status-error" title={r.error}>
+          Error
+        </span>
+      ) : (
+        (r.status ?? "")
+      ),
   },
-  { key: "size", header: "Size", width: "76px", numeric: true, render: (r) => formatBytes(r.response_size) },
-  { key: "mime", header: "Type", width: "112px", clip: true, render: (r) => r.mime ?? "" },
-  { key: "ms", header: "ms", width: "60px", numeric: true, render: (r) => r.duration_ms ?? "" },
+  {
+    key: "size",
+    header: "Size",
+    width: "76px",
+    numeric: true,
+    render: (r) => formatBytes(r.response_size),
+  },
+  {
+    key: "mime",
+    header: "Type",
+    width: "112px",
+    clip: true,
+    render: (r) => r.mime ?? "",
+  },
+  {
+    key: "ms",
+    header: "ms",
+    width: "60px",
+    numeric: true,
+    render: (r) => r.duration_ms ?? "",
+  },
   {
     key: "flags",
     header: "Flags",
     width: "120px",
     clip: true,
     render: (r) =>
-      [r.edited ? "edited" : "", r.source === "repeater" ? "Repeater" : "", r.in_scope ? "" : "out of scope"]
+      [r.edited ? "edited" : "", r.in_scope ? "" : "out of scope"]
         .filter(Boolean)
         .join(", "),
   },
-  { key: "tags", header: "Tags", width: "120px", clip: true, render: (r) => r.tags.join(", ") },
+  {
+    key: "tags",
+    header: "Tags",
+    width: "120px",
+    clip: true,
+    render: (r) => r.tags.join(", "),
+  },
   {
     key: "comment",
     header: "Comment",
     width: "16%",
     clip: true,
-    render: (r) => (r.comment === null ? "" : <span title={r.comment}>{r.comment.split("\n")[0]}</span>),
+    render: (r) =>
+      r.comment === null ? (
+        ""
+      ) : (
+        <span title={r.comment}>{r.comment.split("\n")[0]}</span>
+      ),
   },
 ];
 
-const rowClass = (r: HistoryRow) => (r.highlight === null ? undefined : `hl-row hl-${r.highlight}`);
+const TOOL_COLUMN: Column<HistoryRow> = {
+  key: "tool",
+  header: "Tool",
+  width: "84px",
+  clip: true,
+  render: (r) => SOURCE_WORDS[r.source],
+};
+
+/** Logger shows what made each request, after the time. */
+const LOGGER_COLUMNS: Column<HistoryRow>[] = [
+  ...COLUMNS.slice(0, 3),
+  TOOL_COLUMN,
+  ...COLUMNS.slice(3),
+];
+
+const rowClass = (r: HistoryRow) =>
+  r.highlight === null ? undefined : `hl-row hl-${r.highlight}`;
 
 /** The operator's comment, highlight and tags for one exchange. */
 function AnnotationPanel(props: {
@@ -183,7 +301,9 @@ function AnnotationPanel(props: {
 }) {
   const { row } = props;
   const [comment, setComment] = useState(row.comment ?? "");
-  const [highlight, setHighlight] = useState<"" | Highlight>(row.highlight ?? "");
+  const [highlight, setHighlight] = useState<"" | Highlight>(
+    row.highlight ?? "",
+  );
   const [tags, setTags] = useState(row.tags.join(", "));
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -228,7 +348,11 @@ function AnnotationPanel(props: {
   };
 
   return (
-    <form className="panel-body panel-pad annotation-form" onSubmit={(e) => void save(e)} noValidate>
+    <form
+      className="panel-body panel-pad annotation-form"
+      onSubmit={(e) => void save(e)}
+      noValidate
+    >
       <label className="form-field">
         <span className="form-label">Comment</span>
         <textarea
@@ -275,7 +399,11 @@ function AnnotationPanel(props: {
         <span className="field-hint">Separate tags with commas.</span>
       </label>
       <div className="form-actions">
-        <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>
+        <button
+          type="submit"
+          className="btn btn-sm btn-primary"
+          disabled={saving}
+        >
           {saving ? "Saving…" : "Save notes"}
         </button>
         <span role="status" className="muted">
@@ -294,11 +422,20 @@ function AnnotationPanel(props: {
 function BodyNotes({ body }: { body: BodyView | null }) {
   if (body === null) return null;
   const notes: string[] = [];
-  if (!body.stored) notes.push("The body was counted but not stored: the project's storage limit was reached.");
-  if (body.truncated) notes.push(`Only part of the ${formatBytes(body.size)} body was kept.`);
-  if (body.raw_shortened || body.decoded_shortened) notes.push("Only the first 2 MB are shown here.");
-  if (body.binary) notes.push("The body is not text; bytes that are not printable are shown escaped.");
-  if (body.decode_problem !== null) notes.push(`The body could not be decoded: ${body.decode_problem}`);
+  if (!body.stored)
+    notes.push(
+      "The body was counted but not stored: the project's storage limit was reached.",
+    );
+  if (body.truncated)
+    notes.push(`Only part of the ${formatBytes(body.size)} body was kept.`);
+  if (body.raw_shortened || body.decoded_shortened)
+    notes.push("Only the first 2 MB are shown here.");
+  if (body.binary)
+    notes.push(
+      "The body is not text; bytes that are not printable are shown escaped.",
+    );
+  if (body.decode_problem !== null)
+    notes.push(`The body could not be decoded: ${body.decode_problem}`);
   if (notes.length === 0) return null;
   return (
     <ul className="body-notes">
@@ -311,7 +448,13 @@ function BodyNotes({ body }: { body: BodyView | null }) {
 
 type MessageMode = "raw" | "headers" | "decoded";
 
-function MessagePanel({ message, label }: { message: MessageView; label: string }) {
+function MessagePanel({
+  message,
+  label,
+}: {
+  message: MessageView;
+  label: string;
+}) {
   const [mode, setMode] = useState<MessageMode>("raw");
   const body = message.body;
   const head = message.head.replace(/\r\n/g, "\n").replace(/\n+$/, "");
@@ -331,7 +474,12 @@ function MessagePanel({ message, label }: { message: MessageView; label: string 
           ]}
         />
       </div>
-      <div className="panel-body" role="tabpanel" id={`panel-${mode}`} aria-labelledby={`tab-${mode}`}>
+      <div
+        className="panel-body"
+        role="tabpanel"
+        id={`panel-${mode}`}
+        aria-labelledby={`tab-${mode}`}
+      >
         {mode !== "headers" && <BodyNotes body={body} />}
         {mode === "raw" && <HttpView raw={raw} label={`${label}, raw`} />}
         {mode === "decoded" &&
@@ -345,7 +493,10 @@ function MessagePanel({ message, label }: { message: MessageView; label: string 
               <HttpView raw={raw} label={`${label}, as received`} />
             </>
           ) : (
-            <HttpView raw={`${head}\n\n${decoded}`} label={`${label}, decoded`} />
+            <HttpView
+              raw={`${head}\n\n${decoded}`}
+              label={`${label}, decoded`}
+            />
           ))}
         {mode === "headers" && (
           <table className="data-table headers-table">
@@ -396,8 +547,10 @@ export function ExchangeDetail(props: {
     { id: "request", label: "Request" },
     { id: "response", label: "Response" },
   ];
-  if (view.original_request !== null) tabs.push({ id: "original-request", label: "Request as received" });
-  if (view.original_response !== null) tabs.push({ id: "original-response", label: "Response as received" });
+  if (view.original_request !== null)
+    tabs.push({ id: "original-request", label: "Request as received" });
+  if (view.original_response !== null)
+    tabs.push({ id: "original-response", label: "Response as received" });
   tabs.push({ id: "notes", label: "Notes" });
   const [tab, setTab] = useState("request");
   const active = tabs.some((t) => t.id === tab) ? tab : "request";
@@ -406,27 +559,39 @@ export function ExchangeDetail(props: {
       <div className="detail-bar">
         <Tabs label="Message" active={active} onChange={setTab} tabs={tabs} />
         <span className="grow" />
-        <button type="button" className="btn btn-sm" disabled={props.sending} onClick={props.onSendToRepeater}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={props.sending}
+          onClick={props.onSendToRepeater}
+        >
           Send to Repeater
         </button>
-        {props.onSendToComparer !== undefined && (active === "request" || (active === "response" && view.response !== null)) && (
+        {props.onSendToComparer !== undefined &&
+          (active === "request" ||
+            (active === "response" && view.response !== null)) && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const message =
+                  active === "request" ? view.request : view.response;
+                if (message === null) return;
+                props.onSendToComparer?.({
+                  label: `#${view.row.id} ${active} ${view.row.method} ${view.row.host}${view.row.path}`,
+                  text: messageText(message),
+                });
+              }}
+            >
+              Send to Comparer
+            </button>
+          )}
+        {props.onSendToAccess !== undefined && (
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => {
-              const message = active === "request" ? view.request : view.response;
-              if (message === null) return;
-              props.onSendToComparer?.({
-                label: `#${view.row.id} ${active} ${view.row.method} ${view.row.host}${view.row.path}`,
-                text: messageText(message),
-              });
-            }}
+            onClick={() => props.onSendToAccess?.(view.row)}
           >
-            Send to Comparer
-          </button>
-        )}
-        {props.onSendToAccess !== undefined && (
-          <button type="button" className="btn btn-sm" onClick={() => props.onSendToAccess?.(view.row)}>
             Send to Access
           </button>
         )}
@@ -436,12 +601,22 @@ export function ExchangeDetail(props: {
           {view.row.error}
         </div>
       )}
-      {active === "request" && <MessagePanel key={`q${view.row.id}`} message={view.request} label="Request" />}
+      {active === "request" && (
+        <MessagePanel
+          key={`q${view.row.id}`}
+          message={view.request}
+          label="Request"
+        />
+      )}
       {active === "response" &&
         (view.response === null ? (
           <p className="muted panel-pad">No response was received.</p>
         ) : (
-          <MessagePanel key={`s${view.row.id}`} message={view.response} label="Response" />
+          <MessagePanel
+            key={`s${view.row.id}`}
+            message={view.response}
+            label="Response"
+          />
         ))}
       {active === "original-request" && view.original_request !== null && (
         <div className="panel-body">
@@ -469,10 +644,22 @@ export function HistoryView(props: {
   onSendToRepeater: (tab: RepeaterTabView) => void;
   onSendToComparer?: (item: ComparerItem) => void;
   onSendToAccess?: (row: HistoryRow) => void;
+  onSendToIntruder?: (row: HistoryRow) => void;
+  /** Every tool's requests with a Tool column (Logger); otherwise the proxy's only. */
+  logger?: boolean;
 }) {
-  const { projectId } = props;
+  const { projectId, logger = false } = props;
+  const build = useCallback(
+    (f: Filters): HistoryQuery | string => {
+      const q = toQuery(f);
+      return typeof q === "string" || logger ? q : { ...q, source: "proxy" };
+    },
+    [logger],
+  );
   const [form, setForm] = useState<Filters>(NO_FILTERS);
-  const [query, setQuery] = useState<HistoryQuery | null>(() => toQuery(NO_FILTERS) as HistoryQuery);
+  const [query, setQuery] = useState<HistoryQuery | null>(
+    () => build(NO_FILTERS) as HistoryQuery,
+  );
   const [showFilters, setShowFilters] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [rows, setRows] = useState<HistoryRow[]>([]);
@@ -483,7 +670,10 @@ export function HistoryView(props: {
   const [live, setLive] = useState(true);
   const [selected, setSelected] = useState<number | null>(null);
   const [loadedDetail, setDetail] = useState<ExchangeView | null>(null);
-  const detail = loadedDetail !== null && loadedDetail.row.id === selected ? loadedDetail : null;
+  const detail =
+    loadedDetail !== null && loadedDetail.row.id === selected
+      ? loadedDetail
+      : null;
   const [sending, setSending] = useState(false);
   const [knownTags, setKnownTags] = useState<TagCount[]>([]);
   useReportFocus({ exchange_id: selected });
@@ -551,7 +741,8 @@ export function HistoryView(props: {
       },
       (err: unknown) => {
         loadingMore.current = false;
-        if (mounted.current && seq === querySeq.current) setError(formatError(err));
+        if (mounted.current && seq === querySeq.current)
+          setError(formatError(err));
       },
     );
   }, [next, query, projectId]);
@@ -564,7 +755,8 @@ export function HistoryView(props: {
         if (mounted.current && seq === detailSeq.current) setDetail(d);
       },
       (err: unknown) => {
-        if (mounted.current && seq === detailSeq.current) setError(formatError(err));
+        if (mounted.current && seq === detailSeq.current)
+          setError(formatError(err));
       },
     );
   }, [projectId, selected]);
@@ -586,13 +778,15 @@ export function HistoryView(props: {
 
   const annotated = (updated: HistoryRow) => {
     setRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    setDetail((d) => (d !== null && d.row.id === updated.id ? { ...d, row: updated } : d));
+    setDetail((d) =>
+      d !== null && d.row.id === updated.id ? { ...d, row: updated } : d,
+    );
     loadTags();
   };
 
   const apply = (e: FormEvent) => {
     e.preventDefault();
-    const q = toQuery(form);
+    const q = build(form);
     if (typeof q === "string") {
       setFormError(q);
       return;
@@ -606,7 +800,7 @@ export function HistoryView(props: {
     setForm(NO_FILTERS);
     setFormError(null);
     setLoading(true);
-    setQuery(toQuery(NO_FILTERS) as HistoryQuery);
+    setQuery(build(NO_FILTERS) as HistoryQuery);
   };
 
   const sendToRepeater = async () => {
@@ -625,15 +819,22 @@ export function HistoryView(props: {
 
   const field = (key: keyof Filters) => ({
     value: form[key],
-    onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value })),
+    onChange: (e: { target: { value: string } }) =>
+      setForm((f) => ({ ...f, [key]: e.target.value })),
   });
 
-  const filtered = JSON.stringify(query) !== JSON.stringify(toQuery(NO_FILTERS));
+  const filtered = JSON.stringify(query) !== JSON.stringify(build(NO_FILTERS));
 
   return (
     <div className="ws">
-      <form className="ws-toolbar" onSubmit={apply} noValidate role="search" aria-label="History">
-        <h1>History</h1>
+      <form
+        className="ws-toolbar"
+        onSubmit={apply}
+        noValidate
+        role="search"
+        aria-label={logger ? "Logger" : "History"}
+      >
+        <h1>{logger ? "Logger" : "History"}</h1>
         <label className="sr-only" htmlFor="history-text">
           Search URLs, headers and bodies
         </label>
@@ -663,21 +864,46 @@ export function HistoryView(props: {
         )}
         <span className="grow" />
         <label className="checkbox-label">
-          <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={live}
+            onChange={(e) => setLive(e.target.checked)}
+          />
           Live
         </label>
-        <button type="button" className="btn btn-sm" onClick={() => {
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
             if (query === null) return;
             setLoading(true);
             void loadFirst(query);
-          }}>
+          }}
+        >
           Refresh
         </button>
         {showFilters && (
           <div id="history-filters" className="filter-row">
+            {logger && (
+              <label>
+                Tool
+                <select className="select-input" {...field("source")}>
+                  <option value="">Any</option>
+                  {(Object.keys(SOURCE_WORDS) as HistorySource[]).map((s) => (
+                    <option key={s} value={s}>
+                      {SOURCE_WORDS[s]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Host
-              <input className="text-input" {...field("host")} placeholder="example.com" />
+              <input
+                className="text-input"
+                {...field("host")}
+                placeholder="example.com"
+              />
             </label>
             <label>
               Method
@@ -692,11 +918,19 @@ export function HistoryView(props: {
             </label>
             <label>
               Status
-              <input className="text-input" {...field("status")} placeholder="404 or 4xx" />
+              <input
+                className="text-input"
+                {...field("status")}
+                placeholder="404 or 4xx"
+              />
             </label>
             <label>
               Type
-              <input className="text-input" {...field("mime")} placeholder="text/html or image/" />
+              <input
+                className="text-input"
+                {...field("mime")}
+                placeholder="text/html or image/"
+              />
             </label>
             <label>
               Scope
@@ -712,15 +946,27 @@ export function HistoryView(props: {
             </label>
             <label>
               From
-              <input className="text-input" type="datetime-local" {...field("from")} />
+              <input
+                className="text-input"
+                type="datetime-local"
+                {...field("from")}
+              />
             </label>
             <label>
               To
-              <input className="text-input" type="datetime-local" {...field("to")} />
+              <input
+                className="text-input"
+                type="datetime-local"
+                {...field("to")}
+              />
             </label>
             <label>
               Tag
-              <input className="text-input" list="history-known-tags" {...field("tag")} />
+              <input
+                className="text-input"
+                list="history-known-tags"
+                {...field("tag")}
+              />
             </label>
             <label>
               Highlight
@@ -766,11 +1012,13 @@ export function HistoryView(props: {
           a={
             <div className="panel">
               <div className="panel-head">
-                {loading ? "Loading…" : `${rows.length}${next !== null ? "+" : ""} exchanges`}
+                {loading
+                  ? "Loading…"
+                  : `${rows.length}${next !== null ? "+" : ""} exchanges`}
               </div>
               <VirtualTable
                 label="Captured exchanges"
-                columns={COLUMNS}
+                columns={logger ? LOGGER_COLUMNS : COLUMNS}
                 rows={rows}
                 rowId={(r) => String(r.id)}
                 rowClass={rowClass}
@@ -779,7 +1027,10 @@ export function HistoryView(props: {
                 onNearEnd={loadMore}
                 empty={
                   loading ? undefined : (
-                    <EmptyState icon="history" title={filtered ? "Nothing matches" : "No traffic yet"}>
+                    <EmptyState
+                      icon="history"
+                      title={filtered ? "Nothing matches" : "No traffic yet"}
+                    >
                       {filtered
                         ? "No exchange matches these filters."
                         : "Exchanges appear here as the proxy and Repeater send them."}
@@ -793,7 +1044,9 @@ export function HistoryView(props: {
             detail === null ? (
               <div className="panel">
                 <p className="muted panel-pad">
-                  {selected === null ? "Select an exchange to see it." : "Loading…"}
+                  {selected === null
+                    ? "Select an exchange to see it."
+                    : "Loading…"}
                 </p>
               </div>
             ) : (

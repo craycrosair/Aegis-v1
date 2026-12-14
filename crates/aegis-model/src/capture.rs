@@ -69,6 +69,9 @@ pub enum HistorySource {
     Repeater,
     Operation,
     Import,
+    Intruder,
+    Scanner,
+    Sequencer,
 }
 
 /// History filters. Every field that is set must match.
@@ -97,6 +100,8 @@ pub struct HistoryQuery {
     pub highlight: Option<Highlight>,
     /// Has a comment, highlight or tag (true), or none (false).
     pub annotated: Option<bool>,
+    /// Captured by the proxy, or made by this tool.
+    pub source: Option<HistorySource>,
 }
 
 /// A row colour the operator picks for an exchange.

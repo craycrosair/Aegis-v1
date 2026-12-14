@@ -656,3 +656,51 @@ fn site_map_groups_endpoints_by_origin_method_and_path() {
         .unwrap();
     assert_eq!(newest.latest_mime.as_deref(), Some("application/json"));
 }
+
+#[test]
+fn tools_are_recorded_and_filtered_by_what_made_the_request() {
+    let dir = tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let proj = store.create_project("Tools").unwrap();
+    let db = store.open_project(&proj.id).unwrap();
+    let mut made = Vec::new();
+    for (i, source) in [
+        ExchangeSource::Proxy,
+        ExchangeSource::Repeater,
+        ExchangeSource::Intruder,
+        ExchangeSource::Intruder,
+        ExchangeSource::Scanner,
+        ExchangeSource::Sequencer,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut ex = make_exchange(
+            i64::try_from(i).unwrap(),
+            Scheme::Http,
+            "lab.test",
+            80,
+            "GET",
+            "/",
+            Some(200),
+        );
+        ex.source = source;
+        made.push(ex);
+    }
+    db.record_exchanges(&made).unwrap();
+    let count = |source: ExchangeSource| {
+        let filter = HistoryFilter {
+            source: Some(source),
+            ..HistoryFilter::default()
+        };
+        let page = db.history(&filter, None, 100).unwrap();
+        assert!(page.entries.iter().all(|r| r.source == source));
+        page.entries.len()
+    };
+    assert_eq!(count(ExchangeSource::Proxy), 1);
+    assert_eq!(count(ExchangeSource::Repeater), 1);
+    assert_eq!(count(ExchangeSource::Intruder), 2);
+    assert_eq!(count(ExchangeSource::Scanner), 1);
+    assert_eq!(count(ExchangeSource::Sequencer), 1);
+    assert_eq!(collect_all_ids(&db, &HistoryFilter::default(), 50).len(), 6);
+}

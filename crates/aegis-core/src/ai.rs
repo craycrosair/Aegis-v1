@@ -489,6 +489,7 @@ impl Tools {
             tag: arg(arguments, "tag").map(str::to_owned),
             highlight: None,
             annotated: None,
+            source: None,
         };
         let page = self.aegis.history(
             &self.project,
