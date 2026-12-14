@@ -1,0 +1,33 @@
+Warning in processable target/release/bundle/deb/Aegis_0.2.0_amd64.deb: Argument contains empty address at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 146.
+	Email::Address::XS::format_email_addresses(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 389
+	Email::Address::XS::format(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 72
+	Lintian::Check::Fields::MailAddress::__ANON__(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/perl5/List/UtilsBy.pm line 353
+	List::UtilsBy::uniq_by(CODE(0x55e5b2043348), Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 72
+	Lintian::Check::Fields::MailAddress::always(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Check.pm line 145
+	Lintian::Check::run(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 276
+	eval {...} called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 279
+	Lintian::Group::process(Lintian::Group=HASH(0x55e5ae0e5350), HASH(0x55e5ae5a6f70), HASH(0x55e5b04a2200)) called at /usr/share/lintian/bin/../lib/Lintian/Pool.pm line 171
+	Lintian::Pool::process(Lintian::Pool=HASH(0x55e5ae01f918), Lintian::Profile=HASH(0x55e5af291e38), SCALAR(0x55e5b04c9b18), HASH(0x55e5b04a2200)) called at /usr/bin/lintian line 764
+Warning in processable target/release/bundle/deb/Aegis_0.2.0_amd64.deb: Argument contains empty address at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 146.
+	Email::Address::XS::format_email_addresses(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 389
+	Email::Address::XS::format(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 92
+	Lintian::Check::Fields::MailAddress::check_single_address(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188), "Maintainer", Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 73
+	Lintian::Check::Fields::MailAddress::always(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Check.pm line 145
+	Lintian::Check::run(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 276
+	eval {...} called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 279
+	Lintian::Group::process(Lintian::Group=HASH(0x55e5ae0e5350), HASH(0x55e5ae5a6f70), HASH(0x55e5b04a2200)) called at /usr/share/lintian/bin/../lib/Lintian/Pool.pm line 171
+	Lintian::Pool::process(Lintian::Pool=HASH(0x55e5ae01f918), Lintian::Profile=HASH(0x55e5af291e38), SCALAR(0x55e5b04c9b18), HASH(0x55e5b04a2200)) called at /usr/bin/lintian line 764
+Warning in processable target/release/bundle/deb/Aegis_0.2.0_amd64.deb: Argument contains empty address at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 146.
+	Email::Address::XS::format_email_addresses(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/lib/x86_64-linux-gnu/perl5/5.44/Email/Address/XS.pm line 389
+	Email::Address::XS::format(Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 95
+	Lintian::Check::Fields::MailAddress::check_single_address(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188), "Maintainer", Email::Address::XS=HASH(0x55e5b2041260)) called at /usr/share/lintian/lib/Lintian/Check/Fields/MailAddress.pm line 73
+	Lintian::Check::Fields::MailAddress::always(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Check.pm line 145
+	Lintian::Check::run(Lintian::Check::Fields::MailAddress=HASH(0x55e5b203e188)) called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 276
+	eval {...} called at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 279
+	Lintian::Group::process(Lintian::Group=HASH(0x55e5ae0e5350), HASH(0x55e5ae5a6f70), HASH(0x55e5b04a2200)) called at /usr/share/lintian/bin/../lib/Lintian/Pool.pm line 171
+	Lintian::Pool::process(Lintian::Pool=HASH(0x55e5ae01f918), Lintian::Profile=HASH(0x55e5af291e38), SCALAR(0x55e5b04c9b18), HASH(0x55e5b04a2200)) called at /usr/bin/lintian line 764
+Warning in processable target/release/bundle/deb/Aegis_0.2.0_amd64.deb: Tried to issue unknown tag incomplete-mail-address in check fields/mail-address. at /usr/share/lintian/bin/../lib/Lintian/Group.pm line 323.
+E: aegis: no-changelog usr/share/doc/aegis/changelog.gz (native package)
+W: aegis: extended-description-line-too-long line 1
+W: aegis: no-manual-page [usr/bin/aegis-desktop]
+W: aegis: no-manual-page [usr/bin/aegis-mcp]
