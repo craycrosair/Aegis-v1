@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 //! SQLite persistence: project registry, isolated project databases, history, and audit log.
 
+mod access;
 mod annotation;
 mod capture;
 mod db;
@@ -10,6 +11,10 @@ mod error;
 mod project_db;
 mod store;
 
+pub use access::{
+    AccessRole, MAX_HEADER_NAME_BYTES, MAX_HEADER_VALUE_BYTES, MAX_ROLE_HEADERS,
+    MAX_ROLE_NAME_CHARS, MAX_ROLES, RoleHeader, valid_header_name,
+};
 pub use annotation::{Annotation, Highlight, MAX_COMMENT_CHARS, MAX_TAG_CHARS, MAX_TAGS, TagCount};
 pub use capture::{
     CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, InterceptSettings,

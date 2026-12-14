@@ -9,10 +9,10 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext,
-    ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
-    HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow, ImportPreview,
-    Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
+    AccessReport, AccessRoleView, AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus,
+    CaStatus, ChatContext, ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
+    ExchangeView, HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
+    ImportPreview, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
     RepeaterTabView, ScopeRuleInput, ScopeVerdict, TagCount,
 };
 use tauri::State;
@@ -324,6 +324,43 @@ pub(crate) async fn import_parse(
         a.import_parse(&id, &text, base_url.as_deref())
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) async fn access_roles(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<AccessRoleView>, AegisError> {
+    run(aegis, move |a| a.access_roles(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn access_role_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    role: AccessRoleView,
+) -> Result<Vec<AccessRoleView>, AegisError> {
+    run(aegis, move |a| a.access_role_save(&id, role)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn access_role_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    role_id: i64,
+) -> Result<Vec<AccessRoleView>, AegisError> {
+    run(aegis, move |a| a.access_role_delete(&id, role_id)).await
+}
+
+/// Replays history requests as each role; each send passes the scope gate.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn access_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_ids: Vec<i64>,
+    role_ids: Vec<i64>,
+) -> Result<AccessReport, AegisError> {
+    aegis.access_run(&id, &exchange_ids, &role_ids).await
 }
 
 #[tauri::command]

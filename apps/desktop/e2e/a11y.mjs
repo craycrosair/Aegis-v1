@@ -253,7 +253,7 @@ await test("command palette: named, Escape closes, focus returns to the opener",
 
 await test("keyboard: every tab stop on every screen shows a focus indicator and nothing traps", async () => {
   const { ctx, page } = await session("scoperich");
-  const screens = ["Dashboard", "Target", "Decoder", "Comparer", "Settings", "Projects", "Agents"];
+  const screens = ["Dashboard", "Target", "Access", "Decoder", "Comparer", "Settings", "Projects", "Agents"];
   const missing = [];
   for (const name of screens) {
     await nav(page, name);
@@ -286,7 +286,7 @@ await test("keyboard: every tab stop on every screen shows a focus indicator and
 
 await test("structure: one h1 and main, no skipped heading level, unique landmark names, IDREFs resolve, ids unique", async () => {
   const { ctx, page } = await session("project");
-  for (const n of ["Dashboard", "Target", "Proxy", "Repeater", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
+  for (const n of ["Dashboard", "Target", "Proxy", "Repeater", "Access", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
     await nav(page, n);
     await structure(page, n);
     await idrefsResolve(page, n);

@@ -22,7 +22,8 @@ use aegis_proxy::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldSummary, Intercept, Proxy, ProxyDeps,
 };
 use aegis_store::{
-    Annotation, HistoryCursor, InterceptSettings, ProjectDb, RepeaterTab, StoreError,
+    Annotation, ExchangeDetail, HistoryCursor, InterceptSettings, ProjectDb, RepeaterTab,
+    StoreError,
 };
 
 use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, highlight_in, row};
@@ -160,7 +161,36 @@ fn stored_tab(tab: &RepeaterTabView) -> Result<RepeaterTab> {
 
 /// A stored request as Repeater text. The stored body has its transfer coding
 /// removed, so a chunked request becomes one with a Content-Length.
-fn request_text(head: &[u8], body: &[u8]) -> (Vec<u8>, bool) {
+/// The request of a history entry as Repeater text, if it can be resent as
+/// it was: its whole body kept, and text.
+pub(crate) fn replay_text(detail: &ExchangeDetail) -> Result<(String, bool)> {
+    let body = match &detail.request_body {
+        Some(body) if body.truncated => {
+            return Err(error(
+                ErrorCode::LimitExceeded,
+                "only the start of this request's body was kept, so it cannot be resent",
+            ));
+        }
+        Some(body) => body.data.clone(),
+        None if body_size(&detail.request_head, Some(detail.entry.request_size)) > 0 => {
+            return Err(error(
+                ErrorCode::LimitExceeded,
+                "this request's body was not stored, so it cannot be resent",
+            ));
+        }
+        None => Vec::new(),
+    };
+    let (text, update_length) = request_text(&detail.request_head, &body);
+    let request = String::from_utf8(text).map_err(|_| {
+        error(
+            ErrorCode::InvalidInput,
+            "this request is not text (it has a binary body), so it cannot be edited in Repeater",
+        )
+    })?;
+    Ok((request, update_length))
+}
+
+pub(crate) fn request_text(head: &[u8], body: &[u8]) -> (Vec<u8>, bool) {
     let chunked = header(head, "transfer-encoding").is_some_and(|v| {
         String::from_utf8_lossy(&v)
             .to_ascii_lowercase()
@@ -591,29 +621,7 @@ impl Aegis {
     ) -> Result<RepeaterTabView> {
         let db = self.db(id)?;
         let detail = db.exchange_detail(exchange_id).map_err(from_store)?;
-        let body = match detail.request_body {
-            Some(body) if body.truncated => {
-                return Err(error(
-                    ErrorCode::LimitExceeded,
-                    "only the start of this request's body was kept, so it cannot be resent",
-                ));
-            }
-            Some(body) => body.data,
-            None if body_size(&detail.request_head, Some(detail.entry.request_size)) > 0 => {
-                return Err(error(
-                    ErrorCode::LimitExceeded,
-                    "this request's body was not stored, so it cannot be resent",
-                ));
-            }
-            None => Vec::new(),
-        };
-        let (text, update_length) = request_text(&detail.request_head, &body);
-        let request = String::from_utf8(text).map_err(|_| {
-            error(
-                ErrorCode::InvalidInput,
-                "this request is not text (it has a binary body), so it cannot be edited in Repeater",
-            )
-        })?;
+        let (request, update_length) = replay_text(&detail)?;
         let entry = detail.entry;
         let version = if entry.http_version == "HTTP/2" {
             RepeaterVersion::Http2
@@ -715,6 +723,7 @@ impl Aegis {
                 },
                 request: text.into_bytes(),
                 update_length: saved.update_length,
+                note: None,
             };
             let policy = self.policy(id)?;
             let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());

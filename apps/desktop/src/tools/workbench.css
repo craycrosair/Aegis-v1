@@ -323,3 +323,59 @@ del.diff-removed {
 .import-out { color: var(--text-error); font-weight: 600; }
 .import-warnings { margin: 0; padding-left: var(--space-5); }
 .import-preview, .import-env { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* Access testing */
+.access-view { display: flex; flex-direction: column; gap: var(--space-4); }
+.access-section { display: flex; flex-direction: column; gap: var(--space-2); }
+.access-section h2 { font-size: var(--text-lg); margin: 0; }
+.access-roles {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1);
+}
+.access-roles li, .access-queued {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+.access-roles label { align-items: center; display: flex; gap: var(--space-2); min-width: 0; }
+.access-editor {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+.access-headers td { padding: var(--space-1); }
+.access-headers input { width: 100%; }
+.access-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-results th[scope="row"] { font-weight: 400; max-width: 28rem; text-align: left; }
+.access-cell { padding: 0; }
+.access-cell-btn {
+  background: none;
+  border: 0;
+  border-left: 3px solid transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 2px;
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  width: 100%;
+}
+.access-cell-btn:hover, .access-cell-btn[aria-pressed="true"] { background: var(--bg-hover); }
+.access-verdict { font-weight: 600; }
+.access-enforced .access-cell-btn { border-left-color: var(--border-ok); }
+.access-enforced .access-verdict { color: var(--status-ok); }
+.access-same .access-cell-btn, .access-similar .access-cell-btn { border-left-color: var(--caution-border); }
+.access-same .access-verdict, .access-similar .access-verdict { color: var(--caution-text); }
+.access-failed .access-verdict { color: var(--text-error); }
+.access-problem { color: var(--text-error); }
+.access-detail { display: flex; flex-direction: column; gap: var(--space-2); }
+.access-detail p { margin: 0; }

@@ -49,6 +49,7 @@ export const KNOWN_COMMANDS = new Set([
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
   "history_query", "history_exchange", "history_annotate", "history_tags",
   "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
+  "access_roles", "access_role_save", "access_role_delete", "access_run",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
   "browser_status", "browser_open", "browser_remove_trust",
   "ai_settings_get", "ai_model_save", "ai_model_delete", "ai_set_active", "ai_models_discover",
@@ -103,6 +104,7 @@ export function initScript(scenario) {
           case "history_query": return { rows: [], next: null };
           case "history_tags": return [];
           case "env_list": return { active: null, environments: [] };
+          case "access_roles": return [];
           case "repeater_tabs": return [];
           case "browser_status": return [];
           case "ca_status": return { state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null };

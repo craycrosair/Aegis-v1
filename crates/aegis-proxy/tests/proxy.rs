@@ -403,6 +403,7 @@ async fn repeater_sends_http1_exactly_as_written() {
             protocol: RepeaterProtocol::Http1,
             request: typed.clone().into_bytes(),
             update_length: false,
+            note: None,
         },
         &tokio_util::sync::CancellationToken::new(),
     )
@@ -433,6 +434,7 @@ async fn repeater_sends_http2() {
             protocol: RepeaterProtocol::Http2,
             request: b"PUT /item HTTP/2\nx-test: 1\n\npayload".to_vec(),
             update_length: true,
+            note: None,
         },
         &tokio_util::sync::CancellationToken::new(),
     )
@@ -464,6 +466,7 @@ async fn repeater_refuses_out_of_scope_before_any_packet() {
             protocol: RepeaterProtocol::Http1,
             request: b"GET / HTTP/1.1\nHost: b.test\n\n".to_vec(),
             update_length: false,
+            note: None,
         },
         &tokio_util::sync::CancellationToken::new(),
     )

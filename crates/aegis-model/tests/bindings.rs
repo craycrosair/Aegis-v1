@@ -9,23 +9,30 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use aegis_model::{
-    AegisError, AiAction, AiActionKind, AiActionState, AiModel, AiModelInput, AiProviderKind,
-    AiSettings, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
-    CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable,
-    EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
-    HeldDetail, HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow,
-    HistorySource, HostKind, ImportPreview, ImportedRequest, MessageView, Project, ProjectDetail,
-    ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
+    AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict, AegisError,
+    AiAction, AiActionKind, AiActionState, AiModel, AiModelInput, AiProviderKind, AiSettings,
+    AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus, CaProtection,
+    CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable, EnvironmentView,
+    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
+    HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow, HistorySource,
+    HostKind, ImportPreview, ImportedRequest, MessageView, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
     RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 55], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 61], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
+        ("AccessCell.ts", AccessCell::export_to_string(&cfg)?),
+        ("AccessHeader.ts", AccessHeader::export_to_string(&cfg)?),
+        ("AccessReport.ts", AccessReport::export_to_string(&cfg)?),
+        ("AccessRoleView.ts", AccessRoleView::export_to_string(&cfg)?),
+        ("AccessRow.ts", AccessRow::export_to_string(&cfg)?),
+        ("AccessVerdict.ts", AccessVerdict::export_to_string(&cfg)?),
         ("AiAction.ts", AiAction::export_to_string(&cfg)?),
         ("AiActionKind.ts", AiActionKind::export_to_string(&cfg)?),
         ("AiActionState.ts", AiActionState::export_to_string(&cfg)?),

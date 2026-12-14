@@ -21,9 +21,9 @@ use std::time::Duration;
 use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
 use aegis_model::{
-    CaState, EnvVariable, EnvironmentView, ErrorCode, ExchangeAnnotation, HeldDecision, Highlight,
-    HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme,
-    ScopeRuleInput, TagCount,
+    AccessHeader, AccessRoleView, AccessVerdict, CaState, EnvVariable, EnvironmentView, ErrorCode,
+    ExchangeAnnotation, HeldDecision, Highlight, HistoryQuery, HostKind, ProjectId,
+    RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput, TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -667,4 +667,184 @@ async fn an_imported_api_opens_in_repeater_and_sends_through_the_scope() {
     let bad = aegis.import_parse(&id, "{\"x\":1}", None).unwrap_err();
     assert_eq!(bad.code, ErrorCode::InvalidInput);
     assert_eq!(aegis.repeater_tabs(&id).unwrap().len(), 1);
+}
+
+/// A server that checks a session cookie: `/safe` needs the admin session,
+/// `/leaky` gives admin data to any session, and no session gets 401.
+async fn session_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let head = String::from_utf8_lossy(&data).to_ascii_lowercase();
+                let session = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("cookie:"))
+                    .map(|v| v.trim().to_owned());
+                let path = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                let (status, body) = match (session.as_deref(), path.as_str()) {
+                    (None, _) => ("401 Unauthorized", "log in"),
+                    (Some("s=admin"), _) | (Some(_), "/leaky") => ("200 OK", "admin data: 42"),
+                    (Some(_), _) => ("403 Forbidden", "not yours"),
+                };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn access_testing_replays_history_as_each_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = session_server().await;
+    let id = aegis.create_project("access").unwrap().id;
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+
+    // The admin's own requests, as they would be in history.
+    let mut originals = Vec::new();
+    for path in ["/safe", "/leaky"] {
+        let sent = aegis
+            .repeater_send(
+                &id,
+                RepeaterTabView {
+                    id: 0,
+                    position: 0,
+                    title: path.to_owned(),
+                    scheme: Scheme::Http,
+                    host: "app.test".to_owned(),
+                    port,
+                    version: RepeaterVersion::Http1,
+                    request: format!(
+                        "GET {path} HTTP/1.1\r\nHost: app.test\r\nCookie: s=admin\r\n\r\n"
+                    ),
+                    update_length: true,
+                    last_exchange: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent.response.unwrap().status, 200);
+        originals.push(sent.exchange_id);
+    }
+
+    let header = |name: &str, value: &str| AccessHeader {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    };
+    aegis
+        .access_role_save(
+            &id,
+            AccessRoleView {
+                id: 0,
+                name: "user".to_owned(),
+                headers: vec![header("Cookie", "s=user")],
+            },
+        )
+        .unwrap();
+    let roles = aegis
+        .access_role_save(
+            &id,
+            AccessRoleView {
+                id: 0,
+                name: "anonymous".to_owned(),
+                headers: vec![header("cookie", "")],
+            },
+        )
+        .unwrap();
+    assert_eq!(roles.len(), 2);
+    let anonymous = roles.iter().find(|r| r.name == "anonymous").unwrap().id;
+    let user = roles.iter().find(|r| r.name == "user").unwrap().id;
+    let bad = aegis
+        .access_role_save(
+            &id,
+            AccessRoleView {
+                id: 0,
+                name: "smuggler".to_owned(),
+                headers: vec![header("X", "a\r\nInjected: 1")],
+            },
+        )
+        .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidInput);
+
+    let report = aegis
+        .access_run(&id, &originals, &[user, anonymous])
+        .await
+        .unwrap();
+    let verdicts: Vec<Vec<AccessVerdict>> = report
+        .rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| c.verdict).collect())
+        .collect();
+    assert_eq!(
+        verdicts,
+        vec![
+            vec![AccessVerdict::Enforced, AccessVerdict::Enforced],
+            vec![AccessVerdict::Same, AccessVerdict::Enforced],
+        ]
+    );
+    assert_eq!(report.rows[1].status, Some(200));
+    assert_eq!(report.rows[1].body_size, Some(14));
+    assert_eq!(report.rows[0].cells[0].status, Some(403));
+    assert_eq!(report.rows[0].cells[1].status, Some(401));
+
+    // Each replay is in history, named for its role.
+    let replay = report.rows[1].cells[0].exchange_id.unwrap();
+    let recorded = aegis.exchange(&id, replay).unwrap();
+    assert!(
+        recorded
+            .row
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Access test as \"user\""),
+        "{:?}",
+        recorded.row.note
+    );
+
+    // Limits and unknown roles are refused before anything is sent.
+    let none = aegis.access_run(&id, &[], &[user]).await.unwrap_err();
+    assert_eq!(none.code, ErrorCode::InvalidInput);
+    let many: Vec<i64> = (1..=26).collect();
+    let too_many = aegis.access_run(&id, &many, &[user]).await.unwrap_err();
+    assert_eq!(too_many.code, ErrorCode::LimitExceeded);
+    let unknown = aegis.access_run(&id, &originals, &[999]).await.unwrap_err();
+    assert_eq!(unknown.code, ErrorCode::NotFound);
+
+    // Roles change headers, never the target: once the scope no longer
+    // covers the host, the row says so and nothing is sent.
+    let rules = aegis.project_detail(&id).unwrap().rules;
+    aegis.remove_rule(&id, rules[0].id).unwrap();
+    let refused = aegis
+        .access_run(&id, &originals[..1], &[user])
+        .await
+        .unwrap();
+    assert!(refused.rows[0].cells.is_empty());
+    assert!(
+        refused.rows[0]
+            .problem
+            .as_deref()
+            .unwrap_or_default()
+            .contains("out of scope"),
+        "{:?}",
+        refused.rows[0].problem
+    );
 }

@@ -98,7 +98,7 @@ const nav = (p, name) => p.getByRole("navigation", { name: "Tools" }).getByRole(
 {
   const { ctx, page } = await open("project");
   await audit(page, "dashboard");
-  for (const n of ["Target", "Proxy", "Repeater", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
+  for (const n of ["Target", "Proxy", "Repeater", "Access", "Decoder", "Comparer", "Settings", "Projects", "Agents"]) {
     await nav(page, n);
     await page.waitForTimeout(100);
     await audit(page, `view-${n.toLowerCase().replace(/ /g, "-")}`);

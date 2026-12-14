@@ -414,3 +414,84 @@ pub struct ImportPreview {
     pub variables: Vec<EnvVariable>,
     pub warnings: Vec<String>,
 }
+
+/// One header an access role sets on a replayed request. An empty value
+/// removes the header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct AccessHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// A user, or nobody, that requests are replayed as: the headers that make a
+/// request theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct AccessRoleView {
+    /// 0 for one not saved yet.
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    pub headers: Vec<AccessHeader>,
+}
+
+/// How a replay as another role compares with the original response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessVerdict {
+    /// Refused: 401 or 403, or a redirect or client error where the
+    /// original succeeded.
+    Enforced,
+    /// The same status and the same body: the role got what the original
+    /// user got.
+    Same,
+    /// The same status and a body of nearly the same size.
+    Similar,
+    /// Anything else; worth a look.
+    Different,
+    /// No response.
+    Failed,
+}
+
+/// One request replayed as one role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct AccessCell {
+    #[ts(type = "number")]
+    pub role_id: i64,
+    /// The replay in history, when it was sent.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    pub status: Option<u16>,
+    #[ts(type = "number | null")]
+    pub body_size: Option<u64>,
+    pub verdict: AccessVerdict,
+    /// Why, in words.
+    pub detail: String,
+}
+
+/// One original request and its replays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct AccessRow {
+    #[ts(type = "number")]
+    pub exchange_id: i64,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub status: Option<u16>,
+    #[ts(type = "number | null")]
+    pub body_size: Option<u64>,
+    /// One per role, in the order asked; empty when the request could not be
+    /// replayed, and `problem` says why.
+    pub cells: Vec<AccessCell>,
+    pub problem: Option<String>,
+}
+
+/// What an access test found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct AccessReport {
+    pub rows: Vec<AccessRow>,
+}

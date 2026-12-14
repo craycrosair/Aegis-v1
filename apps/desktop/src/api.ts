@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { invoke } from "@tauri-apps/api/core";
+import type { AccessReport } from "./bindings/AccessReport";
+import type { AccessRoleView } from "./bindings/AccessRoleView";
 import type { AiModelInput } from "./bindings/AiModelInput";
 import type { AiSettings } from "./bindings/AiSettings";
 import type { AppInfo } from "./bindings/AppInfo";
@@ -204,6 +206,24 @@ export function envSetActive(id: ProjectId, environmentId: number | null): Promi
 // Nothing is sent or saved; the operator opens what they pick in Repeater.
 export function importParse(id: ProjectId, text: string, baseUrl: string | null): Promise<ImportPreview> {
   return invoke<ImportPreview>("import_parse", { id, text, base_url: baseUrl });
+}
+
+// Access testing: roles are the headers that make a request another user's.
+export function accessRoles(id: ProjectId): Promise<AccessRoleView[]> {
+  return invoke<AccessRoleView[]>("access_roles", { id });
+}
+
+export function accessRoleSave(id: ProjectId, role: AccessRoleView): Promise<AccessRoleView[]> {
+  return invoke<AccessRoleView[]>("access_role_save", { id, role });
+}
+
+export function accessRoleDelete(id: ProjectId, roleId: number): Promise<AccessRoleView[]> {
+  return invoke<AccessRoleView[]>("access_role_delete", { id, role_id: roleId });
+}
+
+/** Replays history requests as each role. Every send passes the scope gate. */
+export function accessRun(id: ProjectId, exchangeIds: number[], roleIds: number[]): Promise<AccessReport> {
+  return invoke<AccessReport>("access_run", { id, exchange_ids: exchangeIds, role_ids: roleIds });
 }
 
 // Repeater: tabs are saved with the project.

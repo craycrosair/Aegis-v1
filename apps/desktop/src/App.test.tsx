@@ -6,6 +6,7 @@ import App from "./App";
 import { agentBridgeStatus, appInfo } from "./api";
 
 vi.mock("./api", () => ({
+  accessRoles: vi.fn(() => Promise.resolve([])),
   proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   appInfo: vi.fn(),

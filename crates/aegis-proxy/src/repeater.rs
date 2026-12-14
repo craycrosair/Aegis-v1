@@ -47,6 +47,9 @@ pub struct RepeaterRequest {
     /// The request as text: request line, headers, blank line, body.
     pub request: Vec<u8>,
     pub update_length: bool,
+    /// Shown with the exchange in history, such as the access role it was
+    /// replayed as.
+    pub note: Option<String>,
 }
 
 impl std::fmt::Debug for RepeaterRequest {
@@ -57,6 +60,7 @@ impl std::fmt::Debug for RepeaterRequest {
             .field("port", &self.port)
             .field("protocol", &self.protocol)
             .field("request_bytes", &self.request.len())
+            .field("note", &self.note)
             .finish_non_exhaustive()
     }
 }
@@ -341,7 +345,7 @@ pub async fn send(
         body: kept(&prepared.body),
         in_scope: true,
         original: None,
-        note: None,
+        note: request.note.clone(),
     };
     let exchange_id = recorder
         .begin(record)

@@ -3,6 +3,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  accessRoleSave,
+  accessRoles,
+  accessRun,
   caCreate,
   caStatus,
   browserStatus,
@@ -36,8 +39,14 @@ import { VirtualTable } from "./VirtualTable";
 import { environmentProblem } from "./EnvironmentsPanel";
 import { scopeLabel, tabFor } from "./ImportPanel";
 import type { ImportPreview } from "../bindings/ImportPreview";
+import { AccessView, MAX_ACCESS_REQUESTS, accessItem, addToQueue, roleProblem, type AccessItem } from "./AccessView";
+import type { AccessReport } from "../bindings/AccessReport";
 
 vi.mock("../api", () => ({
+  accessRoles: vi.fn(),
+  accessRoleSave: vi.fn(),
+  accessRoleDelete: vi.fn(),
+  accessRun: vi.fn(),
   caStatus: vi.fn(),
   caCreate: vi.fn(),
   caUnlock: vi.fn(),
@@ -721,5 +730,106 @@ describe("tool screens accessibility", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Variables" }));
     await screen.findByRole("region", { name: "Environments" });
     everyControlNamed();
+  });
+});
+
+describe("Access testing", () => {
+  it("checks a role before saving it", () => {
+    const role = { id: 0, name: "Alice", headers: [{ name: "Cookie", value: "sid=a" }] };
+    expect(roleProblem(role)).toBeNull();
+    expect(roleProblem({ ...role, name: "  " })).toBe("Give the role a name.");
+    expect(roleProblem({ ...role, headers: [{ name: "Bad Header", value: "" }] })).toContain("not a valid header name");
+    expect(roleProblem({ ...role, headers: [{ name: "X", value: "a\r\nb" }] })).toContain("line breaks");
+    expect(
+      roleProblem({
+        ...role,
+        headers: [
+          { name: "Cookie", value: "a" },
+          { name: "cookie", value: "b" },
+        ],
+      }),
+    ).toBe("cookie is set twice.");
+  });
+
+  it("adds requests once each and keeps the limit", () => {
+    const items = Array.from({ length: MAX_ACCESS_REQUESTS + 3 }, (_, i) => accessItem(row(i + 1)));
+    const first = addToQueue([], items.slice(0, 2));
+    expect(first.queue.map((q) => q.id)).toEqual([1, 2]);
+    expect(addToQueue(first.queue, [items[0] as AccessItem]).queue).toHaveLength(2);
+    const full = addToQueue(first.queue, items);
+    expect(full.queue).toHaveLength(MAX_ACCESS_REQUESTS);
+    expect(full.dropped).toBe(3);
+  });
+
+  it("saves a role, runs the test and shows what each role got", async () => {
+    const alice = { id: 1, name: "Alice", headers: [{ name: "Cookie", value: "sid=a" }] };
+    const nobody = { id: 2, name: "Unauthenticated", headers: [{ name: "Cookie", value: "" }, { name: "Authorization", value: "" }] };
+    vi.mocked(accessRoles).mockResolvedValue([alice]);
+    vi.mocked(accessRoleSave).mockResolvedValue([alice, nobody]);
+    const report: AccessReport = {
+      rows: [
+        {
+          exchange_id: 7,
+          method: "GET",
+          host: "shop.example.test",
+          path: "/account",
+          status: 200,
+          body_size: 120,
+          problem: null,
+          cells: [
+            { role_id: 1, exchange_id: 20, status: 200, body_size: 120, verdict: "same", detail: "The same response as the original." },
+            { role_id: 2, exchange_id: 21, status: 401, body_size: 0, verdict: "enforced", detail: "Refused with 401." },
+          ],
+        },
+        { exchange_id: 8, method: "GET", host: "elsewhere.test", path: "/", status: 200, body_size: 5, problem: "out of scope", cells: [] },
+      ],
+    };
+    vi.mocked(accessRun).mockResolvedValue(report);
+    vi.mocked(historyExchange).mockResolvedValue({
+      row: row(20),
+      request: { head: "GET /account HTTP/1.1\r\nHost: shop.example.test", body: null },
+      response: { head: "HTTP/1.1 200 OK\r\nContent-Type: text/plain", body: null },
+      original_request: null,
+      original_response: null,
+    } as unknown as ExchangeView);
+    const queue = [accessItem(row(7, { path: "/account" })), accessItem(row(8, { host: "elsewhere.test", path: "/" }))];
+    const onQueueChange = vi.fn();
+    render(<AccessView projectId="p1" queue={queue} onQueueChange={onQueueChange} />);
+
+    await screen.findByRole("checkbox", { name: /Alice/ });
+    fireEvent.click(screen.getByRole("button", { name: "Add unauthenticated" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save role" }));
+    await waitFor(() =>
+      expect(accessRoleSave).toHaveBeenCalledWith("p1", {
+        id: 0,
+        name: "Unauthenticated",
+        headers: [
+          { name: "Cookie", value: "" },
+          { name: "Authorization", value: "" },
+        ],
+      }),
+    );
+    expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: /Unauthenticated/ })).checked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Run access test" }));
+    await waitFor(() => expect(accessRun).toHaveBeenCalledWith("p1", [7, 8], [1, 2]));
+    const results = await screen.findByRole("table");
+    expect(within(results).getByRole("columnheader", { name: "Alice" })).toBeTruthy();
+    expect(within(results).getByText("out of scope")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("1 reply looks like the original");
+
+    fireEvent.click(within(results).getByRole("button", { name: /Same as original: check it/ }));
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 20));
+    expect((await screen.findByLabelText("Replayed response")).textContent).toContain("HTTP/1.1 200 OK");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove GET shop.example.test/account" }));
+    expect(onQueueChange).toHaveBeenCalledWith([queue[1]]);
+  });
+
+  it("explains why the test cannot run yet", async () => {
+    vi.mocked(accessRoles).mockResolvedValue([]);
+    render(<AccessView projectId="p1" queue={[]} onQueueChange={vi.fn()} />);
+    expect(await screen.findByText("Add requests from history first.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Run access test" }).disabled).toBe(true);
   });
 });

@@ -31,9 +31,11 @@ import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
+import { AccessView, accessItem, addToQueue, type AccessItem } from "./tools/AccessView";
 import { ComparerView, EMPTY_COMPARER, takeIntoComparer, type ComparerItems } from "./tools/ComparerView";
 import { DecoderView } from "./tools/DecoderView";
 import { HistoryView, type ComparerItem } from "./tools/HistoryView";
+import type { HistoryRow } from "./bindings/HistoryRow";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
@@ -52,6 +54,7 @@ export type ViewId =
   | "target"
   | "proxy"
   | "repeater"
+  | "access"
   | "decoder"
   | "comparer"
   | "projects"
@@ -75,6 +78,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "target", label: "Target", icon: "target", needsProject: true },
   { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
   { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
+  { view: "access", label: "Access", icon: "lock", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
   { view: "projects", label: "Projects", icon: "projects", group: true },
@@ -106,7 +110,7 @@ const PROXY_POLL_INTERVAL_MS = 2000;
 const KIRO_PENDING_POLL_MS = 3000;
 
 /** Views that show one project and close when it does. */
-const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["target", "proxy", "repeater", "settings"]);
+const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["target", "proxy", "repeater", "access", "settings"]);
 
 function isAegisError(value: unknown): value is AegisError {
   return (
@@ -209,6 +213,10 @@ function AppShell({ initial }: AppProps) {
   const [activeView, setActiveView] = useState<ViewId>("target");
   const [proxyTab, setProxyTab] = useState<ProxyTab>("intercept");
   const [comparerItems, setComparerItems] = useState<ComparerItems>(EMPTY_COMPARER);
+  const [accessQueue, setAccessQueue] = useState<{ projectId: ProjectId | null; items: AccessItem[] }>({
+    projectId: null,
+    items: [],
+  });
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
   );
@@ -555,6 +563,17 @@ function AppShell({ initial }: AppProps) {
     setComparerItems((items) => takeIntoComparer(items, item));
     setActiveView("comparer");
   }, []);
+  const handleSendToAccess = useCallback(
+    (row: HistoryRow) => {
+      if (currentProjectId === null) return;
+      setAccessQueue((q) => {
+        const base = q.projectId === currentProjectId ? q.items : [];
+        return { projectId: currentProjectId, items: addToQueue(base, [accessItem(row)]).queue };
+      });
+      setActiveView("access");
+    },
+    [currentProjectId],
+  );
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -701,6 +720,7 @@ function AppShell({ initial }: AppProps) {
             projectId={projectId}
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
+            onSendToAccess={handleSendToAccess}
           />
         )}
         {proxyTab === "settings" && <ProxyView key={projectId} projectId={projectId} />}
@@ -764,6 +784,9 @@ function AppShell({ initial }: AppProps) {
         );
       case "proxy":
         return renderProxy(projectId);
+      case "access":
+        // Rendered below and kept mounted, so a test and its results stay while other tools are open.
+        return null;
       case "repeater":
         return (
           <RepeaterView
@@ -929,6 +952,16 @@ function AppShell({ initial }: AppProps) {
         <div hidden={activeView !== "comparer"}>
           <ComparerView items={comparerItems} onChange={setComparerItems} />
         </div>
+        {currentProject !== null && (
+          <div hidden={activeView !== "access"}>
+            <AccessView
+              key={currentProject.id}
+              projectId={currentProject.id}
+              queue={accessQueue.projectId === currentProject.id ? accessQueue.items : []}
+              onQueueChange={(items) => setAccessQueue({ projectId: currentProject.id, items })}
+            />
+          </div>
+        )}
       </main>
 
       {kiroOpen && (

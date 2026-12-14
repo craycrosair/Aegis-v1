@@ -387,6 +387,7 @@ function ExchangeDetail(props: {
   view: ExchangeView;
   onSendToRepeater: () => void;
   onSendToComparer?: (item: ComparerItem) => void;
+  onSendToAccess?: (row: HistoryRow) => void;
   onAnnotated: (row: HistoryRow) => void;
   sending: boolean;
 }) {
@@ -422,6 +423,11 @@ function ExchangeDetail(props: {
             }}
           >
             Send to Comparer
+          </button>
+        )}
+        {props.onSendToAccess !== undefined && (
+          <button type="button" className="btn btn-sm" onClick={() => props.onSendToAccess?.(view.row)}>
+            Send to Access
           </button>
         )}
       </div>
@@ -462,6 +468,7 @@ export function HistoryView(props: {
   projectId: ProjectId;
   onSendToRepeater: (tab: RepeaterTabView) => void;
   onSendToComparer?: (item: ComparerItem) => void;
+  onSendToAccess?: (row: HistoryRow) => void;
 }) {
   const { projectId } = props;
   const [form, setForm] = useState<Filters>(NO_FILTERS);
@@ -798,6 +805,7 @@ export function HistoryView(props: {
                 sending={sending}
                 onSendToRepeater={() => void sendToRepeater()}
                 onSendToComparer={props.onSendToComparer}
+                onSendToAccess={props.onSendToAccess}
               />
             )
           }

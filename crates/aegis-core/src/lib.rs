@@ -5,6 +5,7 @@
 //!
 //! Every operation that depends on a project names it explicitly.
 
+mod access;
 mod ai;
 mod browsers;
 mod capture;
