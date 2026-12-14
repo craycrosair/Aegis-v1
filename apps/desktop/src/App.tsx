@@ -6,6 +6,7 @@ import {
   aiChatGet,
   appInfo,
   historyExchange,
+  scanPassive,
   projectCreate,
   projectDelete,
   projectLastOpened,
@@ -39,6 +40,7 @@ import {
   type AccessItem,
 } from "./tools/AccessView";
 import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
+import { ScannerView } from "./tools/ScannerView";
 import {
   ComparerView,
   EMPTY_COMPARER,
@@ -70,6 +72,7 @@ export type ViewId =
   | "repeater"
   | "access"
   | "intruder"
+  | "scanner"
   | "decoder"
   | "comparer"
   | "logger"
@@ -96,7 +99,8 @@ const TOOL_TABS: ToolTab[] = [
   { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
   { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
   { view: "access", label: "Access", icon: "lock", needsProject: true },
-  { view: "intruder", label: "Intruder", icon: "target", needsProject: true },
+  { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
+  { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
@@ -141,6 +145,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "repeater",
   "access",
   "intruder",
+  "scanner",
   "logger",
   "settings",
 ]);
@@ -264,6 +269,7 @@ function AppShell({ initial }: AppProps) {
     seed: IntruderSeed;
     nonce: number;
   } | null>(null);
+  const [scannerRefresh, setScannerRefresh] = useState(0);
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
   );
@@ -660,6 +666,19 @@ function AppShell({ initial }: AppProps) {
     },
     [currentProjectId],
   );
+  const handleSendToScanner = useCallback(
+    (row: HistoryRow) => {
+      if (currentProjectId === null) return;
+      scanPassive(currentProjectId, [row.id]).then(
+        () => {
+          setScannerRefresh((n) => n + 1);
+          setActiveView("scanner");
+        },
+        () => {},
+      );
+    },
+    [currentProjectId],
+  );
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -827,6 +846,7 @@ function AppShell({ initial }: AppProps) {
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
+            onSendToScanner={handleSendToScanner}
           />
         )}
         {targetTab === "scope" && (
@@ -874,6 +894,7 @@ function AppShell({ initial }: AppProps) {
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
+            onSendToScanner={handleSendToScanner}
           />
         )}
         {proxyTab === "match" && (
@@ -952,6 +973,7 @@ function AppShell({ initial }: AppProps) {
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
+            onSendToScanner={handleSendToScanner}
           />
         );
       case "access":
@@ -959,6 +981,9 @@ function AppShell({ initial }: AppProps) {
         return null;
       case "intruder":
         // Rendered below and kept mounted, so an attack's results stay while other tools are open.
+        return null;
+      case "scanner":
+        // Rendered below and kept mounted, so findings stay while other tools are open.
         return null;
       case "repeater":
         return (
@@ -1177,6 +1202,15 @@ function AppShell({ initial }: AppProps) {
                   ? intruderSeed.seed
                   : null
               }
+            />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "scanner"}>
+            <ScannerView
+              key={currentProject.id}
+              projectId={currentProject.id}
+              refresh={scannerRefresh}
             />
           </div>
         )}

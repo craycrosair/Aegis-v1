@@ -10,6 +10,7 @@ mod environment;
 mod error;
 mod match_rule;
 mod project_db;
+mod scan;
 mod sitemap;
 mod store;
 
@@ -31,6 +32,7 @@ pub use match_rule::{MAX_MATCH_RULES, MAX_RULE_COMMENT_CHARS};
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
+pub use scan::NewFinding;
 pub use sitemap::MAX_SITE_MAP_ENTRIES;
 pub use store::{AuditActor, AuditEntry, AuditEvent, AuditOutcome, Store};
 

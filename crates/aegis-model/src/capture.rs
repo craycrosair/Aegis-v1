@@ -722,3 +722,47 @@ pub struct IntruderReport {
     /// the first [`IntruderReport::total`] of them.
     pub truncated: bool,
 }
+
+/// How serious a scan issue is, in Burp's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanSeverity {
+    Info,
+    Low,
+    Medium,
+    High,
+}
+
+/// How sure the scanner is that an issue is real, in Burp's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanConfidence {
+    Tentative,
+    Firm,
+    Certain,
+}
+
+/// One issue the scanner reported against a request and its response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanIssue {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// Stable key for the kind of issue, so the UI can group and the store can
+    /// keep one finding per kind, host and path.
+    pub kind: String,
+    pub severity: ScanSeverity,
+    pub confidence: ScanConfidence,
+    pub title: String,
+    pub detail: String,
+    pub remediation: String,
+    pub host: String,
+    pub path: String,
+    /// The exchange the issue was found in, when it came from one.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    /// What in the exchange shows the issue, as display text.
+    pub evidence: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}

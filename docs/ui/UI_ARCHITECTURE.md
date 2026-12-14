@@ -14,7 +14,7 @@ kiro/                    mascot.ts (paths), KiroMascot, KiroPanel, AiModelsManag
                          context.tsx (what is open, for Kiro), kiro.css
 views/                   StartView, OnboardingView (project wizard), Overview
                          (Dashboard), Scope (Target), Settings, Projects, Agents
-tools/                   Proxy, Intercept, History, Repeater, Access, Intruder, Decoder, Comparer,
+tools/                   Proxy, Intercept, History, Repeater, Access, Intruder, Scanner, Decoder, Comparer,
                          codec.ts and diff.ts (pure, unit-tested)
 App.tsx                  AppShell: start screen, top bar, tool tabs, main pane,
                          Kiro panel, status bar, palette
@@ -38,7 +38,7 @@ until one is open.
 
 Top bar: Kiro and the "Aegis" name, the project switcher, Ctrl+K and the Kiro
 button. Tool tabs (D19), in Burp's order: Dashboard, Target, Proxy, Repeater,
-Access, Intruder, Decoder, Comparer, Logger, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
+Access, Intruder, Scanner, Decoder, Comparer, Logger, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
 opens first, since a new project is set up there). Proxy has four sub-tabs:
 Intercept, HTTP history, Match and replace, and Proxy settings. Main pane: a scrolling page, or for
 Proxy and Repeater a workspace that fills the pane. Status bar: agent channel,
@@ -116,6 +116,21 @@ most 5,000 requests and marks the report truncated beyond that; Cancel
 (`intruder_cancel`) stops the run, and what was sent stays in history. The view
 stays mounted, so an attack's results survive tab switches.
 
+Scanner (`tools/ScannerView.tsx`) runs passive checks over the exchanges already
+in history and lists the issues their responses reveal; it sends nothing of its
+own. "Scan history" (`scan_passive` with no ids) reads every exchange; "Send to
+Scanner" in History or the site map scans one. Findings are saved per project
+(`scan_finding`, migration `project_0008`) as one row per kind of issue at a
+host and path, so re-scanning updates rather than piles up. Each finding has a
+severity (High, Medium, Low, Info), a confidence (Certain, Firm, Tentative), the
+host and path, the exchange it came from, evidence and remediation. The checks
+cover missing or weak security headers (HSTS, CSP, X-Content-Type-Options,
+framing), cookie flags (Secure, HttpOnly, SameSite), server version banners,
+password fields served over cleartext HTTP, directory listings and unsafe CORS.
+The list is grouped worst-first with a detail pane; `scan_findings` reads them
+and `scan_clear` empties them. The active scanner, which sends probes, is not
+built yet. The view stays mounted, so findings survive tab switches.
+
 ### Kiro panel (D18)
 
 A right-side panel, closed by default, opened with the Kiro button or Ctrl+L and
@@ -152,7 +167,7 @@ to the local Unix socket.
 
 ## Missing functionality the UI must not fake
 
-The scanner, a findings store and the single-packet HTTP/2 race are not built
+The active scanner and the single-packet HTTP/2 race are not built
 yet, so no tab, control or label stands
 in for them. The Dashboard shows counts only from existing data.
 

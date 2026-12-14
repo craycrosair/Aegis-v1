@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
+import type { ScanIssue } from "./bindings/ScanIssue";
 import type { AccessRoleView } from "./bindings/AccessRoleView";
 import type { AiModelInput } from "./bindings/AiModelInput";
 import type { AiSettings } from "./bindings/AiSettings";
@@ -270,6 +271,23 @@ export function intruderRun(id: ProjectId, cfg: IntruderConfig): Promise<Intrude
 /** Cancels this project's running attack. What was already sent stays in history. */
 export function intruderCancel(id: ProjectId): Promise<void> {
   return invoke<void>("intruder_cancel", { id });
+}
+
+// Scanner: passive checks over recorded exchanges; findings saved per project.
+
+/** Scans history (or the given exchanges) and records what it finds. Sends nothing. */
+export function scanPassive(id: ProjectId, exchangeIds?: number[]): Promise<ScanIssue[]> {
+  return invoke<ScanIssue[]>("scan_passive", { id, exchange_ids: exchangeIds ?? null });
+}
+
+/** Every scan finding the project holds, worst first. */
+export function scanFindings(id: ProjectId): Promise<ScanIssue[]> {
+  return invoke<ScanIssue[]>("scan_findings", { id });
+}
+
+/** Removes every scan finding. */
+export function scanClear(id: ProjectId): Promise<void> {
+  return invoke<void>("scan_clear", { id });
 }
 
 // Repeater: tabs are saved with the project.

@@ -517,3 +517,106 @@ tr.selected td { background: var(--accent-dim); }
   align-items: center;
   margin-bottom: 6px;
 }
+
+/* Scanner: findings list and detail, with severity colour. */
+.scanner-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  height: 100%;
+  box-sizing: border-box;
+}
+.scanner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scanner-counts {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.scanner-pill {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border, #30363d);
+}
+.scanner-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.sev-high {
+  color: var(--ws-danger, #f85149);
+}
+.scanner-dot.sev-high,
+.scanner-pill.sev-high {
+  background: color-mix(in srgb, var(--ws-danger, #f85149) 18%, transparent);
+  border-color: var(--ws-danger, #f85149);
+}
+.scanner-dot.sev-high {
+  background: var(--ws-danger, #f85149);
+}
+.sev-medium {
+  color: var(--ws-warning, #d29922);
+}
+.scanner-dot.sev-medium,
+.scanner-pill.sev-medium {
+  background: color-mix(in srgb, var(--ws-warning, #d29922) 18%, transparent);
+  border-color: var(--ws-warning, #d29922);
+}
+.scanner-dot.sev-medium {
+  background: var(--ws-warning, #d29922);
+}
+.sev-low {
+  color: var(--ws-accent, #58a6ff);
+}
+.scanner-dot.sev-low {
+  background: var(--ws-accent, #58a6ff);
+}
+.sev-info {
+  color: var(--ws-muted, #8b949e);
+}
+.scanner-dot.sev-info {
+  background: var(--ws-muted, #8b949e);
+}
+.scanner-body {
+  display: flex;
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+}
+.scanner-list {
+  flex: 1 1 60%;
+  overflow: auto;
+}
+.scanner-list tbody tr {
+  cursor: pointer;
+}
+.scanner-list tbody tr.is-selected {
+  background: var(--ws-surface-2, #161b22);
+}
+.scanner-detail {
+  flex: 1 1 40%;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--ws-border, #30363d);
+  border-radius: 8px;
+}
+.scanner-detail dt {
+  font-weight: 600;
+  margin-top: 10px;
+}
+.scanner-detail dd {
+  margin: 4px 0 0;
+}
+.scanner-sev-line {
+  font-size: 13px;
+  margin: 2px 0 8px;
+}

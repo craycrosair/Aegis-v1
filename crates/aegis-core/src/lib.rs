@@ -14,6 +14,7 @@ mod import;
 mod intruder;
 mod live;
 mod policy;
+mod scan;
 
 use std::{
     collections::HashMap,

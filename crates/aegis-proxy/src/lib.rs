@@ -23,6 +23,7 @@ mod intercept;
 mod intruder;
 mod io;
 mod listener;
+mod passive;
 mod record;
 pub mod repeater;
 mod rewrite;
@@ -48,6 +49,9 @@ pub use intruder::{
     MAX_GREP_TERM_BYTES, MAX_GREP_TERMS, MAX_LIST_ITEMS, MAX_PAYLOAD_BYTES, MAX_POSITIONS,
     MAX_RULES_PER_SET, Plan as IntruderPlan, PlanError as IntruderError, Rule as PayloadRule,
     SetSpec, Source as PayloadSource, Template as IntruderTemplate,
+};
+pub use passive::{
+    Finding as PassiveFinding, MAX_PASSIVE_BODY, Observed as PassiveObserved, scan as passive_scan,
 };
 pub use record::{
     BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder,

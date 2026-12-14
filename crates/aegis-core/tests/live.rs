@@ -1054,3 +1054,72 @@ async fn intruder_refuses_a_target_outside_scope() {
     assert!(report.rows[0].exchange_id.is_none());
     assert_eq!(server.requests().len(), before);
 }
+
+/// A one-shot HTTP/1.1 server that answers with the given head and body, so a
+/// scan test can see a response with chosen headers.
+async fn html_origin(response: &'static [u8]) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream.write_all(response).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn passive_scan_reports_the_issues_a_response_reveals() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = html_origin(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+          Server: nginx/1.25.3\r\nSet-Cookie: sid=abc; Path=/\r\n\
+          Connection: close\r\n\r\n<html><body>hi</body></html>",
+    )
+    .await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let answer = through(proxy, get(port, "/page")).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    completed(&aegis, &id, 1).await;
+
+    // Nothing recorded until a scan runs.
+    assert!(aegis.scan_findings(&id).await.unwrap().is_empty());
+
+    let found = aegis.scan_passive(&id, None).await.unwrap();
+    let kinds: Vec<&str> = found.iter().map(|f| f.kind.as_str()).collect();
+    assert!(kinds.contains(&"content-type-options-missing"), "{kinds:?}");
+    assert!(kinds.contains(&"csp-missing"), "{kinds:?}");
+    assert!(kinds.contains(&"clickjacking"), "{kinds:?}");
+    assert!(kinds.contains(&"cookie-no-httponly"), "{kinds:?}");
+    assert!(kinds.contains(&"version-disclosure"), "{kinds:?}");
+    // The target is plain HTTP, so HTTPS-only checks stay quiet.
+    assert!(!kinds.contains(&"hsts-missing"), "{kinds:?}");
+    assert!(!kinds.contains(&"cookie-no-secure"), "{kinds:?}");
+
+    // Every finding points at the exchange and carries the host and path.
+    assert!(
+        found
+            .iter()
+            .all(|f| f.exchange_id.is_some() && f.host == "lab.test")
+    );
+
+    // Scanning again does not pile up duplicates.
+    let again = aegis.scan_passive(&id, None).await.unwrap();
+    assert_eq!(again.len(), found.len());
+
+    aegis.scan_clear(&id).await.unwrap();
+    assert!(aegis.scan_findings(&id).await.unwrap().is_empty());
+}

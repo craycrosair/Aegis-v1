@@ -170,6 +170,7 @@ export function SiteMapView(props: {
   onSendToComparer?: (item: ComparerItem) => void;
   onSendToAccess?: (row: HistoryRow) => void;
   onSendToIntruder?: (row: HistoryRow) => void;
+  onSendToScanner?: (row: HistoryRow) => void;
 }) {
   const { projectId } = props;
   const [map, setMap] = useState<SiteMap | null>(null);
@@ -433,6 +434,7 @@ export function SiteMapView(props: {
         onSendToComparer={props.onSendToComparer}
         onSendToAccess={props.onSendToAccess}
         onSendToIntruder={props.onSendToIntruder}
+        onSendToScanner={props.onSendToScanner}
       />
     ) : (
       <div className="panel">

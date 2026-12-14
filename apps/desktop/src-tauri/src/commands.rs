@@ -14,7 +14,7 @@ use aegis_model::{
     ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
     HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MatchRule, MatchTestResult, Project,
     ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
-    ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
+    ScanIssue, ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -604,4 +604,30 @@ pub(crate) async fn intruder_cancel(
         Ok(())
     })
     .await
+}
+
+/// Reads exchanges from history and records the issues their responses reveal.
+/// Sends nothing. With no ids, scans all of history.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_passive(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_ids: Option<Vec<i64>>,
+) -> Result<Vec<ScanIssue>, AegisError> {
+    aegis.scan_passive(&id, exchange_ids).await
+}
+
+/// Every scan finding the project holds, worst first.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_findings(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<ScanIssue>, AegisError> {
+    aegis.scan_findings(&id).await
+}
+
+/// Removes every scan finding.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
+    aegis.scan_clear(&id).await
 }
