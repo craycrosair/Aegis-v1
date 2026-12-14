@@ -579,3 +579,146 @@ pub struct MatchTestResult {
     /// The message after the rules, or None when no rule changed it.
     pub changed: Option<String>,
 }
+
+/// How payloads from the sets are placed in the marked positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum IntruderAttack {
+    Sniper,
+    BatteringRam,
+    Pitchfork,
+    ClusterBomb,
+}
+
+/// Where a payload set's values come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum PayloadSource {
+    /// One payload per line.
+    List { items: Vec<String> },
+    /// `from` to `to` inclusive, by `step`.
+    Numbers {
+        #[ts(type = "number")]
+        from: i64,
+        #[ts(type = "number")]
+        to: i64,
+        #[ts(type = "number")]
+        step: i64,
+        hex: bool,
+        min_digits: u8,
+    },
+    /// The empty payload `count` times, to repeat the base request.
+    Null {
+        #[ts(type = "number")]
+        count: u64,
+    },
+}
+
+/// One payload processing step, applied in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum PayloadRule {
+    Prefix {
+        text: String,
+    },
+    Suffix {
+        text: String,
+    },
+    Replace {
+        pattern: String,
+        replacement: String,
+    },
+    UrlEncodeAll,
+    UrlDecode,
+    Base64Encode,
+    Base64Decode,
+    HtmlEncode,
+    Lowercase,
+    Uppercase,
+    Sha256Hex,
+    Reverse,
+}
+
+/// A payload set as configured in the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct PayloadSet {
+    pub source: PayloadSource,
+    pub rules: Vec<PayloadRule>,
+    /// URL-encode the characters Burp encodes by default in the final payload.
+    pub url_encode: bool,
+}
+
+/// What Intruder looks for in each response.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct IntruderGrep {
+    /// Literal terms; each is a yes or no column.
+    pub matches: Vec<String>,
+    pub match_case: bool,
+    /// Regular expressions; each extracts its first group, or the whole match.
+    pub extracts: Vec<String>,
+    /// Whether the response contains the payload as placed.
+    pub reflected: bool,
+}
+
+/// One Intruder attack to run against a base request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct IntruderConfig {
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub http2: bool,
+    /// The base request, with payload positions marked by `§` on each side.
+    pub template: String,
+    pub attack: IntruderAttack,
+    pub sets: Vec<PayloadSet>,
+    pub grep: IntruderGrep,
+    /// Recompute the body length header after placing payloads.
+    pub update_length: bool,
+}
+
+/// One request of an attack and what its response showed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct IntruderRow {
+    /// Request number, from 1.
+    #[ts(type = "number")]
+    pub index: u64,
+    /// The payloads as listed, one per set used.
+    pub payloads: Vec<String>,
+    /// For Sniper: the position tested.
+    pub position: Option<u32>,
+    /// The sent request in history, when it was sent.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    pub status: Option<u16>,
+    #[ts(type = "number | null")]
+    pub body_size: Option<u64>,
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<i64>,
+    /// One per grep match term, in order.
+    pub matches: Vec<bool>,
+    /// One per grep extract term, in order.
+    pub extracts: Vec<Option<String>>,
+    /// A placed payload appears in the response.
+    pub reflected: bool,
+    /// Why this request was not sent, if it was not.
+    pub error: Option<String>,
+}
+
+/// The result of an attack: what was configured and every request's row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct IntruderReport {
+    #[ts(type = "number")]
+    pub total: u64,
+    pub positions: u32,
+    pub match_terms: Vec<String>,
+    pub extract_terms: Vec<String>,
+    pub rows: Vec<IntruderRow>,
+    /// True when the plan had more requests than one run sends; `rows` holds
+    /// the first [`IntruderReport::total`] of them.
+    pub truncated: bool,
+}

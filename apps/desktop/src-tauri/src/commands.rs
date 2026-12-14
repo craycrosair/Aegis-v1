@@ -12,9 +12,9 @@ use aegis_model::{
     AccessReport, AccessRoleView, AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus,
     CaStatus, ChatContext, ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
     ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
-    HistoryRow, ImportPreview, MatchRule, MatchTestResult, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScopeRuleInput, ScopeVerdict,
-    SiteMap, TagCount,
+    HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MatchRule, MatchTestResult, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
+    ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -571,4 +571,37 @@ pub(crate) async fn agent_share(
 #[tauri::command]
 pub(crate) async fn agent_shared(aegis: State<'_, Aegis>) -> Result<Option<ProjectId>, AegisError> {
     run(aegis, |a| Ok(a.agent_shared())).await
+}
+
+/// Counts an Intruder attack's requests and checks its grep, sending nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn intruder_preview(
+    aegis: State<'_, Aegis>,
+    cfg: IntruderConfig,
+) -> Result<IntruderReport, AegisError> {
+    run(aegis, move |a| a.intruder_preview(&cfg)).await
+}
+
+/// Runs an Intruder attack; every request passes the scope gate and is
+/// recorded as Intruder.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn intruder_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    cfg: IntruderConfig,
+) -> Result<IntruderReport, AegisError> {
+    aegis.intruder_run(&id, cfg).await
+}
+
+/// Cancels this project's running Intruder attack.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn intruder_cancel(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<(), AegisError> {
+    run(aegis, move |a| {
+        a.intruder_cancel(&id);
+        Ok(())
+    })
+    .await
 }

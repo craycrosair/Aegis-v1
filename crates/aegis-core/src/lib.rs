@@ -11,6 +11,7 @@ mod browsers;
 mod capture;
 mod environment;
 mod import;
+mod intruder;
 mod live;
 mod policy;
 
@@ -93,6 +94,8 @@ struct Inner {
     browsers: Browsers,
     /// Kiro: model settings and the chat of each project.
     ai: ai::AiState,
+    /// A running Intruder attack's cancel handle, per project.
+    intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
 }
 
 impl Inner {
@@ -207,6 +210,7 @@ impl Aegis {
                     record_slots: Arc::new(Semaphore::new(capture::MAX_RECORD_WRITES)),
                     browsers: Browsers::new(data_dir.join("browsers")),
                     ai: ai::AiState::new(data_dir, ai_keyring),
+                    intruder_cancels: Mutex::default(),
                 })
             })
             .map_err(from_store);

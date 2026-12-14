@@ -539,6 +539,7 @@ export function ExchangeDetail(props: {
   onSendToRepeater: () => void;
   onSendToComparer?: (item: ComparerItem) => void;
   onSendToAccess?: (row: HistoryRow) => void;
+  onSendToIntruder?: (row: HistoryRow) => void;
   onAnnotated: (row: HistoryRow) => void;
   sending: boolean;
 }) {
@@ -593,6 +594,15 @@ export function ExchangeDetail(props: {
             onClick={() => props.onSendToAccess?.(view.row)}
           >
             Send to Access
+          </button>
+        )}
+        {props.onSendToIntruder !== undefined && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => props.onSendToIntruder?.(view.row)}
+          >
+            Send to Intruder
           </button>
         )}
       </div>
@@ -1059,6 +1069,7 @@ export function HistoryView(props: {
                 onSendToRepeater={() => void sendToRepeater()}
                 onSendToComparer={props.onSendToComparer}
                 onSendToAccess={props.onSendToAccess}
+                onSendToIntruder={props.onSendToIntruder}
               />
             )
           }

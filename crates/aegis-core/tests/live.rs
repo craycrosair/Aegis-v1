@@ -22,9 +22,9 @@ use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
 use aegis_model::{
     AccessHeader, AccessRoleView, AccessVerdict, CaState, EnvVariable, EnvironmentView, ErrorCode,
-    ExchangeAnnotation, HeldDecision, HeldDirection, Highlight, HistoryQuery, HostKind, MatchRule,
-    MatchTarget, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput,
-    TagCount,
+    ExchangeAnnotation, HeldDecision, HeldDirection, Highlight, HistoryQuery, HostKind,
+    IntruderAttack, IntruderConfig, IntruderGrep, MatchRule, MatchTarget, ProjectId,
+    RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput, TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -948,4 +948,109 @@ async fn match_and_replace_rules_are_saved_checked_and_applied_to_the_running_pr
             .any(|r| r.contains("/again") && r.contains("X-Aegis-Rule: added"))
     );
     aegis.proxy_stop(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn intruder_fires_each_payload_through_the_scope_gate_and_greps_the_decoded_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let cfg = IntruderConfig {
+        scheme: Scheme::Http,
+        host: "lab.test".to_string(),
+        port: server.port,
+        http2: false,
+        template: "GET /find?q=\u{a7}term\u{a7} HTTP/1.1\r\nHost: lab.test\r\n\r\n".to_string(),
+        attack: IntruderAttack::Sniper,
+        sets: vec![aegis_model::PayloadSet {
+            source: aegis_model::PayloadSource::List {
+                items: vec!["alpha".to_string(), "beta".to_string()],
+            },
+            rules: Vec::new(),
+            url_encode: false,
+        }],
+        grep: IntruderGrep {
+            matches: vec!["needle".to_string()],
+            match_case: false,
+            extracts: Vec::new(),
+            reflected: false,
+        },
+        update_length: true,
+    };
+
+    let before = server.requests().len();
+    let preview = aegis.intruder_preview(&cfg).unwrap();
+    assert_eq!(preview.total, 2);
+    assert_eq!(preview.positions, 1);
+    assert!(preview.rows.is_empty());
+    assert_eq!(server.requests().len(), before);
+
+    let report = aegis.intruder_run(&id, cfg).await.unwrap();
+    assert_eq!(report.total, 2);
+    assert_eq!(report.rows.len(), 2);
+    for row in &report.rows {
+        assert_eq!(row.status, Some(200), "row {}: {:?}", row.index, row.error);
+        assert_eq!(
+            row.matches,
+            vec![true],
+            "the gzip body must be decoded before grep"
+        );
+        assert!(row.exchange_id.is_some());
+    }
+    assert_eq!(report.rows[0].payloads, vec!["alpha".to_string()]);
+    assert_eq!(report.rows[1].payloads, vec!["beta".to_string()]);
+
+    let sent = server.requests();
+    assert_eq!(sent.len(), before + 2);
+    assert!(sent.iter().any(|r| r.contains("/find?q=alpha")));
+    assert!(sent.iter().any(|r| r.contains("/find?q=beta")));
+
+    let logged = completed(&aegis, &id, 2).await;
+    assert_eq!(logged.len(), 2);
+}
+
+#[tokio::test]
+async fn intruder_refuses_a_target_outside_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let cfg = IntruderConfig {
+        scheme: Scheme::Http,
+        host: "elsewhere.test".to_string(),
+        port: server.port,
+        http2: false,
+        template: "GET /\u{a7}x\u{a7} HTTP/1.1\r\nHost: elsewhere.test\r\n\r\n".to_string(),
+        attack: IntruderAttack::Sniper,
+        sets: vec![aegis_model::PayloadSet {
+            source: aegis_model::PayloadSource::List {
+                items: vec!["a".to_string()],
+            },
+            rules: Vec::new(),
+            url_encode: false,
+        }],
+        grep: IntruderGrep {
+            matches: Vec::new(),
+            match_case: false,
+            extracts: Vec::new(),
+            reflected: false,
+        },
+        update_length: true,
+    };
+    let before = server.requests().len();
+    let report = aegis.intruder_run(&id, cfg).await.unwrap();
+    assert_eq!(report.rows.len(), 1);
+    assert!(
+        report.rows[0].error.is_some(),
+        "out-of-scope must fail, not send"
+    );
+    assert!(report.rows[0].exchange_id.is_none());
+    assert_eq!(server.requests().len(), before);
 }

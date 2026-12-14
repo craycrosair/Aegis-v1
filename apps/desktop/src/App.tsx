@@ -5,6 +5,7 @@ import {
   agentBridgeStatus,
   aiChatGet,
   appInfo,
+  historyExchange,
   projectCreate,
   projectDelete,
   projectLastOpened,
@@ -37,6 +38,7 @@ import {
   addToQueue,
   type AccessItem,
 } from "./tools/AccessView";
+import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
 import {
   ComparerView,
   EMPTY_COMPARER,
@@ -44,7 +46,7 @@ import {
   type ComparerItems,
 } from "./tools/ComparerView";
 import { DecoderView } from "./tools/DecoderView";
-import { HistoryView, type ComparerItem } from "./tools/HistoryView";
+import { HistoryView, messageText, type ComparerItem } from "./tools/HistoryView";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
@@ -67,6 +69,7 @@ export type ViewId =
   | "proxy"
   | "repeater"
   | "access"
+  | "intruder"
   | "decoder"
   | "comparer"
   | "logger"
@@ -93,6 +96,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
   { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
   { view: "access", label: "Access", icon: "lock", needsProject: true },
+  { view: "intruder", label: "Intruder", icon: "target", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
@@ -136,6 +140,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "proxy",
   "repeater",
   "access",
+  "intruder",
   "logger",
   "settings",
 ]);
@@ -254,6 +259,11 @@ function AppShell({ initial }: AppProps) {
     projectId: null,
     items: [],
   });
+  const [intruderSeed, setIntruderSeed] = useState<{
+    projectId: ProjectId;
+    seed: IntruderSeed;
+    nonce: number;
+  } | null>(null);
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
   );
@@ -628,6 +638,28 @@ function AppShell({ initial }: AppProps) {
     },
     [currentProjectId],
   );
+  const handleSendToIntruder = useCallback(
+    (row: HistoryRow) => {
+      if (currentProjectId === null) return;
+      historyExchange(currentProjectId, row.id).then(
+        (view) => {
+          setIntruderSeed({
+            projectId: currentProjectId,
+            nonce: Date.now(),
+            seed: {
+              scheme: row.scheme,
+              host: row.host,
+              port: row.port,
+              template: messageText(view.request),
+            },
+          });
+          setActiveView("intruder");
+        },
+        () => {},
+      );
+    },
+    [currentProjectId],
+  );
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -794,6 +826,7 @@ function AppShell({ initial }: AppProps) {
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
+            onSendToIntruder={handleSendToIntruder}
           />
         )}
         {targetTab === "scope" && (
@@ -840,6 +873,7 @@ function AppShell({ initial }: AppProps) {
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
+            onSendToIntruder={handleSendToIntruder}
           />
         )}
         {proxyTab === "match" && (
@@ -917,10 +951,14 @@ function AppShell({ initial }: AppProps) {
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
+            onSendToIntruder={handleSendToIntruder}
           />
         );
       case "access":
         // Rendered below and kept mounted, so a test and its results stay while other tools are open.
+        return null;
+      case "intruder":
+        // Rendered below and kept mounted, so an attack's results stay while other tools are open.
         return null;
       case "repeater":
         return (
@@ -1121,6 +1159,23 @@ function AppShell({ initial }: AppProps) {
               }
               onQueueChange={(items) =>
                 setAccessQueue({ projectId: currentProject.id, items })
+              }
+            />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "intruder"}>
+            <IntruderView
+              key={`${currentProject.id}:${
+                intruderSeed !== null && intruderSeed.projectId === currentProject.id
+                  ? intruderSeed.nonce
+                  : "base"
+              }`}
+              projectId={currentProject.id}
+              seed={
+                intruderSeed !== null && intruderSeed.projectId === currentProject.id
+                  ? intruderSeed.seed
+                  : null
               }
             />
           </div>

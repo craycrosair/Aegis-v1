@@ -20,6 +20,7 @@ mod edit;
 mod h1;
 mod h2;
 mod intercept;
+mod intruder;
 mod io;
 mod listener;
 mod record;
@@ -41,6 +42,12 @@ use tokio::task::{JoinHandle, JoinSet};
 
 pub use intercept::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldMessage, HeldSummary, Intercept, MAX_HELD,
+};
+pub use intruder::{
+    AttackType, Generated, Grep, GrepSpec, MARKER, MAX_ATTACK_REQUESTS, MAX_EXTRACT_CHARS,
+    MAX_GREP_TERM_BYTES, MAX_GREP_TERMS, MAX_LIST_ITEMS, MAX_PAYLOAD_BYTES, MAX_POSITIONS,
+    MAX_RULES_PER_SET, Plan as IntruderPlan, PlanError as IntruderError, Rule as PayloadRule,
+    SetSpec, Source as PayloadSource, Template as IntruderTemplate,
 };
 pub use record::{
     BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder,

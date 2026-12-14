@@ -15,16 +15,17 @@ use aegis_model::{
     CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
     HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow, HistorySource,
-    HostKind, ImportPreview, ImportedRequest, MatchRule, MatchTarget, MatchTestResult, MessageView,
-    Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
-    RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRule,
-    ScopeRuleInput, ScopeVerdict, SiteMap, SiteMapEntry, TagCount,
+    HostKind, ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig, IntruderGrep,
+    IntruderReport, IntruderRow, MatchRule, MatchTarget, MatchTestResult, MessageView, PayloadRule,
+    PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
+    RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, Scheme,
+    ScopeRule, ScopeRuleInput, ScopeVerdict, SiteMap, SiteMapEntry, TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 66], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 74], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -35,6 +36,14 @@ fn generate_bindings() -> Result<[(&'static str, String); 66], ts_rs::ExportErro
             "MatchTestResult.ts",
             MatchTestResult::export_to_string(&cfg)?,
         ),
+        ("IntruderAttack.ts", IntruderAttack::export_to_string(&cfg)?),
+        ("PayloadSource.ts", PayloadSource::export_to_string(&cfg)?),
+        ("PayloadRule.ts", PayloadRule::export_to_string(&cfg)?),
+        ("PayloadSet.ts", PayloadSet::export_to_string(&cfg)?),
+        ("IntruderGrep.ts", IntruderGrep::export_to_string(&cfg)?),
+        ("IntruderConfig.ts", IntruderConfig::export_to_string(&cfg)?),
+        ("IntruderRow.ts", IntruderRow::export_to_string(&cfg)?),
+        ("IntruderReport.ts", IntruderReport::export_to_string(&cfg)?),
         ("SiteMapEntry.ts", SiteMapEntry::export_to_string(&cfg)?),
         ("AccessCell.ts", AccessCell::export_to_string(&cfg)?),
         ("AccessHeader.ts", AccessHeader::export_to_string(&cfg)?),

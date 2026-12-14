@@ -57,8 +57,8 @@ EXTERNAL = {
     "aegis-net": "http-body-util hyper hyper-util rcgen rustls rustls-native-certs"
     " thiserror tokio tokio-rustls tokio-util tracing",
     # regex: match-and-replace rules (pure text, size-limited when compiled).
-    "aegis-proxy": "bytes h2 http regex rustls tempfile thiserror tokio tokio-rustls tokio-util"
-    " tracing",
+    "aegis-proxy": "bytes h2 http regex rustls sha2 tempfile thiserror tokio tokio-rustls"
+    " tokio-util tracing",
     "aegis-scope": "idna ipnet proptest psl thiserror",
     "aegis-store": "rusqlite sha2 tempfile thiserror uuid",
 }

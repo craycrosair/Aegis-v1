@@ -14,7 +14,7 @@ kiro/                    mascot.ts (paths), KiroMascot, KiroPanel, AiModelsManag
                          context.tsx (what is open, for Kiro), kiro.css
 views/                   StartView, OnboardingView (project wizard), Overview
                          (Dashboard), Scope (Target), Settings, Projects, Agents
-tools/                   Proxy, Intercept, History, Repeater, Access, Decoder, Comparer,
+tools/                   Proxy, Intercept, History, Repeater, Access, Intruder, Decoder, Comparer,
                          codec.ts and diff.ts (pure, unit-tested)
 App.tsx                  AppShell: start screen, top bar, tool tabs, main pane,
                          Kiro panel, status bar, palette
@@ -38,7 +38,7 @@ until one is open.
 
 Top bar: Kiro and the "Aegis" name, the project switcher, Ctrl+K and the Kiro
 button. Tool tabs (D19), in Burp's order: Dashboard, Target, Proxy, Repeater,
-Access, Decoder, Comparer, Logger, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
+Access, Intruder, Decoder, Comparer, Logger, then Projects, Agents and Settings. Target has two sub-tabs, Site map and Scope (Scope
 opens first, since a new project is set up there). Proxy has four sub-tabs:
 Intercept, HTTP history, Match and replace, and Proxy settings. Main pane: a scrolling page, or for
 Proxy and Repeater a workspace that fills the pane. Status bar: agent channel,
@@ -99,6 +99,23 @@ the verdict in words: Blocked (401 or 403, or a 3xx/4xx where the original was
 Different, or Failed. Opening a cell shows the replay's response. The view stays
 mounted, so a running test and its results survive tab switches.
 
+Intruder (`tools/IntruderView.tsx`) fires one base request many times with
+payloads placed in the positions the operator marks with `§` on each side.
+The form sets the target (scheme, host, port, HTTP/2), the request template, the
+attack type (Sniper, Battering ram, Pitchfork, Cluster bomb), one payload set per
+position (a list, a number range or a null set, each with ordered processing
+rules and optional default URL-encoding) and grep terms (literal match columns,
+regex extract columns and a reflected-payload flag). "Send to Intruder" in
+History or the site map seeds the template, host and port. Preview
+(`intruder_preview`) counts the requests and positions and checks the grep
+without sending; Start (`intruder_run`) builds every request in `aegis-proxy`,
+sends each through the same scope gate and lease as Repeater, records it in
+history as Intruder, greps the decoded response, and fills the results table
+(payloads, status, length, each grep column, reflected, error). One run sends at
+most 5,000 requests and marks the report truncated beyond that; Cancel
+(`intruder_cancel`) stops the run, and what was sent stays in history. The view
+stays mounted, so an attack's results survive tab switches.
+
 ### Kiro panel (D18)
 
 A right-side panel, closed by default, opened with the Kiro button or Ctrl+L and
@@ -135,8 +152,7 @@ to the local Unix socket.
 
 ## Missing functionality the UI must not fake
 
-Intruder, the scanner, a findings store and the single-packet HTTP/2 race are
-not built
+The scanner, a findings store and the single-packet HTTP/2 race are not built
 yet, so no tab, control or label stands
 in for them. The Dashboard shows counts only from existing data.
 

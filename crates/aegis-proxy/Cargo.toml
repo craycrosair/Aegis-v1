@@ -19,6 +19,7 @@ aegis-scope.workspace = true
 bytes.workspace = true
 h2.workspace = true
 regex.workspace = true
+sha2 = "0.10"
 http.workspace = true
 rustls.workspace = true
 thiserror.workspace = true

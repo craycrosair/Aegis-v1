@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { invoke } from "@tauri-apps/api/core";
 import type { AccessReport } from "./bindings/AccessReport";
+import type { IntruderConfig } from "./bindings/IntruderConfig";
+import type { IntruderReport } from "./bindings/IntruderReport";
 import type { AccessRoleView } from "./bindings/AccessRoleView";
 import type { AiModelInput } from "./bindings/AiModelInput";
 import type { AiSettings } from "./bindings/AiSettings";
@@ -251,6 +253,23 @@ export function accessRoleDelete(id: ProjectId, roleId: number): Promise<AccessR
 /** Replays history requests as each role. Every send passes the scope gate. */
 export function accessRun(id: ProjectId, exchangeIds: number[], roleIds: number[]): Promise<AccessReport> {
   return invoke<AccessReport>("access_run", { id, exchange_ids: exchangeIds, role_ids: roleIds });
+}
+
+// Intruder: a request template with payload positions, fired through the scope gate.
+
+/** Counts an attack's requests and checks its grep. Sends nothing. */
+export function intruderPreview(cfg: IntruderConfig): Promise<IntruderReport> {
+  return invoke<IntruderReport>("intruder_preview", { cfg });
+}
+
+/** Runs the attack. Every request passes the scope gate and is recorded as Intruder. */
+export function intruderRun(id: ProjectId, cfg: IntruderConfig): Promise<IntruderReport> {
+  return invoke<IntruderReport>("intruder_run", { id, cfg });
+}
+
+/** Cancels this project's running attack. What was already sent stays in history. */
+export function intruderCancel(id: ProjectId): Promise<void> {
+  return invoke<void>("intruder_cancel", { id });
 }
 
 // Repeater: tabs are saved with the project.

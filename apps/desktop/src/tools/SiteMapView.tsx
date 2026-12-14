@@ -169,6 +169,7 @@ export function SiteMapView(props: {
   onSendToRepeater: (tab: RepeaterTabView) => void;
   onSendToComparer?: (item: ComparerItem) => void;
   onSendToAccess?: (row: HistoryRow) => void;
+  onSendToIntruder?: (row: HistoryRow) => void;
 }) {
   const { projectId } = props;
   const [map, setMap] = useState<SiteMap | null>(null);
@@ -431,6 +432,7 @@ export function SiteMapView(props: {
         onSendToRepeater={() => void sendToRepeater()}
         onSendToComparer={props.onSendToComparer}
         onSendToAccess={props.onSendToAccess}
+        onSendToIntruder={props.onSendToIntruder}
       />
     ) : (
       <div className="panel">

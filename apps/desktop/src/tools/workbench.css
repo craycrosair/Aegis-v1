@@ -455,3 +455,65 @@ tr.selected td { background: var(--accent-dim); }
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* Intruder: a request template, payload sets and the results table. */
+.intruder-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.intruder-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.intruder-row-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.intruder-template {
+  width: 100%;
+  resize: vertical;
+}
+.intruder-grep {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.intruder-grep-opts {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.intruder-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 16px 0;
+}
+.intruder-set {
+  border: 1px solid var(--ws-border, #30363d);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.intruder-numbers {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.intruder-rules {
+  margin-top: 10px;
+}
+.intruder-rule {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}

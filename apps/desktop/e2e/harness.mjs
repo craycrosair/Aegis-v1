@@ -47,7 +47,7 @@ export const KNOWN_COMMANDS = new Set([
   "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
-  "history_query", "history_exchange", "history_annotate", "history_tags", "match_rules_test", "match_rules_set", "match_rules", "site_map",
+  "history_query", "history_exchange", "history_annotate", "history_tags", "intruder_cancel", "intruder_run", "intruder_preview", "match_rules_test", "match_rules_set", "match_rules", "site_map",
   "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
   "access_roles", "access_role_save", "access_role_delete", "access_run",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
@@ -109,6 +109,9 @@ export function initScript(scenario) {
           case "match_rules_test": return { changed: null };
           case "env_list": return { active: null, environments: [] };
           case "access_roles": return [];
+          case "intruder_preview": return { total: 0, positions: 0, match_terms: [], extract_terms: [], rows: [], truncated: false };
+          case "intruder_run": return { total: 0, positions: 0, match_terms: [], extract_terms: [], rows: [], truncated: false };
+          case "intruder_cancel": return null;
           case "repeater_tabs": return [];
           case "browser_status": return [];
           case "ca_status": return { state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null };
