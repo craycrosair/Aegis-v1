@@ -6,8 +6,10 @@ import {
   caCreate,
   caStatus,
   browserStatus,
+  historyAnnotate,
   historyExchange,
   historyQuery,
+  historyTags,
   interceptDecide,
   interceptGet,
   interceptList,
@@ -20,7 +22,7 @@ import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HeldItem } from "../bindings/HeldItem";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
-import { HistoryView, toQuery } from "./HistoryView";
+import { HistoryView, parseTags, toQuery } from "./HistoryView";
 import { InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
 import { RepeaterView, syncHost } from "./RepeaterView";
@@ -42,6 +44,8 @@ vi.mock("../api", () => ({
   interceptDecide: vi.fn(),
   historyQuery: vi.fn(),
   historyExchange: vi.fn(),
+  historyAnnotate: vi.fn(),
+  historyTags: vi.fn(),
   repeaterTabs: vi.fn(),
   repeaterSave: vi.fn(),
   repeaterDelete: vi.fn(),
@@ -83,12 +87,16 @@ function row(id: number, over: Partial<HistoryRow> = {}): HistoryRow {
     error: null,
     note: null,
     edited: false,
+    comment: null,
+    highlight: null,
+    tags: [],
     ...over,
   };
 }
 
 beforeEach(() => {
   vi.mocked(proxyStatus).mockResolvedValue(RUNNING);
+  vi.mocked(historyTags).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -127,7 +135,20 @@ describe("text helpers", () => {
 });
 
 describe("history filters", () => {
-  const empty = { text: "", host: "", method: "", status: "", mime: "", scope: "" as const, from: "", to: "", url: "" };
+  const empty = {
+    text: "",
+    host: "",
+    method: "",
+    status: "",
+    mime: "",
+    scope: "" as const,
+    from: "",
+    to: "",
+    url: "",
+    tag: "",
+    highlight: "" as const,
+    annotated: "" as const,
+  };
 
   it("maps the form to a query", () => {
     expect(toQuery({ ...empty, status: "4xx", host: " Shop.Example.Test ", scope: "in" })).toMatchObject({
@@ -138,6 +159,24 @@ describe("history filters", () => {
       text: null,
     });
     expect(toQuery({ ...empty, status: "404" })).toMatchObject({ status: 404, status_class: null });
+  });
+
+  it("maps the notes filters", () => {
+    expect(toQuery(empty)).toMatchObject({ tag: null, highlight: null, annotated: null });
+    expect(toQuery({ ...empty, tag: " IDOR ", highlight: "red", annotated: "no" })).toMatchObject({
+      tag: "idor",
+      highlight: "red",
+      annotated: false,
+    });
+  });
+
+  it("reads tags as the engine stores them and explains a bad list", () => {
+    expect(parseTags(" Auth, idor ,auth,, ")).toEqual(["auth", "idor"]);
+    expect(parseTags("")).toEqual([]);
+    expect(parseTags("x".repeat(41))).toBe("A tag can be at most 40 characters.");
+    expect(parseTags(Array.from({ length: 21 }, (_, i) => `t${i}`).join(","))).toBe(
+      "An exchange can carry at most 20 tags.",
+    );
   });
 
   it("explains a search that is too short and a bad status", () => {
@@ -310,6 +349,51 @@ describe("HistoryView", () => {
     vi.mocked(repeaterFromExchange).mockResolvedValue(tab);
     fireEvent.click(screen.getByRole("button", { name: "Send to Repeater" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(tab));
+  });
+
+  it("saves a comment, highlight and tags, and shows them in the list", async () => {
+    setup();
+    fireEvent.click(await screen.findByText("/item/3"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Notes" }));
+    const saved = row(3, { comment: "Admin panel\nreachable as user", highlight: "red", tags: ["authz", "idor"] });
+    vi.mocked(historyAnnotate).mockResolvedValue(saved);
+    vi.mocked(historyTags).mockResolvedValue([
+      { tag: "authz", count: 1 },
+      { tag: "idor", count: 1 },
+    ]);
+    fireEvent.change(screen.getByLabelText(/^Comment/), { target: { value: "Admin panel\nreachable as user" } });
+    fireEvent.change(screen.getByLabelText("Highlight"), { target: { value: "red" } });
+    fireEvent.change(screen.getByLabelText(/^Tags/), { target: { value: "IDOR, authz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
+    await waitFor(() =>
+      expect(historyAnnotate).toHaveBeenCalledWith("p1", 3, {
+        comment: "Admin panel\nreachable as user",
+        highlight: "red",
+        tags: ["authz", "idor"],
+      }),
+    );
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    const listed = screen.getByText("Admin panel").closest("tr");
+    if (listed === null) throw new Error("no row");
+    expect(listed.className).toContain("hl-red");
+    expect(within(listed).getByText("authz, idor")).toBeTruthy();
+    expect(within(listed).getByText("Red")).toBeTruthy();
+    await waitFor(() => expect(historyTags).toHaveBeenCalledTimes(2));
+  });
+
+  it("refuses an over-long tag before saving and shows the engine's refusal", async () => {
+    setup();
+    fireEvent.click(await screen.findByText("/item/3"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Notes" }));
+    fireEvent.change(screen.getByLabelText(/^Tags/), { target: { value: "y".repeat(41) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
+    expect(screen.getByRole("alert").textContent).toContain("at most 40 characters");
+    expect(historyAnnotate).not.toHaveBeenCalled();
+
+    vi.mocked(historyAnnotate).mockRejectedValue("a comment cannot contain control characters");
+    fireEvent.change(screen.getByLabelText(/^Tags/), { target: { value: "ok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("control characters"));
   });
 });
 

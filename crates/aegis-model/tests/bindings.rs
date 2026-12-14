@@ -12,16 +12,17 @@ use aegis_model::{
     AegisError, AiAction, AiActionKind, AiActionState, AiModel, AiModelInput, AiProviderKind,
     AiSettings, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
     CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, ErrorCode,
-    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
-    HistoryRow, HistorySource, HostKind, MessageView, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
-    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, Highlight,
+    HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind, MessageView, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult,
+    RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 47], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 50], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -59,7 +60,13 @@ fn generate_bindings() -> Result<[(&'static str, String); 47], ts_rs::ExportErro
         ("CaProtection.ts", CaProtection::export_to_string(&cfg)?),
         ("CaState.ts", CaState::export_to_string(&cfg)?),
         ("CaStatus.ts", CaStatus::export_to_string(&cfg)?),
+        (
+            "ExchangeAnnotation.ts",
+            ExchangeAnnotation::export_to_string(&cfg)?,
+        ),
         ("ExchangeView.ts", ExchangeView::export_to_string(&cfg)?),
+        ("Highlight.ts", Highlight::export_to_string(&cfg)?),
+        ("TagCount.ts", TagCount::export_to_string(&cfg)?),
         ("HeldDecision.ts", HeldDecision::export_to_string(&cfg)?),
         ("HeldDetail.ts", HeldDetail::export_to_string(&cfg)?),
         ("HeldDirection.ts", HeldDirection::export_to_string(&cfg)?),

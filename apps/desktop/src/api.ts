@@ -9,12 +9,14 @@ import type { BrowserStatus } from "./bindings/BrowserStatus";
 import type { CaStatus } from "./bindings/CaStatus";
 import type { ChatContext } from "./bindings/ChatContext";
 import type { ChatView } from "./bindings/ChatView";
+import type { ExchangeAnnotation } from "./bindings/ExchangeAnnotation";
 import type { ExchangeView } from "./bindings/ExchangeView";
 import type { HeldDecision } from "./bindings/HeldDecision";
 import type { HeldDetail } from "./bindings/HeldDetail";
 import type { HeldItem } from "./bindings/HeldItem";
 import type { HistoryPage } from "./bindings/HistoryPage";
 import type { HistoryQuery } from "./bindings/HistoryQuery";
+import type { HistoryRow } from "./bindings/HistoryRow";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
@@ -25,6 +27,7 @@ import type { ProjectId } from "./bindings/ProjectId";
 import type { ProjectSettings } from "./bindings/ProjectSettings";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import type { ScopeVerdict } from "./bindings/ScopeVerdict";
+import type { TagCount } from "./bindings/TagCount";
 
 export function appInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
@@ -160,6 +163,20 @@ export function historyQuery(
 
 export function historyExchange(id: ProjectId, exchangeId: number): Promise<ExchangeView> {
   return invoke<ExchangeView>("history_exchange", { id, exchange_id: exchangeId });
+}
+
+/** Replaces the operator's comment, highlight and tags on one exchange. */
+export function historyAnnotate(
+  id: ProjectId,
+  exchangeId: number,
+  annotation: ExchangeAnnotation,
+): Promise<HistoryRow> {
+  return invoke<HistoryRow>("history_annotate", { id, exchange_id: exchangeId, annotation });
+}
+
+/** Every tag in the project, with how many exchanges carry it. */
+export function historyTags(id: ProjectId): Promise<TagCount[]> {
+  return invoke<TagCount[]>("history_tags", { id });
 }
 
 // Repeater: tabs are saved with the project.

@@ -11,18 +11,21 @@ use std::sync::{Arc, PoisonError};
 use aegis_ca::{CaError, CaInfo, CertificateAuthority, Protection};
 use aegis_http::escape_for_display;
 use aegis_model::{
-    AegisError, CaProtection, CaState, CaStatus, ErrorCode, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, HistoryPage, HistoryQuery, ProjectId, ProxyStatus, RepeaterResponse,
-    RepeaterResult, RepeaterTabView, RepeaterVersion,
+    AegisError, CaProtection, CaState, CaStatus, ErrorCode, ExchangeAnnotation, ExchangeView,
+    HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
+    ProjectId, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion,
+    TagCount,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldSummary, Intercept, Proxy, ProxyDeps,
 };
-use aegis_store::{HistoryCursor, InterceptSettings, ProjectDb, RepeaterTab, StoreError};
+use aegis_store::{
+    Annotation, HistoryCursor, InterceptSettings, ProjectDb, RepeaterTab, StoreError,
+};
 
-use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, row};
+use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, highlight_in, row};
 use crate::{Aegis, Inner, Result, error, from_store};
 
 /// Name given to the CA certificate.
@@ -515,6 +518,47 @@ impl Aegis {
             .exchange_detail(exchange_id)
             .map_err(from_store)?;
         Ok(exchange_view(detail))
+    }
+
+    /// Replaces the operator's comment, highlight and tags on one exchange and
+    /// returns its updated history row.
+    pub fn annotate(
+        &self,
+        id: &ProjectId,
+        exchange_id: i64,
+        annotation: ExchangeAnnotation,
+    ) -> Result<HistoryRow> {
+        let result = (|| {
+            let annotation = Annotation {
+                comment: annotation.comment,
+                highlight: annotation.highlight.map(highlight_in),
+                tags: annotation.tags,
+            }
+            .normalized()
+            .map_err(|reason| error(ErrorCode::InvalidInput, reason))?;
+            let db = self.db(id)?;
+            db.set_annotation(exchange_id, annotation)
+                .map_err(from_store)?;
+            Ok(row(db
+                .exchange_detail(exchange_id)
+                .map_err(from_store)?
+                .entry))
+        })();
+        self.audited("history_annotate", Some(id), result)
+    }
+
+    /// Tags in use in the project, alphabetically, with their counts.
+    pub fn history_tags(&self, id: &ProjectId) -> Result<Vec<TagCount>> {
+        Ok(self
+            .db(id)?
+            .tag_counts()
+            .map_err(from_store)?
+            .into_iter()
+            .map(|t| TagCount {
+                tag: t.tag,
+                count: t.count,
+            })
+            .collect())
     }
 
     // ---- Repeater ----------------------------------------------------------

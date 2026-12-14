@@ -47,7 +47,7 @@ export const KNOWN_COMMANDS = new Set([
   "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
-  "history_query", "history_exchange",
+  "history_query", "history_exchange", "history_annotate", "history_tags",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
   "browser_status", "browser_open", "browser_remove_trust",
   "ai_settings_get", "ai_model_save", "ai_model_delete", "ai_set_active", "ai_models_discover",
@@ -100,6 +100,7 @@ export function initScript(scenario) {
           case "proxy_stop": return null;
           case "intercept_list": return [];
           case "history_query": return { rows: [], next: null };
+          case "history_tags": return [];
           case "repeater_tabs": return [];
           case "browser_status": return [];
           case "ca_status": return { state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null };

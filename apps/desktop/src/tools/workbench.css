@@ -173,3 +173,45 @@ del.diff-removed {
     text-decoration: underline;
   }
 }
+
+/* ---------- Operator highlights on history rows ----------
+   The colour is a mark beside the text, never the only sign: the Mark column
+   names the colour, so the row reads the same in forced colours. */
+.hl-row td:first-child { box-shadow: inset 4px 0 0 var(--hl); }
+
+.hl-dot {
+  background: var(--hl);
+  border-radius: 50%;
+  display: inline-block;
+  height: 8px;
+  margin-right: var(--space-1);
+  vertical-align: middle;
+  width: 8px;
+}
+
+.hl-red { --hl: #ff6b6b; }
+.hl-orange { --hl: #ff9f43; }
+.hl-yellow { --hl: #f2d14b; }
+.hl-green { --hl: #5fd38d; }
+.hl-cyan { --hl: #4fd1e0; }
+.hl-blue { --hl: #5b8cff; }
+.hl-pink { --hl: #f78fd0; }
+.hl-gray { --hl: #9b9dad; }
+
+.annotation-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 640px;
+}
+
+.annotation-comment {
+  font-family: var(--font-sans);
+  min-height: 96px;
+  resize: vertical;
+}
+
+@media (forced-colors: active) {
+  .hl-row td:first-child { box-shadow: none; }
+  .hl-dot { display: none; }
+}

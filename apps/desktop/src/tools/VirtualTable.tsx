@@ -22,6 +22,8 @@ export function VirtualTable<T>(props: {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onNearEnd?: () => void;
+  /** Extra classes for a row, such as the operator's highlight. */
+  rowClass?: (row: T) => string | undefined;
   empty?: ReactNode;
 }) {
   const { rows, onNearEnd } = props;
@@ -115,6 +117,7 @@ export function VirtualTable<T>(props: {
                 data-row-id={id}
                 aria-rowindex={first + offset + 2}
                 aria-selected={id === props.selectedId}
+                className={props.rowClass?.(row)}
                 onClick={() => props.onSelect(id)}
               >
                 {props.columns.map((c) => (

@@ -31,6 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "intercept_decide",
         "history_query",
         "history_exchange",
+        "history_annotate",
+        "history_tags",
         "repeater_tabs",
         "repeater_save",
         "repeater_delete",

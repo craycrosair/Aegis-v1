@@ -14,6 +14,7 @@ use rusqlite::{
 };
 
 use crate::{
+    annotation::Highlight,
     db::{open_reader, run_check_pragma},
     error::{StoreError, map_sqlite_err},
 };
@@ -23,7 +24,12 @@ const MAX_HISTORY_LIMIT: u32 = 500;
 pub(crate) const HISTORY_COLUMNS: &str = "e.id, e.source, e.redirect_of, e.started_at, e.duration_ms, \
     e.scheme, e.host, e.port, e.remote_ip, e.http_version, e.method, e.path, \
     e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error, e.note, \
-    (e.original_request IS NOT NULL OR e.original_response IS NOT NULL)";
+    (e.original_request IS NOT NULL OR e.original_response IS NOT NULL), e.comment, e.highlight, \
+    (SELECT group_concat(tag, char(31)) FROM \
+        (SELECT tag FROM exchange_tag WHERE exchange_id = e.id ORDER BY tag))";
+
+/// Columns in [`HISTORY_COLUMNS`]; a query that selects more reads them from here on.
+pub(crate) const HISTORY_COLUMN_COUNT: usize = 23;
 
 /// Origin of a recorded HTTP exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +128,11 @@ pub struct HistoryFilter {
     /// Full-text search over the URL, headers and text bodies; at least
     /// three characters.
     pub text: Option<String>,
+    /// Carries this tag (exact match).
+    pub tag: Option<String>,
+    pub highlight: Option<Highlight>,
+    /// Has a comment, a highlight or a tag (true), or none of them (false).
+    pub annotated: Option<bool>,
 }
 
 /// Keyset pagination cursor returned by [`ProjectDb::history`].
@@ -187,6 +198,11 @@ pub struct HistoryEntry {
     pub note: Option<String>,
     /// Edited in Intercept before it was forwarded.
     pub edited: bool,
+    /// The operator's own comment.
+    pub comment: Option<String>,
+    pub highlight: Option<Highlight>,
+    /// Sorted, without duplicates.
+    pub tags: Vec<String>,
 }
 
 /// A page of history entries plus an optional cursor for the next page.
@@ -688,6 +704,23 @@ fn build_history_query(
         params.push(Value::Integer(i64::from(class) * 100));
         params.push(Value::Integer(i64::from(class) * 100 + 100));
     }
+    if let Some(tag) = filter.tag.as_deref() {
+        conditions.push("e.id IN (SELECT exchange_id FROM exchange_tag WHERE tag = ?)");
+        params.push(Value::Text(tag.to_owned()));
+    }
+    if let Some(highlight) = filter.highlight {
+        conditions.push("e.highlight = ?");
+        params.push(Value::Text(highlight.as_str().to_owned()));
+    }
+    if let Some(annotated) = filter.annotated {
+        conditions.push(if annotated {
+            "(e.comment IS NOT NULL OR e.highlight IS NOT NULL \
+             OR EXISTS (SELECT 1 FROM exchange_tag t WHERE t.exchange_id = e.id))"
+        } else {
+            "(e.comment IS NULL AND e.highlight IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM exchange_tag t WHERE t.exchange_id = e.id))"
+        });
+    }
     if let Some(host) = &filter.host {
         conditions.push("e.host = ?");
         params.push(Value::Text(host.clone()));
@@ -859,6 +892,9 @@ pub(crate) struct RawHistoryRow {
     error: Option<String>,
     note: Option<String>,
     edited: i64,
+    comment: Option<String>,
+    highlight: Option<String>,
+    tags: Option<String>,
 }
 
 impl RawHistoryRow {
@@ -884,6 +920,9 @@ impl RawHistoryRow {
             error: row.get(17)?,
             note: row.get(18)?,
             edited: row.get(19)?,
+            comment: row.get(20)?,
+            highlight: row.get(21)?,
+            tags: row.get(22)?,
         })
     }
 
@@ -924,6 +963,16 @@ impl RawHistoryRow {
             error: self.error,
             note: self.note,
             edited: parse_db_bool(self.edited)?,
+            comment: self.comment,
+            highlight: self
+                .highlight
+                .as_deref()
+                .map(|h| Highlight::from_db(h).ok_or(StoreError::Corrupt))
+                .transpose()?,
+            tags: self
+                .tags
+                .map(|t| t.split('\u{1f}').map(str::to_owned).collect())
+                .unwrap_or_default(),
         })
     }
 }

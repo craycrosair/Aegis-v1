@@ -486,6 +486,9 @@ impl Tools {
             to: None,
             url_contains: arg(arguments, "url_contains").map(str::to_owned),
             text: arg(arguments, "text").map(str::to_owned),
+            tag: arg(arguments, "tag").map(str::to_owned),
+            highlight: None,
+            annotated: None,
         };
         let page = self.aegis.history(
             &self.project,
@@ -844,6 +847,7 @@ impl Toolbox for Tools {
                     "status": {"type": "integer"},
                     "url_contains": {"type": "string"},
                     "in_scope_only": {"type": "boolean"},
+                    "tag": {"type": "string", "description": "Only exchanges the operator tagged with this"},
                     "limit": {"type": "integer", "description": "1 to 100, default 25"}
                 }}),
             },

@@ -194,6 +194,7 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `exchange`, `body` | project | history; bodies deduplicated by SHA-256, at most 2 GiB per project (ADR-0014) |
 | `exchange_url_fts` | project | trigram index over URLs ([P4](evidence/wp2/P4.md)) |
 | `exchange_text_fts` | project | contentless trigram index over the URL, headers and the first 1 MiB of each decoded text body (M1, migration `project_0002`); the request is indexed at the exchange id and the response at its negative |
+| `exchange.comment`, `exchange.highlight`, `exchange_tag` | project | the operator's notes on an exchange (migration `project_0003`): a comment of at most 4,000 characters, one of eight highlight colours, and at most 20 lower-case tags of at most 40 characters; tags are removed with their exchange |
 | `intercept_settings`, `repeater_tab` | project | Intercept on or off for requests and responses; saved Repeater tabs |
 
 Each project has one write and one read-only connection. Deleting a project

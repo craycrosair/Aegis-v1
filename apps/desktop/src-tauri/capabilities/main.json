@@ -33,6 +33,8 @@
     "allow-intercept-decide",
     "allow-history-query",
     "allow-history-exchange",
+    "allow-history-annotate",
+    "allow-history-tags",
     "allow-repeater-tabs",
     "allow-repeater-save",
     "allow-repeater-delete",

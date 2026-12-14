@@ -107,6 +107,8 @@ fn main() -> ExitCode {
             commands::intercept_decide,
             commands::history_query,
             commands::history_exchange,
+            commands::history_annotate,
+            commands::history_tags,
             commands::repeater_tabs,
             commands::repeater_save,
             commands::repeater_delete,

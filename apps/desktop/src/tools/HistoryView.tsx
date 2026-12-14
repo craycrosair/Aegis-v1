@@ -2,24 +2,45 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError } from "../App";
-import { historyExchange, historyQuery, repeaterFromExchange } from "../api";
+import { historyAnnotate, historyExchange, historyQuery, historyTags, repeaterFromExchange } from "../api";
 import type { BodyView } from "../bindings/BodyView";
 import type { ExchangeView } from "../bindings/ExchangeView";
+import type { Highlight } from "../bindings/Highlight";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { MessageView } from "../bindings/MessageView";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
+import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
 import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
+import "./workbench.css";
 
 const PAGE_SIZE = 200;
 const LIVE_POLL_MS = 2000;
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+/** The same limits the engine enforces; checked here so the form can say why. */
+export const MAX_COMMENT_CHARS = 4000;
+export const MAX_TAG_CHARS = 40;
+export const MAX_TAGS = 20;
+
+export const HIGHLIGHTS: { id: Highlight; label: string }[] = [
+  { id: "red", label: "Red" },
+  { id: "orange", label: "Orange" },
+  { id: "yellow", label: "Yellow" },
+  { id: "green", label: "Green" },
+  { id: "cyan", label: "Cyan" },
+  { id: "blue", label: "Blue" },
+  { id: "pink", label: "Pink" },
+  { id: "gray", label: "Gray" },
+];
+
+const highlightLabel = (h: Highlight) => HIGHLIGHTS.find((x) => x.id === h)?.label ?? h;
 
 interface Filters {
   text: string;
@@ -31,6 +52,9 @@ interface Filters {
   from: string;
   to: string;
   url: string;
+  tag: string;
+  highlight: "" | Highlight;
+  annotated: "" | "yes" | "no";
 }
 
 const NO_FILTERS: Filters = {
@@ -43,6 +67,9 @@ const NO_FILTERS: Filters = {
   from: "",
   to: "",
   url: "",
+  tag: "",
+  highlight: "",
+  annotated: "",
 };
 
 /** Turns the form into a query, or explains what is wrong with it. */
@@ -77,11 +104,41 @@ export function toQuery(f: Filters): HistoryQuery | string {
     to: to === null ? null : to + 59_999,
     url_contains: blank(f.url),
     text: text === "" ? null : text,
+    tag: f.tag.trim() === "" ? null : f.tag.trim().toLowerCase(),
+    highlight: f.highlight === "" ? null : f.highlight,
+    annotated: f.annotated === "" ? null : f.annotated === "yes",
   };
+}
+
+/**
+ * Splits the tags field on commas, as the engine will store them: trimmed,
+ * lower case, without repeats. Returns why the field cannot be saved instead.
+ */
+export function parseTags(text: string): string[] | string {
+  const tags = [...new Set(text.split(",").map((t) => t.trim().toLowerCase()).filter((t) => t !== ""))].sort();
+  if (tags.length > MAX_TAGS) return `An exchange can carry at most ${MAX_TAGS} tags.`;
+  const long = tags.find((t) => [...t].length > MAX_TAG_CHARS);
+  if (long !== undefined) return `A tag can be at most ${MAX_TAG_CHARS} characters.`;
+  return tags;
 }
 
 const COLUMNS: Column<HistoryRow>[] = [
   { key: "id", header: "#", width: "64px", numeric: true, render: (r) => r.id },
+  {
+    key: "highlight",
+    header: "Mark",
+    width: "76px",
+    clip: true,
+    render: (r) =>
+      r.highlight === null ? (
+        ""
+      ) : (
+        <>
+          <span className={`hl-dot hl-${r.highlight}`} aria-hidden="true" />
+          {highlightLabel(r.highlight)}
+        </>
+      ),
+  },
   { key: "time", header: "Time", width: "104px", mono: true, render: (r) => formatTime(r.started_at).slice(11) },
   { key: "method", header: "Method", width: "72px", mono: true, render: (r) => r.method },
   { key: "host", header: "Host", width: "22%", clip: true, render: (r) => (r.port === (r.scheme === "https" ? 443 : 80) ? r.host : `${r.host}:${r.port}`) },
@@ -98,7 +155,7 @@ const COLUMNS: Column<HistoryRow>[] = [
   { key: "ms", header: "ms", width: "60px", numeric: true, render: (r) => r.duration_ms ?? "" },
   {
     key: "flags",
-    header: "Notes",
+    header: "Flags",
     width: "120px",
     clip: true,
     render: (r) =>
@@ -106,7 +163,133 @@ const COLUMNS: Column<HistoryRow>[] = [
         .filter(Boolean)
         .join(", "),
   },
+  { key: "tags", header: "Tags", width: "120px", clip: true, render: (r) => r.tags.join(", ") },
+  {
+    key: "comment",
+    header: "Comment",
+    width: "16%",
+    clip: true,
+    render: (r) => (r.comment === null ? "" : <span title={r.comment}>{r.comment.split("\n")[0]}</span>),
+  },
 ];
+
+const rowClass = (r: HistoryRow) => (r.highlight === null ? undefined : `hl-row hl-${r.highlight}`);
+
+/** The operator's comment, highlight and tags for one exchange. */
+function AnnotationPanel(props: {
+  projectId: ProjectId;
+  row: HistoryRow;
+  onSaved: (row: HistoryRow) => void;
+}) {
+  const { row } = props;
+  const [comment, setComment] = useState(row.comment ?? "");
+  const [highlight, setHighlight] = useState<"" | Highlight>(row.highlight ?? "");
+  const [tags, setTags] = useState(row.tags.join(", "));
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaved(false);
+    const parsed = parseTags(tags);
+    if (typeof parsed === "string") {
+      setProblem(parsed);
+      return;
+    }
+    if ([...comment].length > MAX_COMMENT_CHARS) {
+      setProblem(`A comment can be at most ${MAX_COMMENT_CHARS} characters.`);
+      return;
+    }
+    setProblem(null);
+    setSaving(true);
+    try {
+      const updated = await historyAnnotate(props.projectId, row.id, {
+        comment: comment.trim() === "" ? null : comment,
+        highlight: highlight === "" ? null : highlight,
+        tags: parsed,
+      });
+      if (!mounted.current) return;
+      setTags(updated.tags.join(", "));
+      setSaved(true);
+      props.onSaved(updated);
+    } catch (err: unknown) {
+      if (mounted.current) setProblem(formatError(err));
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  };
+
+  return (
+    <form className="panel-body panel-pad annotation-form" onSubmit={(e) => void save(e)} noValidate>
+      <label className="form-field">
+        <span className="form-label">Comment</span>
+        <textarea
+          className="text-input annotation-comment"
+          rows={5}
+          value={comment}
+          onChange={(e) => {
+            setComment(e.target.value);
+            setSaved(false);
+          }}
+        />
+        <span className="field-hint">{`${[...comment].length} of ${MAX_COMMENT_CHARS} characters`}</span>
+      </label>
+      <label className="form-field">
+        <span className="form-label">Highlight</span>
+        <select
+          className="select-input"
+          value={highlight}
+          onChange={(e) => {
+            setHighlight(e.target.value as "" | Highlight);
+            setSaved(false);
+          }}
+        >
+          <option value="">None</option>
+          {HIGHLIGHTS.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="form-field">
+        <span className="form-label">Tags</span>
+        <input
+          className="text-input"
+          list="history-known-tags"
+          value={tags}
+          placeholder="idor, auth"
+          onChange={(e) => {
+            setTags(e.target.value);
+            setSaved(false);
+          }}
+        />
+        <span className="field-hint">Separate tags with commas.</span>
+      </label>
+      <div className="form-actions">
+        <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>
+          {saving ? "Saving…" : "Save notes"}
+        </button>
+        <span role="status" className="muted">
+          {saved ? "Saved." : ""}
+        </span>
+      </div>
+      {problem !== null && (
+        <div className="notice notice-error" role="alert">
+          {problem}
+        </div>
+      )}
+    </form>
+  );
+}
 
 function BodyNotes({ body }: { body: BodyView | null }) {
   if (body === null) return null;
@@ -200,9 +383,11 @@ export interface ComparerItem {
 }
 
 function ExchangeDetail(props: {
+  projectId: ProjectId;
   view: ExchangeView;
   onSendToRepeater: () => void;
   onSendToComparer?: (item: ComparerItem) => void;
+  onAnnotated: (row: HistoryRow) => void;
   sending: boolean;
 }) {
   const { view } = props;
@@ -212,6 +397,7 @@ function ExchangeDetail(props: {
   ];
   if (view.original_request !== null) tabs.push({ id: "original-request", label: "Request as received" });
   if (view.original_response !== null) tabs.push({ id: "original-response", label: "Response as received" });
+  tabs.push({ id: "notes", label: "Notes" });
   const [tab, setTab] = useState("request");
   const active = tabs.some((t) => t.id === tab) ? tab : "request";
   return (
@@ -261,6 +447,13 @@ function ExchangeDetail(props: {
           <HttpView raw={view.original_response} label="Response as received" />
         </div>
       )}
+      {active === "notes" && (
+        <AnnotationPanel
+          projectId={props.projectId}
+          row={view.row}
+          onSaved={props.onAnnotated}
+        />
+      )}
     </div>
   );
 }
@@ -285,6 +478,7 @@ export function HistoryView(props: {
   const [loadedDetail, setDetail] = useState<ExchangeView | null>(null);
   const detail = loadedDetail !== null && loadedDetail.row.id === selected ? loadedDetail : null;
   const [sending, setSending] = useState(false);
+  const [knownTags, setKnownTags] = useState<TagCount[]>([]);
   useReportFocus({ exchange_id: selected });
   const querySeq = useRef(0);
   const detailSeq = useRef(0);
@@ -367,6 +561,27 @@ export function HistoryView(props: {
       },
     );
   }, [projectId, selected]);
+
+  const loadTags = useCallback(() => {
+    historyTags(projectId).then(
+      (t) => {
+        if (mounted.current) setKnownTags(t);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  }, [projectId]);
+
+  useEffect(() => {
+    loadTags();
+  }, [loadTags]);
+
+  const annotated = (updated: HistoryRow) => {
+    setRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setDetail((d) => (d !== null && d.row.id === updated.id ? { ...d, row: updated } : d));
+    loadTags();
+  };
 
   const apply = (e: FormEvent) => {
     e.preventDefault();
@@ -496,12 +711,40 @@ export function HistoryView(props: {
               To
               <input className="text-input" type="datetime-local" {...field("to")} />
             </label>
+            <label>
+              Tag
+              <input className="text-input" list="history-known-tags" {...field("tag")} />
+            </label>
+            <label>
+              Highlight
+              <select className="select-input" {...field("highlight")}>
+                <option value="">Any</option>
+                {HIGHLIGHTS.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Notes
+              <select className="select-input" {...field("annotated")}>
+                <option value="">Any</option>
+                <option value="yes">With notes</option>
+                <option value="no">Without notes</option>
+              </select>
+            </label>
             <button type="submit" className="btn btn-sm btn-primary">
               Apply
             </button>
           </div>
         )}
       </form>
+      <datalist id="history-known-tags">
+        {knownTags.map((t) => (
+          <option key={t.tag} value={t.tag}>{`${t.tag} (${t.count})`}</option>
+        ))}
+      </datalist>
       {(formError ?? error) !== null && (
         <div className="notice notice-error ws-alert" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
@@ -523,6 +766,7 @@ export function HistoryView(props: {
                 columns={COLUMNS}
                 rows={rows}
                 rowId={(r) => String(r.id)}
+                rowClass={rowClass}
                 selectedId={selected === null ? null : String(selected)}
                 onSelect={(id) => setSelected(Number(id))}
                 onNearEnd={loadMore}
@@ -548,7 +792,9 @@ export function HistoryView(props: {
             ) : (
               <ExchangeDetail
                 key={detail.row.id}
+                projectId={projectId}
                 view={detail}
+                onAnnotated={annotated}
                 sending={sending}
                 onSendToRepeater={() => void sendToRepeater()}
                 onSendToComparer={props.onSendToComparer}

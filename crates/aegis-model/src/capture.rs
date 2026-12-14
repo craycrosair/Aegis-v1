@@ -92,6 +92,44 @@ pub struct HistoryQuery {
     /// Full-text search over the URL, headers and text bodies; at least three
     /// characters.
     pub text: Option<String>,
+    /// Carries this tag.
+    pub tag: Option<String>,
+    pub highlight: Option<Highlight>,
+    /// Has a comment, highlight or tag (true), or none (false).
+    pub annotated: Option<bool>,
+}
+
+/// A row colour the operator picks for an exchange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Highlight {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Cyan,
+    Blue,
+    Pink,
+    Gray,
+}
+
+/// The operator's comment, highlight and tags for one exchange. Saving
+/// replaces all three.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct ExchangeAnnotation {
+    pub comment: Option<String>,
+    pub highlight: Option<Highlight>,
+    pub tags: Vec<String>,
+}
+
+/// A tag in use in the project, with how many exchanges carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct TagCount {
+    pub tag: String,
+    #[ts(type = "number")]
+    pub count: i64,
 }
 
 /// One row of the history table.
@@ -122,6 +160,10 @@ pub struct HistoryRow {
     pub error: Option<String>,
     pub note: Option<String>,
     pub edited: bool,
+    /// The operator's own comment.
+    pub comment: Option<String>,
+    pub highlight: Option<Highlight>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

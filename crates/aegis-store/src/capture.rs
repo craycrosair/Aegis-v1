@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     ExchangeSource, HistoryEntry, ProjectDb,
     error::{StoreError, map_sqlite_err},
-    project_db::{HISTORY_COLUMNS, RawHistoryRow, parse_db_bool, url_of},
+    project_db::{HISTORY_COLUMN_COUNT, HISTORY_COLUMNS, RawHistoryRow, parse_db_bool, url_of},
 };
 
 /// Bytes of bodies a project keeps before recording stops storing them
@@ -384,16 +384,17 @@ impl ProjectDb {
             Option<Vec<u8>>,
             Option<Vec<u8>>,
         );
+        let n = HISTORY_COLUMN_COUNT;
         let row: Option<Row> = reader
             .query_row(&sql, [id], |row| {
                 Ok((
                     RawHistoryRow::from_row(row)?,
-                    row.get(20)?,
-                    row.get(21)?,
-                    row.get(22)?,
-                    row.get(23)?,
-                    row.get(24)?,
-                    row.get(25)?,
+                    row.get(n)?,
+                    row.get(n + 1)?,
+                    row.get(n + 2)?,
+                    row.get(n + 3)?,
+                    row.get(n + 4)?,
+                    row.get(n + 5)?,
                 ))
             })
             .optional()

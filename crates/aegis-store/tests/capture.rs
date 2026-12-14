@@ -286,10 +286,12 @@ fn a_version_1_project_is_upgraded_in_place() {
         .join("project.db");
     drop(store.open_project(&project.id).unwrap());
     {
-        // Turn the fresh database back into what version 0.1.0 wrote.
+        // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TRIGGER repeater_tab_limit; DROP TABLE repeater_tab; DROP TABLE intercept_settings;
+            "DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
+             ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;
+             DROP TRIGGER repeater_tab_limit; DROP TABLE repeater_tab; DROP TABLE intercept_settings;
              DROP TRIGGER exchange_text_fts_cleanup; DROP TABLE exchange_text_fts;
              DROP INDEX exchange_mime; DROP INDEX exchange_scope;
              ALTER TABLE exchange DROP COLUMN note; ALTER TABLE exchange DROP COLUMN original_request;
@@ -310,7 +312,7 @@ fn a_version_1_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]

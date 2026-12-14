@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use aegis_http::{decode_content, escape_for_display};
 use aegis_model::{
-    AegisError, BodyView, ErrorCode, ExchangeView, HistoryQuery, HistoryRow, HistorySource,
-    MessageView,
+    AegisError, BodyView, ErrorCode, ExchangeView, Highlight, HistoryQuery, HistoryRow,
+    HistorySource, MessageView,
 };
 use aegis_proxy::{Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder};
 use aegis_store::{
@@ -227,6 +227,37 @@ pub(crate) fn row(e: HistoryEntry) -> HistoryRow {
         error: e.error,
         note: e.note,
         edited: e.edited,
+        comment: e.comment,
+        highlight: e.highlight.map(highlight_out),
+        tags: e.tags,
+    }
+}
+
+pub(crate) const fn highlight_out(h: aegis_store::Highlight) -> Highlight {
+    use aegis_store::Highlight as S;
+    match h {
+        S::Red => Highlight::Red,
+        S::Orange => Highlight::Orange,
+        S::Yellow => Highlight::Yellow,
+        S::Green => Highlight::Green,
+        S::Cyan => Highlight::Cyan,
+        S::Blue => Highlight::Blue,
+        S::Pink => Highlight::Pink,
+        S::Gray => Highlight::Gray,
+    }
+}
+
+pub(crate) const fn highlight_in(h: Highlight) -> aegis_store::Highlight {
+    use aegis_store::Highlight as S;
+    match h {
+        Highlight::Red => S::Red,
+        Highlight::Orange => S::Orange,
+        Highlight::Yellow => S::Yellow,
+        Highlight::Green => S::Green,
+        Highlight::Cyan => S::Cyan,
+        Highlight::Blue => S::Blue,
+        Highlight::Pink => S::Pink,
+        Highlight::Gray => S::Gray,
     }
 }
 
@@ -253,6 +284,9 @@ pub(crate) fn filter(query: HistoryQuery) -> Result<HistoryFilter, AegisError> {
         in_scope: query.in_scope,
         status_class: query.status_class,
         text: trimmed(query.text),
+        tag: trimmed(query.tag).map(|t| t.to_lowercase()),
+        highlight: query.highlight.map(highlight_in),
+        annotated: query.annotated,
     })
 }
 

@@ -21,7 +21,8 @@ use std::time::Duration;
 use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
 use aegis_model::{
-    CaState, ErrorCode, HeldDecision, HistoryQuery, HostKind, ProjectId, RuleAction, ScopeRuleInput,
+    CaState, ErrorCode, ExchangeAnnotation, HeldDecision, Highlight, HistoryQuery, HostKind,
+    ProjectId, RuleAction, ScopeRuleInput, TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -255,6 +256,59 @@ async fn proxy_history_intercept_and_repeater_work_through_the_engine() {
         Some("hello from gzip, needle-in-body")
     );
     assert!(!body.binary);
+
+    // The operator's marks: saved, returned on the row, filterable, counted,
+    // and refused with a reason when over a limit.
+    let marked = aegis
+        .annotate(
+            &id,
+            rows[0].id,
+            ExchangeAnnotation {
+                comment: Some(" token in body ".to_owned()),
+                highlight: Some(Highlight::Orange),
+                tags: vec!["Leak".to_owned(), "leak".to_owned()],
+            },
+        )
+        .unwrap();
+    assert_eq!(marked.comment.as_deref(), Some("token in body"));
+    assert_eq!(marked.highlight, Some(Highlight::Orange));
+    assert_eq!(marked.tags, vec!["leak".to_owned()]);
+    let tagged = HistoryQuery {
+        tag: Some(" LEAK".to_owned()),
+        ..HistoryQuery::default()
+    };
+    assert_eq!(rows_len(&aegis, &id, tagged.clone()).await, 1);
+    assert_eq!(rows_len(&aegis, &other.id, tagged).await, 0);
+    let counts = aegis.history_tags(&id).unwrap();
+    assert_eq!(
+        counts,
+        vec![TagCount {
+            tag: "leak".to_owned(),
+            count: 1
+        }]
+    );
+    assert!(aegis.history_tags(&other.id).unwrap().is_empty());
+    let over = aegis
+        .annotate(
+            &id,
+            rows[0].id,
+            ExchangeAnnotation {
+                comment: Some("x".repeat(4001)),
+                ..ExchangeAnnotation::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(over.code, ErrorCode::InvalidInput);
+    assert!(over.message.contains("4000"), "{}", over.message);
+    let missing = aegis
+        .annotate(&id, 999_999, ExchangeAnnotation::default())
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert_eq!(
+        aegis.exchange(&id, rows[0].id).unwrap().row.tags,
+        vec!["leak".to_owned()],
+        "the refused save changed nothing"
+    );
 
     // Full-text search over the decoded body, and its minimum length.
     let search = |text: &str| HistoryQuery {
