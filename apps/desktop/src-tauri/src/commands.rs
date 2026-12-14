@@ -1,4 +1,5 @@
-//! Project and scope commands. Each is a thin call into `aegis-core`, run off
+//! Project, scope, CA, proxy, Intercept, history, Repeater and browser
+//! commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.
 //!
 //! These exist only on the UI interface: the agent socket protocol has no
@@ -6,8 +7,9 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AegisError, ErrorCode, Project, ProjectDetail, ProjectId, ProjectSettings, ScopeRuleInput,
-    ScopeVerdict,
+    AegisError, BrowserKind, BrowserStatus, CaStatus, ErrorCode, ExchangeView, HeldDecision,
+    HeldDetail, HeldItem, HistoryPage, HistoryQuery, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScopeRuleInput, ScopeVerdict,
 };
 use tauri::State;
 
@@ -104,7 +106,11 @@ pub(crate) async fn scope_add_rule(
     id: ProjectId,
     rule: ScopeRuleInput,
 ) -> Result<ProjectDetail, AegisError> {
-    run(aegis, move |a| a.add_rule(&id, &rule)).await
+    let changed = id.clone();
+    let detail = run(aegis.clone(), move |a| a.add_rule(&id, &rule)).await?;
+    // Tunnels to hosts the new scope includes close, so they are intercepted.
+    aegis.scope_changed(&changed).await;
+    Ok(detail)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -113,7 +119,10 @@ pub(crate) async fn scope_remove_rule(
     id: ProjectId,
     rule_id: i64,
 ) -> Result<ProjectDetail, AegisError> {
-    run(aegis, move |a| a.remove_rule(&id, rule_id)).await
+    let changed = id.clone();
+    let detail = run(aegis.clone(), move |a| a.remove_rule(&id, rule_id)).await?;
+    aegis.scope_changed(&changed).await;
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -123,4 +132,190 @@ pub(crate) async fn scope_check(
     url: String,
 ) -> Result<ScopeVerdict, AegisError> {
     run(aegis, move |a| a.check_scope(&id, &url)).await
+}
+
+// ---- M1: CA, proxy, Intercept, history, Repeater, browsers -----------------
+//
+// Engine calls that wait on the network or the keyring are async; the rest
+// touch disk and run off the UI thread through `run`.
+
+#[tauri::command]
+pub(crate) async fn ca_status(aegis: State<'_, Aegis>) -> Result<CaStatus, AegisError> {
+    run(aegis, |a| a.ca_status()).await
+}
+
+#[tauri::command]
+pub(crate) async fn ca_create(
+    aegis: State<'_, Aegis>,
+    passphrase: Option<String>,
+) -> Result<CaStatus, AegisError> {
+    aegis.ca_create(passphrase).await
+}
+
+#[tauri::command]
+pub(crate) async fn ca_unlock(
+    aegis: State<'_, Aegis>,
+    passphrase: Option<String>,
+) -> Result<CaStatus, AegisError> {
+    aegis.ca_unlock(passphrase).await
+}
+
+#[tauri::command]
+pub(crate) async fn ca_lock(aegis: State<'_, Aegis>) -> Result<CaStatus, AegisError> {
+    run(aegis, |a| a.ca_lock()).await
+}
+
+#[tauri::command]
+pub(crate) async fn ca_delete(aegis: State<'_, Aegis>) -> Result<CaStatus, AegisError> {
+    aegis.ca_delete().await
+}
+
+#[tauri::command]
+pub(crate) async fn proxy_status(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ProxyStatus, AegisError> {
+    run(aegis, move |a| a.proxy_status(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn proxy_start(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    port: u16,
+) -> Result<ProxyStatus, AegisError> {
+    aegis.proxy_start(&id, port).await
+}
+
+#[tauri::command]
+pub(crate) async fn proxy_stop(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ProxyStatus, AegisError> {
+    aegis.proxy_stop(&id).await
+}
+
+#[tauri::command]
+pub(crate) async fn intercept_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    requests: bool,
+    responses: bool,
+) -> Result<ProxyStatus, AegisError> {
+    run(aegis, move |a| a.intercept_set(&id, requests, responses)).await
+}
+
+#[tauri::command]
+pub(crate) async fn intercept_list(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<HeldItem>, AegisError> {
+    run(aegis, move |a| a.intercept_list(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn intercept_get(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    held: u64,
+) -> Result<HeldDetail, AegisError> {
+    run(aegis, move |a| a.intercept_get(&id, held)).await
+}
+
+#[tauri::command]
+pub(crate) async fn intercept_decide(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    held: u64,
+    decision: HeldDecision,
+) -> Result<(), AegisError> {
+    run(aegis, move |a| a.intercept_decide(&id, held, decision)).await
+}
+
+#[tauri::command]
+pub(crate) async fn history_query(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    query: HistoryQuery,
+    cursor: Option<String>,
+    limit: u32,
+) -> Result<HistoryPage, AegisError> {
+    run(aegis, move |a| a.history(&id, query, cursor, limit)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_exchange(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+) -> Result<ExchangeView, AegisError> {
+    run(aegis, move |a| a.exchange(&id, exchange_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn repeater_tabs(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<RepeaterTabView>, AegisError> {
+    run(aegis, move |a| a.repeater_tabs(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn repeater_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<RepeaterTabView, AegisError> {
+    run(aegis, move |a| a.repeater_save(&id, tab)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn repeater_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab_id: i64,
+) -> Result<(), AegisError> {
+    run(aegis, move |a| a.repeater_delete(&id, tab_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn repeater_from_exchange(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+) -> Result<RepeaterTabView, AegisError> {
+    run(aegis, move |a| a.repeater_from_exchange(&id, exchange_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn repeater_send(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<RepeaterResult, AegisError> {
+    aegis.repeater_send(&id, tab).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_status(
+    aegis: State<'_, Aegis>,
+) -> Result<Vec<BrowserStatus>, AegisError> {
+    run(aegis, |a| a.browser_status()).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_open(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    kind: BrowserKind,
+    url: Option<String>,
+) -> Result<Vec<BrowserStatus>, AegisError> {
+    aegis.browser_open(&id, kind, url).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_remove_trust(
+    aegis: State<'_, Aegis>,
+) -> Result<Vec<BrowserStatus>, AegisError> {
+    aegis.browser_remove_trust().await
 }

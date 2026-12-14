@@ -1,7 +1,9 @@
 {
   "identifier": "main",
   "description": "Everything the main window may invoke. No plugin or core permissions.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-app-info",
     "allow-agent-bridge-status",
@@ -16,6 +18,28 @@
     "allow-project-verify",
     "allow-scope-add-rule",
     "allow-scope-remove-rule",
-    "allow-scope-check"
+    "allow-scope-check",
+    "allow-ca-status",
+    "allow-ca-create",
+    "allow-ca-unlock",
+    "allow-ca-lock",
+    "allow-ca-delete",
+    "allow-proxy-status",
+    "allow-proxy-start",
+    "allow-proxy-stop",
+    "allow-intercept-set",
+    "allow-intercept-list",
+    "allow-intercept-get",
+    "allow-intercept-decide",
+    "allow-history-query",
+    "allow-history-exchange",
+    "allow-repeater-tabs",
+    "allow-repeater-save",
+    "allow-repeater-delete",
+    "allow-repeater-from-exchange",
+    "allow-repeater-send",
+    "allow-browser-status",
+    "allow-browser-open",
+    "allow-browser-remove-trust"
   ]
 }

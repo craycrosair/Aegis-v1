@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 14] = [
+const ALLOWED_PERMISSIONS: [&str; 36] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     "allow-project-list",
@@ -22,6 +22,28 @@ const ALLOWED_PERMISSIONS: [&str; 14] = [
     "allow-scope-add-rule",
     "allow-scope-remove-rule",
     "allow-scope-check",
+    "allow-ca-status",
+    "allow-ca-create",
+    "allow-ca-unlock",
+    "allow-ca-lock",
+    "allow-ca-delete",
+    "allow-proxy-status",
+    "allow-proxy-start",
+    "allow-proxy-stop",
+    "allow-intercept-set",
+    "allow-intercept-list",
+    "allow-intercept-get",
+    "allow-intercept-decide",
+    "allow-history-query",
+    "allow-history-exchange",
+    "allow-repeater-tabs",
+    "allow-repeater-save",
+    "allow-repeater-delete",
+    "allow-repeater-from-exchange",
+    "allow-repeater-send",
+    "allow-browser-status",
+    "allow-browser-open",
+    "allow-browser-remove-trust",
 ];
 
 fn read(relative: &str) -> String {
@@ -106,7 +128,7 @@ fn capabilities_equal_the_allowlist_and_are_local_only() {
     assert_eq!(capability["windows"], serde_json::json!(["main"]));
     assert_eq!(
         capability["permissions"],
-        serde_json::json!(ALLOWED_PERMISSIONS)
+        serde_json::json!(ALLOWED_PERMISSIONS.to_vec())
     );
 }
 

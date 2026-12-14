@@ -67,6 +67,13 @@ fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::INFO)
         .init();
+    // The process holds the unlocked CA key: keep other processes of the same
+    // user from reading its memory through ptrace or a core dump.
+    if let Err(e) =
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+    {
+        tracing::warn!(error = %e, "could not mark the process non-dumpable");
+    }
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -84,6 +91,28 @@ fn main() -> ExitCode {
             commands::scope_add_rule,
             commands::scope_remove_rule,
             commands::scope_check,
+            commands::ca_status,
+            commands::ca_create,
+            commands::ca_unlock,
+            commands::ca_lock,
+            commands::ca_delete,
+            commands::proxy_status,
+            commands::proxy_start,
+            commands::proxy_stop,
+            commands::intercept_set,
+            commands::intercept_list,
+            commands::intercept_get,
+            commands::intercept_decide,
+            commands::history_query,
+            commands::history_exchange,
+            commands::repeater_tabs,
+            commands::repeater_save,
+            commands::repeater_delete,
+            commands::repeater_from_exchange,
+            commands::repeater_send,
+            commands::browser_status,
+            commands::browser_open,
+            commands::browser_remove_trust,
         ])
         .setup(|app| {
             let aegis = data_dir().map_or_else(
