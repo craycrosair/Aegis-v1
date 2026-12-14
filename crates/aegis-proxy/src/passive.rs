@@ -70,6 +70,68 @@ fn body_lower(body: &[u8]) -> String {
     String::from_utf8_lossy(&body[..end]).to_ascii_lowercase()
 }
 
+/// True when `prefix` appears in `text` followed by at least `min` characters
+/// that all satisfy `ok` — used to match a credential by its fixed prefix and
+/// the shape of the random part, without echoing the value.
+fn token_after(text: &str, prefix: &str, min: usize, ok: fn(u8) -> bool) -> bool {
+    text.match_indices(prefix).any(|(i, _)| {
+        let rest = &text.as_bytes()[i + prefix.len()..];
+        rest.len() >= min && rest[..min].iter().all(|&c| ok(c))
+    })
+}
+
+fn alnum(c: u8) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+fn upper_digit(c: u8) -> bool {
+    c.is_ascii_uppercase() || c.is_ascii_digit()
+}
+
+fn key_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
+}
+
+/// Looks for a leaked credential in the response body and returns a short label
+/// for the kind found, never the secret itself. Only high-signal, prefix-
+/// anchored patterns are used, so a match is almost never a mistake. A body
+/// that is not valid UTF-8 (an image, say) is skipped.
+fn leaked_secret(body: &[u8]) -> Option<&'static str> {
+    let end = body.len().min(MAX_PASSIVE_BODY);
+    let text = std::str::from_utf8(&body[..end]).ok()?;
+    const PEM: &[&str] = &[
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "-----BEGIN PRIVATE KEY-----",
+        "-----BEGIN EC PRIVATE KEY-----",
+        "-----BEGIN DSA PRIVATE KEY-----",
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+    ];
+    if PEM.iter().any(|h| text.contains(h)) {
+        return Some("a private key");
+    }
+    if token_after(text, "AKIA", 16, upper_digit) || token_after(text, "ASIA", 16, upper_digit) {
+        return Some("an AWS access key id");
+    }
+    if token_after(text, "AIza", 35, key_char) {
+        return Some("a Google API key");
+    }
+    for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
+        if token_after(text, prefix, 36, alnum) {
+            return Some("a GitHub token");
+        }
+    }
+    if ["xoxb-", "xoxp-", "xoxa-", "xoxr-"]
+        .iter()
+        .any(|p| text.contains(p))
+    {
+        return Some("a Slack token");
+    }
+    if token_after(text, "sk_live_", 8, alnum) {
+        return Some("a Stripe secret key");
+    }
+    None
+}
+
 fn finding(
     kind: &'static str,
     severity: ScanSeverity,
@@ -384,6 +446,19 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         ));
     }
 
+    if let Some(kind) = leaked_secret(ob.response_body) {
+        out.push(finding(
+            "secret-in-response",
+            ScanSeverity::High,
+            ScanConfidence::Firm,
+            "Credential exposed in a response",
+            "The response body carried what looks like a live credential, which anyone who can \
+             read the response could take and reuse.",
+            "Remove the credential from the response, and rotate it, since it has been exposed.",
+            Some(format!("response contains what looks like {kind}")),
+        ));
+    }
+
     if let Some(origin) = header(ob.response_head, "access-control-allow-origin") {
         let credentials = header(ob.response_head, "access-control-allow-credentials")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
@@ -648,5 +723,51 @@ mod tests {
         let k = kinds(&scan(&fixed));
         assert!(!k.contains(&"cors-reflected-credentials"));
         assert!(!k.contains(&"cors-null-credentials"));
+    }
+
+    #[test]
+    fn a_leaked_credential_in_the_body_is_high_and_redacted() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\r\n";
+        let body = br#"{"key":"AKIAIOSFODNN7EXAMPLE","ok":true}"#;
+        let found = scan(&ob(true, head, body));
+        let hit = found
+            .iter()
+            .find(|f| f.kind == "secret-in-response")
+            .unwrap();
+        assert_eq!(hit.severity, ScanSeverity::High);
+        // The evidence names the kind but never echoes the secret value.
+        let evidence = hit.evidence.as_deref().unwrap();
+        assert!(evidence.contains("AWS"));
+        assert!(!evidence.contains("AKIAIOSFODNN7EXAMPLE"));
+        // An ordinary JSON response is quiet.
+        assert!(
+            !kinds(&scan(&ob(true, head, br#"{"user":"ada","role":"admin"}"#)))
+                .contains(&"secret-in-response")
+        );
+    }
+
+    #[test]
+    fn several_credential_shapes_are_recognised() {
+        assert_eq!(
+            leaked_secret(b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc"),
+            Some("a private key")
+        );
+        assert_eq!(
+            leaked_secret(b"token=ghp_0123456789abcdefghijklmnopqrstuvwxyz"),
+            Some("a GitHub token")
+        );
+        assert_eq!(
+            leaked_secret(b"slack xoxb-123-456-abc"),
+            Some("a Slack token")
+        );
+        assert_eq!(
+            leaked_secret(b"stripe sk_live_abcd1234"),
+            Some("a Stripe secret key")
+        );
+        // AKIA without a long enough uppercase tail is not a match.
+        assert_eq!(leaked_secret(b"AKIAshort"), None);
+        // Binary (invalid UTF-8) is skipped, not scanned.
+        assert_eq!(leaked_secret(&[0xff, 0xfe, 0x00, 0x01]), None);
     }
 }
