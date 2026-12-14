@@ -411,3 +411,17 @@ pub(crate) async fn ai_action_decide(
         .ai_action_decide(&id, action_id, &digest, approve)
         .await
 }
+
+/// Shares one project with outside agents (Claude Code, Antigravity), or none.
+#[tauri::command]
+pub(crate) async fn agent_share(
+    aegis: State<'_, Aegis>,
+    id: Option<ProjectId>,
+) -> Result<Option<ProjectId>, AegisError> {
+    run(aegis, move |a| a.agent_share(id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn agent_shared(aegis: State<'_, Aegis>) -> Result<Option<ProjectId>, AegisError> {
+    run(aegis, |a| Ok(a.agent_shared())).await
+}

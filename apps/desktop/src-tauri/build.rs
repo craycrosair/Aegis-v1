@@ -49,6 +49,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ai_chat_send",
         "ai_chat_clear",
         "ai_action_decide",
+        "agent_share",
+        "agent_shared",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

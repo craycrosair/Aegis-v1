@@ -125,6 +125,8 @@ fn main() -> ExitCode {
             commands::ai_chat_send,
             commands::ai_chat_clear,
             commands::ai_action_decide,
+            commands::agent_share,
+            commands::agent_shared,
         ])
         .setup(|app| {
             let aegis = data_dir().map_or_else(

@@ -128,15 +128,20 @@ fn fake_app(runtime_dir: &Path) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let _: Request = read_frame(&mut stream).await.unwrap();
-            let status = AgentStatus {
-                app_version: "9.9.9-test".to_owned(),
-                contract_version: 0,
-                shared_project: None,
+            let request: Request = read_frame(&mut stream).await.unwrap();
+            let reply = match request {
+                Request::Status { .. } => Response::Status {
+                    status: AgentStatus {
+                        app_version: "9.9.9-test".to_owned(),
+                        contract_version: 0,
+                        shared_project: None,
+                    },
+                },
+                other => Response::Text {
+                    text: format!("seen: {other:?}"),
+                },
             };
-            write_frame(&mut stream, &Response::Status { status })
-                .await
-                .unwrap();
+            write_frame(&mut stream, &reply).await.unwrap();
         }
     })
 }
@@ -151,16 +156,33 @@ fn error_code(reply: &Value) -> String {
 }
 
 #[tokio::test]
-async fn lists_exactly_one_read_only_tool_in_both_revisions() {
+async fn lists_the_shared_project_tools_in_both_revisions() {
     let runtime = tempfile::tempdir().unwrap();
     for version in [STABLE, STATELESS] {
         let mut client = Client::start(runtime.path(), version).await;
         let reply = client.request("tools/list", json!({})).await;
         let tools = reply["result"]["tools"].as_array().unwrap();
         let names: Vec<_> = tools.iter().map(|t| t["name"].clone()).collect();
-        assert_eq!(names, [json!("aegis_status")], "{version}: {reply}");
-        assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
-        assert_eq!(tools[0]["inputSchema"]["additionalProperties"], false);
+        assert_eq!(
+            names,
+            [
+                json!("aegis_status"),
+                json!("aegis_project"),
+                json!("aegis_search_history"),
+                json!("aegis_get_exchange"),
+                json!("aegis_check_scope"),
+                json!("aegis_propose_request"),
+                json!("aegis_action_status"),
+            ],
+            "{version}: {reply}"
+        );
+        for tool in tools {
+            assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+            // Only the proposal is not read-only, and it sends nothing.
+            let read_only = tool["name"] != "aegis_propose_request";
+            assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{tool}");
+            assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
+        }
         assert!(reply["result"]["nextCursor"].is_null());
         if version == STATELESS {
             assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
@@ -268,6 +290,21 @@ async fn refuses_arguments_and_unknown_tools() {
         let reply = client.call(name, json!({})).await;
         assert!(reply["error"].is_object(), "{name}: {reply}");
     }
+    let reply = client
+        .call("aegis_search_history", json!({"approve": true}))
+        .await;
+    assert_eq!(error_code(&reply), "invalid_input");
+    let reply = client.call("aegis_get_exchange", json!({"id": "x"})).await;
+    assert_eq!(error_code(&reply), "invalid_input");
+    // A proposal travels to the app as a proposal and nothing else.
+    let reply = client
+        .call(
+            "aegis_propose_request",
+            json!({"target": "https://app.test", "request": "GET / HTTP/1.1\r\nHost: app.test\r\n\r\n"}),
+        )
+        .await;
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("seen: ProposeRequest"), "{reply}");
     client.stop().await;
     app.abort();
 }

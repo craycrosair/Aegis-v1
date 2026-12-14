@@ -10,14 +10,16 @@ M1 to M8, specification S-06, S-07, S-11, S-12.
 
 ## Agent side
 
-- The only tool is `aegis_status` until a work package authorises another.
+- Tools are the contract v1 set in `docs/MCP_INTEGRATION.md` ("Built so far"):
+  reads of the one shared project, masked, and proposals. Another needs an
+  authorised work package.
 - `aegis-mcp` depends on `aegis-model` and `aegis-ipc` only: no network, database
   or engine path.
 - No socket message can approve, change scope or widen access.
 - Frames stay size-limited; unknown fields and message types are rejected; the
   peer UID is checked on both ends; every agent call is audited without content.
-- Approvals (not built; WP-5): given only in the Aegis window, single use, bound
-  to the hash of the exact requests and the scope revision. MCP elicitation and
+- Approvals: given only in the Aegis window, single use, bound to the digest of
+  the exact request shown; the send still passes the scope gate. MCP elicitation and
   Claude Code hooks are not approval. Never describe this as an OS boundary.
 
 ## Desktop side

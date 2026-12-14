@@ -48,7 +48,7 @@ pub fn agent_status() -> AgentStatus {
     AgentStatus {
         app_version: VERSION.to_owned(),
         contract_version: AGENT_CONTRACT_VERSION,
-        // Sharing a project with the agent arrives with WP-5.
+        // Filled in by `Aegis::agent_status` when a project is shared.
         shared_project: None,
     }
 }
@@ -268,7 +268,10 @@ impl Aegis {
     /// The status call made through the agent channel, recorded.
     pub fn agent_status(&self) -> AgentStatus {
         self.audit(AuditActor::Agent, "aegis_status", None, AuditOutcome::Ok);
-        agent_status()
+        AgentStatus {
+            shared_project: self.agent_shared_name(),
+            ..agent_status()
+        }
     }
 
     pub fn projects(&self) -> Result<Vec<Project>> {

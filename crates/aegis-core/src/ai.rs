@@ -117,8 +117,14 @@ impl StoredModel {
 /// An action waiting for the operator, with what approval will use.
 #[derive(Debug, Clone)]
 enum Plan {
-    Send { tab: RepeaterTabView },
-    Rule { rule: ScopeRuleInput },
+    Send {
+        tab: RepeaterTabView,
+        /// Proposed through the agent channel, not by Kiro.
+        agent: bool,
+    },
+    Rule {
+        rule: ScopeRuleInput,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -142,6 +148,9 @@ pub(crate) struct AiState {
     stored: Mutex<Stored>,
     chats: Mutex<HashMap<ProjectId, Chat>>,
     next_id: Mutex<u32>,
+    /// The one project the operator shared with outside agents, if any. Kept
+    /// in memory only: sharing ends when the app closes.
+    shared: Mutex<Option<ProjectId>>,
 }
 
 impl std::fmt::Debug for AiState {
@@ -168,6 +177,7 @@ impl AiState {
             stored: Mutex::new(stored),
             chats: Mutex::default(),
             next_id: Mutex::new(1),
+            shared: Mutex::default(),
         }
     }
 
@@ -743,7 +753,7 @@ impl Tools {
                     title,
                     detail,
                     why,
-                    Plan::Send { tab },
+                    Plan::Send { tab, agent: false },
                 )
             }
             "propose_scope_rule" => {
@@ -1427,8 +1437,10 @@ impl Aegis {
         if !approve {
             return Ok(state.view(project));
         }
+        let mut from_agent = false;
         let (result_state, outcome, exchange, report) = match plan {
-            Plan::Send { tab } => {
+            Plan::Send { tab, agent } => {
+                from_agent = agent;
                 let position = self
                     .repeater_tabs(project)
                     .map_or(0, |t| i64::try_from(t.len()).unwrap_or(0));
@@ -1505,42 +1517,230 @@ impl Aegis {
                 }
             }
         };
-        let follow_up = result_state == AiActionState::Done
-            && state.with_chat(project, |chat| {
-                if let Some(action) = chat
-                    .entries
-                    .iter_mut()
-                    .find_map(|e| e.action.as_mut().filter(|a| a.id == action_id))
-                {
-                    action.state = result_state;
-                    action.outcome = Some(outcome.clone());
-                    action.exchange_id = exchange;
-                }
-                !chat.busy
-            });
-        if result_state != AiActionState::Done {
-            state.with_chat(project, |chat| {
-                if let Some(action) = chat
-                    .entries
-                    .iter_mut()
-                    .find_map(|e| e.action.as_mut().filter(|a| a.id == action_id))
-                {
-                    action.state = result_state;
-                    action.outcome = Some(outcome.clone());
-                    action.exchange_id = exchange;
-                }
-                chat.notes.push(report.clone());
-            });
+        let idle = state.with_chat(project, |chat| {
+            if let Some(action) = chat
+                .entries
+                .iter_mut()
+                .find_map(|e| e.action.as_mut().filter(|a| a.id == action_id))
+            {
+                action.state = result_state;
+                action.outcome = Some(outcome.clone());
+                action.exchange_id = exchange;
+            }
+            !chat.busy
+        });
+        // An outside agent reads its result with `agent_action_status`.
+        if from_agent {
             return Ok(state.view(project));
         }
-        if follow_up {
+        if result_state == AiActionState::Done && idle {
             // Kiro reads the result at once, as an agent would.
             return self
-                .converse(project, format!("{report}\nTell the operator briefly what this result shows and what to try next."))
+                .converse(
+                    project,
+                    format!(
+                        "{report}\nTell the operator briefly what this result shows and what to try next."
+                    ),
+                )
                 .await;
         }
         state.with_chat(project, |chat| chat.notes.push(report));
         Ok(state.view(project))
+    }
+}
+
+/// Agent answers must fit one IPC frame with room for JSON escaping.
+const MAX_AGENT_CHARS: usize = 10_000;
+
+impl Aegis {
+    // ---- The agent channel (G-1) ------------------------------------------------
+    //
+    // Outside agents (Claude Code, Antigravity) reach these through `aegis-mcp`
+    // and the agent socket. They see only the project the operator shared, with
+    // secret header values masked, and can propose a request but never send
+    // one: a proposal is a card in the Kiro panel that the operator decides.
+
+    /// Shares one project with outside agents, or none.
+    pub fn agent_share(&self, project: Option<ProjectId>) -> Result<Option<ProjectId>> {
+        if let Some(id) = &project {
+            self.db(id)?;
+        }
+        let state = self.ai()?;
+        *state.shared.lock().unwrap_or_else(PoisonError::into_inner) = project.clone();
+        self.audited(
+            if project.is_some() {
+                "agent_share"
+            } else {
+                "agent_unshare"
+            },
+            project.as_ref(),
+            Ok(()),
+        )?;
+        Ok(project)
+    }
+
+    pub fn agent_shared(&self) -> Option<ProjectId> {
+        self.ai().ok().and_then(|s| {
+            s.shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
+    }
+
+    /// The shared project's name, for the agent's status.
+    pub(crate) fn agent_shared_name(&self) -> Option<String> {
+        let id = self.agent_shared()?;
+        self.inner().ok()?.store.project(&id).ok().map(|p| p.name)
+    }
+
+    fn agent_tools(&self, action: &str) -> Result<Tools> {
+        let shared = self.agent_shared();
+        let outcome = if shared.is_some() {
+            crate::AuditOutcome::Ok
+        } else {
+            crate::AuditOutcome::Failed
+        };
+        self.audit(crate::AuditActor::Agent, action, shared.as_ref(), outcome);
+        let project = shared.ok_or_else(|| {
+            error(
+                ErrorCode::NoSharedProject,
+                "no project is shared with agents. In Aegis, open the project and choose \
+                 Share with agents in the Kiro panel.",
+            )
+        })?;
+        self.db(&project)?;
+        Ok(Tools {
+            aegis: self.clone(),
+            project,
+            mask: true,
+        })
+    }
+
+    async fn agent_tool(&self, action: &str, tool: &str, arguments: Value) -> Result<String> {
+        let tools = self.agent_tools(action)?;
+        let text = tools.run_tool(tool, arguments).await?;
+        Ok(clip(&tools.shown(&text), MAX_AGENT_CHARS))
+    }
+
+    pub async fn agent_project(&self) -> Result<String> {
+        self.agent_tool("agent_project", "get_project", json!({}))
+            .await
+    }
+
+    pub async fn agent_history(
+        &self,
+        text: Option<String>,
+        host: Option<String>,
+        method: Option<String>,
+        status: Option<u16>,
+        limit: Option<u32>,
+    ) -> Result<String> {
+        let arguments = json!({
+            "text": text, "host": host, "method": method, "status": status,
+            "limit": limit.map(|l| l.min(50)),
+        });
+        self.agent_tool("agent_history", "search_history", arguments)
+            .await
+    }
+
+    pub async fn agent_exchange(&self, id: i64) -> Result<String> {
+        self.agent_tool("agent_exchange", "get_exchange", json!({ "id": id }))
+            .await
+    }
+
+    pub async fn agent_check_scope(&self, url: String) -> Result<String> {
+        self.agent_tool("agent_check_scope", "check_scope", json!({ "url": url }))
+            .await
+    }
+
+    /// Queues a request for the operator to approve. Returns the action's
+    /// number for [`Aegis::agent_action_status`].
+    pub async fn agent_propose(
+        &self,
+        target: String,
+        request: String,
+        why: Option<String>,
+        http2: bool,
+    ) -> Result<String> {
+        let tools = self.agent_tools("agent_propose_request")?;
+        let arguments = json!({ "target": target, "request": request, "http2": http2 });
+        let tab = tools.tab_from(&arguments, "Agent: ")?;
+        let url = format!(
+            "{}://{}:{}",
+            if tab.scheme == Scheme::Https {
+                "https"
+            } else {
+                "http"
+            },
+            tab.host,
+            tab.port
+        );
+        let verdict = self.check_scope(&tools.project, &url)?;
+        if !verdict.allowed {
+            return Err(error(
+                ErrorCode::OutOfScope,
+                format!(
+                    "{url} is not in the shared project's scope: {}",
+                    verdict.reason
+                ),
+            ));
+        }
+        let first = tab.request.lines().next().unwrap_or_default().to_owned();
+        let note = format!(
+            "An outside agent asks to send this request.{}",
+            why.map(|w| format!(" Its reason: {}", clip(&w, 300)))
+                .unwrap_or_default()
+        );
+        let reply = tools.propose(
+            AiActionKind::SendRequest,
+            format!("Agent request: {first}  →  {url}"),
+            tab.request.clone(),
+            note,
+            Plan::Send { tab, agent: true },
+        )?;
+        let id = self.ai()?.with_chat(&tools.project, |chat| {
+            chat.entries
+                .iter()
+                .rev()
+                .find_map(|e| e.action.as_ref().map(|a| a.id))
+        });
+        Ok(match id {
+            Some(id) => format!(
+                "Action {id} is waiting for the operator in the Aegis window. Check it with \
+                 aegis_action_status. Nothing has been sent."
+            ),
+            None => reply,
+        })
+    }
+
+    pub fn agent_action_status(&self, action_id: u32) -> Result<String> {
+        let tools = self.agent_tools("agent_action_status")?;
+        let action = self
+            .ai()?
+            .with_chat(&tools.project, |chat| {
+                chat.entries
+                    .iter()
+                    .find_map(|e| e.action.clone().filter(|a| a.id == action_id))
+            })
+            .ok_or_else(|| error(ErrorCode::NotFound, "there is no such action"))?;
+        let state = match action.state {
+            AiActionState::Pending => "waiting for the operator",
+            AiActionState::Done => "approved and sent",
+            AiActionState::Failed => "approved but it failed",
+            AiActionState::Rejected => "rejected by the operator",
+        };
+        let mut out = format!("Action {action_id}: {state}.");
+        if let Some(outcome) = action.outcome {
+            let _ = write!(out, " {outcome}.");
+        }
+        if let Some(exchange) = action.exchange_id {
+            let _ = write!(
+                out,
+                " Recorded as exchange {exchange}; read it with aegis_get_exchange."
+            );
+        }
+        Ok(out)
     }
 }
 

@@ -429,3 +429,112 @@ async fn an_approved_send_outside_the_scope_is_still_refused() {
     aegis.ai_chat_clear(&id).unwrap();
     assert!(aegis.ai_chat(&id).unwrap().entries.is_empty());
 }
+
+#[tokio::test]
+async fn agents_see_only_the_shared_project_masked_and_can_only_propose() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    let other = aegis.create_project("Not shared").unwrap().id;
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let target = scripted(vec![(200, "hello".to_owned(), "text/plain")]).await;
+    let target_url = format!("http://app.test:{}", target.port);
+
+    // Nothing is shared yet.
+    let none = aegis.agent_project().await.unwrap_err();
+    assert_eq!(none.code, ErrorCode::NoSharedProject);
+    assert_eq!(aegis.agent_status().shared_project, None);
+
+    aegis.agent_share(Some(id.clone())).unwrap();
+    assert_eq!(
+        aegis.agent_status().shared_project.as_deref(),
+        Some("Kiro test")
+    );
+    assert!(aegis.agent_project().await.unwrap().contains("app.test"));
+    assert!(
+        aegis
+            .agent_check_scope(format!("{target_url}/x"))
+            .await
+            .unwrap()
+            .starts_with("In scope")
+    );
+
+    // A proposal is a card; nothing is sent until the operator approves.
+    let request = "GET /p HTTP/1.1\nHost: app.test\nCookie: sid=agent\n";
+    let reply = aegis
+        .agent_propose(
+            target_url.clone(),
+            request.into(),
+            Some("probe".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(reply.contains("waiting for the operator"));
+    assert!(target.requests().is_empty());
+    let card = aegis
+        .ai_chat(&id)
+        .unwrap()
+        .entries
+        .iter()
+        .find_map(|e| e.action.clone())
+        .unwrap();
+    assert!(card.title.starts_with("Agent request:"));
+    assert!(
+        aegis
+            .agent_action_status(card.id)
+            .unwrap()
+            .contains("waiting")
+    );
+    // Out of scope proposals are refused outright.
+    let refused = aegis
+        .agent_propose(
+            "http://elsewhere.test".into(),
+            "GET / HTTP/1.1\nHost: elsewhere.test\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+
+    aegis
+        .ai_action_decide(&id, card.id, &card.digest, true)
+        .await
+        .unwrap();
+    assert_eq!(target.requests().len(), 1);
+    let status = aegis.agent_action_status(card.id).unwrap();
+    assert!(status.contains("approved and sent"), "{status}");
+
+    // History reads mask secret header values.
+    let history = aegis
+        .agent_history(None, None, None, None, None)
+        .await
+        .unwrap();
+    assert!(history.contains("/p"));
+    let exchange_id: i64 = history
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(" | ")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let exchange = aegis.agent_exchange(exchange_id).await.unwrap();
+    assert!(exchange.contains("Cookie: [masked by Aegis]"), "{exchange}");
+    assert!(!exchange.contains("sid=agent"));
+
+    // Sharing another project moves the agent there; unsharing ends access.
+    aegis.agent_share(Some(other)).unwrap();
+    assert!(aegis.agent_action_status(card.id).is_err());
+    aegis.agent_share(None).unwrap();
+    assert_eq!(
+        aegis
+            .agent_history(None, None, None, None, None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NoSharedProject
+    );
+}

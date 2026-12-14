@@ -31,6 +31,14 @@ surface — extending the agent socket beyond `Status` is the smallest change, a
 the planned agent features will need it regardless. Decision needed from the
 owner; no product code was changed for M1.
 
+**Update (0.3.0, agent contract v1):** the agent socket and `aegis-mcp` now read
+the one project the operator shares (scope, history, exchanges, scope checks)
+and queue request proposals that the operator approves in the window
+([MCP integration](../../MCP_INTEGRATION.md), "Built so far"). Operator actions
+(creating projects, changing scope, starting the proxy, approving) stay
+window-only by design, so this does not make AT-04 to AT-10 and AT-13
+scriptable; they stay NEEDS-OPERATOR.
+
 ## G-2: the bundler downloads an unpinned binary
 
 Tauri 2.13's deb bundler fetches `libgsttauriasset-x86_64.so` from

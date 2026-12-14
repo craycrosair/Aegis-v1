@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 46] = [
+const ALLOWED_PERMISSIONS: [&str; 48] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     "allow-project-list",
@@ -56,6 +56,8 @@ const ALLOWED_PERMISSIONS: [&str; 46] = [
     "allow-ai-chat-send",
     "allow-ai-chat-clear",
     "allow-ai-action-decide",
+    "allow-agent-share",
+    "allow-agent-shared",
 ];
 
 fn read(relative: &str) -> String {

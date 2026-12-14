@@ -171,19 +171,57 @@ pub(crate) async fn run(listener: UnixListener, aegis: Aegis) {
 /// One request, one response, close.
 async fn handle(mut stream: UnixStream, aegis: Aegis) {
     let response = match read_frame::<_, Request>(&mut stream).await {
-        Ok(Request::Status { contract_version }) if contract_version == AGENT_CONTRACT_VERSION => {
-            tracing::info!("agent requested status");
-            // Recording the call writes to disk.
-            match tokio::task::spawn_blocking(move || aegis.agent_status()).await {
-                Ok(status) => Response::Status { status },
-                Err(_) => invalid("internal error"),
-            }
+        Ok(request) if request.contract_version() != AGENT_CONTRACT_VERSION => {
+            invalid("bridge and app versions do not match")
         }
-        Ok(Request::Status { .. }) => invalid("bridge and app versions do not match"),
+        Ok(request) => answer(request, aegis).await,
         Err(_) => invalid("unsupported request"),
     };
     if write_frame(&mut stream, &response).await.is_err() {
         tracing::warn!("could not answer the agent");
+    }
+}
+
+/// Every request reads the shared project or queues a proposal for the
+/// operator; none can approve or send. The engine records each call.
+async fn answer(request: Request, aegis: Aegis) -> Response {
+    let text = match request {
+        Request::Status { .. } => {
+            tracing::info!("agent requested status");
+            // Recording the call writes to disk.
+            return match tokio::task::spawn_blocking(move || aegis.agent_status()).await {
+                Ok(status) => Response::Status { status },
+                Err(_) => invalid("internal error"),
+            };
+        }
+        Request::Project { .. } => aegis.agent_project().await,
+        Request::History {
+            text,
+            host,
+            method,
+            status,
+            limit,
+            ..
+        } => aegis.agent_history(text, host, method, status, limit).await,
+        Request::Exchange { id, .. } => aegis.agent_exchange(id).await,
+        Request::CheckScope { url, .. } => aegis.agent_check_scope(url).await,
+        Request::ProposeRequest {
+            target,
+            request,
+            why,
+            http2,
+            ..
+        } => aegis.agent_propose(target, request, why, http2).await,
+        Request::ActionStatus { action_id, .. } => {
+            match tokio::task::spawn_blocking(move || aegis.agent_action_status(action_id)).await {
+                Ok(result) => result,
+                Err(_) => return invalid("internal error"),
+            }
+        }
+    };
+    match text {
+        Ok(text) => Response::Text { text },
+        Err(error) => Response::Error { error },
     }
 }
 
@@ -248,6 +286,34 @@ mod tests {
             panic!("expected a status");
         };
         assert_eq!(status, aegis_core::agent_status());
+    }
+
+    #[tokio::test]
+    async fn reads_need_a_shared_project() {
+        let rt = runtime();
+        let (listener, _guard) = bind(Some(rt.path().as_os_str())).unwrap();
+        let data = runtime();
+        tokio::spawn(serve(
+            UnixListener::from_std(listener).unwrap(),
+            current_uid(),
+            Aegis::open(data.path()),
+        ));
+        let path = rt.path().join("aegis").join(SOCKET_NAME);
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        let request = Request::History {
+            contract_version: AGENT_CONTRACT_VERSION,
+            text: None,
+            host: None,
+            method: None,
+            status: None,
+            limit: None,
+        };
+        write_frame(&mut stream, &request).await.unwrap();
+        let reply: Response = read_frame(&mut stream).await.unwrap();
+        let Response::Error { error } = reply else {
+            panic!("expected an error, got {reply:?}");
+        };
+        assert_eq!(error.code, ErrorCode::NoSharedProject);
     }
 
     /// AC-07: a real connection is refused when the peer UID does not match.

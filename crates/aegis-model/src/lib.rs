@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Current version of the local agent IPC contract.
-pub const AGENT_CONTRACT_VERSION: u32 = 0;
+pub const AGENT_CONTRACT_VERSION: u32 = 1;
 
 /// Basic application identity exposed to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

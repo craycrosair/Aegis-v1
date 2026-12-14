@@ -24,19 +24,98 @@ pub const LOCK_NAME: &str = "agent.lock";
 
 /// Requests sent from `aegis-mcp` to the desktop app.
 ///
-/// Only status inspection is permitted; approvals and mutations cannot be expressed here.
+/// Reads of the project the operator shared, and proposals. No message can
+/// approve, send, change scope or widen access: a proposal becomes a card the
+/// operator decides in the Aegis window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Status { contract_version: u32 },
+    Status {
+        contract_version: u32,
+    },
+    /// The shared project's name, scope and proxy.
+    Project {
+        contract_version: u32,
+    },
+    /// Captured history of the shared project.
+    History {
+        contract_version: u32,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        host: Option<String>,
+        #[serde(default)]
+        method: Option<String>,
+        #[serde(default)]
+        status: Option<u16>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    /// One captured exchange.
+    Exchange {
+        contract_version: u32,
+        id: i64,
+    },
+    CheckScope {
+        contract_version: u32,
+        url: String,
+    },
+    /// A request for the operator to approve. Sends nothing.
+    ProposeRequest {
+        contract_version: u32,
+        target: String,
+        request: String,
+        #[serde(default)]
+        why: Option<String>,
+        #[serde(default)]
+        http2: bool,
+    },
+    ActionStatus {
+        contract_version: u32,
+        action_id: u32,
+    },
+}
+
+impl Request {
+    /// The contract version the sender speaks.
+    #[must_use]
+    pub const fn contract_version(&self) -> u32 {
+        match self {
+            Self::Status { contract_version }
+            | Self::Project { contract_version }
+            | Self::History {
+                contract_version, ..
+            }
+            | Self::Exchange {
+                contract_version, ..
+            }
+            | Self::CheckScope {
+                contract_version, ..
+            }
+            | Self::ProposeRequest {
+                contract_version, ..
+            }
+            | Self::ActionStatus {
+                contract_version, ..
+            } => *contract_version,
+        }
+    }
 }
 
 /// Responses sent from the desktop app to `aegis-mcp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Status { status: AgentStatus },
-    Error { error: AegisError },
+    Status {
+        status: AgentStatus,
+    },
+    /// A read or a proposal, as text for the agent.
+    Text {
+        text: String,
+    },
+    Error {
+        error: AegisError,
+    },
 }
 
 /// Errors produced while reading or writing length-prefixed JSON frames.

@@ -8,8 +8,10 @@ use aegis_ipc::{FrameError, Request, Response, SOCKET_NAME, read_frame, socket_d
 use aegis_model::{AGENT_CONTRACT_VERSION, AegisError, AgentStatus, ErrorCode};
 use tokio::net::UnixStream;
 
-/// Bound on the whole exchange, so a hung app cannot hang the agent.
+/// Bound on the status exchange, so a hung app cannot hang the agent.
 const DEADLINE: Duration = Duration::from_millis(1500);
+/// Reads of a large history take longer.
+const READ_DEADLINE: Duration = Duration::from_secs(15);
 
 fn error(code: ErrorCode, message: &str) -> AegisError {
     AegisError {
@@ -19,7 +21,32 @@ fn error(code: ErrorCode, message: &str) -> AegisError {
 }
 
 pub(crate) async fn query_status(runtime_dir: Option<&OsStr>) -> Result<AgentStatus, AegisError> {
-    tokio::time::timeout(DEADLINE, exchange(runtime_dir))
+    let request = Request::Status {
+        contract_version: AGENT_CONTRACT_VERSION,
+    };
+    match call(runtime_dir, &request, DEADLINE).await? {
+        Response::Status { status } => Ok(status),
+        _ => Err(error(ErrorCode::Internal, "Aegis sent an unexpected reply")),
+    }
+}
+
+/// A read or a proposal; the app answers with text for the agent.
+pub(crate) async fn query_text(
+    runtime_dir: Option<&OsStr>,
+    request: &Request,
+) -> Result<String, AegisError> {
+    match call(runtime_dir, request, READ_DEADLINE).await? {
+        Response::Text { text } => Ok(text),
+        _ => Err(error(ErrorCode::Internal, "Aegis sent an unexpected reply")),
+    }
+}
+
+async fn call(
+    runtime_dir: Option<&OsStr>,
+    request: &Request,
+    deadline: Duration,
+) -> Result<Response, AegisError> {
+    tokio::time::timeout(deadline, exchange(runtime_dir, request))
         .await
         .unwrap_or_else(|_| {
             Err(error(
@@ -29,7 +56,7 @@ pub(crate) async fn query_status(runtime_dir: Option<&OsStr>) -> Result<AgentSta
         })
 }
 
-async fn exchange(runtime_dir: Option<&OsStr>) -> Result<AgentStatus, AegisError> {
+async fn exchange(runtime_dir: Option<&OsStr>, request: &Request) -> Result<Response, AegisError> {
     let dir = socket_dir(runtime_dir).ok_or_else(|| {
         error(
             ErrorCode::AppNotRunning,
@@ -56,17 +83,14 @@ async fn exchange(runtime_dir: Option<&OsStr>) -> Result<AgentStatus, AegisError
         ));
     }
 
-    let request = Request::Status {
-        contract_version: AGENT_CONTRACT_VERSION,
-    };
     // The app may hang up at either step, for example while closing.
-    let reply = match write_frame(&mut stream, &request).await {
+    let reply = match write_frame(&mut stream, request).await {
         Ok(()) => read_frame::<_, Response>(&mut stream).await,
         Err(e) => Err(e),
     };
     match reply {
-        Ok(Response::Status { status }) => Ok(status),
         Ok(Response::Error { error }) => Err(error),
+        Ok(reply) => Ok(reply),
         Err(FrameError::Io(_)) => Err(error(
             ErrorCode::AppNotRunning,
             "Aegis closed the connection without replying. Retry shortly.",

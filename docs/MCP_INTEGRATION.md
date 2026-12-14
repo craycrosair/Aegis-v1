@@ -1,7 +1,8 @@
 # Claude Code integration (MCP)
 
 A core deliverable: channel in WP-1, full tool set in WP-5. Implemented so far:
-the transport (§1) and `aegis_status`. §2 onward is still design.
+the transport (§1) and contract v1 ("Built so far" at the end): status, reads of
+the shared project and request proposals. The rest of §2 onward is still design.
 
 ## 1. Transport
 
@@ -149,8 +150,31 @@ synthesise clicks. See [Threat model §6](THREAT_MODEL.md). Reduce this with
 Claude Code permission rules that deny access to `~/.local/share/aegis`, and
 review shell commands during engagements.
 
-## Built so far
+## Built so far (contract v1, gap G-1)
 
-The only tool is `aegis_status`. Since WP-2 each call is recorded in the audit
-log (actor `agent`, action, outcome, time). It exposes no project, scope or
-history data, and no socket message can change anything.
+| Tool | Result |
+|---|---|
+| `aegis_status` | app version, contract version, shared project name or none |
+| `aegis_project` | shared project: name, scope rules, exchange count, proxy state |
+| `aegis_search_history` | one line per exchange; text, host, method, status filters; at most 50 |
+| `aegis_get_exchange` | one exchange, bodies cut, secret header values masked |
+| `aegis_check_scope` | whether a URL is in scope; sends nothing |
+| `aegis_propose_request` | queues a request as a card in the Kiro panel; sends nothing |
+| `aegis_action_status` | waiting, approved and sent (with exchange id), failed or rejected |
+
+- **Sharing.** Agents see one project, and only after the operator chooses
+  **Share with agents** in the Kiro panel. Sharing is held in memory and ends
+  when the app closes. With nothing shared every read answers
+  `no_shared_project`.
+- **Masking.** Values of cookie, authorisation, API-key and CSRF headers are
+  replaced with `[masked by Aegis]` in everything an agent reads (ADR-0036).
+  A proposal may keep the placeholder; Aegis puts the real value back only in
+  the request the operator approves.
+- **Approval.** A proposal for an out-of-scope target is refused at once. An
+  in-scope one becomes a card showing the exact request; approval is bound to
+  the SHA-256 digest of what the card shows, given only in the Aegis window,
+  single use, and the send still passes the scope gate and the project's
+  policy. No socket message can approve, send, change scope or share a project.
+- **Audit.** Every call is recorded (actor `agent`, action, outcome, time),
+  without its content.
+- Answers are cut to fit one 64 KiB frame.
