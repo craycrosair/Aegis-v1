@@ -1,0 +1,5 @@
+1a5f2166e1b7f8a754e64969054b1f17d9e43d4fc7d2eb56e19302474d15d133  /usr/share/ca-certificates
+1b1f7a62139bb11ef4dc03ada63e86a6353b26858da042793511c5b95bfe65a3  /home/kali/.mozilla/firefox/47g769c9.default-esr/cert9.db
+absent  /home/kali/.pki/nssdb
+c0da31a9f24cf87f7f759f4e4976ba825023ec96ae8864c040c9e2f271441847  /etc/ssl/certs
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /usr/local/share/ca-certificates
