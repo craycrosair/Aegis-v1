@@ -1,3 +1,16 @@
+aegis (0.6.0) unstable; urgency=medium
+
+  * Scanner: active checks now cover server-side template injection,
+    command injection (time-free) and path traversal, and insertion
+    points include form-urlencoded request-body parameters as well as
+    query parameters.
+  * Scanner: a broad scan stays GET-only, but a request you select is
+    actively scanned at its own method, so a chosen POST is probed too.
+  * Scanner: input reflected with its breakout characters encoded is now
+    reported as an informational hint.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 01:40:00 +0530
+
 aegis (0.5.0) unstable; urgency=medium
 
   * Scanner: passive checks on captured traffic (security headers, cookie
