@@ -1,3 +1,15 @@
+aegis (0.8.0) unstable; urgency=medium
+
+  * Passive scanner: nine more checks, each firing only on evidence in
+    the exchange itself. A short HSTS max-age, a missing Referrer-Policy,
+    a body with no Content-Type, a SameSite=None cookie without Secure,
+    a publicly cacheable response that sets a cookie, an HTTPS page whose
+    form posts to plain HTTP, a server error or stack trace in the body,
+    and two exploitable CORS cases: the null origin with credentials and
+    a reflected request Origin with credentials.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 03:05:00 +0530
+
 aegis (0.7.0) unstable; urgency=medium
 
   * New aegis-oob out-of-band interaction server: a standalone,
