@@ -189,8 +189,10 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `audit_log` | app | append-only: time, actor, action, project, operation, approval reference, outcome. No request content. Outlives deleted projects. |
 | `project` | project | own id (must match the folder), scope revision, request limits |
 | `scope_rule` | project | at most 500 rules |
-| `exchange`, `body` | project | history; bodies deduplicated by SHA-256, not searchable |
-| `exchange_url_fts` | project | trigram index over URLs only ([P4](evidence/wp2/P4.md)) |
+| `exchange`, `body` | project | history; bodies deduplicated by SHA-256, at most 2 GiB per project (ADR-0014) |
+| `exchange_url_fts` | project | trigram index over URLs ([P4](evidence/wp2/P4.md)) |
+| `exchange_text_fts` | project | contentless trigram index over the URL, headers and the first 1 MiB of each decoded text body (M1, migration `project_0002`); the request is indexed at the exchange id and the response at its negative |
+| `intercept_settings`, `repeater_tab` | project | Intercept on or off for requests and responses; saved Repeater tabs |
 
 Each project has one write and one read-only connection. Deleting a project
 moves its folder aside, removes the row, then removes the files; an interrupted

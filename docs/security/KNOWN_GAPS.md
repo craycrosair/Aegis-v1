@@ -1,17 +1,20 @@
 # Known security gaps
 
-Tracked as issues in the private tracker. **SEC-3 to SEC-5 are not solved.** Detail,
+Tracked as issues in the private tracker. **SEC-3 and SEC-5 are not solved; SEC-4 is an accepted risk for 1.0.** Detail,
 options and acceptance conditions are in each issue.
 
 | ID | Gap | Decide or fix by | Issue |
 |---|---|---|---|
-| SEC-1 | Revoking scope did not stop a request that had passed its last check | **Remediated, awaiting the owner's acceptance. Still a BLOCKER until then** | #1 (private tracker) |
+| SEC-1 | Revoking scope did not stop a request that had passed its last check | **Fixed; accepted by the owner on 2026-12-14** as independently reviewed. Follow-ups F3, F5, F6 and F7 stay open below | #1 (private tracker) |
 | SEC-2 | Subdomain rules accepted public suffixes such as `co.uk` | **Fixed** (see below); limits remain | #2 (private tracker) |
 | SEC-3 | Audit log has no rotation and is not tamper-evident | before WP-5 | #3 (private tracker) |
-| SEC-4 | Databases are not encrypted at rest | before traffic is captured (WP-3) | #4 (private tracker) |
-| SEC-5 | TLS certificate revocation is not checked | with WP-3 TLS work | #5 (private tracker) |
+| SEC-4 | Databases are not encrypted at rest | **Accepted risk for 1.0** by decision D5 (14 Dec 2026): rely on disk encryption; encrypted project archives come with M3; SQLCipher is evaluated for 1.1 | #4 (private tracker) |
+| SEC-5 | TLS certificate revocation is not checked | Not checked in M1 ([ADR-0015](../adr/0015-certificate-revocation-documented-limitation.md)); revocation checking is planned in WP-3.1 rest | #5 (private tracker) |
 
-## SEC-1 blocker
+## SEC-1 blocker (lifted 2026-12-14)
+
+The owner accepted the SEC-1 fix on 2026-12-14, so this condition is met. The text below is
+kept as the record of what was required.
 
 Set by the owner on 2026-12-08, as the condition of accepting WP-2. Before any
 application feature may send outbound traffic, SEC-1 is **fixed and
@@ -40,7 +43,7 @@ Not silently closed; no GitHub issue has been opened for them yet.
 | F6 | A `Revoked` result drops earlier redirect hops; `timeout_secs` is read once per `send`. The caller that records history must record the attempt before sending. | Info | WP-3, with the history recorder |
 | F7 | The regression test asserts only `is_err()`. Unchanged by the owner's rule; case 1 (`a_rule_removed_after_authorisation_connects_nowhere`) asserts more. | Info | none unless the owner lifts the rule |
 | Policy reads | **Implemented 2026-12-09, awaiting the owner's acceptance** ([record](SEC-1-POLICY-READS.md#implementation-2026-12-09)): async `Policy::current`, blocking pool inside `ProjectPolicy`, bounded at 8. Uncommitted. | Medium (latency) | owner acceptance before the first production caller of `Egress::send` |
-| `serde`, `serde_core`, `serde_derive` 1.0.229 yanked | Found 2026-12-09 by `cargo audit` in the closure run (the baseline had one warning, the `chrono` one; the locked versions did not change, so crates.io yanked them since). `cargo deny` still passes. Not changed here: updating dependencies is outside the SEC-1 closure package. | Low to Medium (supply chain) | owner decision on a lock update, before the next release build |
+| `serde`, `serde_core`, `serde_derive` 1.0.229 yanked | **Cleared 2026-12-14:** the lock now pins 1.0.230; `cargo audit` no longer reports them. | — | — |
 | `RUSTSEC-2026-0543` | `chrono` unmaintained; listed only as an optional dependency of `serde_with`, not compiled. A warning, not suppressed. | Low | at the next dependency review |
 
 ## SEC-2 fix
@@ -65,3 +68,22 @@ are in [SEC-1.md](SEC-1.md). The regression test runs with the suite:
 ```sh
 cargo test -p aegis-net --test egress revocation_after_the_last_read
 ```
+
+## M1 limits
+
+What the M1 build does differently from the plan, or does not do. Each item is
+how the code behaves today, not a promise about later milestones.
+
+| Area | Limit |
+|---|---|
+| Browsers | Firefox and Chromium send `localhost` and loopback requests straight to the target, not through a proxy. Aegis keeps that default, so a target on the same machine is captured only when it is reached by another host name. |
+| Browsers | Chromium runs with `HOME` set to a directory Aegis owns, because Chromium on Linux reads extra trust only from `$HOME/.pki/nssdb` ([ADR-0017](../adr/0017-dedicated-browser-profiles-and-launcher.md)). |
+| Proxy | One proxy runs at a time. Opening another project stops the previous project's proxy; archiving or deleting a project stops its proxy. |
+| Proxy | Whether a CONNECT tunnel is intercepted is decided from its host and port with the path `/`, because the path is not known before the tunnel opens. A host whose only include rule has a path prefix is tunnelled, not intercepted. |
+| Proxy | Bodies are kept in memory up to 32 MiB; the rest is counted and the stored body is marked truncated. A chunked request body over 32 MiB is answered with 413 and not forwarded. |
+| Storage | Each project keeps at most 2 GiB of bodies. Past that, an exchange is still recorded but its body is marked not stored ([ADR-0014](../adr/0014-body-storage-cap.md)). |
+| Intercept | A held message with no decision after 5 minutes is not passed on: a held request gets a 504 and is never sent; the plan said 60 seconds. |
+| Intercept | A message whose body is binary can be forwarded or dropped, not edited. |
+| History | A text search needs at least three characters (FTS5 trigram index). It covers URLs, headers and the first 1 MiB of each decoded text body. The viewer shows bodies up to 2 MiB. |
+| Repeater | HTTP/1.1 requests need an origin-form target (`/path` or `*`); the request is sent as written, so its `Host` header is not forced to match the target. HTTP/2 sends are HTTPS only. |
+| Contract | The UI command and type contract is generated from Rust with ts-rs (`crates/aegis-model/tests/bindings.rs`), not from a proto file as WP-1.1 planned. |

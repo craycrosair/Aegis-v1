@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Aegis",
   "mainBinaryName": "aegis-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.aegis.workbench",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -34,6 +34,7 @@
     "targets": ["deb"],
     "category": "DeveloperTool",
     "shortDescription": "Local-first web security testing workbench",
+    "longDescription": "Aegis records and changes the HTTP and HTTPS traffic of browsers it starts, for authorised security testing of web applications. It runs a proxy on the loopback interface, holds requests and responses for editing, keeps a searchable history per project and resends edited requests over HTTP/1.1 and HTTP/2. Scope rules decide which hosts Aegis may contact.",
     "copyright": "Copyright (c) 2026 craycrosair. All rights reserved.",
     "icon": [
       "icons/icon.png",

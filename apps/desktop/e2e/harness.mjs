@@ -44,6 +44,12 @@ export const KNOWN_COMMANDS = new Set([
   "app_info", "agent_bridge_status", "project_list", "project_last_opened", "project_create",
   "project_open", "project_rename", "project_set_archived", "project_delete",
   "project_set_settings", "scope_add_rule", "scope_remove_rule", "project_verify", "scope_check",
+  "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
+  "proxy_status", "proxy_start", "proxy_stop",
+  "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
+  "history_query", "history_exchange",
+  "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
+  "browser_status", "browser_open", "browser_remove_trust",
 ]);
 
 export function initScript(scenario) {
@@ -87,6 +93,8 @@ export function initScript(scenario) {
           case "project_set_settings": case "project_verify": case "project_rename": case "project_set_archived": return null;
           case "scope_remove_rule": rules = rules.filter((r) => r.id !== args.ruleId && r.id !== args.rule_id); return detail(rules);
           case "scope_add_rule": rules = [...rules, (${rule})(rules.length + 1, args.rule.host)]; return detail(rules);
+          case "proxy_status": return { running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false };
+          case "proxy_stop": return null;
           case "scope_check": return { allowed: rules.length > 0, canonical: args.url, reason: rules.length > 0 ? "Matches include rule 1" : "No include rule matches" };
           default: throw { code: "unknown", message: "unmocked command " + cmd };
         }

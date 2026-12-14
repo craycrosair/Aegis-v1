@@ -75,14 +75,16 @@ echo "      screenshot: $evidence/aegis-window.png"
 
 read -r ms result < <(call_status)
 echo "      open: ${ms} ms $result"
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/Cargo.toml" | head -n 1)
 echo "$result" | python3 -I -c '
 import json, sys
+version = sys.argv[1]
 r = json.load(sys.stdin)
 assert not r.get("isError")
 s = r["structuredContent"]
 assert sorted(s) == ["app_version", "contract_version", "shared_project"], s
-assert s["app_version"] == "0.1.0" and s["shared_project"] is None, s
-' || fail "AC-05 app open"
+assert s["app_version"] == version and s["shared_project"] is None, s
+' "$version" || fail "AC-05 app open"
 pass "AC-05 open: version returned, only the three expected fields"
 
 modes="$(stat -c '%a' "$(dirname "$sock")") $(stat -c '%a %F' "$sock")"

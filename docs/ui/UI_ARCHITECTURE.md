@@ -22,21 +22,28 @@ guards).
 
 ### Shell
 
-Top bar: the plain "Aegis" word, project switcher, Guided/Expert, Ctrl+K. Left rail: two groups,
-Project (Overview, Scope, Settings) and Aegis (Projects, Claude Code). Main pane:
-a scrolling page. Status bar: agent channel, project, version.
+Top bar: the plain "Aegis" word, project switcher, Guided/Expert, Ctrl+K. Left rail: three
+groups, Project (Overview, Scope, Settings), Tools (Proxy, Intercept, History, Repeater) and
+Aegis (Projects, Claude Code). Main pane: a scrolling page, or for Intercept, History and
+Repeater a workspace that fills the pane. Status bar: agent channel, project, proxy state
+(address, Intercept on and the number of held messages), version.
+
+The UI keeps no current project in the backend: every tool command names its project. The
+shell polls `proxy_status` every 2 seconds, because the app grants no Tauri event permissions.
+Opening another project stops the previous project's proxy.
 
 The rail lists only tools that exist. A tool is added to it when its backend
 ships, not before.
 
-`Tabs`, `SplitPane`, `DataTable` and `HttpView` are unit-tested building blocks
-for the traffic tools; no view uses them yet.
+`Tabs`, `SplitPane`, `DataTable` and `HttpView` are the building blocks of the tool
+screens in `src/tools/`. History uses `VirtualTable`, which draws only the rows in view, so
+the first page of 10 000 exchanges renders without drawing every row.
 
 ## Data flow and the security boundary
 
 - The frontend makes no network request. Its only channel is `invoke()` in `api.ts`.
-- `e2e/ui.mjs` fails if the app calls a command outside the 14 known ones, or requests any URL outside localhost.
-- Captured-data rendering (`HttpView`) builds text nodes only. Unit test: markup in a request is shown as text. When real captures arrive, `aegis-ipc-mcp-review` applies.
+- `e2e/ui.mjs` fails if the app calls a command outside the 36 known ones, or requests any URL outside localhost.
+- Captured-data rendering (`HttpView`) builds text nodes only. Unit test: markup in a request is shown as text. Captured requests and responses are shown only as text in `HttpView`, `<pre>` blocks and textareas; nothing captured is rendered as HTML.
 
 ## Missing functionality the UI must not fake
 
