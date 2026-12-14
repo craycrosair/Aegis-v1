@@ -12,7 +12,7 @@ in [operator-run.md](operator-run.md).
 
 | ID | Status | Evidence |
 |---|---|---|
-| AT-01 Install | **PARTIAL** | **Passed:** `lintian` exits 0 with no errors on the built package ([packaging.md](packaging.md)). Install, menu entry, remove and purge need the owner's sudo and a recorded run. Weakened here: 0.1.0 was already installed ([G-5](known-gaps.md)) |
+| AT-01 Install | **PARTIAL** | **3 of 4 clauses pass**: install exits 0, `lintian` exits 0, menu entry present and valid ([at-01-install.md](at-01-install.md)). Remove partly evidenced (no orphans from 0.1.0); purge not run; not a fresh VM ([G-5](known-gaps.md)) |
 | AT-02 CA creation | **NEEDS-OPERATOR** | No CA exists yet at `~/.local/share/aegis/ca`; `scripts/m1-acceptance.sh ca` is ready to assert modes and the plaintext-key search once it does |
 | AT-03 Dedicated-profile trust | **PARTIAL** | Baseline of all 5 certificate stores recorded, the owner's own `47g769c9.default-esr/cert9.db` included (`cert-stores-before.txt`). The browser launch and the after-comparison need the owner's run |
 | AT-04 HTTPS capture H1 + H2 | **NEEDS-OPERATOR** | Targets verified: `aegis-h2.test` negotiates HTTP/2.0 and `aegis-h1.test` HTTP/1.1, both logged with `$server_protocol`. Aegis-side capture needs the UI |
