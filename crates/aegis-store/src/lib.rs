@@ -1,10 +1,15 @@
 //! SQLite persistence: project registry, isolated project databases, history, and audit log.
 
+mod capture;
 mod db;
 mod error;
 mod project_db;
 mod store;
 
+pub use capture::{
+    CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, InterceptSettings,
+    PROJECT_BODY_CAP, RepeaterProtocol, RepeaterTab, StoredBody,
+};
 pub use error::StoreError;
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,

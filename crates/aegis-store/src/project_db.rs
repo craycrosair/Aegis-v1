@@ -18,9 +18,10 @@ use crate::{
 
 const MAX_HISTORY_LIMIT: u32 = 500;
 
-const HISTORY_COLUMNS: &str = "e.id, e.source, e.redirect_of, e.started_at, e.duration_ms, \
+pub(crate) const HISTORY_COLUMNS: &str = "e.id, e.source, e.redirect_of, e.started_at, e.duration_ms, \
     e.scheme, e.host, e.port, e.remote_ip, e.http_version, e.method, e.path, \
-    e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error";
+    e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error, e.note, \
+    (e.original_request IS NOT NULL OR e.original_response IS NOT NULL)";
 
 /// Origin of a recorded HTTP exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,14 @@ pub struct HistoryFilter {
     pub to: Option<i64>,
     pub path_prefix: Option<String>,
     pub url_contains: Option<String>,
+    /// MIME type prefix, such as `text/html` or `image/`.
+    pub mime: Option<String>,
+    pub in_scope: Option<bool>,
+    /// Status class: 1 to 5 for 1xx to 5xx.
+    pub status_class: Option<u8>,
+    /// Full-text search over the URL, headers and text bodies; at least
+    /// three characters.
+    pub text: Option<String>,
 }
 
 /// Keyset pagination cursor returned by [`ProjectDb::history`].
@@ -146,6 +155,9 @@ pub struct HistoryEntry {
     pub response_size: Option<i64>,
     pub in_scope: bool,
     pub error: Option<String>,
+    pub note: Option<String>,
+    /// Edited in Intercept before it was forwarded.
+    pub edited: bool,
 }
 
 /// A page of history entries plus an optional cursor for the next page.
@@ -193,11 +205,11 @@ impl ProjectDb {
         &self.id
     }
 
-    fn lock_writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+    pub(crate) fn lock_writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
         self.writer.lock().map_err(|_| StoreError::Database)
     }
 
-    fn lock_reader(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+    pub(crate) fn lock_reader(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
         self.reader.lock().map_err(|_| StoreError::Database)
     }
 
@@ -435,28 +447,7 @@ impl ProjectDb {
         let reader = self.lock_reader()?;
         let mut stmt = reader.prepare_cached(&query.sql).map_err(map_sqlite_err)?;
         let rows = stmt
-            .query_map(params_from_iter(query.params), |row| {
-                Ok(RawHistoryRow {
-                    id: row.get(0)?,
-                    source: row.get(1)?,
-                    redirect_of: row.get(2)?,
-                    started_at: row.get(3)?,
-                    duration_ms: row.get(4)?,
-                    scheme: row.get(5)?,
-                    host: row.get(6)?,
-                    port: row.get(7)?,
-                    remote_ip: row.get(8)?,
-                    http_version: row.get(9)?,
-                    method: row.get(10)?,
-                    path: row.get(11)?,
-                    status: row.get(12)?,
-                    mime: row.get(13)?,
-                    request_size: row.get(14)?,
-                    response_size: row.get(15)?,
-                    in_scope: row.get(16)?,
-                    error: row.get(17)?,
-                })
-            })
+            .query_map(params_from_iter(query.params), RawHistoryRow::from_row)
             .map_err(map_sqlite_err)?;
 
         let mut entries = Vec::new();
@@ -478,7 +469,7 @@ impl ProjectDb {
                         id: last.id,
                     },
                 },
-                QueryMode::UrlFts | QueryMode::UrlInstr => HistoryCursor {
+                QueryMode::UrlFts | QueryMode::UrlInstr | QueryMode::Text => HistoryCursor {
                     kind: CursorKind::Id(last.id),
                 },
             })
@@ -543,18 +534,7 @@ fn insert_exchange(tx: &rusqlite::Transaction<'_>, ex: &NewExchange) -> Result<i
         tx.last_insert_rowid()
     };
 
-    // As an operator would type it: a default port is left out.
-    let url = if ex.port == ex.scheme.default_port() {
-        format!("{}://{}{}", ex.scheme.as_str(), ex.host, ex.path)
-    } else {
-        format!(
-            "{}://{}:{}{}",
-            ex.scheme.as_str(),
-            ex.host,
-            ex.port,
-            ex.path
-        )
-    };
+    let url = url_of(ex.scheme, &ex.host, ex.port, &ex.path);
     let mut fts_stmt = tx
         .prepare_cached("INSERT INTO exchange_url_fts (rowid, url) VALUES (?1, ?2)")
         .map_err(map_sqlite_err)?;
@@ -565,11 +545,21 @@ fn insert_exchange(tx: &rusqlite::Transaction<'_>, ex: &NewExchange) -> Result<i
     Ok(id)
 }
 
+/// A URL as an operator would type it: a default port is left out.
+pub(crate) fn url_of(scheme: Scheme, host: &str, port: u16, path: &str) -> String {
+    if port == scheme.default_port() {
+        format!("{}://{host}{path}", scheme.as_str())
+    } else {
+        format!("{}://{host}:{port}{path}", scheme.as_str())
+    }
+}
+
 #[derive(Clone, Copy)]
 enum QueryMode {
     Time,
     UrlFts,
     UrlInstr,
+    Text,
 }
 
 struct BuiltQuery {
@@ -595,10 +585,18 @@ fn build_history_query(
         .map(fts_phrase)
         .collect();
     let short_term = url_term.filter(|t| !indexable(t));
+    let text = filter.text.as_deref().filter(|s| !s.is_empty());
+    if let Some(text) = text
+        && !indexable(&text)
+    {
+        return Err(StoreError::InvalidInput);
+    }
     let mode = if !phrases.is_empty() {
         QueryMode::UrlFts
     } else if short_term.is_some() {
         QueryMode::UrlInstr
+    } else if text.is_some() {
+        QueryMode::Text
     } else {
         QueryMode::Time
     };
@@ -630,13 +628,37 @@ fn build_history_query(
             conditions.push("f.rowid < ?");
             params.push(Value::Integer(id));
         }
-        (QueryMode::UrlInstr, Some(CursorKind::Id(id))) => {
+        (QueryMode::UrlInstr | QueryMode::Text, Some(CursorKind::Id(id))) => {
             conditions.push("e.id < ?");
             params.push(Value::Integer(id));
         }
         _ => return Err(StoreError::InvalidInput),
     }
 
+    if let Some(text) = text {
+        // Request rows are indexed at the exchange id, responses at minus it.
+        conditions.push(
+            "e.id IN (SELECT abs(rowid) FROM exchange_text_fts WHERE exchange_text_fts MATCH ?)",
+        );
+        params.push(Value::Text(fts_phrase(text)));
+    }
+    if let Some(mime) = filter.mime.as_deref().filter(|m| !m.is_empty()) {
+        conditions.push("substr(lower(e.mime), 1, length(?)) = lower(?)");
+        params.push(Value::Text(mime.to_owned()));
+        params.push(Value::Text(mime.to_owned()));
+    }
+    if let Some(in_scope) = filter.in_scope {
+        conditions.push("e.in_scope = ?");
+        params.push(Value::Integer(i64::from(in_scope)));
+    }
+    if let Some(class) = filter.status_class {
+        if !(1..=5).contains(&class) {
+            return Err(StoreError::InvalidInput);
+        }
+        conditions.push("e.status >= ? AND e.status < ?");
+        params.push(Value::Integer(i64::from(class) * 100));
+        params.push(Value::Integer(i64::from(class) * 100 + 100));
+    }
     if let Some(host) = &filter.host {
         conditions.push("e.host = ?");
         params.push(Value::Text(host.clone()));
@@ -671,7 +693,7 @@ fn build_history_query(
     }
 
     let from_clause = match mode {
-        QueryMode::Time | QueryMode::UrlInstr => "exchange e",
+        QueryMode::Time | QueryMode::UrlInstr | QueryMode::Text => "exchange e",
         QueryMode::UrlFts => "exchange_url_fts f JOIN exchange e ON e.id = f.rowid",
     };
     let where_clause = if conditions.is_empty() {
@@ -682,7 +704,7 @@ fn build_history_query(
     let order_clause = match mode {
         QueryMode::Time => "ORDER BY e.started_at DESC, e.id DESC",
         QueryMode::UrlFts => "ORDER BY f.rowid DESC",
-        QueryMode::UrlInstr => "ORDER BY e.id DESC",
+        QueryMode::UrlInstr | QueryMode::Text => "ORDER BY e.id DESC",
     };
 
     let fetch_limit = i64::try_from(page_limit + 1).map_err(|_| StoreError::InvalidInput)?;
@@ -787,7 +809,7 @@ impl RawScopeRuleRow {
     }
 }
 
-struct RawHistoryRow {
+pub(crate) struct RawHistoryRow {
     id: i64,
     source: String,
     redirect_of: Option<i64>,
@@ -806,10 +828,37 @@ struct RawHistoryRow {
     response_size: Option<i64>,
     in_scope: i64,
     error: Option<String>,
+    note: Option<String>,
+    edited: i64,
 }
 
 impl RawHistoryRow {
-    fn into_history_entry(self) -> Result<HistoryEntry, StoreError> {
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            source: row.get(1)?,
+            redirect_of: row.get(2)?,
+            started_at: row.get(3)?,
+            duration_ms: row.get(4)?,
+            scheme: row.get(5)?,
+            host: row.get(6)?,
+            port: row.get(7)?,
+            remote_ip: row.get(8)?,
+            http_version: row.get(9)?,
+            method: row.get(10)?,
+            path: row.get(11)?,
+            status: row.get(12)?,
+            mime: row.get(13)?,
+            request_size: row.get(14)?,
+            response_size: row.get(15)?,
+            in_scope: row.get(16)?,
+            error: row.get(17)?,
+            note: row.get(18)?,
+            edited: row.get(19)?,
+        })
+    }
+
+    pub(crate) fn into_history_entry(self) -> Result<HistoryEntry, StoreError> {
         let source = ExchangeSource::from_db(&self.source)?;
         let scheme = match self.scheme.as_str() {
             "http" => Scheme::Http,
@@ -844,11 +893,13 @@ impl RawHistoryRow {
             response_size: self.response_size,
             in_scope,
             error: self.error,
+            note: self.note,
+            edited: parse_db_bool(self.edited)?,
         })
     }
 }
 
-fn parse_db_bool(value: i64) -> Result<bool, StoreError> {
+pub(crate) fn parse_db_bool(value: i64) -> Result<bool, StoreError> {
     match value {
         0 => Ok(false),
         1 => Ok(true),

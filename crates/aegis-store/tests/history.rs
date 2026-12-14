@@ -240,6 +240,7 @@ fn filters_combined_filters_and_delete_fts_cleanup() {
             to: Some(500),
             path_prefix: Some("/api/".to_owned()),
             url_contains: Some("users".to_owned()),
+            ..HistoryFilter::default()
         },
         50,
     );

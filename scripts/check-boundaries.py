@@ -45,7 +45,7 @@ EXTERNAL = {
     "aegis-net": "http-body-util hyper hyper-util rcgen rustls rustls-native-certs"
     " thiserror tokio tokio-rustls tokio-util tracing",
     "aegis-scope": "idna ipnet proptest psl thiserror",
-    "aegis-store": "rusqlite tempfile thiserror uuid",
+    "aegis-store": "rusqlite sha2 tempfile thiserror uuid",
 }
 
 # SEC-1: only the engine may create permission to send. Rust has no friend
