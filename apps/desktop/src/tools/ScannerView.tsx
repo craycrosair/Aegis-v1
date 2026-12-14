@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useState } from "react";
 import { formatError } from "../App";
-import { scanClear, scanFindings, scanPassive } from "../api";
+import { scanActive, scanCancel, scanClear, scanFindings, scanPassive } from "../api";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanSeverity } from "../bindings/ScanSeverity";
@@ -28,6 +28,7 @@ export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -55,6 +56,24 @@ export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
     }
   }, [props.projectId]);
 
+  const runActive = useCallback(async () => {
+    setBusy(true);
+    setActive(true);
+    setError(null);
+    try {
+      setFindings(await scanActive(props.projectId));
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+      setActive(false);
+    }
+  }, [props.projectId]);
+
+  const stopActive = useCallback(() => {
+    scanCancel(props.projectId).catch((e) => setError(formatError(e)));
+  }, [props.projectId]);
+
   const clear = useCallback(async () => {
     setBusy(true);
     try {
@@ -78,15 +97,24 @@ export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
       <header className="view-header">
         <h2>Scanner</h2>
         <p className="view-sub">
-          Passive checks read the requests and responses already in history and report the issues
-          they reveal. Nothing is sent.
+          Passive checks read the traffic already in history and send nothing. Active checks re-send
+          each recorded GET request with crafted query values through the scope gate, looking for
+          reflected input, database errors and open redirects.
         </p>
       </header>
 
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={runScan} disabled={busy}>
-          {busy ? "Scanning…" : "Scan history"}
+          {busy && !active ? "Scanning…" : "Scan history"}
         </button>
+        <button type="button" className="btn" onClick={runActive} disabled={busy}>
+          {active ? "Active scanning…" : "Active scan"}
+        </button>
+        {active && (
+          <button type="button" className="btn btn-danger" onClick={stopActive}>
+            Stop
+          </button>
+        )}
         <button type="button" className="btn" onClick={load} disabled={busy}>
           Refresh
         </button>

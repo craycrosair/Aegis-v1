@@ -4,14 +4,18 @@
 //! issues their responses reveal. It sends nothing, so it needs no scope gate;
 //! the active scanner, which does send, lives elsewhere.
 
+use std::sync::PoisonError;
+
 use aegis_http::decode_content;
-use aegis_model::{ProjectId, ScanIssue, Scheme};
-use aegis_proxy::{PassiveObserved, passive_scan};
+use aegis_model::{ErrorCode, ProjectId, ScanIssue, Scheme};
+use aegis_net::CancellationToken;
+use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
+use aegis_proxy::{Origin, PassiveObserved, active_detect, active_probes, passive_scan};
 use aegis_store::{HistoryFilter, NewFinding};
 
-use crate::capture::header;
+use crate::capture::{StoreRecorder, header};
 use crate::live::blocking;
-use crate::{Aegis, Result, from_store};
+use crate::{Aegis, Result, error, from_store};
 
 /// Most exchanges one passive scan reads, so scanning a large history stays
 /// bounded. Older exchanges beyond this are left for a narrower scan.
@@ -19,6 +23,43 @@ pub(crate) const MAX_SCAN_EXCHANGES: usize = 20_000;
 
 /// Largest response body the scanner decodes before reading it.
 const DECODE_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Most exchanges one active scan takes probes from, so it stays bounded.
+const MAX_ACTIVE_EXCHANGES: usize = 500;
+
+/// Most requests one active scan sends in a single run. The rest wait for a
+/// narrower selection.
+const MAX_ACTIVE_REQUESTS: usize = 2_000;
+
+/// One recorded request the active scanner will probe.
+struct Base {
+    exchange_id: i64,
+    scheme: Scheme,
+    host: String,
+    port: u16,
+    path: String,
+    request: Vec<u8>,
+}
+
+/// Traffic the tools generate themselves, which the active scanner skips so it
+/// never probes its own or Intruder's requests.
+fn is_generated(source: aegis_store::ExchangeSource) -> bool {
+    use aegis_store::ExchangeSource::{Intruder, Scanner, Sequencer};
+    matches!(source, Scanner | Intruder | Sequencer)
+}
+
+/// Splits a raw HTTP message into its head (through the blank line) and body.
+fn split_message(msg: &[u8]) -> (&[u8], &[u8]) {
+    let at = msg
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .or_else(|| msg.windows(2).position(|w| w == b"\n\n").map(|i| i + 2));
+    match at {
+        Some(at) => msg.split_at(at),
+        None => (msg, &[]),
+    }
+}
 
 impl Aegis {
     /// Scans the given exchanges, or all of history when none is named, and
@@ -105,6 +146,205 @@ impl Aegis {
         })
         .await;
         self.audited("scan_passive", Some(id), result)
+    }
+
+    /// Cancels this project's running active scan, if any. What was already
+    /// sent stays in history.
+    pub fn scan_cancel(&self, id: &ProjectId) {
+        if let Ok(inner) = self.inner()
+            && let Some(token) = inner
+                .scan_cancels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+        {
+            token.cancel();
+        }
+    }
+
+    /// Actively probes the chosen recorded requests (or recent history when
+    /// none is named): for each query parameter it sends crafted values
+    /// through the scope gate as Scanner, reads the answer, and records a
+    /// finding when a probe lands. Only idempotent GET requests are probed, so
+    /// nothing changes state on the target. Returns every finding the project
+    /// now holds.
+    pub async fn scan_active(
+        &self,
+        id: &ProjectId,
+        exchange_ids: Option<Vec<i64>>,
+    ) -> Result<Vec<ScanIssue>> {
+        let result = self.scan_active_inner(id, exchange_ids).await;
+        self.audited("scan_active", Some(id), result)
+    }
+
+    async fn scan_active_inner(
+        &self,
+        id: &ProjectId,
+        exchange_ids: Option<Vec<i64>>,
+    ) -> Result<Vec<ScanIssue>> {
+        // Gather the requests to probe, reading the store once.
+        let bases = {
+            let this = self.clone();
+            let owned = id.clone();
+            blocking(move || {
+                let db = this.db(&owned)?;
+                let ids = match exchange_ids {
+                    Some(mut v) => {
+                        v.sort_unstable();
+                        v.dedup();
+                        v.truncate(MAX_ACTIVE_EXCHANGES);
+                        v
+                    }
+                    None => {
+                        // Only probe requests a user drove (proxy, repeater,
+                        // operation, import); never our own generated traffic,
+                        // or the active scanner would feed on its own probes.
+                        let filter = HistoryFilter {
+                            method: Some("GET".to_string()),
+                            ..HistoryFilter::default()
+                        };
+                        let mut ids = Vec::new();
+                        let mut cursor = None;
+                        loop {
+                            let page = db.history(&filter, cursor, 500).map_err(from_store)?;
+                            for entry in &page.entries {
+                                if is_generated(entry.source) {
+                                    continue;
+                                }
+                                ids.push(entry.id);
+                            }
+                            match page.next {
+                                Some(next) if ids.len() < MAX_ACTIVE_EXCHANGES => {
+                                    cursor = Some(next)
+                                }
+                                _ => break,
+                            }
+                        }
+                        ids.truncate(MAX_ACTIVE_EXCHANGES);
+                        ids
+                    }
+                };
+                let mut bases = Vec::new();
+                for ex in ids {
+                    let detail = match db.exchange_detail(ex) {
+                        Ok(d) => d,
+                        Err(aegis_store::StoreError::NotFound) => continue,
+                        Err(e) => return Err(from_store(e)),
+                    };
+                    let entry = detail.entry;
+                    // Only idempotent reads are re-sent, so no probe changes
+                    // state on the target.
+                    if !entry.method.eq_ignore_ascii_case("GET") {
+                        continue;
+                    }
+                    let mut request = detail.request_head.clone();
+                    if let Some(body) = &detail.request_body {
+                        request.extend_from_slice(&body.data);
+                    }
+                    bases.push(Base {
+                        exchange_id: ex,
+                        scheme: entry.scheme,
+                        host: entry.host,
+                        port: entry.port,
+                        path: entry.path,
+                        request,
+                    });
+                }
+                Ok(bases)
+            })
+            .await?
+        };
+
+        let inner = self.inner()?.clone();
+        let egress = inner
+            .egress
+            .clone()
+            .map_err(|reason| error(ErrorCode::Network, reason))?;
+        let db = self.db(id)?;
+        let policy = self.policy(id)?;
+        let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
+
+        let cancel = CancellationToken::new();
+        {
+            let mut map = inner
+                .scan_cancels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(old) = map.insert(id.clone(), cancel.clone()) {
+                old.cancel();
+            }
+        }
+
+        let mut findings = Vec::new();
+        let mut seq: u64 = 0;
+        let mut sent = 0usize;
+        'outer: for base in &bases {
+            let probes = active_probes(&base.request, &mut seq);
+            for probe in probes {
+                if cancel.is_cancelled() || sent >= MAX_ACTIVE_REQUESTS {
+                    break 'outer;
+                }
+                sent += 1;
+                let request = RepeaterRequest {
+                    scheme: base.scheme,
+                    host: base.host.clone(),
+                    port: base.port,
+                    protocol: RepeaterProtocol::Http1,
+                    request: probe.request.clone(),
+                    update_length: true,
+                    note: Some(format!("Scanner {} at {}", probe.check.kind(), probe.point)),
+                };
+                let got = match repeater::send_as(
+                    Origin::Scanner,
+                    &egress,
+                    &policy,
+                    &recorder,
+                    &request,
+                    &cancel,
+                )
+                .await
+                {
+                    Ok(sent) => sent,
+                    Err(RepeaterError::Cancelled) => break 'outer,
+                    Err(_) => continue,
+                };
+                let Ok(response) = got.response else {
+                    continue;
+                };
+                let (head, raw_body) = split_message(&response.text);
+                let coding = header(head, "content-encoding");
+                let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT)
+                    .ok()
+                    .flatten();
+                let body = decoded.as_deref().unwrap_or(raw_body);
+                if let Some(hit) = active_detect(&probe, Some(response.status), head, body) {
+                    findings.push(NewFinding {
+                        kind: probe.check.kind().to_string(),
+                        severity: hit.severity,
+                        confidence: hit.confidence,
+                        title: hit.title,
+                        detail: hit.detail,
+                        remediation: hit.remediation,
+                        host: base.host.clone(),
+                        path: base.path.clone(),
+                        exchange_id: Some(base.exchange_id),
+                        evidence: hit.evidence,
+                    });
+                }
+            }
+        }
+
+        inner
+            .scan_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+
+        blocking(move || {
+            db.scan_upsert(&findings).map_err(from_store)?;
+            db.scan_findings().map_err(from_store)
+        })
+        .await
     }
 
     /// Every finding the project holds, worst first.

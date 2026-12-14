@@ -35,6 +35,8 @@
     "allow-history-exchange",
     "allow-history-annotate",
     "allow-history-tags",
+    "allow-scan-cancel",
+    "allow-scan-active",
     "allow-scan-clear",
     "allow-scan-findings",
     "allow-scan-passive",

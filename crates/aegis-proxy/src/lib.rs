@@ -14,6 +14,7 @@
 //! serves content on its own port, and never writes to the database: it hands
 //! exchanges to a [`Recorder`].
 
+mod active;
 mod certs;
 mod conn;
 mod edit;
@@ -41,6 +42,10 @@ use aegis_scope::Destination;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+pub use active::{
+    Check as ActiveCheck, Hit as ActiveHit, MAX_INSERTION_POINTS, Point as ActivePoint,
+    Probe as ActiveProbe, detect as active_detect, insertion_points, probes as active_probes,
+};
 pub use intercept::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldMessage, HeldSummary, Intercept, MAX_HELD,
 };

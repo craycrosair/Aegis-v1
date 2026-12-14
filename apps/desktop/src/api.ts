@@ -290,6 +290,16 @@ export function scanClear(id: ProjectId): Promise<void> {
   return invoke<void>("scan_clear", { id });
 }
 
+/** Actively probes the given GET exchanges (or recent history) through the scope gate. */
+export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<ScanIssue[]> {
+  return invoke<ScanIssue[]>("scan_active", { id, exchange_ids: exchangeIds ?? null });
+}
+
+/** Cancels this project's running active scan. */
+export function scanCancel(id: ProjectId): Promise<void> {
+  return invoke<void>("scan_cancel", { id });
+}
+
 // Repeater: tabs are saved with the project.
 
 export function repeaterTabs(id: ProjectId): Promise<RepeaterTabView[]> {

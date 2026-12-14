@@ -34,6 +34,8 @@ vi.mock("./api", () => ({
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanClear: vi.fn(() => Promise.resolve()),
+  scanActive: vi.fn(() => Promise.resolve([])),
+  scanCancel: vi.fn(() => Promise.resolve()),
   proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   appInfo: vi.fn(),

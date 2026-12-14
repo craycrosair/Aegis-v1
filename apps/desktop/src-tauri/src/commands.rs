@@ -631,3 +631,22 @@ pub(crate) async fn scan_findings(
 pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
     aegis.scan_clear(&id).await
 }
+
+/// Probes the chosen recorded GET requests (or recent history with no ids):
+/// sends crafted query values through the scope gate as Scanner, reads the
+/// answers, and records a finding when a probe lands. Returns every finding.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_active(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_ids: Option<Vec<i64>>,
+) -> Result<Vec<ScanIssue>, AegisError> {
+    aegis.scan_active(&id, exchange_ids).await
+}
+
+/// Cancels this project's running active scan. What was sent stays in history.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
+    aegis.scan_cancel(&id);
+    Ok(())
+}

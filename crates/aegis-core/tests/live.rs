@@ -1075,6 +1075,94 @@ async fn html_origin(response: &'static [u8]) -> u16 {
     port
 }
 
+/// An origin that reflects the `q` query value into an HTML body after
+/// percent-decoding it, like a vulnerable search page.
+async fn reflect_origin() -> u16 {
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let line = req.lines().next().unwrap_or("");
+                let target = line.split(' ').nth(1).unwrap_or("");
+                let q = target
+                    .split_once('?')
+                    .and_then(|(_, qs)| qs.split('&').find_map(|p| p.strip_prefix("q=")))
+                    .map(percent_decode)
+                    .unwrap_or_default();
+                let body = format!("<html><body>You searched for {q}</body></html>");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn active_scan_finds_reflected_input_through_the_scope_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = reflect_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let answer = through(proxy, get(port, "/search?q=hello")).await;
+    assert!(answer.contains("You searched for hello"), "{answer}");
+    completed(&aegis, &id, 1).await;
+
+    let found = aegis.scan_active(&id, None).await.unwrap();
+    let reflected = found.iter().find(|f| f.kind == "reflected-input");
+    assert!(
+        reflected.is_some(),
+        "expected reflected-input, got {found:?}"
+    );
+    let reflected = reflected.unwrap();
+    assert_eq!(reflected.host, "lab.test");
+    assert!(reflected.exchange_id.is_some());
+
+    // A second active scan does not duplicate the finding.
+    let again = aegis.scan_active(&id, None).await.unwrap();
+    assert_eq!(
+        again.iter().filter(|f| f.kind == "reflected-input").count(),
+        1
+    );
+
+    aegis.scan_clear(&id).await.unwrap();
+    assert!(aegis.scan_findings(&id).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn passive_scan_reports_the_issues_a_response_reveals() {
     let dir = tempfile::tempdir().unwrap();
