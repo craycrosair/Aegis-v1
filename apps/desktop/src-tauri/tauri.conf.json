@@ -31,7 +31,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb"],
+    "targets": [
+      "deb"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Local-first web security testing workbench",
     "longDescription": "Aegis records and changes the HTTP and HTTPS traffic of browsers it starts, for authorised security testing of web applications. It runs a proxy on the loopback interface, holds requests and responses for editing, keeps a searchable history per project and resends edited requests over HTTP/1.1 and HTTP/2. Scope rules decide which hosts Aegis may contact.",
@@ -56,6 +58,7 @@
           "/usr/share/doc/aegis/THIRD_PARTY_NOTICES.md": "../../../THIRD_PARTY_NOTICES.md"
         }
       }
-    }
+    },
+    "publisher": "craycrosair <craycrosair@gmail.com>"
   }
 }

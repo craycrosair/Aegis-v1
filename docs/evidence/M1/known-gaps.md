@@ -42,13 +42,19 @@ exactly this reason; this dependency should be treated the same way.
 Observed SHA-256: `7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8`
 (identical to the copy Aegis 0.1.0 shipped).
 
-## G-3: `incomplete-mail-address` cannot be reported by lintian here
+## G-3: `incomplete-mail-address` cannot be reported by lintian here (resolved)
 
-lintian 2.144.0 on this machine aborts while emitting that tag
+lintian 2.144.0 on this machine aborted while emitting that tag
 (`Tried to issue unknown tag incomplete-mail-address in check
-fields/mail-address`). One of the two errors expected from the undecided
-maintainer address therefore never surfaces. Re-run lintian once an address is
-chosen and confirm both clear. See [packaging.md](packaging.md).
+fields/mail-address`), so one of the two errors expected from the undecided
+maintainer address never surfaced.
+
+**Resolved 14 Dec 2026.** The owner chose `craycrosair@gmail.com`, and with a
+complete address the condition no longer arises: the abort and the three
+`Argument contains empty address` errors are gone, and `lintian` exits 0. The
+underlying lintian defect is still present on this machine and would hide the
+same tag again if the field were ever emptied. See
+[packaging.md](packaging.md).
 
 ## G-4: geckodriver is not pinned
 

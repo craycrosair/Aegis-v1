@@ -1,0 +1,6 @@
+aegis (0.2.0) unstable; urgency=medium
+
+  * M1 packaging: desktop app and MCP binary, dedicated browser profiles,
+    interception CA, proxy, Intercept, history and Repeater.
+
+ -- craycrosair <craycrosair@gmail.com>  Mon, 14 Dec 2026 17:50:00 +0530

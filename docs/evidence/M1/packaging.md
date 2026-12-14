@@ -10,44 +10,50 @@ Built on 14 Dec 2026 from `65f4929` with `scripts/build-deb.sh`. See
 | Field | Value |
 |---|---|
 | File | `target/release/bundle/deb/Aegis_0.2.0_amd64.deb` |
-| Size | 9,951,424 bytes (9.49 MiB) |
-| SHA-256 | `e46b81801f45f76e45592cdce1f0d43175950b7f0213d5320c88769aa3ef5df6` |
+| Size | 9,951,544 bytes |
+| SHA-256 | `5fb53aa3d30199bbff197d16210652f8a92f49d02f1e36fb7f1e536ef0323897` |
 | Build exit | 0 |
 
 Control fields as built:
 
 - `Package: aegis`, `Version: 0.2.0`, `Architecture: amd64`
-- `Maintainer: aegis` — **no address; the owner has not chosen one**
+- `Maintainer: craycrosair <craycrosair@gmail.com>` — chosen by the owner on 14 Dec 2026
 - `Section: non-free/net`, `Priority: optional`
 - `Depends:` the `dpkg-shlibdeps` set plus `libnss3-tools`
 - `Recommends: firefox-esr, chromium`
 
 ## lintian
 
-`lintian --no-cfg` exits **2**. Full output in [lintian.txt](lintian.txt).
+`lintian --no-cfg` exits **0**. No errors. Full output in [lintian.txt](lintian.txt).
 
 ```
-E: aegis: no-changelog usr/share/doc/aegis/changelog.gz (native package)
 W: aegis: extended-description-line-too-long line 1
 W: aegis: no-manual-page [usr/bin/aegis-desktop]
 W: aegis: no-manual-page [usr/bin/aegis-mcp]
 ```
 
-### The two errors left open on purpose
+### The two errors, both now cleared
 
-Both follow from the undecided maintainer address, and the owner's instruction
-on 14 Dec 2026 was to leave them open rather than invent an address:
+They were left open while the maintainer address was undecided. The owner chose
+`craycrosair@gmail.com` on 14 Dec 2026 and both are fixed:
 
-1. **`no-changelog`** — emitted. `scripts/build-deb.sh` adds a changelog only
-   when `packaging/debian/changelog` exists, and Debian requires that file to
-   carry the maintainer's address.
-2. **`incomplete-mail-address`** — **not emitted**, because lintian itself
-   failed while reporting it: `Tried to issue unknown tag incomplete-mail-address
-   in check fields/mail-address`, after three `Argument contains empty address`
-   warnings from `Email::Address::XS` under perl 5.44. The condition it would
-   have reported is real (`Maintainer: aegis` has no address); the tag is missing
-   from lintian 2.144.0's own tag list on this system. Once an address is chosen,
-   re-run lintian to confirm both clear.
+1. **`incomplete-mail-address`** — fixed by setting `bundle.publisher` in
+   `tauri.conf.json`, which is where Tauri takes the deb `Maintainer` field from.
+   Without it the bundler emitted the bare `Maintainer: aegis`. Confirmed gone:
+   the three `Argument contains empty address` errors from `Email::Address::XS`
+   and the `Tried to issue unknown tag incomplete-mail-address` abort no longer
+   appear, so the earlier inability of lintian 2.144.0 to report this tight spot
+   ([G-3](known-gaps.md)) no longer hides anything.
+2. **`no-changelog`** — needed a second fix that had nothing to do with the
+   address. Tauri's `changelog` config key installs to
+   `usr/share/doc/Aegis/changelog.gz`, cased from `productName`, while the binary
+   package is `aegis` and `scripts/build-deb.sh` already put `copyright` under the
+   lowercase `usr/share/doc/aegis/`. The package shipped **two doc directories**
+   and lintian, looking in the lowercase one, found no changelog. `build-deb.sh`
+   now compresses `packaging/debian/changelog` with `gzip -9nc` (no timestamp, so
+   it stays reproducible) and installs it through the same `files` map as
+   `copyright`, at `/usr/share/doc/aegis/changelog.gz`. The package now has one
+   doc directory.
 
 ### Other findings, not yet fixed
 

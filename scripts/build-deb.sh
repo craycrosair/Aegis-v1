@@ -31,6 +31,11 @@ shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$repo/target/release/aegis-desktop" 
   -e"$repo/target/release/aegis-mcp" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
 [[ -n $shlibs ]] || { echo "build-deb: dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 
+# Debian requires gzip -9 with no timestamp, so the file is reproducible.
+if [[ -f packaging/debian/changelog ]]; then
+  gzip -9nc packaging/debian/changelog > target/release/changelog.gz
+fi
+
 python3 -I - "$shlibs" "$work/overlay.json" <<'PY'
 import json, os, sys
 shlibs, out = sys.argv[1], sys.argv[2]
@@ -46,10 +51,13 @@ overlay = {"bundle": {"linux": {"deb": {
         "/usr/share/doc/aegis/THIRD_PARTY_NOTICES.md": "../../../THIRD_PARTY_NOTICES.md",
     },
 }}}}
-# Debian requires a changelog with the maintainer's address; it is added once
-# the owner has chosen that address.
-if os.path.exists("packaging/debian/changelog"):
-    overlay["bundle"]["linux"]["deb"]["changelog"] = "../../../packaging/debian/changelog"
+# Debian wants the changelog at usr/share/doc/<binary package>/changelog.gz.
+# Tauri's own "changelog" key installs it under the product name instead
+# ("Aegis"), which leaves two doc directories and lintian reporting
+# no-changelog, so install the compressed file through "files" like copyright.
+if os.path.exists("target/release/changelog.gz"):
+    overlay["bundle"]["linux"]["deb"]["files"][
+        "/usr/share/doc/aegis/changelog.gz"] = "../../../target/release/changelog.gz"
 with open(out, "w") as f:
     json.dump(overlay, f, indent=2)
 print("Depends:", ", ".join(depends))
