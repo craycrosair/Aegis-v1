@@ -90,24 +90,66 @@ fn finding(
     }
 }
 
+/// Signatures that only appear in an unhandled server error or stack trace,
+/// chosen to be specific enough that an ordinary page does not carry them.
+const ERROR_SIGNATURES: &[&str] = &[
+    "traceback (most recent call last)",
+    "you have an error in your sql syntax",
+    "unclosed quotation mark after the character string",
+    "microsoft ole db provider",
+    "system.data.sqlclient.sqlexception",
+    "java.lang.nullpointerexception",
+    "org.apache.catalina",
+    "fatal error: uncaught",
+    "warning: include(",
+];
+
+/// The max-age, in seconds, below which an HSTS policy is treated as weak:
+/// anything under thirty days leaves too wide a window.
+const HSTS_WEAK_MAX_AGE: u64 = 2_592_000;
+
 /// Runs every passive check against one exchange.
 pub fn scan(ob: &Observed) -> Vec<Finding> {
     let mut out = Vec::new();
     let html = is_html(ob.response_head);
     let ok = ob.status.is_some_and(|s| (200..400).contains(&s));
+    let body = body_lower(ob.response_body);
 
-    if ob.https && !has(ob.response_head, "strict-transport-security") {
-        out.push(finding(
-            "hsts-missing",
-            ScanSeverity::Low,
-            ScanConfidence::Firm,
-            "Strict-Transport-Security not set",
-            "The HTTPS response did not set Strict-Transport-Security, so a browser may be \
-             talked into using plain HTTP on a later visit.",
-            "Send Strict-Transport-Security with a max-age of at least six months, and \
-             includeSubDomains where every subdomain is HTTPS.",
-            None,
-        ));
+    if ob.https {
+        match header(ob.response_head, "strict-transport-security") {
+            None => out.push(finding(
+                "hsts-missing",
+                ScanSeverity::Low,
+                ScanConfidence::Firm,
+                "Strict-Transport-Security not set",
+                "The HTTPS response did not set Strict-Transport-Security, so a browser may be \
+                 talked into using plain HTTP on a later visit.",
+                "Send Strict-Transport-Security with a max-age of at least six months, and \
+                 includeSubDomains where every subdomain is HTTPS.",
+                None,
+            )),
+            Some(value) => {
+                let max_age = value.to_ascii_lowercase().split(';').find_map(|p| {
+                    p.trim()
+                        .strip_prefix("max-age=")
+                        .and_then(|n| n.trim().trim_matches('"').parse::<u64>().ok())
+                });
+                if max_age.is_none_or(|a| a < HSTS_WEAK_MAX_AGE) {
+                    out.push(finding(
+                        "hsts-weak",
+                        ScanSeverity::Info,
+                        ScanConfidence::Firm,
+                        "Strict-Transport-Security max-age is short",
+                        "The HSTS policy set a max-age under thirty days (or none at all), so the \
+                         protection lapses soon after a visit and a later request may fall back \
+                         to plain HTTP.",
+                        "Set max-age to at least six months (15552000), and includeSubDomains \
+                         where every subdomain is HTTPS.",
+                        Some(format!("Strict-Transport-Security: {value}")),
+                    ));
+                }
+            }
+        }
     }
 
     if html && !has(ob.response_head, "x-content-type-options") {
@@ -132,6 +174,33 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
             "The HTML response set no Content-Security-Policy, the main defence that limits \
              where scripts and other content may load from.",
             "Add a Content-Security-Policy that names the sources the page needs and no others.",
+            None,
+        ));
+    }
+
+    if html && !has(ob.response_head, "referrer-policy") {
+        out.push(finding(
+            "referrer-policy-missing",
+            ScanSeverity::Info,
+            ScanConfidence::Firm,
+            "Referrer-Policy not set",
+            "The HTML response set no Referrer-Policy, so the browser's default may send the \
+             full URL of this page to other sites in the Referer header, which can leak tokens \
+             or identifiers that sit in the URL.",
+            "Set Referrer-Policy (for example strict-origin-when-cross-origin or no-referrer).",
+            None,
+        ));
+    }
+
+    if !ob.response_body.is_empty() && !has(ob.response_head, "content-type") {
+        out.push(finding(
+            "content-type-missing",
+            ScanSeverity::Info,
+            ScanConfidence::Firm,
+            "No Content-Type on a response with a body",
+            "The response carried a body but named no Content-Type, so a browser has to guess \
+             how to treat it, which can turn into a content-sniffing issue.",
+            "Set an explicit Content-Type on every response that has a body.",
             None,
         ));
     }
@@ -199,6 +268,44 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                 Some(name.to_string()),
             ));
         }
+        let samesite_none = lower.split(';').any(|p| {
+            p.trim()
+                .strip_prefix("samesite=")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+        });
+        if samesite_none && !attr("secure") {
+            out.push(finding(
+                "cookie-samesite-none-insecure",
+                ScanSeverity::Medium,
+                ScanConfidence::Firm,
+                "Cookie set with SameSite=None but no Secure",
+                "A cookie declared SameSite=None without the Secure flag. Browsers require \
+                 Secure for SameSite=None, so the cookie is rejected, and without it the cookie \
+                 could also travel over plain HTTP.",
+                "Add the Secure attribute to every cookie that sets SameSite=None.",
+                Some(name.to_string()),
+            ));
+        }
+    }
+
+    if !headers(ob.response_head, "set-cookie").is_empty()
+        && header(ob.response_head, "cache-control").is_some_and(|v| {
+            v.to_ascii_lowercase()
+                .split(',')
+                .any(|p| p.trim() == "public")
+        })
+    {
+        out.push(finding(
+            "cacheable-cookie",
+            ScanSeverity::Medium,
+            ScanConfidence::Firm,
+            "Response sets a cookie and is publicly cacheable",
+            "The response set a cookie while marking itself Cache-Control: public, so a shared \
+             cache may store the response with its Set-Cookie and hand one user's cookie to \
+             another.",
+            "Mark responses that set cookies as Cache-Control: private, no-store.",
+            None,
+        ));
     }
 
     for name in [
@@ -224,7 +331,7 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         }
     }
 
-    if !ob.https && html && body_lower(ob.response_body).contains("type=\"password\"") {
+    if !ob.https && html && body.contains("type=\"password\"") {
         out.push(finding(
             "cleartext-password",
             ScanSeverity::High,
@@ -237,26 +344,52 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         ));
     }
 
-    if ok && html {
-        let body = body_lower(ob.response_body);
-        if body.contains("<title>index of /") || body.contains(">index of /") {
-            out.push(finding(
-                "directory-listing",
-                ScanSeverity::Low,
-                ScanConfidence::Firm,
-                "Directory listing enabled",
-                "The server returned an automatic listing of a directory's files, which can \
-                 expose files that were not meant to be found.",
-                "Turn off automatic directory listings, or add an index file.",
-                None,
-            ));
-        }
+    if ob.https && html && (body.contains("action=\"http://") || body.contains("action='http://")) {
+        out.push(finding(
+            "form-action-insecure",
+            ScanSeverity::Medium,
+            ScanConfidence::Firm,
+            "Form on an HTTPS page posts to plain HTTP",
+            "An HTML page served over HTTPS held a form whose action points at a plain-HTTP URL, \
+             so whatever the user submits is sent unencrypted and can be read or changed in \
+             transit.",
+            "Point the form action at an HTTPS URL.",
+            None,
+        ));
+    }
+
+    if ok && html && (body.contains("<title>index of /") || body.contains(">index of /")) {
+        out.push(finding(
+            "directory-listing",
+            ScanSeverity::Low,
+            ScanConfidence::Firm,
+            "Directory listing enabled",
+            "The server returned an automatic listing of a directory's files, which can \
+             expose files that were not meant to be found.",
+            "Turn off automatic directory listings, or add an index file.",
+            None,
+        ));
+    }
+
+    if let Some(sig) = ERROR_SIGNATURES.iter().find(|s| body.contains(**s)) {
+        out.push(finding(
+            "error-disclosure",
+            ScanSeverity::Medium,
+            ScanConfidence::Firm,
+            "Server error or stack trace in the response",
+            "The response body carried an unhandled error or stack trace, which can reveal file \
+             paths, library versions, SQL or internal details that help an attacker.",
+            "Return a generic error page to clients and keep stack traces in server-side logs.",
+            Some((*sig).to_string()),
+        ));
     }
 
     if let Some(origin) = header(ob.response_head, "access-control-allow-origin") {
         let credentials = header(ob.response_head, "access-control-allow-credentials")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        if origin.trim() == "*" && credentials {
+        let origin = origin.trim();
+        let request_origin = header(ob.request_head, "origin").map(str::trim);
+        if origin == "*" && credentials {
             out.push(finding(
                 "cors-wildcard-credentials",
                 ScanSeverity::High,
@@ -268,6 +401,33 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                  user's cookies.",
                 "Allow credentials only for an explicit list of trusted origins, never with a \
                  wildcard or a reflected Origin.",
+                Some(format!("Access-Control-Allow-Origin: {origin}")),
+            ));
+        } else if credentials && origin.eq_ignore_ascii_case("null") {
+            out.push(finding(
+                "cors-null-credentials",
+                ScanSeverity::High,
+                ScanConfidence::Firm,
+                "CORS allows the null origin with credentials",
+                "The response allowed the null origin to read it with credentials. A sandboxed \
+                 iframe or a redirect can present Origin: null, so any site can reach the \
+                 response with the user's cookies.",
+                "Never allow the null origin with credentials; list explicit trusted origins.",
+                Some(format!("Access-Control-Allow-Origin: {origin}")),
+            ));
+        } else if credentials
+            && request_origin.is_some_and(|o| !o.is_empty() && origin.eq_ignore_ascii_case(o))
+        {
+            out.push(finding(
+                "cors-reflected-credentials",
+                ScanSeverity::High,
+                ScanConfidence::Certain,
+                "CORS reflects the request Origin with credentials",
+                "The response echoed the request's own Origin in Access-Control-Allow-Origin \
+                 while allowing credentials, so any site a user visits can read the response \
+                 with the user's cookies.",
+                "Allow credentials only for an explicit list of trusted origins, and never echo \
+                 the request's Origin back.",
                 Some(format!("Access-Control-Allow-Origin: {origin}")),
             ));
         }
@@ -364,5 +524,129 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn a_short_hsts_max_age_is_weak_not_missing() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=600\r\n\r\n";
+        let k = kinds(&scan(&ob(true, head, b"{}")));
+        assert!(k.contains(&"hsts-weak"));
+        assert!(!k.contains(&"hsts-missing"));
+        // A long max-age is neither missing nor weak.
+        let long = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\r\n";
+        let k = kinds(&scan(&ob(true, long, b"{}")));
+        assert!(!k.contains(&"hsts-weak"));
+        assert!(!k.contains(&"hsts-missing"));
+    }
+
+    #[test]
+    fn an_html_response_without_referrer_policy_is_noted() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        assert!(
+            kinds(&scan(&ob(true, head, b"<html></html>"))).contains(&"referrer-policy-missing")
+        );
+        let set =
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nReferrer-Policy: no-referrer\r\n\r\n";
+        assert!(
+            !kinds(&scan(&ob(true, set, b"<html></html>"))).contains(&"referrer-policy-missing")
+        );
+    }
+
+    #[test]
+    fn a_body_without_content_type_is_noted() {
+        let head = b"HTTP/1.1 200 OK\r\nStrict-Transport-Security: max-age=31536000\r\n\r\n";
+        assert!(kinds(&scan(&ob(true, head, b"some body"))).contains(&"content-type-missing"));
+        // An empty body (e.g. a redirect) does not flag it.
+        assert!(!kinds(&scan(&ob(true, head, b""))).contains(&"content-type-missing"));
+    }
+
+    #[test]
+    fn samesite_none_without_secure_is_flagged() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Set-Cookie: sid=abc; HttpOnly; SameSite=None\r\n\r\n";
+        let k = kinds(&scan(&ob(true, head, b"{}")));
+        assert!(k.contains(&"cookie-samesite-none-insecure"));
+        // With Secure it is fine.
+        let secure = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Set-Cookie: sid=abc; HttpOnly; SameSite=None; Secure\r\n\r\n";
+        assert!(!kinds(&scan(&ob(true, secure, b"{}"))).contains(&"cookie-samesite-none-insecure"));
+    }
+
+    #[test]
+    fn a_cacheable_response_that_sets_a_cookie_is_flagged() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Cache-Control: public, max-age=3600\r\n\
+            Set-Cookie: sid=abc; Secure; HttpOnly; SameSite=Lax\r\n\r\n";
+        assert!(kinds(&scan(&ob(true, head, b"{}"))).contains(&"cacheable-cookie"));
+        // private is fine.
+        let private = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Cache-Control: private, no-store\r\n\
+            Set-Cookie: sid=abc; Secure; HttpOnly; SameSite=Lax\r\n\r\n";
+        assert!(!kinds(&scan(&ob(true, private, b"{}"))).contains(&"cacheable-cookie"));
+    }
+
+    #[test]
+    fn a_form_posting_to_http_from_https_is_flagged() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\r\n";
+        let body = br#"<form action="http://lab.test/login" method="post"></form>"#;
+        assert!(kinds(&scan(&ob(true, head, body))).contains(&"form-action-insecure"));
+        // An HTTPS action is fine.
+        let safe = br#"<form action="https://lab.test/login"></form>"#;
+        assert!(!kinds(&scan(&ob(true, head, safe))).contains(&"form-action-insecure"));
+    }
+
+    #[test]
+    fn a_stack_trace_in_the_body_is_flagged() {
+        let head = b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/html\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\r\n";
+        let body = b"<pre>Traceback (most recent call last):\n  File ...</pre>";
+        let found = scan(&ob(true, head, body));
+        let hit = found.iter().find(|f| f.kind == "error-disclosure").unwrap();
+        assert_eq!(hit.severity, ScanSeverity::Medium);
+        // A clean page is quiet.
+        assert!(
+            !kinds(&scan(&ob(true, head, b"<html>all well</html>"))).contains(&"error-disclosure")
+        );
+    }
+
+    #[test]
+    fn cors_null_and_reflected_origins_with_credentials_are_flagged() {
+        let null = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Access-Control-Allow-Origin: null\r\nAccess-Control-Allow-Credentials: true\r\n\r\n";
+        assert!(kinds(&scan(&ob(true, null, b"{}"))).contains(&"cors-null-credentials"));
+
+        // A reflected Origin needs the request's own Origin header.
+        let reflected_head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Strict-Transport-Security: max-age=31536000\r\n\
+            Access-Control-Allow-Origin: https://evil.test\r\n\
+            Access-Control-Allow-Credentials: true\r\n\r\n";
+        let observed = Observed {
+            https: true,
+            host: "lab.test",
+            path: "/",
+            status: Some(200),
+            request_head: b"GET / HTTP/1.1\r\nHost: lab.test\r\nOrigin: https://evil.test\r\n\r\n",
+            response_head: reflected_head,
+            response_body: b"{}",
+        };
+        assert!(kinds(&scan(&observed)).contains(&"cors-reflected-credentials"));
+
+        // A fixed, non-matching allow-origin is not reflected.
+        let fixed = Observed {
+            request_head:
+                b"GET / HTTP/1.1\r\nHost: lab.test\r\nOrigin: https://app.lab.test\r\n\r\n",
+            ..observed
+        };
+        let k = kinds(&scan(&fixed));
+        assert!(!k.contains(&"cors-reflected-credentials"));
+        assert!(!k.contains(&"cors-null-credentials"));
     }
 }
