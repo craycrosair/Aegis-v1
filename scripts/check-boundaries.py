@@ -29,6 +29,8 @@ ALLOWED = {
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-proxy": {"aegis-model", "aegis-scope", "aegis-net", "aegis-http", "aegis-ca"},
     "aegis-browser": {"aegis-model"},
+    # Standalone out-of-band callback server; depends on no workspace crate.
+    "aegis-oob": set(),
     # Kiro's model client: pure request building and parsing, no I/O. The
     # engine gives it a transport that goes through aegis-net.
     "aegis-ai": {"aegis-model"},
@@ -45,6 +47,8 @@ EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-browser": "tempfile thiserror tracing",
+    "aegis-oob": "rcgen rustls serde serde_json thiserror tokio tokio-rustls tracing"
+    " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
     "aegis-core": "serde serde_json sha2 tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
@@ -84,12 +88,16 @@ OWNED = {
         ["http-body-util", "hyper", "hyper-util", "rustls-native-certs"],
         {"aegis-net"},
     ),
-    "rcgen": {"aegis-net", "aegis-ca"},
+    # aegis-ca issues certificates; aegis-oob self-signs the callback
+    # server's wildcard certificate (ADR-0037), a standalone binary off the
+    # product's egress path.
+    "rcgen": {"aegis-net", "aegis-ca", "aegis-oob"},
     # HTTP/2 framing, to the browser and to in-scope servers through
     # connections that aegis-net opened. It never opens a socket itself.
     "h2": {"aegis-proxy"},
-    "rustls": {"aegis-net", "aegis-proxy"},
-    "tokio-rustls": {"aegis-net", "aegis-proxy"},
+    # aegis-oob terminates TLS for its own HTTPS callback listener (ADR-0037).
+    "rustls": {"aegis-net", "aegis-proxy", "aegis-oob"},
+    "tokio-rustls": {"aegis-net", "aegis-proxy", "aegis-oob"},
     "secret-service": {"aegis-ca"},
     "rusqlite": {"aegis-store"},
 }
@@ -110,7 +118,11 @@ NEVER = {
 # The only files that may switch the bans off: the outbound dialler, the
 # proxy's listener (127.0.0.1 only, ADR-0016), one that runs the program it is
 # testing, and tests that need loopback servers to drive the real engine or
-# proxy through the real egress layer (SEC-1 F4). They bind 127.0.0.1 only.
+# proxy through the real egress layer (SEC-1 F4). The product files bind
+# 127.0.0.1 only. The exception is the standalone out-of-band callback server
+# (ADR-0037): a separate binary, off by default, whose whole purpose is to bind
+# DNS/HTTP/HTTPS listeners for interactions, so it is not on the product's
+# egress path; its loopback test drives it as a client.
 BAN_LIFTED = {
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
@@ -119,6 +131,8 @@ BAN_LIFTED = {
     "crates/aegis-mcp/tests/protocol.rs",
     "crates/aegis-net/src/dial.rs",
     "crates/aegis-net/tests/support/mod.rs",
+    "crates/aegis-oob/src/server.rs",
+    "crates/aegis-oob/tests/loopback.rs",
     "crates/aegis-proxy/src/listener.rs",
     "crates/aegis-proxy/tests/support/mod.rs",
 }

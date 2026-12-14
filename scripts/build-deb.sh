@@ -17,6 +17,7 @@ done
 
 npm ci --prefix apps/desktop
 cargo build --release --locked -p aegis-mcp
+cargo build --release --locked -p aegis-oob
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -47,6 +48,7 @@ overlay = {"bundle": {"linux": {"deb": {
     "priority": "optional",
     "files": {
         "/usr/bin/aegis-mcp": "../../../target/release/aegis-mcp",
+        "/usr/bin/aegis-oob": "../../../target/release/aegis-oob",
         "/usr/share/doc/aegis/copyright": "../../../packaging/debian/copyright",
         "/usr/share/doc/aegis/THIRD_PARTY_NOTICES.md": "../../../THIRD_PARTY_NOTICES.md",
     },

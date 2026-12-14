@@ -7,7 +7,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build && cargo build --release --locked -p aegis-mcp",
+    "beforeBuildCommand": "npm run build && cargo build --release --locked -p aegis-mcp -p aegis-oob",
     "frontendDist": "../dist"
   },
   "app": {
@@ -54,6 +54,7 @@
       "deb": {
         "files": {
           "/usr/bin/aegis-mcp": "../../../target/release/aegis-mcp",
+          "/usr/bin/aegis-oob": "../../../target/release/aegis-oob",
           "/usr/share/doc/aegis/copyright": "../../../LICENSE",
           "/usr/share/doc/aegis/THIRD_PARTY_NOTICES.md": "../../../THIRD_PARTY_NOTICES.md"
         }
