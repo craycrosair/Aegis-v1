@@ -1210,6 +1210,7 @@ function AppShell({ initial }: AppProps) {
             <ScannerView
               key={currentProject.id}
               projectId={currentProject.id}
+              projectName={currentProject.name}
               refresh={scannerRefresh}
             />
           </div>

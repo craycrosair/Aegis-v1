@@ -300,6 +300,11 @@ export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });
 }
 
+/** Builds a scan report (findings + host summary) as HTML or XML text. */
+export function scanReport(id: ProjectId, project: string, format: "html" | "xml"): Promise<string> {
+  return invoke<string>("scan_report", { id, project, format });
+}
+
 // Repeater: tabs are saved with the project.
 
 export function repeaterTabs(id: ProjectId): Promise<RepeaterTabView[]> {

@@ -650,3 +650,14 @@ pub(crate) async fn scan_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Resul
     aegis.scan_cancel(&id);
     Ok(())
 }
+
+/// Builds a scan report (the findings and a host summary) as HTML or XML text.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_report(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    project: String,
+    format: String,
+) -> Result<String, AegisError> {
+    aegis.scan_report(&id, project, format).await
+}

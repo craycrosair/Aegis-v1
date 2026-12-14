@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useState } from "react";
 import { formatError } from "../App";
-import { scanActive, scanCancel, scanClear, scanFindings, scanPassive } from "../api";
+import { scanActive, scanCancel, scanClear, scanFindings, scanPassive, scanReport } from "../api";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanSeverity } from "../bindings/ScanSeverity";
@@ -24,7 +24,7 @@ const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
   tentative: "Tentative",
 };
 
-export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
+export function ScannerView(props: { projectId: ProjectId; projectName?: string; refresh?: number }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,6 +74,32 @@ export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
     scanCancel(props.projectId).catch((e) => setError(formatError(e)));
   }, [props.projectId]);
 
+  const exportReport = useCallback(
+    async (format: "html" | "xml") => {
+      setBusy(true);
+      setError(null);
+      try {
+        const name = props.projectName ?? "project";
+        const text = await scanReport(props.projectId, name, format);
+        const slug = name.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || "project";
+        const type = format === "html" ? "text/html" : "application/xml";
+        const url = URL.createObjectURL(new Blob([text], { type }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `aegis-report-${slug}.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        setError(formatError(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [props.projectId, props.projectName],
+  );
+
   const clear = useCallback(async () => {
     setBusy(true);
     try {
@@ -119,9 +145,17 @@ export function ScannerView(props: { projectId: ProjectId; refresh?: number }) {
           Refresh
         </button>
         {findings.length > 0 && (
-          <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
-            Clear findings
-          </button>
+          <>
+            <button type="button" className="btn" onClick={() => void exportReport("html")} disabled={busy}>
+              Export HTML
+            </button>
+            <button type="button" className="btn" onClick={() => void exportReport("xml")} disabled={busy}>
+              Export XML
+            </button>
+            <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
+              Clear findings
+            </button>
+          </>
         )}
         <span className="scanner-counts">
           {counts.map(([sev, n]) => (

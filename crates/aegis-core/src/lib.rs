@@ -14,6 +14,7 @@ mod import;
 mod intruder;
 mod live;
 mod policy;
+mod report;
 mod scan;
 
 use std::{
