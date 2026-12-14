@@ -1127,6 +1127,100 @@ async fn reflect_origin() -> u16 {
     port
 }
 
+/// An origin that reflects the `name` form-body value into an HTML body after
+/// percent-decoding it, like a vulnerable POST handler.
+async fn reflect_body_origin() -> u16 {
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let body_in = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                let name = body_in
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("name="))
+                    .map(percent_decode)
+                    .unwrap_or_default();
+                let body = format!("<html><body>Hello {name}</body></html>");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = reflect_body_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let body = "name=hello";
+    let request = format!(
+        "POST http://lab.test:{port}/login HTTP/1.1\r\nHost: lab.test:{port}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let answer = through(proxy, request).await;
+    assert!(answer.contains("Hello hello"), "{answer}");
+    let history = completed(&aegis, &id, 1).await;
+    let exchange_id = history[0].id;
+
+    // A broad scan leaves the POST alone, so it finds nothing.
+    let broad = aegis.scan_active(&id, None).await.unwrap();
+    assert!(
+        broad.iter().all(|f| f.kind != "reflected-input"),
+        "broad scan should not probe the POST, got {broad:?}"
+    );
+
+    // Naming the exchange probes it at its own method and finds the reflection.
+    let found = aegis
+        .scan_active(&id, Some(vec![exchange_id]))
+        .await
+        .unwrap();
+    let reflected = found.iter().find(|f| f.kind == "reflected-input");
+    assert!(
+        reflected.is_some(),
+        "expected reflected-input from the selected POST, got {found:?}"
+    );
+    assert_eq!(reflected.unwrap().host, "lab.test");
+}
+
 #[tokio::test]
 async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     let dir = tempfile::tempdir().unwrap();

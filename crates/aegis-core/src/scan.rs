@@ -163,11 +163,14 @@ impl Aegis {
     }
 
     /// Actively probes the chosen recorded requests (or recent history when
-    /// none is named): for each query parameter it sends crafted values
+    /// none is named): for each insertion point it sends crafted values
     /// through the scope gate as Scanner, reads the answer, and records a
-    /// finding when a probe lands. Only idempotent GET requests are probed, so
-    /// nothing changes state on the target. Returns every finding the project
-    /// now holds.
+    /// finding when a probe lands. A broad scan (no ids named) probes only
+    /// idempotent GET requests, so nothing changes state on the target
+    /// unasked. When the user names exchanges to scan, they are probed at
+    /// their own method — matching Burp's "actively scan this request" — so a
+    /// selected POST is tested too; the scope gate still bounds every send.
+    /// Returns every finding the project now holds.
     pub async fn scan_active(
         &self,
         id: &ProjectId,
@@ -182,6 +185,9 @@ impl Aegis {
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
     ) -> Result<Vec<ScanIssue>> {
+        // A user-named selection is probed at its own method; a broad scan is
+        // held to idempotent GETs.
+        let explicit = exchange_ids.is_some();
         // Gather the requests to probe, reading the store once.
         let bases = {
             let this = self.clone();
@@ -232,9 +238,10 @@ impl Aegis {
                         Err(e) => return Err(from_store(e)),
                     };
                     let entry = detail.entry;
-                    // Only idempotent reads are re-sent, so no probe changes
-                    // state on the target.
-                    if !entry.method.eq_ignore_ascii_case("GET") {
+                    // In a broad scan, only idempotent reads are re-sent, so no
+                    // probe changes state on the target unasked. A user-named
+                    // exchange is probed whatever its method.
+                    if !explicit && !entry.method.eq_ignore_ascii_case("GET") {
                         continue;
                     }
                     let mut request = detail.request_head.clone();

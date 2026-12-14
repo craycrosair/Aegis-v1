@@ -41,6 +41,19 @@ const REDIRECT_NAMES: &[&str] = &[
 /// It is on a reserved example domain, so following it reaches nothing.
 const REDIRECT_PROBE: &str = "https://aegis-redirect.example/";
 
+/// Two primes whose product is distinctive enough that seeing it next to the
+/// probe marker is a strong sign the value was evaluated, not just reflected.
+/// Template engines and shell arithmetic use different products so a hit tells
+/// server-side template injection apart from command injection.
+const SSTI_A: u32 = 73;
+const SSTI_B: u32 = 137; // 73 * 137 = 10001
+const CMDI_A: u32 = 91;
+const CMDI_B: u32 = 101; // 91 * 101 = 9191
+
+/// A traversal payload that climbs well past any web root to a readable file,
+/// percent-encoded on the way out like every other value.
+const TRAVERSAL_UNIX: &str = "../../../../../../../../etc/passwd";
+
 /// Database error signatures, matched case-insensitively against the body.
 const SQL_ERRORS: &[&str] = &[
     "you have an error in your sql syntax",
@@ -66,6 +79,9 @@ pub enum Check {
     ReflectedHtml,
     SqlError,
     OpenRedirect,
+    Ssti,
+    PathTraversal,
+    CommandInjection,
 }
 
 impl Check {
@@ -74,15 +90,28 @@ impl Check {
             Check::ReflectedHtml => "reflected-input",
             Check::SqlError => "sql-error",
             Check::OpenRedirect => "open-redirect",
+            Check::Ssti => "template-injection",
+            Check::PathTraversal => "path-traversal",
+            Check::CommandInjection => "command-injection",
         }
     }
 }
 
-/// One query parameter in a request, with the byte range of its raw value so a
-/// probe can replace just that span.
+/// Where in the request a point lives. Query and form-body values are both
+/// percent-encoded the same way; the difference matters only to the caller,
+/// which recomputes Content-Length when a body point changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Where {
+    Query,
+    Body,
+}
+
+/// One parameter in a request, with the byte range of its raw value so a probe
+/// can replace just that span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Point {
     pub name: String,
+    pub location: Where,
     value_start: usize,
     value_end: usize,
 }
@@ -132,38 +161,74 @@ fn target_span(request: &[u8]) -> Option<(usize, usize)> {
     Some((first_sp + 1, first_sp + 1 + second_sp))
 }
 
-/// The query parameters of a request, each with the byte range of its value.
-pub fn insertion_points(request: &[u8]) -> Vec<Point> {
-    let Some((start, end)) = target_span(request) else {
-        return Vec::new();
-    };
-    let target = &request[start..end];
-    let Some(q) = target.iter().position(|&b| b == b'?') else {
-        return Vec::new();
-    };
-    let query_start = start + q + 1;
-    let query = &request[query_start..end];
-    let mut points = Vec::new();
+/// The byte offset where the head ends and the body begins, if there is a body.
+fn body_start(request: &[u8]) -> Option<usize> {
+    request
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .or_else(|| request.windows(2).position(|w| w == b"\n\n").map(|i| i + 2))
+        .filter(|&at| at < request.len())
+}
+
+/// Reads a header value from the request head, matched case-insensitively.
+fn request_header<'a>(head: &'a [u8], name: &str) -> Option<&'a str> {
+    head.split(|&b| b == b'\n').skip(1).find_map(|line| {
+        let line = std::str::from_utf8(line).ok()?.trim_end_matches('\r');
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// Parses `name=value&name=value` pairs inside a slice that begins at byte
+/// `base` of the request, appending a point for each value's byte range and
+/// stopping at the overall point cap.
+fn parse_pairs(base: usize, slice: &[u8], location: Where, points: &mut Vec<Point>) {
     let mut i = 0usize;
-    for pair in query.split(|&b| b == b'&') {
+    for pair in slice.split(|&b| b == b'&') {
         let pair_len = pair.len();
-        if !pair.is_empty() {
-            let eq = pair.iter().position(|&b| b == b'=');
-            if let Some(eq) = eq {
-                let name = String::from_utf8_lossy(&pair[..eq]).into_owned();
-                let value_start = query_start + i + eq + 1;
-                let value_end = query_start + i + pair_len;
-                points.push(Point {
-                    name,
-                    value_start,
-                    value_end,
-                });
-            }
+        if !pair.is_empty()
+            && let Some(eq) = pair.iter().position(|&b| b == b'=')
+        {
+            points.push(Point {
+                name: String::from_utf8_lossy(&pair[..eq]).into_owned(),
+                location,
+                value_start: base + i + eq + 1,
+                value_end: base + i + pair_len,
+            });
         }
         i += pair_len + 1; // step past the '&'
         if points.len() >= MAX_INSERTION_POINTS {
             break;
         }
+    }
+}
+
+/// The insertion points of a request: every query parameter, and — for a
+/// form-urlencoded body — every body parameter too, each with the byte range
+/// of its value.
+pub fn insertion_points(request: &[u8]) -> Vec<Point> {
+    let mut points = Vec::new();
+    if let Some((start, end)) = target_span(request)
+        && let Some(q) = request[start..end].iter().position(|&b| b == b'?')
+    {
+        let query_start = start + q + 1;
+        parse_pairs(
+            query_start,
+            &request[query_start..end],
+            Where::Query,
+            &mut points,
+        );
+    }
+    if points.len() < MAX_INSERTION_POINTS
+        && let Some(bs) = body_start(request)
+        && request_header(&request[..bs], "content-type").is_some_and(|v| {
+            v.to_ascii_lowercase()
+                .contains("application/x-www-form-urlencoded")
+        })
+    {
+        let body = &request[bs..];
+        parse_pairs(bs, body, Where::Body, &mut points);
     }
     points
 }
@@ -193,13 +258,40 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
             check: Check::ReflectedHtml,
             point: point.name.clone(),
             request: place(request, point, &reflected_value),
-            marker,
+            marker: marker.clone(),
         });
         // SQL error: a single quote.
         out.push(Probe {
             check: Check::SqlError,
             point: point.name.clone(),
             request: place(request, point, "aegis'\""),
+            marker: String::new(),
+        });
+        // Template injection: a small arithmetic expression in several template
+        // syntaxes. If any engine evaluates it, the product appears in the body.
+        let ssti = format!(
+            "{marker}${{{SSTI_A}*{SSTI_B}}}{{{{{SSTI_A}*{SSTI_B}}}}}#{{{SSTI_A}*{SSTI_B}}}"
+        );
+        out.push(Probe {
+            check: Check::Ssti,
+            point: point.name.clone(),
+            request: place(request, point, &ssti),
+            marker: marker.clone(),
+        });
+        // Command injection, time-free: shell arithmetic in a substitution. If
+        // the value reaches a shell unquoted, the product appears in the body.
+        let cmdi = format!("{marker}$(({CMDI_A}*{CMDI_B}))");
+        out.push(Probe {
+            check: Check::CommandInjection,
+            point: point.name.clone(),
+            request: place(request, point, &cmdi),
+            marker: marker.clone(),
+        });
+        // Path traversal: climb to a file every Unix host has and read it back.
+        out.push(Probe {
+            check: Check::PathTraversal,
+            point: point.name.clone(),
+            request: place(request, point, TRAVERSAL_UNIX),
             marker: String::new(),
         });
         if REDIRECT_NAMES.contains(&point.name.to_ascii_lowercase().as_str()) {
@@ -235,6 +327,31 @@ fn is_html(head: &[u8]) -> bool {
     header(head, "content-type").is_some_and(|v| v.to_ascii_lowercase().contains("text/html"))
 }
 
+/// Finds `needle` close after an occurrence of `marker`, within `window` bytes
+/// of the marker's end. Returns the index of the needle. This confirms the
+/// response carried our marked input *and* an evaluated result beside it,
+/// rather than the needle turning up somewhere unrelated in the page.
+fn near(body: &str, marker: &str, needle: &str, window: usize) -> Option<usize> {
+    for (m, _) in body.match_indices(marker) {
+        let from = m + marker.len();
+        let to = (from + window).min(body.len());
+        if let Some(slice) = body.get(from..to)
+            && let Some(rel) = slice.find(needle)
+        {
+            return Some(from + rel);
+        }
+    }
+    None
+}
+
+/// True when a line of the body looks like a Unix `/etc/passwd`: a name field
+/// followed later by `:0:0:` (root's uid and gid).
+fn looks_like_passwd(body: &str) -> Option<usize> {
+    body.lines().find_map(|line| {
+        (line.contains(":0:0:") && line.starts_with("root:")).then(|| body.find(line).unwrap_or(0))
+    })
+}
+
 /// Reads one probe's response. `status` and the heads/body are the sent
 /// request's answer; the body is already content-decoded.
 pub fn detect(
@@ -252,20 +369,40 @@ pub fn detect(
             // The breakout characters reflected raw next to the marker mean the
             // input is placed into HTML without encoding.
             let raw = format!("{}\"'<>", probe.marker);
-            let at = body.find(&raw)?;
+            if let Some(at) = body.find(&raw) {
+                return Some(Hit {
+                    severity: ScanSeverity::High,
+                    confidence: ScanConfidence::Firm,
+                    title: "Input reflected into HTML without encoding".to_string(),
+                    detail: format!(
+                        "The value of `{}` came back in an HTML response with its quotes and angle \
+                         brackets unchanged, so a crafted value could add markup or script \
+                         (cross-site scripting).",
+                        probe.point
+                    ),
+                    remediation:
+                        "Encode user input for the HTML context it is placed in (element text, \
+                         attribute value, script or URL), and set a Content-Security-Policy."
+                            .to_string(),
+                    evidence: Some(snippet(&body, at)),
+                });
+            }
+            // The breakout was encoded, but the marker still came back in HTML.
+            // Worth a look: reflection points are where XSS tends to hide.
+            let at = body.find(&probe.marker)?;
             Some(Hit {
-                severity: ScanSeverity::High,
-                confidence: ScanConfidence::Firm,
-                title: "Input reflected into HTML without encoding".to_string(),
+                severity: ScanSeverity::Info,
+                confidence: ScanConfidence::Tentative,
+                title: "Input reflected into the HTML response".to_string(),
                 detail: format!(
-                    "The value of `{}` came back in an HTML response with its quotes and angle \
-                     brackets unchanged, so a crafted value could add markup or script \
-                     (cross-site scripting).",
+                    "The value of `{}` came back in an HTML response. The breakout characters were \
+                     encoded here, but reflected values are worth reviewing for cross-site \
+                     scripting in other contexts (attributes, script blocks, event handlers).",
                     probe.point
                 ),
                 remediation:
-                    "Encode user input for the HTML context it is placed in (element text, \
-                     attribute value, script or URL), and set a Content-Security-Policy."
+                    "Confirm the value is encoded for every context it is placed in, and set a \
+                     Content-Security-Policy."
                         .to_string(),
                 evidence: Some(snippet(&body, at)),
             })
@@ -314,6 +451,68 @@ pub fn detect(
                 evidence: Some(format!("Location: {location}")),
             })
         }
+        Check::Ssti => {
+            let body = String::from_utf8_lossy(response_body);
+            // The arithmetic evaluated to its product right where our marker
+            // landed, so the value reached a template engine.
+            let at = near(&body, &probe.marker, "10001", 32)?;
+            Some(Hit {
+                severity: ScanSeverity::High,
+                confidence: ScanConfidence::Tentative,
+                title: "Expression evaluated by a template engine".to_string(),
+                detail: format!(
+                    "A small arithmetic expression placed in `{}` came back as its result, a sign \
+                     the value is rendered by a server-side template (template injection), which \
+                     can lead to code execution.",
+                    probe.point
+                ),
+                remediation:
+                    "Do not put user input into template source; pass it as data to a fixed \
+                     template, and sandbox the template engine."
+                        .to_string(),
+                evidence: Some(snippet(&body, at)),
+            })
+        }
+        Check::CommandInjection => {
+            let body = String::from_utf8_lossy(response_body);
+            // Shell arithmetic expanded to its product beside the marker, so the
+            // value reached a shell.
+            let at = near(&body, &probe.marker, "9191", 32)?;
+            Some(Hit {
+                severity: ScanSeverity::High,
+                confidence: ScanConfidence::Tentative,
+                title: "Shell expression expanded in the response".to_string(),
+                detail: format!(
+                    "A shell arithmetic expression in `{}` came back as its result, a sign the \
+                     value reaches a system shell (command injection).",
+                    probe.point
+                ),
+                remediation:
+                    "Never pass user input to a shell; call programs with an argument list and no \
+                     shell, and validate the input against a strict allow-list."
+                        .to_string(),
+                evidence: Some(snippet(&body, at)),
+            })
+        }
+        Check::PathTraversal => {
+            let body = String::from_utf8_lossy(response_body);
+            let at = looks_like_passwd(&body)?;
+            Some(Hit {
+                severity: ScanSeverity::High,
+                confidence: ScanConfidence::Firm,
+                title: "File read through a traversal path".to_string(),
+                detail: format!(
+                    "A climbing path in `{}` returned the contents of a system file, so the \
+                     parameter chooses which file is read (path traversal).",
+                    probe.point
+                ),
+                remediation:
+                    "Resolve the final path and check it stays inside an allowed directory; reject \
+                     any input containing path separators or `..`."
+                        .to_string(),
+                evidence: Some(snippet(&body, at)),
+            })
+        }
     }
 }
 
@@ -343,8 +542,9 @@ mod tests {
         let req = b"GET /s?q=hi&x=1 HTTP/1.1\r\nHost: x\r\n\r\n";
         let mut seq = 0;
         let ps = probes(req, &mut seq);
-        // Reflected + sql per point (no redirect names here) = 4.
-        assert_eq!(ps.len(), 4);
+        // Reflected + sql + ssti + command-injection + traversal per point (no
+        // redirect names here) = 5, over two points = 10.
+        assert_eq!(ps.len(), 10);
         let refl = &ps[0];
         let sent = String::from_utf8_lossy(&refl.request);
         // The payload is encoded and only the first value changed.
@@ -370,11 +570,18 @@ mod tests {
             .unwrap();
         let body = format!("<div>you said {}\"'<></div>", probe.marker);
         let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
-        assert!(detect(&probe, Some(200), html, body.as_bytes()).is_some());
-        // Encoded reflection does not fire.
+        let hit = detect(&probe, Some(200), html, body.as_bytes()).unwrap();
+        assert_eq!(hit.severity, ScanSeverity::High);
+        assert_eq!(hit.confidence, ScanConfidence::Firm);
+        // Encoded reflection downgrades to an informational hint, not High.
         let safe = format!("<div>{}&quot;&#39;&lt;&gt;</div>", probe.marker);
-        assert!(detect(&probe, Some(200), html, safe.as_bytes()).is_none());
-        // Not HTML does not fire.
+        let info = detect(&probe, Some(200), html, safe.as_bytes()).unwrap();
+        assert_eq!(info.severity, ScanSeverity::Info);
+        assert_eq!(info.confidence, ScanConfidence::Tentative);
+        // No reflection at all does not fire.
+        let gone = b"<div>nothing here</div>";
+        assert!(detect(&probe, Some(200), html, gone).is_none());
+        // Not HTML does not fire, even with the marker present.
         let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
         assert!(detect(&probe, Some(200), json, body.as_bytes()).is_none());
     }
@@ -405,5 +612,111 @@ mod tests {
         // A redirect that stays on the site does not fire.
         let safe = b"HTTP/1.1 302 Found\r\nLocation: /home\r\n\r\n";
         assert!(detect(&probe, Some(302), safe, b"").is_none());
+    }
+
+    #[test]
+    fn form_body_values_are_insertion_points() {
+        let req = b"POST /login HTTP/1.1\r\nHost: x\r\n\
+            Content-Type: application/x-www-form-urlencoded\r\n\
+            Content-Length: 19\r\n\r\nuser=bob&pass=secret";
+        let points = insertion_points(req);
+        let names: Vec<_> = points.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["user", "pass"]);
+        assert_eq!(points[0].location, Where::Body);
+        assert_eq!(&req[points[1].value_start..points[1].value_end], b"secret");
+    }
+
+    #[test]
+    fn a_json_body_has_no_form_points() {
+        let req = b"POST /api HTTP/1.1\r\nHost: x\r\n\
+            Content-Type: application/json\r\n\r\n{\"a\":1}";
+        assert!(insertion_points(req).is_empty());
+    }
+
+    #[test]
+    fn query_and_form_points_combine() {
+        let req = b"POST /s?page=2 HTTP/1.1\r\nHost: x\r\n\
+            Content-Type: application/x-www-form-urlencoded\r\n\r\nq=hi";
+        let names: Vec<_> = insertion_points(req)
+            .iter()
+            .map(|p| (p.name.clone(), p.location))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("page".to_string(), Where::Query),
+                ("q".to_string(), Where::Body)
+            ]
+        );
+    }
+
+    #[test]
+    fn ssti_fires_when_the_product_lands_by_the_marker() {
+        let req = b"GET /s?name=x HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::Ssti)
+            .unwrap();
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        // The engine evaluated the first syntax; the product sits by the marker.
+        let hit_body = format!("Hello {}10001{{{{73*137}}}}", probe.marker);
+        let hit = detect(&probe, Some(200), head, hit_body.as_bytes()).unwrap();
+        assert_eq!(hit.confidence, ScanConfidence::Tentative);
+        // Nothing evaluated: the literal came back, no product by the marker.
+        let safe = format!("Hello {}${{73*137}}", probe.marker);
+        assert!(detect(&probe, Some(200), head, safe.as_bytes()).is_none());
+        // The product far from the marker (a coincidental 10001) does not fire.
+        let far = format!(
+            "{} ....................................... 10001",
+            probe.marker
+        );
+        assert!(detect(&probe, Some(200), head, far.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn command_injection_fires_on_the_expanded_product() {
+        let req = b"GET /s?host=x HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::CommandInjection)
+            .unwrap();
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n";
+        let hit_body = format!("ping {}9191", probe.marker);
+        assert!(detect(&probe, Some(200), head, hit_body.as_bytes()).is_some());
+        // The unexpanded expression returning does not fire.
+        let safe = format!("ping {}$((91*101))", probe.marker);
+        assert!(detect(&probe, Some(200), head, safe.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn path_traversal_fires_on_a_passwd_line() {
+        let req = b"GET /read?file=a HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::PathTraversal)
+            .unwrap();
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n";
+        let body =
+            b"root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin";
+        assert!(detect(&probe, Some(200), head, body).is_some());
+        // An ordinary page does not fire.
+        assert!(detect(&probe, Some(200), head, b"file not found").is_none());
+    }
+
+    #[test]
+    fn traversal_probe_climbs_to_passwd() {
+        let req = b"GET /read?file=a HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::PathTraversal)
+            .unwrap();
+        let sent = String::from_utf8_lossy(&probe.request);
+        // The climbing path is percent-encoded into the value.
+        assert!(sent.contains("file=..%2F..%2F"), "{sent}");
+        assert!(sent.contains("etc%2Fpasswd"), "{sent}");
     }
 }
