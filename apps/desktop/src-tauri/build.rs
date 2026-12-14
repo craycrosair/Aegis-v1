@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "history_exchange",
         "history_annotate",
         "history_tags",
+        "site_map",
         "env_list",
         "env_save",
         "env_delete",

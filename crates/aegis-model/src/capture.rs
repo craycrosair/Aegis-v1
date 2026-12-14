@@ -495,3 +495,36 @@ pub struct AccessRow {
 pub struct AccessReport {
     pub rows: Vec<AccessRow>,
 }
+
+/// One method on one path of one origin, as seen in history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct SiteMapEntry {
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub method: String,
+    /// The request target without its query string.
+    pub path: String,
+    /// Exchanges in history that hit it.
+    #[ts(type = "number")]
+    pub count: i64,
+    /// How many of those carried a query string.
+    #[ts(type = "number")]
+    pub with_query: i64,
+    /// The newest of those exchanges.
+    #[ts(type = "number")]
+    pub latest_id: i64,
+    pub latest_status: Option<u16>,
+    pub latest_mime: Option<String>,
+    pub in_scope: bool,
+}
+
+/// Every endpoint seen in a project's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct SiteMap {
+    pub entries: Vec<SiteMapEntry>,
+    /// More endpoints exist than were listed.
+    pub truncated: bool,
+}

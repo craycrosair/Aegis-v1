@@ -47,7 +47,7 @@ export const KNOWN_COMMANDS = new Set([
   "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
-  "history_query", "history_exchange", "history_annotate", "history_tags",
+  "history_query", "history_exchange", "history_annotate", "history_tags", "site_map",
   "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
   "access_roles", "access_role_save", "access_role_delete", "access_run",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
@@ -103,6 +103,7 @@ export function initScript(scenario) {
           case "intercept_list": return [];
           case "history_query": return { rows: [], next: null };
           case "history_tags": return [];
+          case "site_map": return { entries: [], truncated: false };
           case "env_list": return { active: null, environments: [] };
           case "access_roles": return [];
           case "repeater_tabs": return [];

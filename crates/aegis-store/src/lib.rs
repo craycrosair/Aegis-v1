@@ -9,6 +9,7 @@ mod db;
 mod environment;
 mod error;
 mod project_db;
+mod sitemap;
 mod store;
 
 pub use access::{
@@ -28,6 +29,7 @@ pub use error::StoreError;
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
+pub use sitemap::MAX_SITE_MAP_ENTRIES;
 pub use store::{AuditActor, AuditEntry, AuditEvent, AuditOutcome, Store};
 
 #[cfg(test)]

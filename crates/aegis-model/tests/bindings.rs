@@ -17,16 +17,19 @@ use aegis_model::{
     HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow, HistorySource,
     HostKind, ImportPreview, ImportedRequest, MessageView, Project, ProjectDetail, ProjectId,
     ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
-    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, TagCount,
+    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SiteMap,
+    SiteMapEntry, TagCount,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 61], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 63], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
+        ("SiteMap.ts", SiteMap::export_to_string(&cfg)?),
+        ("SiteMapEntry.ts", SiteMapEntry::export_to_string(&cfg)?),
         ("AccessCell.ts", AccessCell::export_to_string(&cfg)?),
         ("AccessHeader.ts", AccessHeader::export_to_string(&cfg)?),
         ("AccessReport.ts", AccessReport::export_to_string(&cfg)?),

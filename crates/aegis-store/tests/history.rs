@@ -583,3 +583,76 @@ fn concurrent_writer_and_readers_proceed_without_errors() {
     assert_eq!(db.history_count().unwrap(), 200);
     db.integrity_check().unwrap();
 }
+
+#[test]
+fn site_map_groups_endpoints_by_origin_method_and_path() {
+    let dir = tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let proj = store.create_project("SiteMap").unwrap();
+    let db = store.open_project(&proj.id).unwrap();
+    let mut out = make_exchange(5, Scheme::Http, "other.test", 80, "GET", "/", Some(404));
+    out.in_scope = false;
+    db.record_exchanges(&[
+        make_exchange(
+            1,
+            Scheme::Https,
+            "shop.test",
+            443,
+            "GET",
+            "/item?id=1",
+            Some(200),
+        ),
+        make_exchange(
+            2,
+            Scheme::Https,
+            "shop.test",
+            443,
+            "GET",
+            "/item?id=2",
+            Some(500),
+        ),
+        make_exchange(
+            3,
+            Scheme::Https,
+            "shop.test",
+            443,
+            "POST",
+            "/item",
+            Some(201),
+        ),
+        make_exchange(4, Scheme::Https, "shop.test", 8443, "GET", "/item", None),
+        out,
+    ])
+    .unwrap();
+    let (entries, truncated) = db.site_map().unwrap();
+    assert!(!truncated);
+    let summary: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            (
+                e.host.as_str(),
+                e.port,
+                e.method.as_str(),
+                e.path.as_str(),
+                e.count,
+                e.with_query,
+                e.latest_status,
+                e.in_scope,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("other.test", 80, "GET", "/", 1, 0, Some(404), false),
+            ("shop.test", 443, "GET", "/item", 2, 2, Some(500), true),
+            ("shop.test", 443, "POST", "/item", 1, 0, Some(201), true),
+            ("shop.test", 8443, "GET", "/item", 1, 0, None, true),
+        ]
+    );
+    let newest = entries
+        .iter()
+        .find(|e| e.method == "GET" && e.port == 443)
+        .unwrap();
+    assert_eq!(newest.latest_mime.as_deref(), Some("application/json"));
+}

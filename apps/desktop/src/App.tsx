@@ -46,6 +46,7 @@ import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ScopeView } from "./views/ScopeView";
+import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { StartView } from "./views/StartView";
 
@@ -62,6 +63,7 @@ export type ViewId =
   | "settings";
 
 type ProxyTab = "intercept" | "history" | "settings";
+type TargetTab = "sitemap" | "scope";
 
 interface ToolTab {
   view: ViewId;
@@ -84,6 +86,11 @@ const TOOL_TABS: ToolTab[] = [
   { view: "projects", label: "Projects", icon: "projects", group: true },
   { view: "agents", label: "Agents", icon: "agent" },
   { view: "settings", label: "Settings", icon: "settings", needsProject: true },
+];
+
+const TARGET_TABS: Array<{ id: TargetTab; label: string }> = [
+  { id: "sitemap", label: "Site map" },
+  { id: "scope", label: "Scope" },
 ];
 
 const PROXY_TABS: Array<{ id: ProxyTab; label: string }> = [
@@ -212,6 +219,8 @@ function AppShell({ initial }: AppProps) {
   const prefetched = initial !== undefined;
   const [activeView, setActiveView] = useState<ViewId>("target");
   const [proxyTab, setProxyTab] = useState<ProxyTab>("intercept");
+  // Scope first: a new project is set up there, and the site map is empty until traffic arrives.
+  const [targetTab, setTargetTab] = useState<TargetTab>("scope");
   const [comparerItems, setComparerItems] = useState<ComparerItems>(EMPTY_COMPARER);
   const [accessQueue, setAccessQueue] = useState<{ projectId: ProjectId | null; items: AccessItem[] }>({
     projectId: null,
@@ -697,6 +706,41 @@ function AppShell({ initial }: AppProps) {
     );
   })();
 
+  const renderTarget = (detail: ProjectDetail) => (
+    <>
+      <Tabs
+        label="Target"
+        active={`target-${targetTab}`}
+        onChange={(id) => setTargetTab(id.replace("target-", "") as TargetTab)}
+        tabs={TARGET_TABS.map((t) => ({ id: `target-${t.id}`, label: t.label }))}
+      />
+      <div
+        role="tabpanel"
+        id={`panel-target-${targetTab}`}
+        aria-labelledby={`tab-target-${targetTab}`}
+        className={targetTab === "scope" ? "ws-scroll" : "ws-body"}
+      >
+        {targetTab === "sitemap" && (
+          <SiteMapView
+            key={detail.project.id}
+            projectId={detail.project.id}
+            onSendToRepeater={handleSendToRepeater}
+            onSendToComparer={handleSendToComparer}
+            onSendToAccess={handleSendToAccess}
+          />
+        )}
+        {targetTab === "scope" && (
+          <ScopeView
+            key={detail.project.id}
+            detail={detail}
+            onAddRule={handleAddRule}
+            onRemoveRule={handleRemoveRule}
+          />
+        )}
+      </div>
+    </>
+  );
+
   const renderProxy = (projectId: ProjectId) => (
     <>
       <Tabs
@@ -779,9 +823,7 @@ function AppShell({ initial }: AppProps) {
     const projectId = detail.project.id;
     switch (activeView) {
       case "target":
-        return (
-          <ScopeView key={projectId} detail={detail} onAddRule={handleAddRule} onRemoveRule={handleRemoveRule} />
-        );
+        return renderTarget(detail);
       case "proxy":
         return renderProxy(projectId);
       case "access":
@@ -816,7 +858,7 @@ function AppShell({ initial }: AppProps) {
 
   const workspace =
     hasOpenProject && (activeView === "repeater" || (activeView === "proxy" && proxyTab !== "settings"));
-  const proxyLayout = hasOpenProject && activeView === "proxy";
+  const proxyLayout = hasOpenProject && (activeView === "proxy" || activeView === "target");
 
   if (!started) {
     return (

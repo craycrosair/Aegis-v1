@@ -13,7 +13,7 @@ use aegis_model::{
     CaStatus, ChatContext, ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
     ExchangeView, HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
     ImportPreview, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
-    RepeaterTabView, ScopeRuleInput, ScopeVerdict, TagCount,
+    RepeaterTabView, ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -272,6 +272,14 @@ pub(crate) async fn history_tags(
     id: ProjectId,
 ) -> Result<Vec<TagCount>, AegisError> {
     run(aegis, move |a| a.history_tags(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn site_map(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<SiteMap, AegisError> {
+    run(aegis, move |a| a.site_map(&id)).await
 }
 
 #[tauri::command]

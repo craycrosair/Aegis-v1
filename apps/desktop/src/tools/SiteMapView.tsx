@@ -1,0 +1,467 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatError } from "../App";
+import { historyExchange, repeaterFromExchange, siteMap } from "../api";
+import type { ExchangeView } from "../bindings/ExchangeView";
+import type { HistoryRow } from "../bindings/HistoryRow";
+import type { ProjectId } from "../bindings/ProjectId";
+import type { RepeaterTabView } from "../bindings/RepeaterTabView";
+import type { SiteMap } from "../bindings/SiteMap";
+import type { SiteMapEntry } from "../bindings/SiteMapEntry";
+import { EmptyState, SplitPane } from "../ui/primitives";
+import { ExchangeDetail, type ComparerItem } from "./HistoryView";
+import "./workbench.css";
+
+/** Rows the endpoint table shows for one branch; the filter narrows the rest. */
+export const MAX_TABLE_ROWS = 500;
+
+export interface SiteNode {
+  key: string;
+  label: string;
+  children: SiteNode[];
+  /** Endpoints at exactly this node. */
+  entries: SiteMapEntry[];
+  /** Requests in history at or under this node. */
+  total: number;
+  inScope: boolean;
+}
+
+export function origin(e: Pick<SiteMapEntry, "scheme" | "host" | "port">): string {
+  const host = e.host.includes(":") && !e.host.startsWith("[") ? `[${e.host}]` : e.host;
+  const usual = (e.scheme === "https" && e.port === 443) || (e.scheme === "http" && e.port === 80);
+  return `${e.scheme}://${host}${usual ? "" : `:${e.port}`}`;
+}
+
+interface Building {
+  node: SiteNode;
+  byName: Map<string, Building>;
+}
+
+function child(parent: Building, key: string, label: string): Building {
+  let found = parent.byName.get(label);
+  if (found === undefined) {
+    found = { node: { key, label, children: [], entries: [], total: 0, inScope: false }, byName: new Map() };
+    parent.byName.set(label, found);
+    parent.node.children.push(found.node);
+  }
+  return found;
+}
+
+/**
+ * Turns the flat site map into one tree per origin. A path such as /a/b/c
+ * becomes folders "a/" and "b/" and the endpoint "c"; a request for /a/ sits on
+ * the folder "a/" itself.
+ */
+export function buildTree(entries: SiteMapEntry[]): SiteNode[] {
+  const root: Building = {
+    node: { key: "", label: "", children: [], entries: [], total: 0, inScope: false },
+    byName: new Map(),
+  };
+  for (const e of entries) {
+    const o = origin(e);
+    const trail: Building[] = [child(root, o, o)];
+    let at = trail[0] as Building;
+    if (e.path.startsWith("/")) {
+      const parts = e.path.slice(1).split("/");
+      let key = o;
+      parts.forEach((part, i) => {
+        const last = i === parts.length - 1;
+        if (last && part === "") return;
+        const label = last ? part : `${part}/`;
+        key = `${key}/${part}`;
+        at = child(at, last ? key : `${key}/`, label);
+        trail.push(at);
+      });
+    } else {
+      at = child(at, `${o} ${e.path}`, e.path);
+      trail.push(at);
+    }
+    at.node.entries.push(e);
+    for (const b of trail) {
+      b.node.total += e.count;
+      b.node.inScope ||= e.in_scope;
+    }
+  }
+  const sort = (nodes: SiteNode[]) => {
+    // Folders first, then endpoints, each by name.
+    nodes.sort((a, b) => {
+      const fa = a.children.length > 0 ? 0 : 1;
+      const fb = b.children.length > 0 ? 0 : 1;
+      return fa - fb || a.label.localeCompare(b.label);
+    });
+    for (const n of nodes) sort(n.children);
+  };
+  // Origins keep the engine's order (host, port, scheme); what is under each is sorted.
+  for (const o of root.node.children) sort(o.children);
+  return root.node.children;
+}
+
+/** Every endpoint at or under a node. */
+export function endpointsUnder(node: SiteNode): SiteMapEntry[] {
+  const out: SiteMapEntry[] = [];
+  const walk = (n: SiteNode) => {
+    out.push(...n.entries);
+    for (const c of n.children) walk(c);
+  };
+  walk(node);
+  return out;
+}
+
+export function matchesFilter(e: SiteMapEntry, filter: string, scopeOnly: boolean): boolean {
+  if (scopeOnly && !e.in_scope) return false;
+  const f = filter.trim().toLowerCase();
+  if (f === "") return true;
+  return `${origin(e)}${e.path}`.toLowerCase().includes(f) || e.method.toLowerCase() === f;
+}
+
+function TreeBranch(props: {
+  node: SiteNode;
+  depth: number;
+  open: ReadonlySet<string>;
+  selected: string | null;
+  onToggle: (key: string) => void;
+  onSelect: (node: SiteNode) => void;
+}) {
+  const { node } = props;
+  const expanded = props.open.has(node.key);
+  const hasChildren = node.children.length > 0;
+  return (
+    <li>
+      <div className={`sitemap-row${props.selected === node.key ? " selected" : ""}${node.inScope ? "" : " out-of-scope"}`}>
+        {hasChildren ? (
+          <button
+            type="button"
+            className="sitemap-toggle"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${node.label}`}
+            onClick={() => props.onToggle(node.key)}
+          >
+            {expanded ? "▾" : "▸"}
+          </button>
+        ) : (
+          <span className="sitemap-toggle" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          className="sitemap-label mono"
+          aria-pressed={props.selected === node.key}
+          onClick={() => props.onSelect(node)}
+        >
+          {node.label}
+        </button>
+        <span className="muted mono sitemap-count">{node.total}</span>
+      </div>
+      {hasChildren && expanded && (
+        <ul className="sitemap-tree">
+          {node.children.map((c) => (
+            <TreeBranch key={c.key} {...props} node={c} depth={props.depth + 1} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** Target's site map: what the proxy and the tools have seen, as a tree. */
+export function SiteMapView(props: {
+  projectId: ProjectId;
+  onSendToRepeater: (tab: RepeaterTabView) => void;
+  onSendToComparer?: (item: ComparerItem) => void;
+  onSendToAccess?: (row: HistoryRow) => void;
+}) {
+  const { projectId } = props;
+  const [map, setMap] = useState<SiteMap | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState("");
+  const [scopeOnly, setScopeOnly] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ExchangeView | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const mounted = useRef(true);
+  const detailSeq = useRef(0);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    siteMap(projectId).then(
+      (m) => {
+        if (!mounted.current) return;
+        setMap(m);
+        setLoadError(null);
+        setLoading(false);
+      },
+      (e: unknown) => {
+        if (!mounted.current) return;
+        setLoadError(formatError(e));
+        setLoading(false);
+      },
+    );
+  }, [projectId]);
+
+  useEffect(() => {
+    siteMap(projectId).then(
+      (m) => {
+        if (!mounted.current) return;
+        setMap(m);
+        setLoading(false);
+      },
+      (e: unknown) => {
+        if (!mounted.current) return;
+        setLoadError(formatError(e));
+        setLoading(false);
+      },
+    );
+  }, [projectId]);
+
+  const visible = useMemo(
+    () => (map === null ? [] : map.entries.filter((e) => matchesFilter(e, filter, scopeOnly))),
+    [map, filter, scopeOnly],
+  );
+  const tree = useMemo(() => buildTree(visible), [visible]);
+  const filtering = filter.trim() !== "" || scopeOnly;
+
+  const findNode = (nodes: SiteNode[], key: string): SiteNode | null => {
+    for (const n of nodes) {
+      if (n.key === key) return n;
+      const found = findNode(n.children, key);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  const selectedNode = selected === null ? null : findNode(tree, selected);
+  const rows = selectedNode === null ? visible : endpointsUnder(selectedNode);
+
+  const showExchange = (entry: SiteMapEntry) => {
+    const seq = ++detailSeq.current;
+    setDetailError(null);
+    historyExchange(projectId, entry.latest_id).then(
+      (view) => {
+        if (mounted.current && seq === detailSeq.current) setDetail(view);
+      },
+      (e: unknown) => {
+        if (mounted.current && seq === detailSeq.current) setDetailError(formatError(e));
+      },
+    );
+  };
+
+  const sendToRepeater = async () => {
+    if (detail === null) return;
+    setSending(true);
+    try {
+      const tab = await repeaterFromExchange(projectId, detail.row.id);
+      if (mounted.current) props.onSendToRepeater(tab);
+    } catch (e) {
+      if (mounted.current) setDetailError(formatError(e));
+    } finally {
+      if (mounted.current) setSending(false);
+    }
+  };
+
+  const toggle = (key: string) =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const expandAll = () => {
+    const keys = new Set<string>();
+    const walk = (nodes: SiteNode[]) => {
+      for (const n of nodes) {
+        if (n.children.length > 0) keys.add(n.key);
+        walk(n.children);
+      }
+    };
+    walk(tree);
+    setOpen(keys);
+  };
+
+  if (map === null) {
+    return (
+      <div className="ws-intro">
+        {loadError !== null ? (
+          <p className="notice notice-error" role="alert">
+            {loadError}
+          </p>
+        ) : (
+          <p className="muted">Loading the site map…</p>
+        )}
+      </div>
+    );
+  }
+
+  if (map.entries.length === 0) {
+    return (
+      <EmptyState icon="target" title="Nothing seen yet">
+        The site map fills in as traffic goes through the proxy, Repeater and the other tools. Start the proxy and
+        browse the target, then refresh.
+        <button type="button" className="btn btn-sm sitemap-refresh" onClick={load}>
+          Refresh
+        </button>
+      </EmptyState>
+    );
+  }
+
+  const branch = (
+    <div className="panel sitemap-panel">
+      <div className="sitemap-tools">
+        <input
+          className="text-input"
+          aria-label="Filter the site map by host, path or method"
+          placeholder="Filter by host, path or method"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <label className="sitemap-check">
+          <input type="checkbox" checked={scopeOnly} onChange={(e) => setScopeOnly(e.target.checked)} />
+          In scope only
+        </label>
+        <button type="button" className="btn btn-sm" onClick={expandAll}>
+          Expand all
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => setOpen(new Set())}>
+          Collapse all
+        </button>
+        <button type="button" className="btn btn-sm" disabled={loading} onClick={load}>
+          Refresh
+        </button>
+      </div>
+      {loadError !== null && (
+        <p className="notice notice-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {map.truncated && (
+        <p className="notice notice-caution">
+          History holds more endpoints than the site map lists. Filter History to see the rest.
+        </p>
+      )}
+      {tree.length === 0 ? (
+        <p className="muted">{filtering ? "Nothing matches the filter." : "Nothing to show."}</p>
+      ) : (
+        <ul className="sitemap-tree sitemap-root" aria-label="Site map">
+          {tree.map((n) => (
+            <TreeBranch
+              key={n.key}
+              node={n}
+              depth={0}
+              open={filtering ? new Set([...open, ...collectKeys(tree)]) : open}
+              selected={selected}
+              onToggle={toggle}
+              onSelect={(node) => {
+                setSelected(node.key === selected ? null : node.key);
+                setDetail(null);
+              }}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  const shown = rows.slice(0, MAX_TABLE_ROWS);
+  const table = (
+    <div className="panel">
+      <div className="panel-head">
+        {selectedNode === null ? "All endpoints" : selectedNode.label} · {rows.length}{" "}
+        {rows.length === 1 ? "endpoint" : "endpoints"}
+        {rows.length > MAX_TABLE_ROWS ? `, first ${MAX_TABLE_ROWS} shown` : ""}
+      </div>
+      <div className="table-wrap sitemap-table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Method</th>
+              <th scope="col">URL</th>
+              <th scope="col">Requests</th>
+              <th scope="col">Last status</th>
+              <th scope="col">Type</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((e) => {
+              const id = `${origin(e)} ${e.method} ${e.path}`;
+              const active = detail !== null && detail.row.id === e.latest_id;
+              return (
+                <tr key={id} className={active ? "selected" : undefined}>
+                  <td className="mono">{e.method}</td>
+                  <td className="mono sitemap-url">
+                    <button
+                      type="button"
+                      className="link-btn"
+                      aria-label={`Show the latest ${e.method} ${origin(e)}${e.path}`}
+                      onClick={() => showExchange(e)}
+                    >
+                      {origin(e)}
+                      {e.path}
+                      {e.with_query > 0 ? " ?…" : ""}
+                    </button>
+                  </td>
+                  <td className="mono">{e.count}</td>
+                  <td className="mono">{e.latest_status ?? "—"}</td>
+                  <td className="mono muted">{e.latest_mime ?? ""}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const message =
+    detail !== null ? (
+      <ExchangeDetail
+        key={detail.row.id}
+        projectId={projectId}
+        view={detail}
+        sending={sending}
+        onAnnotated={(row) => setDetail((d) => (d === null ? d : { ...d, row }))}
+        onSendToRepeater={() => void sendToRepeater()}
+        onSendToComparer={props.onSendToComparer}
+        onSendToAccess={props.onSendToAccess}
+      />
+    ) : (
+      <div className="panel">
+        <p className="muted sitemap-hint">Pick an endpoint to see its latest request and response.</p>
+        {detailError !== null && (
+          <p className="notice notice-error" role="alert">
+            {detailError}
+          </p>
+        )}
+      </div>
+    );
+
+  return (
+    <SplitPane
+      direction="row"
+      initial={30}
+      label="Resize the site map tree"
+      a={branch}
+      b={<SplitPane direction="column" initial={45} label="Resize the endpoint table" a={table} b={message} />}
+    />
+  );
+}
+
+function collectKeys(nodes: SiteNode[]): string[] {
+  const keys: string[] = [];
+  const walk = (ns: SiteNode[]) => {
+    for (const n of ns) {
+      if (n.children.length > 0) keys.push(n.key);
+      walk(n.children);
+    }
+  };
+  walk(nodes);
+  return keys;
+}

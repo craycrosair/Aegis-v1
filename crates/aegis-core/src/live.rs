@@ -14,7 +14,7 @@ use aegis_model::{
     AegisError, CaProtection, CaState, CaStatus, ErrorCode, ExchangeAnnotation, ExchangeView,
     HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow,
     ProjectId, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion,
-    TagCount,
+    SiteMap, TagCount,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
@@ -590,6 +590,13 @@ impl Aegis {
                 count: t.count,
             })
             .collect())
+    }
+
+    /// Every endpoint in the project's history, grouped by origin, method and
+    /// path without its query string.
+    pub fn site_map(&self, id: &ProjectId) -> Result<SiteMap> {
+        let (entries, truncated) = self.db(id)?.site_map().map_err(from_store)?;
+        Ok(SiteMap { entries, truncated })
     }
 
     // ---- Repeater ----------------------------------------------------------

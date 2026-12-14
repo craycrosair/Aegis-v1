@@ -382,7 +382,7 @@ export interface ComparerItem {
   text: string;
 }
 
-function ExchangeDetail(props: {
+export function ExchangeDetail(props: {
   projectId: ProjectId;
   view: ExchangeView;
   onSendToRepeater: () => void;

@@ -25,6 +25,7 @@ import {
   repeaterSave,
   repeaterSend,
   repeaterTabs,
+  siteMap,
 } from "../api";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HeldItem } from "../bindings/HeldItem";
@@ -41,8 +42,11 @@ import { scopeLabel, tabFor } from "./ImportPanel";
 import type { ImportPreview } from "../bindings/ImportPreview";
 import { AccessView, MAX_ACCESS_REQUESTS, accessItem, addToQueue, roleProblem, type AccessItem } from "./AccessView";
 import type { AccessReport } from "../bindings/AccessReport";
+import { SiteMapView, buildTree, endpointsUnder, matchesFilter, origin } from "./SiteMapView";
+import type { SiteMapEntry } from "../bindings/SiteMapEntry";
 
 vi.mock("../api", () => ({
+  siteMap: vi.fn(),
   accessRoles: vi.fn(),
   accessRoleSave: vi.fn(),
   accessRoleDelete: vi.fn(),
@@ -831,5 +835,84 @@ describe("Access testing", () => {
     render(<AccessView projectId="p1" queue={[]} onQueueChange={vi.fn()} />);
     expect(await screen.findByText("Add requests from history first.")).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Run access test" }).disabled).toBe(true);
+  });
+});
+
+describe("Site map", () => {
+  const entry = (over: Partial<SiteMapEntry>): SiteMapEntry => ({
+    scheme: "https",
+    host: "shop.example.test",
+    port: 443,
+    method: "GET",
+    path: "/",
+    count: 1,
+    with_query: 0,
+    latest_id: 1,
+    latest_status: 200,
+    latest_mime: "text/html",
+    in_scope: true,
+    ...over,
+  });
+
+  it("builds one tree per origin with folders before endpoints", () => {
+    const entries = [
+      entry({ path: "/", latest_id: 1 }),
+      entry({ path: "/api/items", count: 3, latest_id: 2 }),
+      entry({ path: "/api/items", method: "POST", latest_id: 3 }),
+      entry({ path: "/api/", latest_id: 4 }),
+      entry({ path: "/about", latest_id: 5 }),
+      entry({ scheme: "http", host: "zz.test", port: 8080, path: "/x", in_scope: false, latest_id: 6 }),
+    ];
+    const tree = buildTree(entries);
+    expect(tree.map((n) => n.label)).toEqual(["https://shop.example.test", "http://zz.test:8080"]);
+    const shop = tree[0];
+    if (shop === undefined) throw new Error("fixture");
+    expect(shop.total).toBe(7);
+    expect(shop.entries.map((e) => e.latest_id)).toEqual([1]);
+    expect(shop.children.map((n) => n.label)).toEqual(["api/", "about"]);
+    const api = shop.children[0];
+    if (api === undefined) throw new Error("fixture");
+    expect(api.entries.map((e) => e.latest_id)).toEqual([4]);
+    expect(api.children.map((n) => [n.label, n.entries.length])).toEqual([["items", 2]]);
+    expect(endpointsUnder(api).map((e) => e.latest_id)).toEqual([4, 2, 3]);
+    expect(tree[1]?.inScope).toBe(false);
+    expect(origin({ scheme: "https", host: "a.test", port: 8443 })).toBe("https://a.test:8443");
+    expect(origin({ scheme: "http", host: "::1", port: 80 })).toBe("http://[::1]");
+  });
+
+  it("filters by text, method and scope", () => {
+    const e = entry({ path: "/login" });
+    expect(matchesFilter(e, "LOGIN", false)).toBe(true);
+    expect(matchesFilter(e, "get", false)).toBe(true);
+    expect(matchesFilter(e, "post", false)).toBe(false);
+    expect(matchesFilter({ ...e, in_scope: false }, "", true)).toBe(false);
+  });
+
+  it("shows the tree and the latest exchange of an endpoint", async () => {
+    vi.mocked(siteMap).mockResolvedValue({
+      entries: [entry({ path: "/api/items", latest_id: 9, count: 2 })],
+      truncated: false,
+    });
+    vi.mocked(historyExchange).mockResolvedValue({
+      row: row(9, { path: "/api/items" }),
+      request: { head: "GET /api/items HTTP/1.1\r\nHost: shop.example.test", body: null },
+      response: { head: "HTTP/1.1 200 OK", body: null },
+      original_request: null,
+      original_response: null,
+    } as unknown as ExchangeView);
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
+    const tree = await screen.findByRole("list", { name: "Site map" });
+    fireEvent.click(within(tree).getByRole("button", { name: "Expand https://shop.example.test" }));
+    fireEvent.click(within(tree).getByRole("button", { name: "Expand api/" }));
+    fireEvent.click(within(tree).getByRole("button", { name: "items" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show the latest GET https://shop.example.test/api/items" }));
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 9));
+    expect(await screen.findByRole("button", { name: "Send to Repeater" })).toBeTruthy();
+  });
+
+  it("explains an empty site map", async () => {
+    vi.mocked(siteMap).mockResolvedValue({ entries: [], truncated: false });
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
+    expect(await screen.findByText("Nothing seen yet")).toBeTruthy();
   });
 });

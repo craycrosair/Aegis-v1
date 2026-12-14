@@ -32,6 +32,7 @@ import type { ProjectId } from "./bindings/ProjectId";
 import type { ProjectSettings } from "./bindings/ProjectSettings";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import type { ScopeVerdict } from "./bindings/ScopeVerdict";
+import type { SiteMap } from "./bindings/SiteMap";
 import type { TagCount } from "./bindings/TagCount";
 
 export function appInfo(): Promise<AppInfo> {
@@ -182,6 +183,11 @@ export function historyAnnotate(
 /** Every tag in the project, with how many exchanges carry it. */
 export function historyTags(id: ProjectId): Promise<TagCount[]> {
   return invoke<TagCount[]>("history_tags", { id });
+}
+
+/** Every endpoint in history, grouped by origin, method and path. */
+export function siteMap(id: ProjectId): Promise<SiteMap> {
+  return invoke<SiteMap>("site_map", { id });
 }
 
 // Environments: variables Repeater writes into a request where it says {{name}}.

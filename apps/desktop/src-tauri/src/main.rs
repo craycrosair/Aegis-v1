@@ -109,6 +109,7 @@ fn main() -> ExitCode {
             commands::history_exchange,
             commands::history_annotate,
             commands::history_tags,
+            commands::site_map,
             commands::env_list,
             commands::env_save,
             commands::env_delete,
