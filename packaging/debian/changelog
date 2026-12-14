@@ -1,3 +1,16 @@
+aegis (0.5.0) unstable; urgency=medium
+
+  * Scanner: passive checks on captured traffic (security headers, cookie
+    flags, CORS, cleartext credentials and more) and an active, scope-gated,
+    GET-only scanner for reflected input, SQL errors and open redirects.
+  * Crawl: a bounded, in-scope, breadth-first site walk that fills the site
+    map and runs the passive checks on every page.
+  * Sequencer: Shannon-entropy analysis of session-token randomness.
+  * Reports: export scanner findings as HTML or XML.
+  * Organizer: a worklist of saved requests with title, note and state.
+
+ -- craycrosair <craycrosair@gmail.com>  Mon, 14 Dec 2026 23:30:00 +0530
+
 aegis (0.4.0) unstable; urgency=medium
 
   * Access tab: replay requests from history as other users or as nobody,
