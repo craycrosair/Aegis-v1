@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Terminating the browser's TLS with a leaf from the Aegis CA.
 
 use std::sync::{Arc, PoisonError, RwLock};

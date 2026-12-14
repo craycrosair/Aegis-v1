@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! `Egress::open`: a raw stream to an in-scope destination, for the proxy and
 //! Repeater. Same checks as `send`, then the caller owns the bytes.
 

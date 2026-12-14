@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 export interface Column<T> {

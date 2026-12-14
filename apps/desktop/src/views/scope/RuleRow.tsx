@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useRef } from "react";
 import type { HostKind } from "../../bindings/HostKind";
 import type { ScopeRule } from "../../bindings/ScopeRule";

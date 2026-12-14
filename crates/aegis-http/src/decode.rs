@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 use std::io::Read;
 
 /// Why a stored body could not be shown decoded. The raw bytes stay stored

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! HTTP/1.1 as bytes. Aegis forwards and stores what was sent, so this codec
 //! never rewrites a message it parses: a parsed head keeps its exact bytes, and
 //! bodies are copied as they arrive while a decoded copy is kept for history.

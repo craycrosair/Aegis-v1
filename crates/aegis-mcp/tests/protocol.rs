@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Drives the real `aegis-mcp` binary over stdio with hand-written JSON-RPC, for
 //! both supported protocol revisions (acceptance criteria AC-04, AC-05).
 

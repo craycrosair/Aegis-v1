@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! SEC-1: a scope change stops whatever was authorised before it.
 //!
 //! No test here waits for a clock to decide anything: each change is made from

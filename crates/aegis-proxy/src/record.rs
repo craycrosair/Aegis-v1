@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! What the proxy and Repeater hand to the engine for history. The proxy
 //! cannot write to the database itself: `aegis-core` implements [`Recorder`].
 //! The attempt is recorded before anything is sent (known gap F6), then

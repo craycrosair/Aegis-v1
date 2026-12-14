@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Declaring the commands makes each one require an explicit capability.
     let manifest = tauri_build::AppManifest::new().commands(&[

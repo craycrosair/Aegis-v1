@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Checks the project skills in .claude/skills.
 
 Vendored files must equal the reviewed upstream bytes once the marked local

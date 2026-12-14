@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import { interceptDecide, interceptGet, interceptList, interceptSet, proxyStatus } from "../api";

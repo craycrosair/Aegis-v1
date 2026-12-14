@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The intercepting proxy (`docs/WP3_DESIGN.md`, ADR-0010 to ADR-0016).
 //!
 //! The operator's browser connects to a loopback listener. A CONNECT to a

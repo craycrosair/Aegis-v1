@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import type { IconName } from "../../ui/Icon";
 
 export type SettingsSectionId =

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Prove the guards bite (AC-09, AC-11): plant each violation in a temporary copy
 # of the repository and require the matching check to fail for the right reason.
 set -euo pipefail

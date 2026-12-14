@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useId, useRef, type KeyboardEvent } from "react";
 import { Icon } from "../../ui/Icon";
 import type { SettingsSectionDef, SettingsSectionId } from "./sections";

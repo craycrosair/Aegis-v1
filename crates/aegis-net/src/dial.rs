@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The only code in Aegis that resolves names or opens outbound sockets.
 //! The boundary check refuses this attribute anywhere else.
 #![allow(clippy::disallowed_methods)]

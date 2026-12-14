@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 use std::sync::Arc;
 
 use aegis_model::{ProjectId, ProjectSettings};

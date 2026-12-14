@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Coverage-guided fuzzing of aegis-scope. Local only.
 #   rustup toolchain install nightly && cargo +nightly install cargo-fuzz
 #   scripts/fuzz-scope.sh [seconds, default 120]

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! P4, second half: the same measurements through the real store API.
 //!
 //! `cargo run --release -p aegis-store --example store_bench -- <rows>`

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Where the key that seals the CA key lives when a desktop keyring exists.
 
 use std::{

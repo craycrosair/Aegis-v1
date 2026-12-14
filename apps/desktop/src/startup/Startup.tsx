@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Loading screen: shown until the two read-only startup commands have answered.
 // Plain on purpose: no animation and no artwork.
 import { useEffect, useState } from "react";

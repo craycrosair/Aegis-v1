@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Startup } from "./startup/Startup";

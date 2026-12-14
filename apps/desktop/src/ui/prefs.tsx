@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
 /** Guided shows explanations and next steps; Expert hides them. Same features either way. */

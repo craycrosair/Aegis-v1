@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useId, useRef, useState } from "react";
 import type { LoadState, ViewId } from "../App";
 import type { AppInfo } from "../bindings/AppInfo";

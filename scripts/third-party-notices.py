@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Write THIRD_PARTY_NOTICES.md for the components Aegis ships.
 
 Rust: crates compiled into the shipped binaries (aegis-desktop, aegis-mcp) for

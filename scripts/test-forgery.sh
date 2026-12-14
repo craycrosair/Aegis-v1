@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # SEC-1 / F1: show that a crate outside the engine cannot make permission to send.
 #
 # A throwaway crate that depends on aegis-scope and aegis-net, as any downstream

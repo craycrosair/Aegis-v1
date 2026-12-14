@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Local fixtures: servers on loopback, a scripted resolver, test certificates.
 //! Listeners are needed here, so the socket bans are lifted for this file only.
 #![allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::expect_used)]

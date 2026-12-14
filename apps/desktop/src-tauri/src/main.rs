@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Aegis desktop shell. Commands are thin calls into `aegis-core`.
 
 mod agent_socket;

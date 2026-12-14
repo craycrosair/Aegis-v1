@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Strict parsing of destinations.
 //!
 //! Deliberately narrower than browsers: input that two parsers could read

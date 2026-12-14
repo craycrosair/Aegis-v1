@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Text forms of messages for Intercept and Repeater, and the checks an
 //! edited message must pass before it is sent. Edited text is parsed
 //! leniently (a person typed it) and then checked strictly, exactly like a

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // UI verification: drives the built frontend in the system Chromium with the Tauri
 // IPC replaced by local fixtures. Checks behaviour, console, layout overflow and
 // that no request leaves localhost, then saves screenshots as evidence.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Intercepted HTTP/2: the browser and the server both speak h2 (ALPN is
 //! mirrored), and each browser stream becomes one upstream stream on a single
 //! connection opened for this browser connection only. Streams are checked

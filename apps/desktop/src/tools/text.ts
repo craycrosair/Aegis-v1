@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Helpers shared by the Proxy, Intercept, History and Repeater screens.
 
 /**

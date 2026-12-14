@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import type { ReactNode } from "react";
 import { formatTimestamp, type CurrentProjectState, type LoadState } from "../App";
 import type { AppInfo } from "../bindings/AppInfo";

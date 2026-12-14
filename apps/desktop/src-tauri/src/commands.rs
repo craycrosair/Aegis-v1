@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Project, scope, CA, proxy, Intercept, history, Repeater and browser
 //! commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.

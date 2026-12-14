@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Integration: storage, scope and egress together, as the app will use them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

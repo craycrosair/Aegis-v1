@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import type { ReactNode } from "react";
 
 /** Raw HTTP text with line numbers and light syntax colour. Text only: never parsed as HTML. */

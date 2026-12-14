@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The app side of the agent channel: a user-only Unix socket.
 //!
 //! Lifecycle rules (docs/MCP_INTEGRATION.md §1):

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The only outbound network path in Aegis (ADR-0003).
 //!
 //! One request runs: read the current scope → match the URL → wait for the rate

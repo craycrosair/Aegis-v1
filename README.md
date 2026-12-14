@@ -37,6 +37,8 @@ Run every check with `scripts/check.sh`.
 
 ## Licence
 
+Copyright (c) 2026 craycrosair. All rights reserved.
+
 Aegis is **proprietary software. All rights reserved.** This repository is
 public for continuous-integration convenience only. Its visibility grants no
 right to use, copy, modify, redistribute or commercially exploit the code. See

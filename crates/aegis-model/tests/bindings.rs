@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! TypeScript binding generation and drift check for `aegis-model`.
 
 use std::collections::BTreeSet;

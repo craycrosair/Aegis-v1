@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Shared by e2e/ui.mjs and e2e/a11y.mjs: serves the built frontend under the production
 // CSP and provides the mocked Tauri IPC. Nothing here talks to a network host.
 import assert from "node:assert/strict";

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Proxy and Repeater capture (M1): exchanges recorded attempt-first with their
 //! bodies, then completed with the response; the detail view; intercept
 //! settings; Repeater tabs.

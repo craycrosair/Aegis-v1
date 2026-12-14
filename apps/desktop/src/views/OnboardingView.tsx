@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useState, type FormEvent } from "react";
 import { formatError } from "../App";
 import { scopeCheck } from "../api";

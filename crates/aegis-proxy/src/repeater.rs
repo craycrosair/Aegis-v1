@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Repeater: one request, written by the operator, sent to an in-scope
 //! target through the egress gate and recorded in history.
 //!

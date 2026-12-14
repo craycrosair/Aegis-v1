@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The live side of the engine (M1): the interception CA, the proxy of the
 //! project being worked on, Intercept, history views and Repeater.
 //!

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Whatever the input, a decision to allow must respect the rules below.
 //! Input: a URL, then a redirect target, then raw bytes for resolved addresses,
 //! separated by newlines.

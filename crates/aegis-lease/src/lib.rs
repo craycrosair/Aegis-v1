@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Revocable permission (SEC-1). Everything an authorisation allows is done
 //! inside [`Lease::run`], and every change of permissions goes through
 //! [`Authority::revoke`], so the two can never interleave.

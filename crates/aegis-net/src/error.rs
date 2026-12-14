@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 use aegis_model::ErrorCode;
 use aegis_scope::{Denied, ParseError};
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Client side of the agent socket. Unix socket only; it reaches nothing else.
 
 use std::{ffi::OsStr, time::Duration};

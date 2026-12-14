@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Targeted mutation check: weaken one security rule at a time in a throwaway
 copy of the repository and require the scope, network, engine or store tests to
 fail.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! SEC-1 at the engine: every change of permissions revokes, nothing else does,
 //! and one project never revokes another's.
 

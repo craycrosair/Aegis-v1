@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import type { LoadState, ViewId } from "../../App";
 import type { BridgeStatus } from "../../bindings/BridgeStatus";
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The integrity check must not report corruption merely because the index was
 //! reorganised by writes since this process last searched it.
 

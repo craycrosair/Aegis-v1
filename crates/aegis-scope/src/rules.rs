@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Scope rules: validation to canonical form and matching.
 
 use std::net::IpAddr;

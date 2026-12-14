@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The proxy's listening socket: the one place outside `aegis-net` that may
 //! bind (ADR-0016). It binds the IPv4 loopback address only, so nothing on the
 //! network can reach the proxy (SR-25, AT-11).

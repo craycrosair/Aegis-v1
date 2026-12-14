@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Firefox ESR and Chromium with Aegis profiles (ADR-0017).
 
 use std::sync::Arc;

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The interception certificate authority (ADR-0007, `docs/WP3_DESIGN.md`
 //! section 7).
 //!

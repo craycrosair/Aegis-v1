@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Public-address behaviour without any real network. Run only through
 //! `scripts/test-netns.sh`, which gives these addresses to the loopback device
 //! of an isolated network namespace.

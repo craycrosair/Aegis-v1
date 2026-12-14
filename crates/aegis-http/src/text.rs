@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The editable text form of a message: what Intercept and Repeater show and
 //! take back. Unlike the proxy path this parse is lenient about line endings,
 //! because people type into it; what it produces is still checked strictly

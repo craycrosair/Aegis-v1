@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! M1 capture: attempt-first recording with bodies, detail, full-text search
 //! and the new filters, intercept settings, Repeater tabs, and the upgrade of a
 //! version 1 project database.

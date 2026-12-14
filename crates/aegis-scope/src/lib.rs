@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Every authorisation decision Aegis makes. Pure: no I/O.
 //!
 //! Two stages, each yielding a type that only this crate can construct:

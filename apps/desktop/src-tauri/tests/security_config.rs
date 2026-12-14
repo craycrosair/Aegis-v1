@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! AC-10: the WebView's privileges are exactly what is committed here.
 
 // Test code: a failed assumption should fail the test loudly.

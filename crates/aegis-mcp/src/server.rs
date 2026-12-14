@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The MCP surface: exactly one read-only tool.
 
 use std::{borrow::Cow, ffi::OsString, sync::Arc};

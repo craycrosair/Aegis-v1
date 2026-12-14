@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! SQLite persistence: project registry, isolated project databases, history, and audit log.
 
 mod capture;

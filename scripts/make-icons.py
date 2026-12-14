@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Draw the plain Aegis text-mark icons at the freedesktop sizes.
 
 The mark is a neutral rounded square with the word "Aegis" in Inter Bold. Below

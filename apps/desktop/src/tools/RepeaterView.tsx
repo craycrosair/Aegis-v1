@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import { historyExchange, repeaterDelete, repeaterSave, repeaterSend, repeaterTabs } from "../api";

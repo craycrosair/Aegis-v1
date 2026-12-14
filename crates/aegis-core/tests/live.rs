@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! M1 through the real engine: CA lifecycle, the proxy of a project writing
 //! history, history search and detail with decoding, Intercept, Repeater and
 //! scope refusal, archive stopping the proxy, and projects kept apart.

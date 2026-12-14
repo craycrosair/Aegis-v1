@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # SR-28: prove what the delegation jail can and cannot reach.
 #
 # A stand-in `agy` is put first on PATH, so the unmodified wrapper runs it inside

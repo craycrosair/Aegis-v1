@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Agent IPC protocol types, framing, and socket path helpers.
 //!
 //! This crate performs framing and path resolution only; it never opens or binds sockets.

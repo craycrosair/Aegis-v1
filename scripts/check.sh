@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 craycrosair
+# SPDX-License-Identifier: LicenseRef-Proprietary
 # Single source of truth for local and CI verification checks.
 set -euo pipefail
 
@@ -35,6 +37,8 @@ step "cargo clippy" cargo clippy --workspace --all-targets --locked -- -D warnin
 step "cargo test" cargo test --workspace --locked
 step "check-boundaries" python3 -I scripts/check-boundaries.py .
 step "check-skills" python3 -I scripts/check-skills.py
+step "no-stub" python3 -I scripts/check-no-stub.py .
+step "licensing" bash scripts/check-licensing.sh
 step "test-guards" bash scripts/test-guards.sh
 step "test-forgery" bash scripts/test-forgery.sh
 step "test-netns" bash scripts/test-netns.sh

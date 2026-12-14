@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// Hard caps on what one message may use (SR-06).

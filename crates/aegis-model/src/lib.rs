@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Shared Aegis domain and wire types. This crate performs no I/O.
 
 use serde::{Deserialize, Serialize};

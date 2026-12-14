@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use crate::head::{HeadReader, Header, ParseError, RequestHead, ResponseHead};
