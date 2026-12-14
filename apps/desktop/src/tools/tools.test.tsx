@@ -6,6 +6,9 @@ import {
   caCreate,
   caStatus,
   browserStatus,
+  envList,
+  envSave,
+  envSetActive,
   historyAnnotate,
   historyExchange,
   historyQuery,
@@ -28,6 +31,7 @@ import { ProxyView } from "./ProxyView";
 import { RepeaterView, syncHost } from "./RepeaterView";
 import { formatBytes, headerLines, parsePort, restoreLineEndings } from "./text";
 import { VirtualTable } from "./VirtualTable";
+import { environmentProblem } from "./EnvironmentsPanel";
 
 vi.mock("../api", () => ({
   caStatus: vi.fn(),
@@ -45,6 +49,10 @@ vi.mock("../api", () => ({
   historyQuery: vi.fn(),
   historyExchange: vi.fn(),
   historyAnnotate: vi.fn(),
+  envList: vi.fn(),
+  envSave: vi.fn(),
+  envDelete: vi.fn(),
+  envSetActive: vi.fn(),
   historyTags: vi.fn(),
   repeaterTabs: vi.fn(),
   repeaterSave: vi.fn(),
@@ -97,6 +105,7 @@ function row(id: number, over: Partial<HistoryRow> = {}): HistoryRow {
 beforeEach(() => {
   vi.mocked(proxyStatus).mockResolvedValue(RUNNING);
   vi.mocked(historyTags).mockResolvedValue([]);
+  vi.mocked(envList).mockResolvedValue({ active: null, environments: [] });
 });
 
 afterEach(() => {
@@ -406,6 +415,8 @@ describe("RepeaterView", () => {
       duration_ms: 31,
       response: { http_version: "HTTP/1.1", status: 404, text: "HTTP/1.1 404 Not Found\r\n\r\nnope", body_size: 4, body_truncated: false },
       error: null,
+      variables_used: [],
+      variables_unset: [],
     });
     render(
         <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />,
@@ -422,6 +433,107 @@ describe("RepeaterView", () => {
     );
     expect((await screen.findByRole("status")).textContent).toContain("HTTP/1.1 404");
     expect(screen.getByLabelText("Response").textContent).toContain("nope");
+  });
+});
+
+describe("Repeater environments", () => {
+  const LAB = {
+    id: 4,
+    name: "Lab",
+    variables: [
+      { name: "target", value: "lab.test", secret: false },
+      { name: "token", value: "Bearer s3cret", secret: true },
+    ],
+  };
+
+  it("checks names before saving", () => {
+    expect(environmentProblem({ id: 0, name: " ", variables: [] })).toBe("An environment needs a name.");
+    expect(environmentProblem({ id: 0, name: "a", variables: [{ name: "1x", value: "", secret: false }] })).toContain(
+      "is not a variable name",
+    );
+    expect(
+      environmentProblem({
+        id: 0,
+        name: "a",
+        variables: [
+          { name: "x", value: "", secret: false },
+          { name: "x", value: "", secret: false },
+        ],
+      }),
+    ).toBe('Two variables are called "x".');
+    expect(environmentProblem(LAB)).toBeNull();
+  });
+
+  it("creates an environment, keeps secrets masked and makes it active", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    const saved = { active: null, environments: [{ ...LAB }] };
+    vi.mocked(envSave).mockResolvedValue(saved);
+    vi.mocked(envSetActive).mockResolvedValue({ ...saved, active: 4 });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Variables" }));
+    const panel = screen.getByRole("region", { name: "Environments" });
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Lab" } });
+    fireEvent.change(within(panel).getByLabelText("Name of variable 1"), { target: { value: "target" } });
+    fireEvent.change(within(panel).getByLabelText("Value of target"), { target: { value: "lab.test" } });
+    fireEvent.click(within(panel).getByRole("button", { name: /Add variable/ }));
+    fireEvent.change(within(panel).getByLabelText("Name of variable 2"), { target: { value: "token" } });
+    fireEvent.click(within(panel).getByLabelText("token is secret"));
+    const secret = within(panel).getByLabelText("Value of token") as HTMLInputElement;
+    expect(secret.type).toBe("password");
+    fireEvent.change(secret, { target: { value: "Bearer s3cret" } });
+    fireEvent.click(within(panel).getByRole("button", { name: /Show/ }));
+    expect((within(panel).getByLabelText("Value of token") as HTMLInputElement).type).toBe("text");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save environment" }));
+    await waitFor(() => expect(envSave).toHaveBeenCalledWith("p1", { id: 0, name: "Lab", variables: LAB.variables }));
+    expect(await within(panel).findByText("Saved.")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "4" } });
+    await waitFor(() => expect(envSetActive).toHaveBeenCalledWith("p1", 4));
+    expect(await within(panel).findByRole("button", { name: "Lab (active)" })).toBeTruthy();
+  });
+
+  it("refuses a bad variable name without saving", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Variables" }));
+    const panel = screen.getByRole("region", { name: "Environments" });
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Lab" } });
+    fireEvent.change(within(panel).getByLabelText("Name of variable 1"), { target: { value: "has space" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save environment" }));
+    expect(within(panel).getByRole("alert").textContent).toContain("is not a variable name");
+    expect(envSave).not.toHaveBeenCalled();
+  });
+
+  it("says which variables a send used and which it left as written", async () => {
+    vi.mocked(envList).mockResolvedValue({ active: 4, environments: [LAB] });
+    vi.mocked(repeaterTabs).mockResolvedValue([
+      {
+        id: 7,
+        position: 0,
+        title: "api",
+        scheme: "https",
+        host: "{{target}}",
+        port: 443,
+        version: "http1",
+        request: "GET /{{missing}} HTTP/1.1\r\nHost: {{target}}\r\n\r\n",
+        update_length: true,
+        last_exchange: null,
+      },
+    ]);
+    vi.mocked(repeaterSend).mockResolvedValue({
+      tab_id: 7,
+      exchange_id: 41,
+      duration_ms: 9,
+      response: { http_version: "HTTP/1.1", status: 200, text: "HTTP/1.1 200 OK\r\n\r\n", body_size: 0, body_truncated: false },
+      error: null,
+      variables_used: ["target"],
+      variables_unset: ["missing"],
+    });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    expect(((await screen.findByLabelText("Environment")) as HTMLSelectElement).value).toBe("4");
+    fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
+    expect((await screen.findByRole("status")).textContent).toContain("variables: target");
+    expect(screen.getByText(/Sent as written/).textContent).toContain("{{missing}}");
   });
 });
 
@@ -481,5 +593,17 @@ describe("tool screens accessibility", () => {
       everyControlNamed();
       cleanup();
     }
+  });
+
+  it("names every control in the environments panel", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(envList).mockResolvedValue({
+      active: null,
+      environments: [{ id: 1, name: "Lab", variables: [{ name: "token", value: "x", secret: true }] }],
+    });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Variables" }));
+    await screen.findByRole("region", { name: "Environments" });
+    everyControlNamed();
   });
 });

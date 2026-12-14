@@ -9,6 +9,8 @@ import type { BrowserStatus } from "./bindings/BrowserStatus";
 import type { CaStatus } from "./bindings/CaStatus";
 import type { ChatContext } from "./bindings/ChatContext";
 import type { ChatView } from "./bindings/ChatView";
+import type { EnvironmentView } from "./bindings/EnvironmentView";
+import type { Environments } from "./bindings/Environments";
 import type { ExchangeAnnotation } from "./bindings/ExchangeAnnotation";
 import type { ExchangeView } from "./bindings/ExchangeView";
 import type { HeldDecision } from "./bindings/HeldDecision";
@@ -177,6 +179,24 @@ export function historyAnnotate(
 /** Every tag in the project, with how many exchanges carry it. */
 export function historyTags(id: ProjectId): Promise<TagCount[]> {
   return invoke<TagCount[]>("history_tags", { id });
+}
+
+// Environments: variables Repeater writes into a request where it says {{name}}.
+
+export function envList(id: ProjectId): Promise<Environments> {
+  return invoke<Environments>("env_list", { id });
+}
+
+export function envSave(id: ProjectId, environment: EnvironmentView): Promise<Environments> {
+  return invoke<Environments>("env_save", { id, environment });
+}
+
+export function envDelete(id: ProjectId, environmentId: number): Promise<Environments> {
+  return invoke<Environments>("env_delete", { id, environment_id: environmentId });
+}
+
+export function envSetActive(id: ProjectId, environmentId: number | null): Promise<Environments> {
+  return invoke<Environments>("env_set_active", { id, environment_id: environmentId });
 }
 
 // Repeater: tabs are saved with the project.

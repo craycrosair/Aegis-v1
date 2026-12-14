@@ -8,6 +8,7 @@
 mod ai;
 mod browsers;
 mod capture;
+mod environment;
 mod live;
 mod policy;
 

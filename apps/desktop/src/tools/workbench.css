@@ -215,3 +215,85 @@ del.diff-removed {
   .hl-row td:first-child { box-shadow: none; }
   .hl-dot { display: none; }
 }
+
+/* ---------- Repeater environments ---------- */
+.notice-caution {
+  background-color: var(--caution-bg);
+  border-color: var(--caution-border);
+  color: var(--caution-text);
+}
+
+.toolbar-field {
+  align-items: center;
+  color: var(--text-secondary);
+  display: inline-flex;
+  font-size: var(--text-sm);
+  gap: var(--space-2);
+}
+
+.env-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 50vh;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
+.env-panel-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.env-panel-head h2 {
+  font-size: var(--text-lg);
+  margin: 0;
+}
+
+.env-panel-body {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(160px, 220px) 1fr;
+}
+
+.env-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+}
+
+.env-list .tab {
+  text-align: left;
+  width: 100%;
+}
+
+.env-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.env-vars td { vertical-align: middle; }
+.env-vars .text-input { width: 100%; }
+
+.env-value {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+}
+
+@media (forced-colors: active) {
+  .env-list .tab[aria-pressed="true"] {
+    border-left: 4px solid Highlight;
+    font-weight: 700;
+  }
+}

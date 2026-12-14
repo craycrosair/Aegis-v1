@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
-import { historyExchange, repeaterDelete, repeaterSave, repeaterSend, repeaterTabs } from "../api";
+import { envList, envSetActive, historyExchange, repeaterDelete, repeaterSave, repeaterSend, repeaterTabs } from "../api";
+import type { Environments } from "../bindings/Environments";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterResult } from "../bindings/RepeaterResult";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
@@ -13,6 +14,8 @@ import { Icon } from "../ui/Icon";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { useReportFocus } from "../kiro/context";
 import { formatBytes, parsePort, restoreLineEndings } from "./text";
+import { EnvironmentsPanel } from "./EnvironmentsPanel";
+import "./workbench.css";
 
 const SAVE_DELAY_MS = 800;
 
@@ -56,6 +59,17 @@ export function syncHost(request: string, oldAuthority: string, newAuthority: st
 
 let nextLocalId = -1;
 
+/** Names the {{markers}} a send left as written, so nothing changes silently. */
+function unsetNotice(names: string[]) {
+  if (names.length === 0) return null;
+  return (
+    <p className="notice notice-caution ws-alert">
+      {`Sent as written, because the active environment does not set ${names.length === 1 ? "it" : "them"}: `}
+      <span className="mono">{names.map((n) => `{{${n}}}`).join(", ")}</span>
+    </p>
+  );
+}
+
 export function RepeaterView(props: {
   projectId: ProjectId;
   incoming: RepeaterTabView | null;
@@ -69,6 +83,8 @@ export function RepeaterView(props: {
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState<number | null>(null);
   const [portText, setPortText] = useState<Record<number, string>>({});
+  const [envs, setEnvs] = useState<Environments>({ active: null, environments: [] });
+  const [showEnvs, setShowEnvs] = useState(false);
   const mounted = useRef(true);
   const saveTimers = useRef(new Map<number, number>());
   /** The text as loaded, to restore CRLF line ends in bodies after edits. */
@@ -96,6 +112,29 @@ export function RepeaterView(props: {
       },
     );
   }, [projectId]);
+
+  useEffect(() => {
+    envList(projectId).then(
+      (e) => {
+        if (mounted.current) setEnvs(e);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  }, [projectId]);
+
+  const chooseEnvironment = (value: string) => {
+    setError(null);
+    envSetActive(projectId, value === "" ? null : Number(value)).then(
+      (e) => {
+        if (mounted.current) setEnvs(e);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  };
 
   // A request sent here from History arrives already saved as a tab.
   useEffect(() => {
@@ -298,10 +337,13 @@ export function RepeaterView(props: {
     const { result } = current;
     if (result.response === null) {
       return (
-        <div className="notice notice-error ws-alert" role="alert">
-          <span className="status-mark status-mark-error" aria-hidden="true" />
-          <span>{result.error ?? "No response was received."}</span>
-        </div>
+        <>
+          <div className="notice notice-error ws-alert" role="alert">
+            <span className="status-mark status-mark-error" aria-hidden="true" />
+            <span>{result.error ?? "No response was received."}</span>
+          </div>
+          {unsetNotice(result.variables_unset)}
+        </>
       );
     }
     const r = result.response;
@@ -310,7 +352,9 @@ export function RepeaterView(props: {
         <p className="muted panel-pad" role="status">
           {r.http_version} {r.status} · {result.duration_ms} ms · body {formatBytes(r.body_size)}
           {r.body_truncated ? " (only the start was kept)" : ""}
+          {result.variables_used.length > 0 ? ` · variables: ${result.variables_used.join(", ")}` : ""}
         </p>
+        {unsetNotice(result.variables_unset)}
         <HttpView raw={r.text.replace(/\r\n/g, "\n")} label="Response" />
       </>
     );
@@ -345,7 +389,42 @@ export function RepeaterView(props: {
         <button type="button" className="btn btn-sm" onClick={newTab}>
           <Icon name="plus" size={13} /> New tab
         </button>
+        <span className="grow" />
+        <label className="toolbar-field">
+          Environment
+          <select
+            className="select-input"
+            value={envs.active === null ? "" : String(envs.active)}
+            onChange={(e) => chooseEnvironment(e.target.value)}
+          >
+            <option value="">None</option>
+            {envs.environments.map((env) => (
+              <option key={env.id} value={String(env.id)}>
+                {env.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-expanded={showEnvs}
+          aria-controls="repeater-environments"
+          onClick={() => setShowEnvs((v) => !v)}
+        >
+          Variables
+        </button>
       </div>
+      {showEnvs && (
+        <div id="repeater-environments">
+          <EnvironmentsPanel
+            projectId={projectId}
+            environments={envs}
+            onChanged={setEnvs}
+            onClose={() => setShowEnvs(false)}
+          />
+        </div>
+      )}
       {closing !== null && (
         <div className="confirm-box ws-alert" role="group" aria-label="Close tab">
           <p>Close this tab? Its request is removed from the project; history keeps what was sent.</p>

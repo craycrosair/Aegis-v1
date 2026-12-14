@@ -10,9 +10,10 @@
 use aegis_core::Aegis;
 use aegis_model::{
     AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext,
-    ChatView, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldItem,
-    HistoryPage, HistoryQuery, HistoryRow, Project, ProjectDetail, ProjectId, ProjectSettings,
-    ProxyStatus, RepeaterResult, RepeaterTabView, ScopeRuleInput, ScopeVerdict, TagCount,
+    ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
+    HeldDecision, HeldDetail, HeldItem, HistoryPage, HistoryQuery, HistoryRow, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
+    ScopeRuleInput, ScopeVerdict, TagCount,
 };
 use tauri::State;
 
@@ -271,6 +272,44 @@ pub(crate) async fn history_tags(
     id: ProjectId,
 ) -> Result<Vec<TagCount>, AegisError> {
     run(aegis, move |a| a.history_tags(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn env_list(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Environments, AegisError> {
+    run(aegis, move |a| a.environments(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn env_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    environment: EnvironmentView,
+) -> Result<Environments, AegisError> {
+    run(aegis, move |a| a.environment_save(&id, environment)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn env_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    environment_id: i64,
+) -> Result<Environments, AegisError> {
+    run(aegis, move |a| a.environment_delete(&id, environment_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn env_set_active(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    environment_id: Option<i64>,
+) -> Result<Environments, AegisError> {
+    run(aegis, move |a| {
+        a.environment_set_active(&id, environment_id)
+    })
+    .await
 }
 
 #[tauri::command]

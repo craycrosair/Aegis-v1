@@ -21,8 +21,9 @@ use std::time::Duration;
 use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
 use aegis_model::{
-    CaState, ErrorCode, ExchangeAnnotation, HeldDecision, Highlight, HistoryQuery, HostKind,
-    ProjectId, RuleAction, ScopeRuleInput, TagCount,
+    CaState, EnvVariable, EnvironmentView, ErrorCode, ExchangeAnnotation, HeldDecision, Highlight,
+    HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme,
+    ScopeRuleInput, TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -449,4 +450,137 @@ async fn wait_held(aegis: &Aegis, id: &ProjectId) -> u64 {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("nothing was held");
+}
+
+fn variable(name: &str, value: &str, secret: bool) -> EnvVariable {
+    EnvVariable {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        secret,
+    }
+}
+
+#[tokio::test]
+async fn repeater_writes_the_active_environment_into_what_it_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("env").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let saved = aegis
+        .environment_save(
+            &id,
+            EnvironmentView {
+                id: 0,
+                name: "Lab".to_owned(),
+                variables: vec![
+                    variable("target", "lab.test", false),
+                    variable("token", "Bearer s3cret", true),
+                ],
+            },
+        )
+        .unwrap();
+    let env_id = saved.environments[0].id;
+    assert_eq!(saved.active, None);
+    let other = aegis
+        .environment_save(
+            &id,
+            EnvironmentView {
+                id: 0,
+                name: "Elsewhere".to_owned(),
+                variables: vec![variable("target", "elsewhere.test", false)],
+            },
+        )
+        .unwrap();
+    let elsewhere = other
+        .environments
+        .iter()
+        .find(|e| e.name == "Elsewhere")
+        .unwrap()
+        .id;
+    let duplicate = aegis
+        .environment_save(
+            &id,
+            EnvironmentView {
+                id: 0,
+                name: "Lab".to_owned(),
+                variables: vec![],
+            },
+        )
+        .unwrap_err();
+    assert_eq!(duplicate.code, ErrorCode::InvalidInput);
+    assert!(duplicate.message.contains("already has that name"));
+    let bad = aegis
+        .environment_save(
+            &id,
+            EnvironmentView {
+                id: 0,
+                name: "Bad".to_owned(),
+                variables: vec![variable("no spaces", "", false)],
+            },
+        )
+        .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidInput);
+
+    let tab = RepeaterTabView {
+        id: 0,
+        position: 0,
+        title: "env".to_owned(),
+        scheme: Scheme::Http,
+        host: "{{target}}".to_owned(),
+        port: server.port,
+        version: RepeaterVersion::Http1,
+        request:
+            "POST /api/{{missing}} HTTP/1.1\r\nHost: {{target}}\r\nAuthorization: {{token}}\r\n\
+                  Content-Length: 0\r\n\r\n{\"q\":\"{{7*7}}\"}"
+                .to_owned(),
+        update_length: true,
+        last_exchange: None,
+    };
+
+    // With no environment active, markers are left as written. A host that
+    // is still a marker is not a host, so nothing is sent.
+    let before = server.requests().len();
+    let refused = aegis.repeater_send(&id, tab.clone()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(server.requests().len(), before);
+
+    aegis.environment_set_active(&id, Some(env_id)).unwrap();
+    let result = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    assert_eq!(result.response.unwrap().status, 200);
+    assert_eq!(result.variables_used, ["target", "token"]);
+    assert_eq!(result.variables_unset, ["missing"]);
+    let sent = server.requests().last().unwrap().clone();
+    assert!(
+        sent.starts_with("POST /api/{{missing}} HTTP/1.1\r\n"),
+        "{sent}"
+    );
+    assert!(sent.contains("Host: lab.test\r\n"), "{sent}");
+    assert!(sent.contains("Authorization: Bearer s3cret\r\n"), "{sent}");
+    assert!(sent.contains("Content-Length: 15\r\n"), "{sent}");
+    assert!(sent.ends_with("{\"q\":\"{{7*7}}\"}"), "{sent}");
+    // The saved tab keeps its markers.
+    let tabs = aegis.repeater_tabs(&id).unwrap();
+    assert_eq!(tabs[0].host, "{{target}}");
+    assert!(tabs[0].request.contains("Authorization: {{token}}"));
+    // History holds what was really sent.
+    let recorded = aegis.exchange(&id, result.exchange_id).unwrap();
+    assert_eq!(recorded.row.host, "lab.test");
+
+    // Switching environment changes the target, and the scope still decides.
+    aegis.environment_set_active(&id, Some(elsewhere)).unwrap();
+    let before = server.requests().len();
+    let refused = aegis.repeater_send(&id, tabs[0].clone()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert_eq!(server.requests().len(), before);
+
+    // Deleting the active environment leaves none active.
+    let left = aegis.environment_delete(&id, elsewhere).unwrap();
+    assert_eq!(left.active, None);
+    assert_eq!(left.environments.len(), 1);
+    let missing = aegis
+        .environment_set_active(&id, Some(elsewhere))
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
 }

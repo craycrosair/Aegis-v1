@@ -5,6 +5,7 @@
 mod annotation;
 mod capture;
 mod db;
+mod environment;
 mod error;
 mod project_db;
 mod store;
@@ -13,6 +14,10 @@ pub use annotation::{Annotation, Highlight, MAX_COMMENT_CHARS, MAX_TAG_CHARS, MA
 pub use capture::{
     CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, InterceptSettings,
     PROJECT_BODY_CAP, RepeaterProtocol, RepeaterTab, StoredBody,
+};
+pub use environment::{
+    Environment, MAX_ENVIRONMENTS, MAX_NAME_CHARS, MAX_VALUE_BYTES, MAX_VARIABLES, Variable,
+    valid_variable_name,
 };
 pub use error::StoreError;
 pub use project_db::{

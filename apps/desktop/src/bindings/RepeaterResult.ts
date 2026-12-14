@@ -13,4 +13,14 @@ exchange_id: number, duration_ms: number, response: RepeaterResponse | null,
 /**
  * Why no response was received, when none was.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Variables from the active environment that were written into the
+ * request, by name, each once.
+ */
+variables_used: Array<string>, 
+/**
+ * `{{name}}` markers left as written because the active environment (or
+ * no environment) sets no such variable.
+ */
+variables_unset: Array<string>, };

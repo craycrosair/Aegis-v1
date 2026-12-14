@@ -1453,7 +1453,7 @@ impl Aegis {
                     title: format!("Kiro #{action_id}"),
                     ..tab
                 };
-                match self.repeater_send(project, tab).await {
+                match self.send_tab(project, tab, false).await {
                     Ok(result) => match result.response {
                         Some(response) => {
                             let summary = format!(

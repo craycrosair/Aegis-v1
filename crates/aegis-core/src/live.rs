@@ -26,6 +26,7 @@ use aegis_store::{
 };
 
 use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, highlight_in, row};
+use crate::environment::expand;
 use crate::{Aegis, Inner, Result, error, from_store};
 
 /// Name given to the CA certificate.
@@ -647,12 +648,24 @@ impl Aegis {
         )
     }
 
-    /// Saves the tab, then sends it if the scope allows. A refused send sends
-    /// nothing and records nothing.
+    /// Saves the tab, writes the active environment's variables into it, then
+    /// sends it if the scope allows. The saved tab keeps its `{{name}}`
+    /// markers. A refused send sends nothing and records nothing.
     pub async fn repeater_send(
         &self,
         id: &ProjectId,
         tab: RepeaterTabView,
+    ) -> Result<RepeaterResult> {
+        self.send_tab(id, tab, true).await
+    }
+
+    /// Saves and sends a tab. Without `variables` it is sent exactly as given,
+    /// which is how an action the operator approved by its hash is sent.
+    pub(crate) async fn send_tab(
+        &self,
+        id: &ProjectId,
+        tab: RepeaterTabView,
+        variables: bool,
     ) -> Result<RepeaterResult> {
         let inner = self.inner()?.clone();
         let result = async {
@@ -662,21 +675,45 @@ impl Aegis {
                 .map_err(|reason| error(ErrorCode::Network, reason))?;
             let this = self.clone();
             let owned = id.clone();
-            let (db, saved) = blocking(move || {
+            let (db, saved, env) = blocking(move || {
                 let db = this.db(&owned)?;
                 let saved = save_tab(&db, tab)?;
-                Ok((db, saved))
+                let env = if variables {
+                    Some(db.active_environment().map_err(from_store)?)
+                } else {
+                    None
+                };
+                Ok((db, saved, env))
             })
             .await?;
+            let (mut used, mut unset) = (Vec::new(), Vec::new());
+            let (host, text) = match &env {
+                Some(active) => {
+                    let vars = active.as_ref().map_or(&[][..], |e| e.variables.as_slice());
+                    (
+                        expand(&saved.host, vars, &mut used, &mut unset)
+                            .trim()
+                            .to_owned(),
+                        expand(&saved.request, vars, &mut used, &mut unset),
+                    )
+                }
+                None => (saved.host.clone(), saved.request.clone()),
+            };
+            if host.is_empty() {
+                return Err(error(
+                    ErrorCode::InvalidInput,
+                    "the host is empty once the environment's variables are written in",
+                ));
+            }
             let request = RepeaterRequest {
                 scheme: saved.scheme,
-                host: saved.host.clone(),
+                host,
                 port: saved.port,
                 protocol: match saved.version {
                     RepeaterVersion::Http1 => RepeaterProtocol::Http1,
                     RepeaterVersion::Http2 => RepeaterProtocol::Http2,
                 },
-                request: saved.request.as_bytes().to_vec(),
+                request: text.into_bytes(),
                 update_length: saved.update_length,
             };
             let policy = self.policy(id)?;
@@ -720,6 +757,8 @@ impl Aegis {
                 duration_ms: sent.duration_ms,
                 response,
                 error: error_text,
+                variables_used: used,
+                variables_unset: unset,
             })
         }
         .await;

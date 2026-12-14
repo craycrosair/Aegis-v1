@@ -324,6 +324,43 @@ pub struct RepeaterResult {
     pub response: Option<RepeaterResponse>,
     /// Why no response was received, when none was.
     pub error: Option<String>,
+    /// Variables from the active environment that were written into the
+    /// request, by name, each once.
+    pub variables_used: Vec<String>,
+    /// `{{name}}` markers left as written because the active environment (or
+    /// no environment) sets no such variable.
+    pub variables_unset: Vec<String>,
+}
+
+/// One environment variable. A secret value is masked in the editor until the
+/// operator reveals it, and is never given to Kiro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct EnvVariable {
+    pub name: String,
+    pub value: String,
+    pub secret: bool,
+}
+
+/// A named set of variables that Repeater writes into a request where it says
+/// `{{name}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct EnvironmentView {
+    /// 0 for one not saved yet.
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    pub variables: Vec<EnvVariable>,
+}
+
+/// Every environment of a project and which one is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct Environments {
+    #[ts(type = "number | null")]
+    pub active: Option<i64>,
+    pub environments: Vec<EnvironmentView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

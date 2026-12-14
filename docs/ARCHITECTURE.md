@@ -195,6 +195,7 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `exchange_url_fts` | project | trigram index over URLs ([P4](evidence/wp2/P4.md)) |
 | `exchange_text_fts` | project | contentless trigram index over the URL, headers and the first 1 MiB of each decoded text body (M1, migration `project_0002`); the request is indexed at the exchange id and the response at its negative |
 | `exchange.comment`, `exchange.highlight`, `exchange_tag` | project | the operator's notes on an exchange (migration `project_0003`): a comment of at most 4,000 characters, one of eight highlight colours, and at most 20 lower-case tags of at most 40 characters; tags are removed with their exchange |
+| `environment`, `environment_variable` | project | Repeater environments (migration `project_0004`): at most 50, one active; each holds at most 200 variables, named like `api.key`, with values up to 64 KiB and a secret flag that masks the value in the editor. Repeater writes `{{name}}` from the active environment into the host and request as it sends; the tab keeps the marker, history keeps what was sent, an unknown marker or any other text between braces is sent as written and named in the result. Kiro's approved sends are sent exactly as approved, without variables. |
 | `intercept_settings`, `repeater_tab` | project | Intercept on or off for requests and responses; saved Repeater tabs |
 
 Each project has one write and one read-only connection. Deleting a project
