@@ -292,7 +292,17 @@ impl Server {
     }
 
     pub async fn https(address: &str, certificate: &Certificate, behaviour: Behaviour) -> Self {
-        let config = ServerConfig::builder_with_provider(Arc::new(
+        Self::https_alpn(address, certificate, &[], behaviour).await
+    }
+
+    /// An HTTPS server that offers these ALPN protocols.
+    pub async fn https_alpn(
+        address: &str,
+        certificate: &Certificate,
+        alpn: &[&[u8]],
+        behaviour: Behaviour,
+    ) -> Self {
+        let mut config = ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
@@ -303,6 +313,7 @@ impl Server {
             PrivateKeyDer::try_from(certificate.key.clone()).unwrap(),
         )
         .unwrap();
+        config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
         Self::start(
             address,
             0,
@@ -454,4 +465,15 @@ impl Authority {
     pub fn expired(&self, names: &[&str]) -> Certificate {
         self.issue(names, true)
     }
+}
+
+/// Whether this host can bind the IPv6 loopback. Some CI and container hosts
+/// cannot; a test that needs it says so and passes vacuously there.
+#[allow(dead_code, clippy::print_stderr)]
+pub fn ipv6_loopback_available() -> bool {
+    let available = std::net::TcpListener::bind("[::1]:0").is_ok();
+    if !available {
+        eprintln!("skipped: this host has no IPv6 loopback");
+    }
+    available
 }

@@ -41,6 +41,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-http"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
+ "flate2",
+ "proptest",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "aegis-ipc"
 version = "0.1.0"
 dependencies = [

@@ -21,11 +21,12 @@ use std::{
     future::Future,
     net::{IpAddr, SocketAddr},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, PoisonError, RwLock},
     time::Duration,
 };
 
 use aegis_model::ProjectSettings;
+pub use aegis_scope::TunnelClient;
 use aegis_scope::{AuthorizedTarget, Destination, Host, Lease, Scope};
 use http_body_util::{BodyExt, Empty};
 use hyper::{Method, body::Bytes, body::Incoming, header};
@@ -33,7 +34,8 @@ use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::Semaphore,
+    net::TcpStream,
+    sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinHandle,
 };
 pub use tokio_util::sync::CancellationToken;
@@ -41,6 +43,9 @@ pub use tokio_util::sync::CancellationToken;
 pub use error::NetError;
 
 const MAX_CONNECTIONS: usize = 20;
+/// Streams opened for the proxy and Repeater at once. A browser opens many
+/// connections; this bounds them without throttling ordinary browsing.
+const MAX_OPEN_STREAMS: usize = 512;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHANGE_PAUSE: Duration = Duration::from_millis(10);
 const MAX_HEADERS: usize = 100;
@@ -139,8 +144,10 @@ impl fmt::Debug for Response {
 pub struct Egress {
     resolver: Arc<dyn Resolver>,
     tls: Arc<ClientConfig>,
-    own_listeners: Vec<SocketAddr>,
+    tls_h2: Arc<ClientConfig>,
+    own_listeners: RwLock<Vec<SocketAddr>>,
     connections: Semaphore,
+    open_streams: Arc<Semaphore>,
     rate: limit::RateLimiter,
     max_body: usize,
 }
@@ -154,8 +161,47 @@ impl Drop for Driver {
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+/// A byte stream to a target.
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// Which application protocols to offer in the TLS handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alpn {
+    /// `http/1.1` only.
+    Http1,
+    /// `h2`, then `http/1.1`.
+    H2OrHttp1,
+}
+
+/// The application protocol a stream speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Http1,
+    H2,
+}
+
+/// A connection to an in-scope target, opened by [`Egress::open`]. Every read
+/// and write on it runs under the lease it was decided with, so a scope change
+/// ends it (SEC-1). TLS has been verified against the destination's host.
+pub struct Opened {
+    pub stream: Box<dyn Stream>,
+    pub connected: SocketAddr,
+    pub protocol: Protocol,
+    pub scope_revision: i64,
+    pub lease: Lease,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl fmt::Debug for Opened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Opened")
+            .field("connected", &self.connected)
+            .field("protocol", &self.protocol)
+            .field("scope_revision", &self.scope_revision)
+            .finish_non_exhaustive()
+    }
+}
 
 impl Egress {
     /// `roots` are the certificate authorities to trust. `own_listeners` are
@@ -167,9 +213,11 @@ impl Egress {
     ) -> Result<Self, NetError> {
         Ok(Self {
             resolver,
-            tls: tls::config(roots)?,
-            own_listeners,
+            tls: tls::config(roots.clone())?,
+            tls_h2: tls::config_with_alpn(roots, vec![b"h2".to_vec(), b"http/1.1".to_vec()])?,
+            own_listeners: RwLock::new(own_listeners),
             connections: Semaphore::new(MAX_CONNECTIONS),
+            open_streams: Arc::new(Semaphore::new(MAX_OPEN_STREAMS)),
             rate: limit::RateLimiter::default(),
             max_body: DEFAULT_MAX_BODY,
         })
@@ -178,6 +226,156 @@ impl Egress {
     /// The system resolver and trust store. There is no listener to protect yet.
     pub fn system() -> Result<Self, NetError> {
         Self::new(Arc::new(SystemResolver), tls::system_roots(), Vec::new())
+    }
+
+    /// Records the addresses Aegis listens on, which are never destinations.
+    /// The proxy calls this whenever it binds, before it accepts anything.
+    pub fn set_own_listeners(&self, listeners: Vec<SocketAddr>) {
+        *self
+            .own_listeners
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = listeners;
+    }
+
+    fn own_listeners(&self) -> Vec<SocketAddr> {
+        self.own_listeners
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Opens a connection to an in-scope destination for the proxy or
+    /// Repeater, which write exact bytes and read the response themselves.
+    ///
+    /// The same decision as [`Egress::send`]: read the scope, admit, resolve
+    /// once under the lease, decide again on the answer, connect to a checked
+    /// address, verify TLS against the destination's host. It sends nothing,
+    /// follows nothing and applies no method policy: the caller is the
+    /// operator's own browser or an explicit send. The project's rate limit is
+    /// for tool traffic and does not apply; the number of open streams is
+    /// bounded instead.
+    pub async fn open(
+        &self,
+        policy: &dyn Policy,
+        destination: &Destination,
+        alpn: Alpn,
+        cancel: &CancellationToken,
+    ) -> Result<Opened, NetError> {
+        let (_, settings, _) = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(NetError::Cancelled),
+            read = current(policy) => read?,
+        };
+        let deadline = Duration::from_secs(settings.timeout_secs.into());
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(NetError::Cancelled),
+            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn)) => {
+                result.unwrap_or(Err(NetError::Timeout))
+            }
+        }
+    }
+
+    async fn open_now(
+        &self,
+        policy: &dyn Policy,
+        destination: &Destination,
+        alpn: Alpn,
+    ) -> Result<Opened, NetError> {
+        let (scope, _, early) = current(policy).await?;
+        scope.admit(destination)?;
+        let slot = self
+            .open_streams
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| NetError::Cancelled)?;
+        let addresses = match destination.host() {
+            Host::Ip(ip) => vec![*ip],
+            Host::Domain(name) => self.resolve(name, destination.port(), &early).await?,
+        };
+        let (scope, _, lease) = current(policy).await?;
+        let target = scope
+            .admit(destination)?
+            .authorize_addresses(&addresses, &self.own_listeners())?;
+        let (stream, connected, protocol) = while_leased(&lease, async {
+            let (tcp, connected) = dial::connect(&target, CONNECT_TIMEOUT).await.map_err(|e| {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    NetError::Revoked
+                } else {
+                    NetError::Connect
+                }
+            })?;
+            match destination.scheme() {
+                aegis_model::Scheme::Http => {
+                    Ok((Box::new(tcp) as Box<dyn Stream>, connected, Protocol::Http1))
+                }
+                aegis_model::Scheme::Https => {
+                    let config = match alpn {
+                        Alpn::Http1 => self.tls.clone(),
+                        Alpn::H2OrHttp1 => self.tls_h2.clone(),
+                    };
+                    let tls = tls::handshake(config, destination.host(), tcp).await?;
+                    let protocol = if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
+                        Protocol::H2
+                    } else {
+                        Protocol::Http1
+                    };
+                    Ok((Box::new(tls) as Box<dyn Stream>, connected, protocol))
+                }
+            }
+        })
+        .await?;
+        tracing::debug!(
+            project = ?target.project(),
+            origin = %destination.origin(),
+            %connected,
+            "stream opened"
+        );
+        Ok(Opened {
+            stream,
+            connected,
+            protocol,
+            scope_revision: target.scope_revision(),
+            lease,
+            _slot: slot,
+        })
+    }
+
+    /// Looks up a host for an out-of-scope tunnel. The answer is untrusted:
+    /// the proxy decides on it with `AuthorizedTarget::passthrough`.
+    pub async fn resolve_tunnel(&self, host: &Host, port: u16) -> Result<Vec<IpAddr>, NetError> {
+        match host {
+            Host::Ip(ip) => Ok(vec![*ip]),
+            Host::Domain(name) => self
+                .resolver
+                .resolve(name, port)
+                .await
+                .map_err(|_| NetError::Resolve),
+        }
+    }
+
+    /// Connects an out-of-scope tunnel decided by `AuthorizedTarget::passthrough`.
+    /// Bytes on it are the browser's own and are copied, never read as HTTP.
+    pub async fn connect_tunnel(
+        &self,
+        target: &AuthorizedTarget,
+    ) -> Result<(TcpStream, SocketAddr), NetError> {
+        dial::connect_tunnel(target, CONNECT_TIMEOUT)
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    NetError::Denied(aegis_scope::Denied::NotIncluded)
+                } else {
+                    NetError::Connect
+                }
+            })
+    }
+
+    /// The addresses Aegis listens on, for the passthrough decision.
+    #[must_use]
+    pub fn listeners(&self) -> Vec<SocketAddr> {
+        self.own_listeners()
     }
 
     /// Caps how much of a response body is kept.
@@ -250,7 +448,7 @@ impl Egress {
             let (scope, settings, lease) = current(policy).await?;
             let target = scope
                 .admit(&destination)?
-                .authorize_addresses(&addresses, &self.own_listeners)?;
+                .authorize_addresses(&addresses, &self.own_listeners())?;
 
             let next = while_leased(&lease, async {
                 let (response, connected, _driver) = self.exchange(&target, method).await?;
@@ -262,7 +460,7 @@ impl Egress {
                     scope_revision: target.scope_revision(),
                 });
                 tracing::info!(
-                    project = %target.project(),
+                    project = ?target.project(),
                     origin = %destination.origin(),
                     %connected,
                     status,

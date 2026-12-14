@@ -218,7 +218,7 @@ impl ScopedRequest {
             return Err(Denied::NoAddress);
         }
         Ok(AuthorizedTarget {
-            project: self.project,
+            project: Some(self.project),
             revision: self.revision,
             destination: self.destination,
             addresses,
@@ -227,10 +227,32 @@ impl ScopedRequest {
     }
 }
 
+/// Where the client of a passthrough tunnel came from, and how the proxy that
+/// accepted it is bound. Private and loopback destinations are allowed only when
+/// both are loopback (ADR-0010): the browser could reach them without Aegis, but
+/// a client on another machine could not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TunnelClient {
+    pub peer: SocketAddr,
+    pub bind: SocketAddr,
+}
+
+impl TunnelClient {
+    fn is_local(self) -> bool {
+        self.peer.ip().to_canonical().is_loopback() && self.bind.ip().to_canonical().is_loopback()
+    }
+}
+
 /// Permission to connect to exactly these addresses for this destination.
+///
+/// Two kinds exist. One made by [`ScopedRequest::authorize_addresses`] belongs
+/// to a project and carries its lease. One made by [`AuthorizedTarget::passthrough`]
+/// belongs to no project and carries no lease: it is an opaque tunnel for the
+/// operator's own browser to a host outside the scope, never intercepted or
+/// recorded, and it can never become a [`ScopedRequest`].
 #[derive(Debug)]
 pub struct AuthorizedTarget {
-    project: ProjectId,
+    project: Option<ProjectId>,
     revision: i64,
     destination: Destination,
     addresses: Vec<SocketAddr>,
@@ -238,15 +260,70 @@ pub struct AuthorizedTarget {
 }
 
 impl AuthorizedTarget {
+    /// Reduced checks for an out-of-scope tunnel (ADR-0010, `docs/WP3_DESIGN.md`
+    /// section 4.1). Refused: Aegis's own listeners, unspecified, multicast,
+    /// reserved and link-local addresses. Loopback and private addresses only
+    /// when the client and the listener are both loopback. Every address must
+    /// pass, as for scoped requests.
+    ///
+    /// Only `aegis-proxy` may call this (checked by `check-boundaries.py`).
+    pub fn passthrough(
+        destination: Destination,
+        resolved: &[IpAddr],
+        client: TunnelClient,
+        own_listeners: &[SocketAddr],
+    ) -> Result<Self, Denied> {
+        let mut addresses: Vec<SocketAddr> = Vec::new();
+        for &raw in resolved {
+            let ip = raw.to_canonical();
+            if let Host::Ip(literal) = destination.host()
+                && *literal != ip
+            {
+                return Err(Denied::AddressMismatch(ip));
+            }
+            let class = classify(ip);
+            if class.never_allowed() || class == AddressClass::LinkLocal {
+                return Err(Denied::ForbiddenAddress(ip));
+            }
+            if class.needs_allow_private() && !client.is_local() {
+                return Err(Denied::PrivateAddress(ip));
+            }
+            let address = SocketAddr::new(ip, destination.port());
+            if is_own_listener(address, own_listeners) {
+                return Err(Denied::OwnListener(ip));
+            }
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        if addresses.is_empty() {
+            return Err(Denied::NoAddress);
+        }
+        Ok(Self {
+            project: None,
+            revision: 0,
+            destination,
+            addresses,
+            lease: None,
+        })
+    }
+
+    /// True for an out-of-scope tunnel made by [`AuthorizedTarget::passthrough`].
+    #[must_use]
+    pub fn is_passthrough(&self) -> bool {
+        self.project.is_none()
+    }
+
     /// The permission these addresses were checked under.
     #[must_use]
     pub fn lease(&self) -> Option<&Lease> {
         self.lease.as_ref()
     }
 
+    /// The project whose scope admitted this target; none for a tunnel.
     #[must_use]
-    pub fn project(&self) -> &ProjectId {
-        &self.project
+    pub fn project(&self) -> Option<&ProjectId> {
+        self.project.as_ref()
     }
 
     #[must_use]

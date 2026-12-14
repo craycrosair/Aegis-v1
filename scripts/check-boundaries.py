@@ -22,6 +22,7 @@ ALLOWED = {
     "aegis-ipc": {"aegis-model"},
     "aegis-store": {"aegis-model"},
     "aegis-net": {"aegis-model", "aegis-scope"},
+    "aegis-http": set(),
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-core": {"aegis-model", "aegis-net", "aegis-scope", "aegis-store"},
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
@@ -33,6 +34,7 @@ EXTERNAL = {
     "aegis-core": "tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
+    "aegis-http": "brotli-decompressor flate2 proptest thiserror tokio",
     "aegis-ipc": "serde serde_json thiserror tokio",
     "aegis-mcp": "rmcp rustix serde_json tempfile tokio tracing tracing-subscriber",
     "aegis-lease": "thiserror",
@@ -55,7 +57,7 @@ MINTERS = {"aegis-scope", "aegis-core"}
 TEST_MINTERS = {"aegis-net"}
 
 # Belong to later work packages.
-NOT_YET = {"aegis-ca", "aegis-http", "aegis-policy", "aegis-proxy", "aegis-redact"}
+NOT_YET = {"aegis-ca", "aegis-policy", "aegis-proxy", "aegis-redact"}
 
 # Only the named crate may depend on these directly.
 OWNED = {

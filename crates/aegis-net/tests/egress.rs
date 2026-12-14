@@ -159,6 +159,11 @@ async fn own_listeners_are_refused() {
 
 #[tokio::test]
 async fn ipv6_literals_connect_to_that_address() {
+    // Some CI and container hosts have no IPv6 loopback. Say so rather than fail
+    // for a reason that has nothing to do with the code under test.
+    if !support::ipv6_loopback_available() {
+        return;
+    }
     let server = Server::http("::1", 0, Behaviour::Reply(ok("six"))).await;
     let resolver = ScriptedResolver::new(&[&["127.0.0.1"]]);
     let egress = egress(resolver.clone());

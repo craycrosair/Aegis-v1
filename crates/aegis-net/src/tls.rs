@@ -10,13 +10,21 @@ use crate::NetError;
 /// Standard certificate verification against `roots`. There is deliberately no
 /// way to configure a different verifier.
 pub(crate) fn config(roots: RootCertStore) -> Result<Arc<ClientConfig>, NetError> {
+    config_with_alpn(roots, vec![b"http/1.1".to_vec()])
+}
+
+/// The same verification, offering the given application protocols.
+pub(crate) fn config_with_alpn(
+    roots: RootCertStore,
+    alpn: Vec<Vec<u8>>,
+) -> Result<Arc<ClientConfig>, NetError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| NetError::Tls(e.to_string()))?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = alpn;
     // Every connection presents and verifies a certificate.
     config.resumption = Resumption::disabled();
     Ok(Arc::new(config))

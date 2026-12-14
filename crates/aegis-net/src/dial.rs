@@ -49,6 +49,33 @@ pub(crate) async fn connect(
     Err(last)
 }
 
+/// Connects an out-of-scope tunnel (`AuthorizedTarget::passthrough`). Such a
+/// target belongs to no project and holds no lease, so this refuses any other
+/// kind: a scoped target always goes through [`connect`] and its lease.
+pub(crate) async fn connect_tunnel(
+    target: &AuthorizedTarget,
+    per_address: Duration,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    if !target.is_passthrough() {
+        return Err(crate::guard::refused());
+    }
+    let mut last = io::Error::new(io::ErrorKind::NotConnected, "no address");
+    for &address in target.addresses() {
+        match tokio::time::timeout(per_address, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => {
+                let peer = stream.peer_addr()?;
+                if (peer.ip().to_canonical(), peer.port()) != (address.ip(), address.port()) {
+                    return Err(io::Error::other("connected to an unexpected address"));
+                }
+                return Ok((stream, address));
+            }
+            Ok(Err(e)) => last = e,
+            Err(_) => last = io::Error::from(io::ErrorKind::TimedOut),
+        }
+    }
+    Err(last)
+}
+
 #[cfg(test)]
 mod tests {
     //! `Egress` also drops a revoked request, which would hide a missing gate
