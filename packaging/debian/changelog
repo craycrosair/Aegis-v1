@@ -1,3 +1,14 @@
+aegis (0.4.0) unstable; urgency=medium
+
+  * Access tab: replay requests from history as other users or as nobody,
+    with each reply compared to the original.
+  * API import into Repeater from OpenAPI 3, Swagger 2 and Postman 2 (JSON).
+  * Repeater environments and variables; notes, highlights and tags on history.
+  * Burp-style tool tabs and start-up flow, Kiro chat panel (Ctrl+L) with
+    the operator's own models, Kiro icon and theme (0.3.0).
+
+ -- craycrosair <craycrosair@gmail.com>  Mon, 14 Dec 2026 21:00:00 +0530
+
 aegis (0.2.0) unstable; urgency=medium
 
   * M1 packaging: desktop app and MCP binary, dedicated browser profiles,
