@@ -1,3 +1,13 @@
+aegis (0.9.0) unstable; urgency=medium
+
+  * Passive scanner: flags a credential exposed in a response body
+    (private-key blocks, AWS access key ids, Google API keys, GitHub
+    tokens, Slack tokens, Stripe secret keys). It matches only
+    high-signal prefixes, names the kind of credential without echoing
+    the value, and skips bodies that are not valid UTF-8.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 03:40:00 +0530
+
 aegis (0.8.0) unstable; urgency=medium
 
   * Passive scanner: nine more checks, each firing only on evidence in
