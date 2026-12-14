@@ -6,6 +6,7 @@ import {
   aiChatGet,
   appInfo,
   historyExchange,
+  organizerAdd,
   scanPassive,
   projectCreate,
   projectDelete,
@@ -42,6 +43,7 @@ import {
 import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
 import { ScannerView } from "./tools/ScannerView";
 import { CrawlView } from "./tools/CrawlView";
+import { OrganizerView } from "./tools/OrganizerView";
 import { SequencerView, type SequencerSeed } from "./tools/SequencerView";
 import {
   ComparerView,
@@ -80,6 +82,7 @@ export type ViewId =
   | "decoder"
   | "comparer"
   | "logger"
+  | "organizer"
   | "projects"
   | "agents"
   | "settings";
@@ -110,6 +113,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
+  { view: "organizer", label: "Organizer", icon: "list", needsProject: true },
   { view: "projects", label: "Projects", icon: "projects", group: true },
   { view: "agents", label: "Agents", icon: "agent" },
   { view: "settings", label: "Settings", icon: "settings", needsProject: true },
@@ -155,6 +159,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "crawl",
   "sequencer",
   "logger",
+  "organizer",
   "settings",
 ]);
 
@@ -714,6 +719,16 @@ function AppShell({ initial }: AppProps) {
     },
     [currentProjectId],
   );
+  const handleSendToOrganizer = useCallback(
+    (row: HistoryRow) => {
+      if (currentProjectId === null) return;
+      organizerAdd(currentProjectId, row.id).then(
+        () => setActiveView("organizer"),
+        () => {},
+      );
+    },
+    [currentProjectId],
+  );
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -1011,6 +1026,7 @@ function AppShell({ initial }: AppProps) {
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
             onSendToSequencer={handleSendToSequencer}
+            onSendToOrganizer={handleSendToOrganizer}
           />
         );
       case "access":
@@ -1027,6 +1043,9 @@ function AppShell({ initial }: AppProps) {
         return null;
       case "sequencer":
         // Rendered below and kept mounted, so a sample stays while other tools are open.
+        return null;
+      case "organizer":
+        // Rendered below and kept mounted, so the worklist and any open note stay while other tools are open.
         return null;
       case "repeater":
         return (
@@ -1278,6 +1297,11 @@ function AppShell({ initial }: AppProps) {
                   : null
               }
             />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "organizer"}>
+            <OrganizerView key={currentProject.id} projectId={currentProject.id} />
           </div>
         )}
       </main>

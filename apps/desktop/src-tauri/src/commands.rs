@@ -13,9 +13,9 @@ use aegis_model::{
     CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView, Environments, ErrorCode,
     ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem,
     HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport,
-    MatchRule, MatchTestResult, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SiteMap, TagCount,
+    MatchRule, MatchTestResult, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput,
+    ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -692,6 +692,49 @@ pub(crate) async fn crawl_run(
 pub(crate) async fn crawl_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
     aegis.crawl_cancel(&id);
     Ok(())
+}
+
+/// Saves an exchange to the Organizer worklist.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn organizer_add(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+    title: Option<String>,
+) -> Result<OrganizerItem, AegisError> {
+    aegis.organizer_add(&id, exchange_id, title).await
+}
+
+/// Every Organizer item for the project, newest first.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn organizer_items(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<OrganizerItem>, AegisError> {
+    aegis.organizer_items(&id).await
+}
+
+/// Changes an Organizer item's title, note or state.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn organizer_edit(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    item_id: i64,
+    title: Option<String>,
+    note: Option<String>,
+    state: Option<OrganizerState>,
+) -> Result<OrganizerItem, AegisError> {
+    aegis.organizer_edit(&id, item_id, title, note, state).await
+}
+
+/// Removes an item from the Organizer.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn organizer_remove(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    item_id: i64,
+) -> Result<(), AegisError> {
+    aegis.organizer_remove(&id, item_id).await
 }
 
 /// Builds a scan report (the findings and a host summary) as HTML or XML text.

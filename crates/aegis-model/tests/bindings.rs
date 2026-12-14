@@ -17,17 +17,17 @@ use aegis_model::{
     HeldDetail, HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow,
     HistorySource, HostKind, ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig,
     IntruderGrep, IntruderReport, IntruderRow, MatchRule, MatchTarget, MatchTestResult,
-    MessageView, PayloadRule, PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
-    RepeaterVersion, RuleAction, ScanConfidence, ScanIssue, ScanSeverity, Scheme, ScopeRule,
-    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, SiteMapEntry,
-    TagCount, TokenAnalysis, TokenSource,
+    MessageView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet, PayloadSource, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult,
+    RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanIssue, ScanSeverity, Scheme,
+    ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap,
+    SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 82], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 84], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -50,6 +50,8 @@ fn generate_bindings() -> Result<[(&'static str, String); 82], ts_rs::ExportErro
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
         ("CrawlReport.ts", CrawlReport::export_to_string(&cfg)?),
+        ("OrganizerState.ts", OrganizerState::export_to_string(&cfg)?),
+        ("OrganizerItem.ts", OrganizerItem::export_to_string(&cfg)?),
         ("TokenSource.ts", TokenSource::export_to_string(&cfg)?),
         (
             "SequencerConfig.ts",

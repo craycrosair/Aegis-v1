@@ -14,6 +14,7 @@ mod environment;
 mod import;
 mod intruder;
 mod live;
+mod organizer;
 mod policy;
 mod report;
 mod scan;

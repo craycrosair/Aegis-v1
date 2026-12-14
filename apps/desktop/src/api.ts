@@ -6,6 +6,8 @@ import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { CrawlReport } from "./bindings/CrawlReport";
+import type { OrganizerItem } from "./bindings/OrganizerItem";
+import type { OrganizerState } from "./bindings/OrganizerState";
 import type { SequencerConfig } from "./bindings/SequencerConfig";
 import type { SequencerReport } from "./bindings/SequencerReport";
 import type { AccessRoleView } from "./bindings/AccessRoleView";
@@ -336,6 +338,44 @@ export function crawlRun(
 /** Cancels this project's running crawl. */
 export function crawlCancel(id: ProjectId): Promise<void> {
   return invoke<void>("crawl_cancel", { id });
+}
+
+/** Saves an exchange to the Organizer worklist. */
+export function organizerAdd(
+  id: ProjectId,
+  exchangeId: number,
+  title?: string,
+): Promise<OrganizerItem> {
+  return invoke<OrganizerItem>("organizer_add", {
+    id,
+    exchange_id: exchangeId,
+    title: title ?? null,
+  });
+}
+
+/** Every Organizer item for the project, newest first. */
+export function organizerItems(id: ProjectId): Promise<OrganizerItem[]> {
+  return invoke<OrganizerItem[]>("organizer_items", { id });
+}
+
+/** Changes an Organizer item's title, note or state. */
+export function organizerEdit(
+  id: ProjectId,
+  itemId: number,
+  change: { title?: string; note?: string; state?: OrganizerState },
+): Promise<OrganizerItem> {
+  return invoke<OrganizerItem>("organizer_edit", {
+    id,
+    item_id: itemId,
+    title: change.title ?? null,
+    note: change.note ?? null,
+    state: change.state ?? null,
+  });
+}
+
+/** Removes an item from the Organizer. */
+export function organizerRemove(id: ProjectId, itemId: number): Promise<void> {
+  return invoke<void>("organizer_remove", { id, item_id: itemId });
 }
 
 // Repeater: tabs are saved with the project.

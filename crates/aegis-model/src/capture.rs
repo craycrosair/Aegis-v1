@@ -840,3 +840,37 @@ pub struct CrawlReport {
     /// Issues the passive checks raised on the crawled responses.
     pub findings: Vec<ScanIssue>,
 }
+
+/// How far along a saved request is in the Organizer worklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizerState {
+    Open,
+    InProgress,
+    Done,
+}
+
+/// A request a tester set aside in the Organizer, with their own title, note
+/// and state. The request itself is kept by reference to its exchange, with
+/// the key details copied so the row still reads if the exchange is removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct OrganizerItem {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// The exchange this was saved from, if it is still in history.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    pub scheme: Scheme,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub status: Option<u16>,
+    /// The tester's own title; defaults to the method and path when unset.
+    pub title: String,
+    /// The tester's free-text note.
+    pub note: String,
+    pub state: OrganizerState,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}

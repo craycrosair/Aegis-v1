@@ -9,6 +9,7 @@ mod db;
 mod environment;
 mod error;
 mod match_rule;
+mod organizer;
 mod project_db;
 mod scan;
 mod sitemap;
@@ -29,6 +30,9 @@ pub use environment::{
 };
 pub use error::StoreError;
 pub use match_rule::{MAX_MATCH_RULES, MAX_RULE_COMMENT_CHARS};
+pub use organizer::{
+    MAX_ORGANIZER_NOTE_CHARS, MAX_ORGANIZER_TITLE_CHARS, NewOrganizerItem, OrganizerEdit,
+};
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
