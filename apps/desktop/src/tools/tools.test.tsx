@@ -1,0 +1,410 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  caCreate,
+  caStatus,
+  browserStatus,
+  historyExchange,
+  historyQuery,
+  interceptDecide,
+  interceptGet,
+  interceptList,
+  proxyStatus,
+  repeaterFromExchange,
+  repeaterSend,
+  repeaterTabs,
+} from "../api";
+import type { ExchangeView } from "../bindings/ExchangeView";
+import type { HeldItem } from "../bindings/HeldItem";
+import type { HistoryRow } from "../bindings/HistoryRow";
+import type { ProxyStatus } from "../bindings/ProxyStatus";
+import { PrefsProvider } from "../ui/prefs";
+import { HistoryView, toQuery } from "./HistoryView";
+import { InterceptView } from "./InterceptView";
+import { ProxyView } from "./ProxyView";
+import { RepeaterView, syncHost } from "./RepeaterView";
+import { formatBytes, headerLines, parsePort, restoreLineEndings } from "./text";
+import { VirtualTable } from "./VirtualTable";
+
+vi.mock("../api", () => ({
+  caStatus: vi.fn(),
+  caCreate: vi.fn(),
+  caUnlock: vi.fn(),
+  caLock: vi.fn(),
+  caDelete: vi.fn(),
+  proxyStatus: vi.fn(),
+  proxyStart: vi.fn(),
+  proxyStop: vi.fn(),
+  interceptSet: vi.fn(),
+  interceptList: vi.fn(),
+  interceptGet: vi.fn(),
+  interceptDecide: vi.fn(),
+  historyQuery: vi.fn(),
+  historyExchange: vi.fn(),
+  repeaterTabs: vi.fn(),
+  repeaterSave: vi.fn(),
+  repeaterDelete: vi.fn(),
+  repeaterFromExchange: vi.fn(),
+  repeaterSend: vi.fn(),
+  browserStatus: vi.fn(),
+  browserOpen: vi.fn(),
+  browserRemoveTrust: vi.fn(),
+}));
+
+const RUNNING: ProxyStatus = {
+  running: true,
+  address: "127.0.0.1:8080",
+  problem: null,
+  intercept_requests: true,
+  intercept_responses: false,
+  held: 1,
+  ca_needed: false,
+};
+
+function row(id: number, over: Partial<HistoryRow> = {}): HistoryRow {
+  return {
+    id,
+    source: "proxy",
+    started_at: 1_700_000_000_000 + id,
+    duration_ms: 12,
+    scheme: "https",
+    host: "shop.example.test",
+    port: 443,
+    remote_ip: null,
+    http_version: "HTTP/1.1",
+    method: "GET",
+    path: `/item/${id}`,
+    status: 200,
+    mime: "text/html",
+    request_size: 100,
+    response_size: 2048,
+    in_scope: true,
+    error: null,
+    note: null,
+    edited: false,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.mocked(proxyStatus).mockResolvedValue(RUNNING);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  window.localStorage.clear();
+});
+
+describe("text helpers", () => {
+  it("restores CRLF in a body that had it and leaves other bodies alone", () => {
+    const original = "POST / HTTP/1.1\r\nHost: a\r\n\r\n--b\r\nx\r\n--b--\r\n";
+    expect(restoreLineEndings("POST / HTTP/1.1\nHost: a\nX: 1\n\n--b\nx\n--b--\n", original)).toBe(
+      "POST / HTTP/1.1\nHost: a\nX: 1\n\n--b\r\nx\r\n--b--\r\n",
+    );
+    expect(restoreLineEndings("GET / HTTP/1.1\n\nabc\n", "GET / HTTP/1.1\r\n\r\nabc\n")).toBe(
+      "GET / HTTP/1.1\n\nabc\n",
+    );
+  });
+
+  it("reads headers in order with duplicates", () => {
+    expect(headerLines("HTTP/1.1 200 OK\r\nA: 1\r\nContent-Length: 2\r\nContent-Length:  3\r\n")).toEqual([
+      { name: "A", value: "1" },
+      { name: "Content-Length", value: "2" },
+      { name: "Content-Length", value: "3" },
+    ]);
+  });
+
+  it("formats sizes and checks ports", () => {
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
+    expect(parsePort("8080")).toBe(8080);
+    expect(parsePort("0")).toBeNull();
+    expect(parsePort("70000")).toBeNull();
+    expect(parsePort("80a")).toBeNull();
+  });
+});
+
+describe("history filters", () => {
+  const empty = { text: "", host: "", method: "", status: "", mime: "", scope: "" as const, from: "", to: "", url: "" };
+
+  it("maps the form to a query", () => {
+    expect(toQuery({ ...empty, status: "4xx", host: " Shop.Example.Test ", scope: "in" })).toMatchObject({
+      status: null,
+      status_class: 4,
+      host: "Shop.Example.Test",
+      in_scope: true,
+      text: null,
+    });
+    expect(toQuery({ ...empty, status: "404" })).toMatchObject({ status: 404, status_class: null });
+  });
+
+  it("explains a search that is too short and a bad status", () => {
+    expect(toQuery({ ...empty, text: "ab" })).toBe("A search needs at least three characters.");
+    expect(typeof toQuery({ ...empty, status: "4x" })).toBe("string");
+  });
+});
+
+describe("Repeater host line", () => {
+  it("follows the target while it still names the old one", () => {
+    expect(syncHost("GET / HTTP/1.1\nHost: \n\n", "", "a.test")).toBe("GET / HTTP/1.1\nHost: a.test\n\n");
+    expect(syncHost("GET / HTTP/1.1\r\nHost: a.test\r\n\r\n", "a.test", "a.test:8443")).toBe(
+      "GET / HTTP/1.1\r\nHost: a.test:8443\r\n\r\n",
+    );
+    expect(syncHost("GET / HTTP/1.1\nHost: other\n\n", "a.test", "b.test")).toBe("GET / HTTP/1.1\nHost: other\n\n");
+  });
+});
+
+describe("VirtualTable", () => {
+  it("renders only the rows in view of 10 000 and asks for more near the end", () => {
+    const rows = Array.from({ length: 10_000 }, (_, i) => row(i + 1));
+    const onNearEnd = vi.fn();
+    render(
+      <VirtualTable
+        label="Rows"
+        columns={[{ key: "id", header: "#", render: (r: HistoryRow) => r.id }]}
+        rows={rows}
+        rowId={(r) => String(r.id)}
+        selectedId={null}
+        onSelect={vi.fn()}
+        onNearEnd={onNearEnd}
+      />,
+    );
+    const region = screen.getByRole("region", { name: "Rows" });
+    expect(region.querySelectorAll("tr[data-row]").length).toBeLessThan(80);
+    expect(onNearEnd).not.toHaveBeenCalled();
+    act(() => {
+      region.scrollTop = 26 * 9_990;
+      fireEvent.scroll(region);
+    });
+    expect(region.querySelector('[data-row-id="10000"]')).not.toBeNull();
+    expect(onNearEnd).toHaveBeenCalled();
+  });
+});
+
+describe("InterceptView", () => {
+  const ITEM: HeldItem = {
+    id: 7,
+    direction: "request",
+    exchange_id: null,
+    method: "POST",
+    url: "https://shop.example.test/login",
+    status: null,
+    http_version: "HTTP/1.1",
+    held_at: 1_700_000_000_000,
+    binary_body: false,
+  };
+  const TEXT = 'POST /login HTTP/1.1\r\nHost: shop.example.test\r\nContent-Length: 15\r\n\r\n{"user":"anna"}';
+
+  function setup(item: HeldItem = ITEM) {
+    vi.mocked(interceptList).mockResolvedValue([item]);
+    vi.mocked(interceptGet).mockResolvedValue({ item, text: TEXT });
+    vi.mocked(interceptDecide).mockResolvedValue();
+    render(
+      <PrefsProvider>
+        <InterceptView projectId="p1" onOpenProxy={vi.fn()} />
+      </PrefsProvider>,
+    );
+  }
+
+  it("forwards an untouched message as it was", async () => {
+    setup();
+    const editor = await screen.findByRole("textbox", { name: "Held message" });
+    // A textarea reports CRLF as LF, as browsers do.
+    expect((editor as HTMLTextAreaElement).value).toBe(TEXT.replace(/\r\n/g, "\n"));
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+  });
+
+  it("sends an edited message with the length updated", async () => {
+    setup();
+    const editor = await screen.findByRole("textbox", { name: "Held message" });
+    const edited = 'POST /login HTTP/1.1\nHost: shop.example.test\nX-Test: 1\nContent-Length: 15\n\n{"user":"root"}';
+    fireEvent.change(editor, { target: { value: edited } });
+    fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
+    await waitFor(() =>
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "edit", text: edited, update_length: true }),
+    );
+  });
+
+  it("drops a message", async () => {
+    setup();
+    await screen.findByRole("textbox", { name: "Held message" });
+    fireEvent.click(screen.getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "drop" }));
+  });
+
+  it("does not offer to edit a binary body", async () => {
+    setup({ ...ITEM, binary_body: true });
+    const editor = await screen.findByRole("textbox", { name: "Held message" });
+    expect(editor.hasAttribute("readonly")).toBe(true);
+    expect(screen.getByText(/can be forwarded or dropped but not\s+edited/)).toBeTruthy();
+  });
+
+  it("points to the Proxy screen while the proxy is stopped", async () => {
+    vi.mocked(proxyStatus).mockResolvedValue({ ...RUNNING, running: false, address: null });
+    const onOpenProxy = vi.fn();
+    render(
+      <PrefsProvider>
+        <InterceptView projectId="p1" onOpenProxy={onOpenProxy} />
+      </PrefsProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open Proxy" }));
+    expect(onOpenProxy).toHaveBeenCalled();
+  });
+});
+
+describe("HistoryView", () => {
+  const VIEW: ExchangeView = {
+    row: row(3),
+    request: { head: "GET /item/3 HTTP/1.1\r\nHost: shop.example.test\r\n\r\n", body: null },
+    response: {
+      head: "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n",
+      body: {
+        size: 30,
+        truncated: false,
+        stored: true,
+        raw: "\\x1f\\x8b",
+        raw_shortened: false,
+        decoded: "<script>alert(1)</script>",
+        decoded_shortened: false,
+        decode_problem: null,
+        binary: false,
+      },
+    },
+    original_request: null,
+    original_response: null,
+  };
+
+  function setup() {
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null });
+    vi.mocked(historyExchange).mockResolvedValue(VIEW);
+    const onSend = vi.fn();
+    render(
+      <PrefsProvider>
+        <HistoryView projectId="p1" onSendToRepeater={onSend} />
+      </PrefsProvider>,
+    );
+    return { onSend };
+  }
+
+  it("filters by status class and refuses a short search", async () => {
+    setup();
+    await screen.findByText("/item/3");
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "5xx" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(historyQuery).toHaveBeenLastCalledWith("p1", expect.objectContaining({ status_class: 5 }), null, 200),
+    );
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ab" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("alert").textContent).toContain("at least three characters");
+  });
+
+  it("shows the decoded body as text and sends the request to Repeater", async () => {
+    const { onSend } = setup();
+    fireEvent.click(await screen.findByText("/item/3"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Response" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Decoded" }));
+    const view = screen.getByLabelText("Response, decoded");
+    expect(view.textContent).toContain("<script>alert(1)</script>");
+    expect(view.querySelector("script")).toBeNull();
+
+    const tab = { id: 5, position: 0, title: "GET", scheme: "https" as const, host: "shop.example.test", port: 443, version: "http1" as const, request: "GET / HTTP/1.1\r\n\r\n", update_length: false, last_exchange: null };
+    vi.mocked(repeaterFromExchange).mockResolvedValue(tab);
+    fireEvent.click(screen.getByRole("button", { name: "Send to Repeater" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(tab));
+  });
+});
+
+describe("RepeaterView", () => {
+  it("writes a new request, keeps the Host line in step and shows the response", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(repeaterSend).mockResolvedValue({
+      tab_id: 9,
+      exchange_id: 40,
+      duration_ms: 31,
+      response: { http_version: "HTTP/1.1", status: 404, text: "HTTP/1.1 404 Not Found\r\n\r\nnope", body_size: 4, body_truncated: false },
+      error: null,
+    });
+    render(
+      <PrefsProvider>
+        <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />
+      </PrefsProvider>,
+    );
+    const [newTab] = await screen.findAllByRole("button", { name: "New tab" });
+    if (newTab === undefined) throw new Error("no New tab button");
+    fireEvent.click(newTab);
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "shop.example.test" } });
+    const editor = screen.getByRole("textbox", { name: "Request text" }) as HTMLTextAreaElement;
+    expect(editor.value).toContain("Host: shop.example.test\n");
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+    await waitFor(() =>
+      expect(repeaterSend).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 0, host: "shop.example.test", port: 443 })),
+    );
+    expect((await screen.findByRole("status")).textContent).toContain("HTTP/1.1 404");
+    expect(screen.getByLabelText("Response").textContent).toContain("nope");
+  });
+});
+
+describe("ProxyView certificate", () => {
+  it("creates the certificate in the keyring, and checks a passphrase first", async () => {
+    vi.mocked(caStatus).mockResolvedValue({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null });
+    vi.mocked(browserStatus).mockResolvedValue([]);
+    vi.mocked(caCreate).mockResolvedValue({ state: "unlocked", protection: "secret_service", fingerprint: "AA:BB", subject: "Aegis Interception CA", not_before: "2026-12-14T00:00:00Z", not_after: "2036-12-14T00:00:00Z", root_pem: "-----BEGIN CERTIFICATE-----" });
+    render(
+      <PrefsProvider>
+        <ProxyView projectId="p1" />
+      </PrefsProvider>,
+    );
+    const form = (await screen.findByRole("button", { name: "Create certificate" })).closest("form");
+    if (form === null) throw new Error("no form");
+    fireEvent.click(within(form).getByLabelText(/A passphrase/));
+    fireEvent.change(within(form).getByLabelText("Passphrase"), { target: { value: "short" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create certificate" }));
+    expect(screen.getByRole("alert").textContent).toContain("at least 12 characters");
+    expect(caCreate).not.toHaveBeenCalled();
+
+    fireEvent.click(within(form).getByLabelText(/The desktop keyring/));
+    fireEvent.click(within(form).getByRole("button", { name: "Create certificate" }));
+    await waitFor(() => expect(caCreate).toHaveBeenCalledWith(null));
+    expect(await screen.findByText("AA:BB")).toBeTruthy();
+  });
+});
+
+describe("tool screens accessibility", () => {
+  const ROLES = ["button", "textbox", "checkbox", "radio", "combobox", "searchbox", "spinbutton"] as const;
+
+  function everyControlNamed() {
+    for (const role of ROLES) {
+      const all = screen.queryAllByRole(role);
+      const named = screen.queryAllByRole(role, { name: /\S/ });
+      expect(named.length, `unnamed ${role}`).toBe(all.length);
+    }
+  }
+
+  it("names every control on History, Repeater, Intercept and Proxy", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(1)], next: null });
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(interceptList).mockResolvedValue([]);
+    vi.mocked(caStatus).mockResolvedValue({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null });
+    vi.mocked(browserStatus).mockResolvedValue([
+      { kind: "firefox", executable: "/usr/bin/firefox-esr", trusts_ca: false, running: false },
+      { kind: "chromium", executable: null, trusts_ca: false, running: false },
+    ]);
+
+    const views = [
+      <HistoryView projectId="p1" onSendToRepeater={vi.fn()} />,
+      <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />,
+      <InterceptView projectId="p1" onOpenProxy={vi.fn()} />,
+      <ProxyView projectId="p1" />,
+    ];
+    for (const view of views) {
+      render(<PrefsProvider>{view}</PrefsProvider>);
+      await waitFor(() => expect(screen.queryByText(/^Loading/)).toBeNull());
+      everyControlNamed();
+      cleanup();
+    }
+  });
+});

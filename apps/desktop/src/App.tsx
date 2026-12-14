@@ -10,6 +10,8 @@ import {
   projectRename,
   projectSetArchived,
   projectSetSettings,
+  proxyStatus,
+  proxyStop,
   scopeAddRule,
   scopeRemoveRule,
 } from "./api";
@@ -20,10 +22,16 @@ import type { Project } from "./bindings/Project";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
 import type { ProjectId } from "./bindings/ProjectId";
 import type { ProjectSettings } from "./bindings/ProjectSettings";
+import type { ProxyStatus } from "./bindings/ProxyStatus";
+import type { RepeaterTabView } from "./bindings/RepeaterTabView";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { PrefsProvider, usePrefs } from "./ui/prefs";
+import { HistoryView } from "./tools/HistoryView";
+import { InterceptView } from "./tools/InterceptView";
+import { ProxyView } from "./tools/ProxyView";
+import { RepeaterView } from "./tools/RepeaterView";
 import { ClaudeCodeView } from "./views/ClaudeCodeView";
 import { OnboardingView } from "./views/OnboardingView";
 import { OverviewView } from "./views/OverviewView";
@@ -33,6 +41,10 @@ import { SettingsView } from "./views/SettingsView";
 
 export type ViewId =
   | "overview"
+  | "proxy"
+  | "intercept"
+  | "history"
+  | "repeater"
   | "scope"
   | "settings"
   | "projects"
@@ -52,6 +64,15 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
       { view: "overview", label: "Overview", icon: "dashboard" },
       { view: "scope", label: "Scope", icon: "scope", needsProject: true },
       { view: "settings", label: "Settings", icon: "settings", needsProject: true },
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
+      { view: "intercept", label: "Intercept", icon: "target", needsProject: true },
+      { view: "history", label: "History", icon: "history", needsProject: true },
+      { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
     ],
   },
   {
@@ -75,6 +96,20 @@ export type CurrentProjectState =
   | { status: "error"; projectId: ProjectId; message: string };
 
 const BRIDGE_POLL_INTERVAL_MS = 5000;
+const PROXY_POLL_INTERVAL_MS = 2000;
+
+/** Views that show one project and close when it does. */
+const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
+  "scope",
+  "settings",
+  "proxy",
+  "intercept",
+  "history",
+  "repeater",
+]);
+
+/** Views that fill the main pane edge to edge. */
+const WORKSPACE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(["intercept", "history", "repeater"]);
 
 function isAegisError(value: unknown): value is AegisError {
   return (
@@ -187,6 +222,10 @@ function AppShell({ initial }: AppProps) {
   const [currentProjectState, setCurrentProjectState] =
     useState<CurrentProjectState>({ status: "none" });
   const [startupError, setStartupError] = useState<string | null>(null);
+  const [repeaterIncoming, setRepeaterIncoming] = useState<RepeaterTabView | null>(null);
+  const [proxyPoll, setProxyPoll] = useState<{ id: ProjectId; status: ProxyStatus | null } | null>(
+    null,
+  );
 
   const mountedRef = useRef(true);
   const projectRequestSeqRef = useRef(0);
@@ -207,7 +246,17 @@ function AppShell({ initial }: AppProps) {
         userSelectedRef.current = true;
       }
       const seq = ++projectRequestSeqRef.current;
+      const previous = activeProjectIdRef.current;
       activeProjectIdRef.current = id;
+      // Only the project on screen records traffic.
+      if (previous !== null && previous !== id) {
+        proxyStop(previous).catch((err: unknown) => {
+          if (mountedRef.current) {
+            setStartupError(`The previous project's proxy could not be stopped: ${formatError(err)}`);
+          }
+        });
+      }
+      setRepeaterIncoming(null);
       setStartupError(null);
       setCurrentProjectState({ status: "loading", projectId: id });
 
@@ -374,9 +423,7 @@ function AppShell({ initial }: AppProps) {
         projectRequestSeqRef.current += 1;
         activeProjectIdRef.current = null;
         setCurrentProjectState({ status: "none" });
-        setActiveView((prev) =>
-          prev === "scope" || prev === "settings" ? "projects" : prev,
-        );
+        setActiveView((prev) => (PROJECT_VIEWS.has(prev) ? "projects" : prev));
       }
     },
     [],
@@ -399,9 +446,7 @@ function AppShell({ initial }: AppProps) {
         projectRequestSeqRef.current += 1;
         activeProjectIdRef.current = null;
         setCurrentProjectState({ status: "none" });
-        setActiveView((prev) =>
-          prev === "scope" || prev === "settings" ? "projects" : prev,
-        );
+        setActiveView((prev) => (PROJECT_VIEWS.has(prev) ? "projects" : prev));
       }
     },
     [],
@@ -493,6 +538,35 @@ function AppShell({ initial }: AppProps) {
     currentProjectState.status === "ready"
       ? currentProjectState.data.project.id
       : null;
+  useEffect(() => {
+    if (currentProjectId === null) return;
+    let cancelled = false;
+    const load = () => {
+      proxyStatus(currentProjectId).then(
+        (status) => {
+          if (!cancelled) setProxyPoll({ id: currentProjectId, status });
+        },
+        () => {
+          if (!cancelled) setProxyPoll({ id: currentProjectId, status: null });
+        },
+      );
+    };
+    load();
+    const timer = window.setInterval(load, PROXY_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentProjectId]);
+
+  const proxyState = proxyPoll !== null && proxyPoll.id === currentProjectId ? proxyPoll.status : null;
+
+  const handleSendToRepeater = useCallback((tab: RepeaterTabView) => {
+    setRepeaterIncoming(tab);
+    setActiveView("repeater");
+  }, []);
+  const handleIncomingTaken = useCallback(() => setRepeaterIncoming(null), []);
+
   const selectedProjectId =
     currentProjectState.status === "ready"
       ? currentProjectState.data.project.id
@@ -569,6 +643,55 @@ function AppShell({ initial }: AppProps) {
           onDelete={handleDeleteProject}
         />
       );
+    }
+    if (PROJECT_VIEWS.has(activeView) && currentProjectState.status !== "ready") {
+      if (currentProjectState.status === "loading") {
+        return (
+          <div className="view-container">
+            <p className="muted">Opening project…</p>
+          </div>
+        );
+      }
+      if (currentProjectState.status === "error") {
+        return (
+          <div className="view-container">
+            <div className="notice notice-error" role="alert">
+              <span className="status-mark status-mark-error" aria-hidden="true" />
+              <span>Failed to open project: {currentProjectState.message}</span>
+            </div>
+          </div>
+        );
+      }
+    }
+    if (currentProjectState.status === "ready") {
+      const projectId = currentProjectState.data.project.id;
+      if (activeView === "proxy") {
+        return <ProxyView key={projectId} projectId={projectId} />;
+      }
+      if (activeView === "intercept") {
+        return (
+          <InterceptView
+            key={projectId}
+            projectId={projectId}
+            onOpenProxy={() => setActiveView("proxy")}
+          />
+        );
+      }
+      if (activeView === "history") {
+        return (
+          <HistoryView key={projectId} projectId={projectId} onSendToRepeater={handleSendToRepeater} />
+        );
+      }
+      if (activeView === "repeater") {
+        return (
+          <RepeaterView
+            key={projectId}
+            projectId={projectId}
+            incoming={repeaterIncoming}
+            onIncomingTaken={handleIncomingTaken}
+          />
+        );
+      }
     }
     if (activeView === "scope") {
       if (currentProjectState.status === "ready") {
@@ -749,7 +872,12 @@ function AppShell({ initial }: AppProps) {
         </div>
       </aside>
 
-      <main ref={mainRef} tabIndex={-1} className="main-pane">
+      <main
+        ref={mainRef}
+        tabIndex={-1}
+        className="main-pane"
+        data-ws={WORKSPACE_VIEWS.has(activeView) && hasOpenProject ? "true" : undefined}
+      >
         {startupError !== null && (
           <div className="notice notice-error section-alert" role="alert">
             <span className="status-mark status-mark-error" aria-hidden="true" />
@@ -766,6 +894,25 @@ function AppShell({ initial }: AppProps) {
             <span>Project:</span>
             <span>{statusBarProjectName}</span>
           </span>
+          {hasOpenProject && (
+            <span className="status-bar-item">
+              <span
+                className={`status-mark ${proxyState?.running === true ? "status-mark-listening" : "status-mark-disabled"}`}
+                aria-hidden="true"
+              />
+              <span>
+                Proxy:{" "}
+                {proxyState?.running === true ? (
+                  <span className="mono">{proxyState.address}</span>
+                ) : (
+                  "Stopped"
+                )}
+                {proxyState?.running === true &&
+                  (proxyState.intercept_requests || proxyState.intercept_responses) &&
+                  ` · intercept on, ${proxyState.held} held`}
+              </span>
+            </span>
+          )}
         </div>
         <span className="status-bar-item">
           {appInfoState.status === "ready" && (

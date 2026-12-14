@@ -1,0 +1,271 @@
+import { useEffect, useRef, useState } from "react";
+import { formatError } from "../App";
+import { interceptDecide, interceptGet, interceptList, interceptSet, proxyStatus } from "../api";
+import type { HeldDecision } from "../bindings/HeldDecision";
+import type { HeldDetail } from "../bindings/HeldDetail";
+import type { HeldItem } from "../bindings/HeldItem";
+import type { ProjectId } from "../bindings/ProjectId";
+import type { ProxyStatus } from "../bindings/ProxyStatus";
+import { DataTable } from "../ui/DataTable";
+import { EmptyState, Hint, SplitPane } from "../ui/primitives";
+import { formatTime, restoreLineEndings } from "./text";
+
+const QUEUE_POLL_MS = 500;
+
+export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => void }) {
+  const { projectId } = props;
+  const [status, setStatus] = useState<ProxyStatus | null>(null);
+  const [held, setHeld] = useState<HeldItem[]>([]);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState<HeldDetail | null>(null);
+  const [text, setText] = useState("");
+  const [updateLength, setUpdateLength] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  const detailSeq = useRef(0);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The queue and the toggles, polled: the app has no event channel.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const s = await proxyStatus(projectId);
+        if (cancelled) return;
+        setStatus(s);
+        const list = s.running ? await interceptList(projectId) : [];
+        if (cancelled) return;
+        setHeld(list);
+      } catch (err: unknown) {
+        if (!cancelled) setError(formatError(err));
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), QUEUE_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [projectId]);
+
+  // The oldest held message is shown when nothing is chosen, or when the
+  // chosen one is no longer held (decided elsewhere or timed out).
+  const selected =
+    chosen !== null && held.some((h) => h.id === chosen) ? chosen : (held[0]?.id ?? null);
+  const detail = loaded !== null && loaded.item.id === selected ? loaded : null;
+  const setSelected = setChosen;
+
+  useEffect(() => {
+    const seq = ++detailSeq.current;
+    if (selected === null) return;
+    interceptGet(projectId, selected).then(
+      (d) => {
+        if (!mounted.current || seq !== detailSeq.current) return;
+        setLoaded(d);
+        setText(d.text);
+      },
+      (err: unknown) => {
+        if (mounted.current && seq === detailSeq.current) setError(formatError(err));
+      },
+    );
+  }, [projectId, selected]);
+
+  const toggle = async (requests: boolean, responses: boolean) => {
+    setError(null);
+    try {
+      setStatus(await interceptSet(projectId, requests, responses));
+    } catch (err: unknown) {
+      setError(formatError(err));
+    }
+  };
+
+  const decide = async (decision: HeldDecision) => {
+    if (detail === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await interceptDecide(projectId, detail.item.id, decision);
+      if (!mounted.current) return;
+      setHeld((list) => list.filter((h) => h.id !== detail.item.id));
+      setSelected(null);
+    } catch (err: unknown) {
+      if (mounted.current) setError(formatError(err));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const edited = detail !== null && text !== detail.text;
+  const forward = () => {
+    if (detail === null) return;
+    if (edited && !detail.item.binary_body) {
+      void decide({
+        kind: "edit",
+        text: restoreLineEndings(text, detail.text),
+        update_length: updateLength,
+      });
+    } else {
+      void decide({ kind: "forward" });
+    }
+  };
+
+  const requests = status?.intercept_requests ?? false;
+  const responses = status?.intercept_responses ?? false;
+
+  const editor =
+    detail === null ? (
+      <div className="panel">
+        <div className="panel-head">Message</div>
+        <EmptyState icon="proxy" title="Nothing held">
+          {requests || responses
+            ? "Messages that match appear here and wait for your decision."
+            : "Turn on intercept for requests or responses to hold them here."}
+        </EmptyState>
+      </div>
+    ) : (
+      <div className="panel">
+        <div className="panel-head">
+          {detail.item.direction === "request" ? "Request" : "Response"} to{" "}
+          <span className="mono head-url">{detail.item.url}</span>
+        </div>
+        {detail.item.binary_body && (
+          <div className="notice section-alert" role="status">
+            The body is not text, so this message can be forwarded or dropped but not
+            edited.
+          </div>
+        )}
+        <label className="sr-only" htmlFor="intercept-text">
+          Held message
+        </label>
+        <textarea
+          id="intercept-text"
+          className="text-area editor"
+          spellCheck={false}
+          readOnly={detail.item.binary_body}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              forward();
+            }
+          }}
+        />
+        <div className="editor-actions">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={updateLength}
+              disabled={detail.item.binary_body}
+              onChange={(e) => setUpdateLength(e.target.checked)}
+            />
+            Update Content-Length
+          </label>
+          <span className="grow" />
+          {edited && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setText(detail.text)}>
+              Undo edits
+            </button>
+          )}
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void decide({ kind: "drop" })}>
+            Drop
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={forward}>
+            {edited ? "Forward edited" : "Forward"}
+          </button>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="ws">
+      <div className="ws-toolbar">
+        <h1>Intercept</h1>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-pressed={requests}
+          disabled={status?.running !== true}
+          onClick={() => void toggle(!requests, responses)}
+        >
+          Requests: {requests ? "held" : "pass"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-pressed={responses}
+          disabled={status?.running !== true}
+          onClick={() => void toggle(requests, !responses)}
+        >
+          Responses: {responses ? "held" : "pass"}
+        </button>
+        <span className="grow" />
+        <span className="muted" role="status">
+          {held.length === 1 ? "1 message held" : `${held.length} messages held`}
+        </span>
+      </div>
+      {error !== null && (
+        <div className="notice notice-error ws-alert" role="alert">
+          <span className="status-mark status-mark-error" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {status !== null && !status.running ? (
+        <div className="ws-intro">
+          <EmptyState
+            icon="proxy"
+            title="The proxy is not running"
+            level={2}
+            actions={
+              <button type="button" className="btn btn-primary" onClick={props.onOpenProxy}>
+                Open Proxy
+              </button>
+            }
+          >
+            Start this project's proxy to hold and edit traffic.
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="ws-body">
+          <Hint>
+            Only in-scope traffic is held. A message with no decision after five minutes
+            is not passed on, and the browser gets an error.
+          </Hint>
+          <SplitPane
+            direction="row"
+            initial={38}
+            label="Resize the held list"
+            a={
+              <div className="panel">
+                <div className="panel-head">Held</div>
+                <DataTable
+                  label="Held messages"
+                  rows={held}
+                  rowId={(h) => String(h.id)}
+                  selectedId={selected === null ? null : String(selected)}
+                  onSelect={(id) => setSelected(Number(id))}
+                  columns={[
+                    { key: "dir", header: "Kind", width: "84px", render: (h) => (h.direction === "request" ? "Request" : "Response") },
+                    { key: "method", header: "Method", width: "70px", mono: true, render: (h) => h.method },
+                    { key: "url", header: "URL", clip: true, mono: true, render: (h) => h.url },
+                    { key: "status", header: "Status", width: "60px", numeric: true, render: (h) => h.status ?? "" },
+                    { key: "at", header: "Held at", width: "100px", render: (h) => formatTime(h.held_at).slice(11, 19) },
+                  ]}
+                  empty={<p className="muted panel-pad">Nothing is held.</p>}
+                />
+              </div>
+            }
+            b={editor}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

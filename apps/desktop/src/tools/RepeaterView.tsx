@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatError } from "../App";
+import { historyExchange, repeaterDelete, repeaterSave, repeaterSend, repeaterTabs } from "../api";
+import type { ProjectId } from "../bindings/ProjectId";
+import type { RepeaterResult } from "../bindings/RepeaterResult";
+import type { RepeaterTabView } from "../bindings/RepeaterTabView";
+import type { RepeaterVersion } from "../bindings/RepeaterVersion";
+import type { Scheme } from "../bindings/Scheme";
+import { HttpView } from "../ui/HttpView";
+import { Icon } from "../ui/Icon";
+import { EmptyState, SplitPane } from "../ui/primitives";
+import { formatBytes, parsePort, restoreLineEndings } from "./text";
+
+const SAVE_DELAY_MS = 800;
+
+/** What the response pane shows for a tab. */
+type Shown =
+  | { kind: "result"; result: RepeaterResult }
+  | { kind: "stored"; text: string; status: number | null; ms: number | null }
+  | { kind: "error"; message: string };
+
+function defaultPort(scheme: Scheme): number {
+  return scheme === "https" ? 443 : 80;
+}
+
+function authority(host: string, port: number, scheme: Scheme): string {
+  const h = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return port === defaultPort(scheme) ? h : `${h}:${port}`;
+}
+
+function template(version: RepeaterVersion, host: string): string {
+  return version === "http2"
+    ? `GET / HTTP/2\nhost: ${host}\n\n`
+    : `GET / HTTP/1.1\nHost: ${host}\nConnection: close\n\n`;
+}
+
+/** Keeps the Host line in step with the target while it still names the old one. */
+export function syncHost(request: string, oldAuthority: string, newAuthority: string): string {
+  const lines = request.split("\n");
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (line === "" || line === "\r") break;
+    const m = /^(host:\s*)(.*?)(\r?)$/i.exec(line);
+    if (m !== null) {
+      if ((m[2] ?? "").trim() === oldAuthority) {
+        lines[i] = `${m[1] ?? ""}${newAuthority}${m[3] ?? ""}`;
+      }
+      break;
+    }
+  }
+  return lines.join("\n");
+}
+
+let nextLocalId = -1;
+
+export function RepeaterView(props: {
+  projectId: ProjectId;
+  incoming: RepeaterTabView | null;
+  onIncomingTaken: () => void;
+}) {
+  const { projectId, incoming, onIncomingTaken } = props;
+  const [tabs, setTabs] = useState<RepeaterTabView[] | null>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const [shown, setShown] = useState<Record<number, Shown>>({});
+  const [sending, setSending] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [closing, setClosing] = useState<number | null>(null);
+  const [portText, setPortText] = useState<Record<number, string>>({});
+  const mounted = useRef(true);
+  const saveTimers = useRef(new Map<number, number>());
+  /** The text as loaded, to restore CRLF line ends in bodies after edits. */
+  const originals = useRef(new Map<number, string>());
+
+  useEffect(() => {
+    mounted.current = true;
+    const timers = saveTimers.current;
+    return () => {
+      mounted.current = false;
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  useEffect(() => {
+    repeaterTabs(projectId).then(
+      (list) => {
+        if (!mounted.current) return;
+        list.forEach((t) => originals.current.set(t.id, t.request));
+        setTabs(list);
+        setActive((a) => a ?? list[0]?.id ?? null);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  }, [projectId]);
+
+  // A request sent here from History arrives already saved as a tab.
+  useEffect(() => {
+    if (incoming === null || tabs === null) return;
+    originals.current.set(incoming.id, incoming.request);
+    setTabs((list) => (list === null ? [incoming] : [...list.filter((t) => t.id !== incoming.id), incoming]));
+    setActive(incoming.id);
+    onIncomingTaken();
+  }, [incoming, tabs, onIncomingTaken]);
+
+  const tab = tabs?.find((t) => t.id === active) ?? null;
+
+  // Show the last response of a reopened tab from history.
+  useEffect(() => {
+    if (tab === null || tab.last_exchange === null || shown[tab.id] !== undefined) return;
+    const tabId = tab.id;
+    historyExchange(projectId, tab.last_exchange).then(
+      (view) => {
+        if (!mounted.current) return;
+        const response = view.response;
+        const text =
+          response === null
+            ? (view.row.error ?? "No response was received.")
+            : `${response.head.replace(/\r\n/g, "\n").replace(/\n+$/, "")}\n\n${response.body?.decoded ?? response.body?.raw ?? ""}`;
+        setShown((s) => ({
+          ...s,
+          [tabId]: { kind: "stored", text, status: view.row.status, ms: view.row.duration_ms },
+        }));
+      },
+      () => undefined,
+    );
+  }, [projectId, tab, shown]);
+
+  const persist = useCallback(
+    (t: RepeaterTabView) => {
+      if (t.host.trim() === "" || t.port === 0) return;
+      const existing = saveTimers.current.get(t.id);
+      if (existing !== undefined) window.clearTimeout(existing);
+      const timer = window.setTimeout(() => {
+        saveTimers.current.delete(t.id);
+        const localId = t.id;
+        repeaterSave(projectId, t.id < 0 ? { ...t, id: 0 } : t).then(
+          (saved) => {
+            if (!mounted.current) return;
+            if (localId < 0) {
+              originals.current.set(saved.id, originals.current.get(localId) ?? saved.request);
+              setTabs((list) => list?.map((x) => (x.id === localId ? { ...x, id: saved.id } : x)) ?? null);
+              setActive((a) => (a === localId ? saved.id : a));
+              setShown((s) => {
+                const moved = s[localId];
+                return moved === undefined ? s : { ...s, [saved.id]: moved };
+              });
+            }
+          },
+          (err: unknown) => {
+            if (mounted.current) setError(formatError(err));
+          },
+        );
+      }, SAVE_DELAY_MS);
+      saveTimers.current.set(t.id, timer);
+    },
+    [projectId],
+  );
+
+  const update = (patch: Partial<RepeaterTabView>) => {
+    if (tab === null) return;
+    const next = { ...tab, ...patch };
+    setTabs((list) => list?.map((t) => (t.id === tab.id ? next : t)) ?? null);
+    persist(next);
+  };
+
+  const setTarget = (scheme: Scheme, host: string, port: number, version: RepeaterVersion) => {
+    if (tab === null) return;
+    const before = authority(tab.host.trim(), tab.port, tab.scheme);
+    const after = authority(host.trim(), port, scheme);
+    update({
+      scheme,
+      host,
+      port,
+      version,
+      request: syncHost(tab.request, before, after),
+    });
+  };
+
+  const newTab = () => {
+    const id = nextLocalId--;
+    const position = (tabs ?? []).reduce((m, t) => Math.max(m, t.position + 1), 0);
+    const created: RepeaterTabView = {
+      id,
+      position,
+      title: `Request ${position + 1}`,
+      scheme: "https",
+      host: "",
+      port: 443,
+      version: "http1",
+      request: template("http1", ""),
+      update_length: true,
+      last_exchange: null,
+    };
+    originals.current.set(id, created.request);
+    setTabs((list) => [...(list ?? []), created]);
+    setActive(id);
+  };
+
+  const closeTab = async (id: number) => {
+    setError(null);
+    try {
+      const timer = saveTimers.current.get(id);
+      if (timer !== undefined) window.clearTimeout(timer);
+      saveTimers.current.delete(id);
+      if (id > 0) await repeaterDelete(projectId, id);
+      if (!mounted.current) return;
+      const rest = (tabs ?? []).filter((t) => t.id !== id);
+      setTabs((list) => list?.filter((t) => t.id !== id) ?? null);
+      setActive((a) => (a === id ? (rest[0]?.id ?? null) : a));
+      setClosing(null);
+    } catch (err: unknown) {
+      if (mounted.current) setError(formatError(err));
+    }
+  };
+
+  const send = async () => {
+    if (tab === null) return;
+    if (tab.host.trim() === "") {
+      setError("Enter the host to send to.");
+      return;
+    }
+    const localId = tab.id;
+    const pending = saveTimers.current.get(localId);
+    if (pending !== undefined) window.clearTimeout(pending);
+    saveTimers.current.delete(localId);
+    setSending(localId);
+    setError(null);
+    try {
+      const result = await repeaterSend(projectId, localId < 0 ? { ...tab, id: 0 } : tab);
+      if (!mounted.current) return;
+      const realId = result.tab_id;
+      if (localId < 0) originals.current.set(realId, originals.current.get(localId) ?? tab.request);
+      setTabs(
+        (list) =>
+          list?.map((t) =>
+            t.id === localId ? { ...t, id: realId, last_exchange: result.exchange_id } : t,
+          ) ?? null,
+      );
+      setActive((a) => (a === localId ? realId : a));
+      setShown((s) => ({ ...s, [realId]: { kind: "result", result } }));
+    } catch (err: unknown) {
+      if (mounted.current) {
+        setShown((s) => ({ ...s, [localId]: { kind: "error", message: formatError(err) } }));
+      }
+    } finally {
+      if (mounted.current) setSending(null);
+    }
+  };
+
+  if (tabs === null) {
+    return (
+      <div className="ws">
+        <div className="ws-toolbar">
+          <h1>Repeater</h1>
+        </div>
+        {error !== null ? (
+          <div className="notice notice-error ws-alert" role="alert">
+            {error}
+          </div>
+        ) : (
+          <p className="muted panel-pad">Loading tabs…</p>
+        )}
+      </div>
+    );
+  }
+
+  const current = tab === null ? undefined : shown[tab.id];
+  const response = (() => {
+    if (current === undefined) {
+      return <p className="muted panel-pad">Send the request to see the response.</p>;
+    }
+    if (current.kind === "error") {
+      return (
+        <div className="notice notice-error ws-alert" role="alert">
+          <span className="status-mark status-mark-error" aria-hidden="true" />
+          <span>{current.message}</span>
+        </div>
+      );
+    }
+    if (current.kind === "stored") {
+      return (
+        <>
+          <p className="muted panel-pad">
+            Last response, from history{current.ms !== null ? ` (${current.ms} ms)` : ""}.
+          </p>
+          <HttpView raw={current.text} label="Last response" />
+        </>
+      );
+    }
+    const { result } = current;
+    if (result.response === null) {
+      return (
+        <div className="notice notice-error ws-alert" role="alert">
+          <span className="status-mark status-mark-error" aria-hidden="true" />
+          <span>{result.error ?? "No response was received."}</span>
+        </div>
+      );
+    }
+    const r = result.response;
+    return (
+      <>
+        <p className="muted panel-pad" role="status">
+          {r.http_version} {r.status} · {result.duration_ms} ms · body {formatBytes(r.body_size)}
+          {r.body_truncated ? " (only the start was kept)" : ""}
+        </p>
+        <HttpView raw={r.text.replace(/\r\n/g, "\n")} label="Response" />
+      </>
+    );
+  })();
+
+  return (
+    <div className="ws">
+      <div className="ws-toolbar">
+        <h1>Repeater</h1>
+        <div className="tabs repeater-tabs" role="group" aria-label="Repeater tabs">
+          {tabs.map((t) => (
+            <span key={t.id} className="repeater-tab">
+              <button
+                type="button"
+                className="tab"
+                aria-pressed={t.id === active}
+                onClick={() => setActive(t.id)}
+              >
+                {t.title || "Untitled"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-icon"
+                aria-label={`Close ${t.title || "tab"}`}
+                onClick={() => setClosing(t.id)}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+        <button type="button" className="btn btn-sm" onClick={newTab}>
+          <Icon name="plus" size={13} /> New tab
+        </button>
+      </div>
+      {closing !== null && (
+        <div className="confirm-box ws-alert" role="group" aria-label="Close tab">
+          <p>Close this tab? Its request is removed from the project; history keeps what was sent.</p>
+          <div className="inline-confirm">
+            <button type="button" className="btn btn-danger" onClick={() => void closeTab(closing)}>
+              Close tab
+            </button>
+            <button type="button" className="btn" onClick={() => setClosing(null)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+      {error !== null && (
+        <div className="notice notice-error ws-alert" role="alert">
+          <span className="status-mark status-mark-error" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {tab === null ? (
+        <div className="ws-intro">
+          <EmptyState
+            icon="repeater"
+            title="No requests yet"
+            level={2}
+            actions={
+              <button type="button" className="btn btn-primary" onClick={newTab}>
+                New tab
+              </button>
+            }
+          >
+            Write a request here, or pick one in History and choose Send to Repeater.
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="ws-body">
+          <div className="target-row">
+            <label>
+              Title
+              <input className="text-input" value={tab.title} onChange={(e) => update({ title: e.target.value })} />
+            </label>
+            <label>
+              Scheme
+              <select
+                className="select-input"
+                value={tab.scheme}
+                onChange={(e) => {
+                  const scheme = e.target.value as Scheme;
+                  const port = tab.port === defaultPort(tab.scheme) ? defaultPort(scheme) : tab.port;
+                  setTarget(scheme, tab.host, port, scheme === "http" ? "http1" : tab.version);
+                }}
+              >
+                <option value="https">https</option>
+                <option value="http">http</option>
+              </select>
+            </label>
+            <label className="grow">
+              Host
+              <input
+                className="text-input mono"
+                value={tab.host}
+                spellCheck={false}
+                placeholder="example.com"
+                onChange={(e) => setTarget(tab.scheme, e.target.value, tab.port, tab.version)}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                className="text-input port-input"
+                inputMode="numeric"
+                value={portText[tab.id] ?? String(tab.port)}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setPortText((p) => ({ ...p, [tab.id]: text }));
+                  const port = parsePort(text);
+                  if (port !== null) setTarget(tab.scheme, tab.host, port, tab.version);
+                }}
+              />
+            </label>
+            <label>
+              Protocol
+              <select
+                className="select-input"
+                value={tab.version}
+                onChange={(e) => {
+                  const version = e.target.value as RepeaterVersion;
+                  const untouched = tab.request === template(tab.version, authority(tab.host.trim(), tab.port, tab.scheme));
+                  update({
+                    version,
+                    request: untouched ? template(version, authority(tab.host.trim(), tab.port, tab.scheme)) : tab.request,
+                  });
+                }}
+              >
+                <option value="http1">HTTP/1.1</option>
+                <option value="http2" disabled={tab.scheme === "http"}>
+                  HTTP/2 (HTTPS only)
+                </option>
+              </select>
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={tab.update_length}
+                onChange={(e) => update({ update_length: e.target.checked })}
+              />
+              Update Content-Length
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={sending !== null}
+              onClick={() => void send()}
+            >
+              <Icon name="send" size={13} /> {sending === tab.id ? "Sending…" : "Send"}
+            </button>
+          </div>
+          {portText[tab.id] !== undefined && parsePort(portText[tab.id] ?? "") === null && (
+            <p className="field-hint ws-alert">The port must be a number from 1 to 65535.</p>
+          )}
+          <SplitPane
+            direction="row"
+            initial={50}
+            label="Resize the request editor"
+            a={
+              <div className="panel">
+                <div className="panel-head">Request</div>
+                <label className="sr-only" htmlFor="repeater-request">
+                  Request text
+                </label>
+                <textarea
+                  id="repeater-request"
+                  className="text-area editor"
+                  spellCheck={false}
+                  value={tab.request}
+                  onChange={(e) =>
+                    update({
+                      request: restoreLineEndings(e.target.value, originals.current.get(tab.id) ?? ""),
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+              </div>
+            }
+            b={
+              <div className="panel">
+                <div className="panel-head">Response</div>
+                <div className="panel-body">{response}</div>
+              </div>
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}

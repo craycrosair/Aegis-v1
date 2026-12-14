@@ -1368,6 +1368,182 @@ input[type="radio"] {
   flex: 1;
 }
 
+/* ---------- Tools: Proxy, Intercept, History, Repeater ---------- */
+
+.main-pane[data-ws="true"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ws-alert {
+  flex-shrink: 0;
+  margin: var(--space-2) var(--space-3) 0;
+}
+
+.ws-body > .hint {
+  flex-shrink: 0;
+  margin: var(--space-2) var(--space-3);
+}
+
+.panel-pad {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.editor {
+  border: 0;
+  border-radius: 0;
+  flex: 1;
+  min-height: 0;
+  white-space: pre;
+}
+
+.editor:focus-visible {
+  outline-offset: -2px;
+}
+
+.editor-actions,
+.detail-bar,
+.message-bar {
+  align-items: center;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.detail-bar,
+.message-bar {
+  border-bottom: 1px solid var(--border);
+  border-top: 0;
+  padding: 0 var(--space-3) 0 0;
+}
+
+.message-bar .tabs,
+.detail-bar .tabs {
+  border-bottom: 0;
+}
+
+.editor-actions .grow,
+.detail-bar .grow,
+.target-row .grow {
+  flex: 1;
+}
+
+.head-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.body-notes {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  margin: 0;
+  padding: var(--space-2) var(--space-3) 0 var(--space-6);
+}
+
+.headers-table caption {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+}
+
+.headers-table td.wrap {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.filter-row,
+.target-row {
+  align-items: flex-end;
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.target-row {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  flex-basis: auto;
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.filter-row label,
+.target-row label:not(.checkbox-label) {
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-xs);
+  gap: 2px;
+  min-width: 120px;
+}
+
+.target-row .checkbox-label {
+  height: var(--control-height);
+}
+
+.repeater-tabs {
+  background: transparent;
+  border-bottom: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.repeater-tab {
+  align-items: center;
+  display: inline-flex;
+}
+
+.tab[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.port-input {
+  width: 90px;
+}
+
+.form-fieldset {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 0;
+}
+
+.form-actions-start {
+  justify-content: flex-start;
+}
+
+.pem {
+  margin-top: var(--space-3);
+  white-space: pre;
+}
+
+.confirm-input {
+  width: 140px;
+}
+
+.browser-table {
+  margin-top: var(--space-3);
+}
+
+.spacer-row td {
+  border: 0;
+  height: auto;
+  padding: 0;
+}
+
 /* Narrow windows: the sidebar becomes an icon rail on its own. */
 @media (max-width: 900px) {
   .app-shell {
@@ -1434,7 +1610,8 @@ input[type="radio"] {
     forced-color-adjust: none;
   }
 
-  .tab[aria-selected="true"] {
+  .tab[aria-selected="true"],
+  .tab[aria-pressed="true"] {
     border-bottom: 4px solid Highlight;
     font-weight: 700;
     text-decoration: underline;

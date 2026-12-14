@@ -1,0 +1,142 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { Column } from "../ui/DataTable";
+
+/** Must match --row-height in tokens.css. */
+export const ROW_HEIGHT = 26;
+const OVERSCAN = 12;
+/** Ask for the next page when this many rows are left below the window. */
+const PREFETCH_ROWS = 40;
+
+/**
+ * A selectable table that renders only the rows in view, so a history of tens
+ * of thousands of exchanges stays fast. One tab stop; Up/Down/PageUp/PageDown/
+ * Home/End move the selection.
+ */
+export function VirtualTable<T>(props: {
+  label: string;
+  columns: Column<T>[];
+  rows: T[];
+  rowId: (row: T) => string;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onNearEnd?: () => void;
+  empty?: ReactNode;
+}) {
+  const { rows, onNearEnd } = props;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [height, setHeight] = useState(600);
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (el === null) return;
+    const measure = () => {
+      if (el.clientHeight > 0) setHeight(el.clientHeight);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN);
+
+  useEffect(() => {
+    if (onNearEnd !== undefined && rows.length > 0 && last >= rows.length - PREFETCH_ROWS) {
+      onNearEnd();
+    }
+  }, [last, rows.length, onNearEnd]);
+
+  const index = rows.findIndex((r) => props.rowId(r) === props.selectedId);
+  const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
+
+  const select = (i: number) => {
+    const target = Math.min(rows.length - 1, Math.max(0, i));
+    const row = rows[target];
+    if (row === undefined) return;
+    props.onSelect(props.rowId(row));
+    const el = wrapRef.current;
+    if (el === null) return;
+    // Header row is sticky and one row tall.
+    const top = target * ROW_HEIGHT;
+    const visibleTop = el.scrollTop;
+    const visibleBottom = el.scrollTop + el.clientHeight - ROW_HEIGHT * 2;
+    if (top < visibleTop) el.scrollTop = top;
+    else if (top > visibleBottom) el.scrollTop = top - el.clientHeight + ROW_HEIGHT * 2;
+  };
+
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "ArrowDown") select(index + 1);
+    else if (event.key === "ArrowUp") select(index < 0 ? 0 : index - 1);
+    else if (event.key === "PageDown") select(index + page);
+    else if (event.key === "PageUp") select(index - page);
+    else if (event.key === "Home") select(0);
+    else if (event.key === "End") select(rows.length - 1);
+    else return;
+    event.preventDefault();
+  };
+
+  if (rows.length === 0 && props.empty !== undefined) return <>{props.empty}</>;
+
+  return (
+    <div
+      ref={wrapRef}
+      className="panel-body"
+      tabIndex={0}
+      role="region"
+      aria-label={props.label}
+      onKeyDown={onKey}
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+    >
+      <table className="data-table data-table-fixed" aria-rowcount={rows.length + 1}>
+        <thead>
+          <tr>
+            {props.columns.map((c) => (
+              <th key={c.key} className={c.numeric ? "num" : undefined} style={{ width: c.width }}>
+                {c.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {first > 0 && (
+            <tr aria-hidden="true" className="spacer-row" style={{ height: first * ROW_HEIGHT }} />
+          )}
+          {rows.slice(first, last).map((row, offset) => {
+            const id = props.rowId(row);
+            return (
+              <tr
+                key={id}
+                data-row=""
+                data-row-id={id}
+                aria-rowindex={first + offset + 2}
+                aria-selected={id === props.selectedId}
+                onClick={() => props.onSelect(id)}
+              >
+                {props.columns.map((c) => (
+                  <td
+                    key={c.key}
+                    className={[c.numeric ? "num" : "", c.clip ? "cell-clip" : "", c.mono ? "mono" : ""]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    {c.render(row)}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+          {last < rows.length && (
+            <tr
+              aria-hidden="true"
+              className="spacer-row"
+              style={{ height: (rows.length - last) * ROW_HEIGHT }}
+            />
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
