@@ -109,6 +109,8 @@ fn main() -> ExitCode {
             commands::history_exchange,
             commands::history_annotate,
             commands::history_tags,
+            commands::crawl_cancel,
+            commands::crawl_run,
             commands::sequencer_cancel,
             commands::sequencer_run,
             commands::scan_report,

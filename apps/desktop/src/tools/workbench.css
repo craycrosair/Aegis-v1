@@ -637,3 +637,16 @@ tr.selected td { background: var(--accent-dim); }
 .entropy-bar { width: 8px; flex: 0 0 auto; height: 100%; display: flex; align-items: flex-end; }
 .entropy-fill { width: 100%; background: var(--accent, #4a9eff); border-radius: 1px 1px 0 0; min-height: 1px; }
 .sequencer-sample pre { max-height: 220px; overflow: auto; }
+
+/* Crawl */
+.crawl-view { display: flex; flex-direction: column; height: 100%; }
+.crawl-grid { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 1rem; flex: 1; min-height: 0; overflow: auto; }
+.crawl-config { display: flex; flex-direction: column; gap: .6rem; }
+.crawl-actions { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; flex-wrap: wrap; }
+.crawl-result { min-width: 0; }
+.crawl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .5rem; margin: 0 0 1rem; }
+.crawl-stats dt { color: var(--text-muted); font-size: .8rem; }
+.crawl-stats dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 1.1rem; }
+.crawl-findings { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.crawl-findings th { text-align: left; color: var(--text-muted); font-weight: 500; padding: .35rem .5rem; border-bottom: 1px solid var(--border); }
+.crawl-findings td { padding: .35rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }

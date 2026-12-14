@@ -17,6 +17,7 @@
 mod active;
 mod certs;
 mod conn;
+mod crawl;
 mod edit;
 mod h1;
 mod h2;
@@ -46,6 +47,10 @@ use tokio::task::{JoinHandle, JoinSet};
 pub use active::{
     Check as ActiveCheck, Hit as ActiveHit, MAX_INSERTION_POINTS, Point as ActivePoint,
     Probe as ActiveProbe, detect as active_detect, insertion_points, probes as active_probes,
+};
+pub use crawl::{
+    Link as CrawlLink, extract_links as crawl_links, request_for as crawl_request,
+    resolve as crawl_resolve,
 };
 pub use intercept::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldMessage, HeldSummary, Intercept, MAX_HELD,

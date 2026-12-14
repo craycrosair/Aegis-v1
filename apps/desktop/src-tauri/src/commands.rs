@@ -10,11 +10,12 @@
 use aegis_core::Aegis;
 use aegis_model::{
     AccessReport, AccessRoleView, AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus,
-    CaStatus, ChatContext, ChatView, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
-    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
-    HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MatchRule, MatchTestResult, Project,
-    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
-    ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
+    CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView, Environments, ErrorCode,
+    ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem,
+    HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport,
+    MatchRule, MatchTestResult, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
+    RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -669,6 +670,27 @@ pub(crate) async fn sequencer_cancel(
     id: ProjectId,
 ) -> Result<(), AegisError> {
     aegis.sequencer_cancel(&id);
+    Ok(())
+}
+
+/// Crawls from the given seeds (or the in-scope site map when none), follows
+/// same-origin links, records every page and reports what the passive checks
+/// found.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn crawl_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    seeds: Vec<String>,
+    max_pages: u32,
+    max_depth: u32,
+) -> Result<CrawlReport, AegisError> {
+    aegis.crawl_run(&id, seeds, max_pages, max_depth).await
+}
+
+/// Cancels this project's running crawl. What was fetched stays in history.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn crawl_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
+    aegis.crawl_cancel(&id);
     Ok(())
 }
 

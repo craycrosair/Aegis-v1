@@ -41,6 +41,7 @@ import {
 } from "./tools/AccessView";
 import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
 import { ScannerView } from "./tools/ScannerView";
+import { CrawlView } from "./tools/CrawlView";
 import { SequencerView, type SequencerSeed } from "./tools/SequencerView";
 import {
   ComparerView,
@@ -74,6 +75,7 @@ export type ViewId =
   | "access"
   | "intruder"
   | "scanner"
+  | "crawl"
   | "sequencer"
   | "decoder"
   | "comparer"
@@ -103,6 +105,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "access", label: "Access", icon: "lock", needsProject: true },
   { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
   { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true },
+  { view: "crawl", label: "Crawl", icon: "globe", needsProject: true },
   { view: "sequencer", label: "Sequencer", icon: "repeater", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
@@ -149,6 +152,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "access",
   "intruder",
   "scanner",
+  "crawl",
   "sequencer",
   "logger",
   "settings",
@@ -1018,6 +1022,9 @@ function AppShell({ initial }: AppProps) {
       case "scanner":
         // Rendered below and kept mounted, so findings stay while other tools are open.
         return null;
+      case "crawl":
+        // Rendered below and kept mounted, so a crawl's result stays while other tools are open.
+        return null;
       case "sequencer":
         // Rendered below and kept mounted, so a sample stays while other tools are open.
         return null;
@@ -1249,6 +1256,11 @@ function AppShell({ initial }: AppProps) {
               projectName={currentProject.name}
               refresh={scannerRefresh}
             />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "crawl"}>
+            <CrawlView key={currentProject.id} projectId={currentProject.id} />
           </div>
         )}
         {currentProject !== null && (

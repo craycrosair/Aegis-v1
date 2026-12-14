@@ -91,6 +91,7 @@ fn captured_request(r: RecordedRequest) -> CapturedRequest {
             Origin::Intruder => ExchangeSource::Intruder,
             Origin::Scanner => ExchangeSource::Scanner,
             Origin::Sequencer => ExchangeSource::Sequencer,
+            Origin::Crawler => ExchangeSource::Crawler,
         },
         started_at: r.started_at,
         scheme: r.scheme,
@@ -209,6 +210,7 @@ fn source(source: ExchangeSource) -> HistorySource {
         ExchangeSource::Intruder => HistorySource::Intruder,
         ExchangeSource::Scanner => HistorySource::Scanner,
         ExchangeSource::Sequencer => HistorySource::Sequencer,
+        ExchangeSource::Crawler => HistorySource::Crawler,
     }
 }
 
@@ -221,6 +223,7 @@ fn source_in(source: HistorySource) -> ExchangeSource {
         HistorySource::Intruder => ExchangeSource::Intruder,
         HistorySource::Scanner => ExchangeSource::Scanner,
         HistorySource::Sequencer => ExchangeSource::Sequencer,
+        HistorySource::Crawler => ExchangeSource::Crawler,
     }
 }
 

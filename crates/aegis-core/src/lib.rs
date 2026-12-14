@@ -9,6 +9,7 @@ mod access;
 mod ai;
 mod browsers;
 mod capture;
+mod crawl;
 mod environment;
 mod import;
 mod intruder;
@@ -103,6 +104,8 @@ struct Inner {
     scan_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running Sequencer collection's cancel handle, per project.
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// A running crawl's cancel handle, per project.
+    crawl_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
 }
 
 impl Inner {
@@ -220,6 +223,7 @@ impl Aegis {
                     intruder_cancels: Mutex::default(),
                     scan_cancels: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
+                    crawl_cancels: Mutex::default(),
                 })
             })
             .map_err(from_store);

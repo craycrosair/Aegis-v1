@@ -44,8 +44,8 @@ struct Base {
 /// Traffic the tools generate themselves, which the active scanner skips so it
 /// never probes its own or Intruder's requests.
 fn is_generated(source: aegis_store::ExchangeSource) -> bool {
-    use aegis_store::ExchangeSource::{Intruder, Scanner, Sequencer};
-    matches!(source, Scanner | Intruder | Sequencer)
+    use aegis_store::ExchangeSource::{Crawler, Intruder, Scanner, Sequencer};
+    matches!(source, Scanner | Intruder | Sequencer | Crawler)
 }
 
 /// Splits a raw HTTP message into its head (through the blank line) and body.

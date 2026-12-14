@@ -5,6 +5,7 @@ import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
+import type { CrawlReport } from "./bindings/CrawlReport";
 import type { SequencerConfig } from "./bindings/SequencerConfig";
 import type { SequencerReport } from "./bindings/SequencerReport";
 import type { AccessRoleView } from "./bindings/AccessRoleView";
@@ -315,6 +316,26 @@ export function sequencerRun(id: ProjectId, config: SequencerConfig): Promise<Se
 /** Cancels this project's running Sequencer collection. */
 export function sequencerCancel(id: ProjectId): Promise<void> {
   return invoke<void>("sequencer_cancel", { id });
+}
+
+/** Crawls from the given seeds (or the in-scope site map when empty), following same-origin links. */
+export function crawlRun(
+  id: ProjectId,
+  seeds: string[],
+  maxPages: number,
+  maxDepth: number,
+): Promise<CrawlReport> {
+  return invoke<CrawlReport>("crawl_run", {
+    id,
+    seeds,
+    max_pages: maxPages,
+    max_depth: maxDepth,
+  });
+}
+
+/** Cancels this project's running crawl. */
+export function crawlCancel(id: ProjectId): Promise<void> {
+  return invoke<void>("crawl_cancel", { id });
 }
 
 // Repeater: tabs are saved with the project.

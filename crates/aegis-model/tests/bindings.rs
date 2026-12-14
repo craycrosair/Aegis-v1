@@ -12,21 +12,22 @@ use aegis_model::{
     AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict, AegisError,
     AiAction, AiActionKind, AiActionState, AiModel, AiModelInput, AiProviderKind, AiSettings,
     AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus, CaProtection,
-    CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, EnvVariable, EnvironmentView,
-    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow, HistorySource,
-    HostKind, ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig, IntruderGrep,
-    IntruderReport, IntruderRow, MatchRule, MatchTarget, MatchTestResult, MessageView, PayloadRule,
-    PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
-    ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, CrawlReport, EnvVariable,
+    EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
+    HeldDetail, HeldDirection, HeldItem, Highlight, HistoryPage, HistoryQuery, HistoryRow,
+    HistorySource, HostKind, ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig,
+    IntruderGrep, IntruderReport, IntruderRow, MatchRule, MatchTarget, MatchTestResult,
+    MessageView, PayloadRule, PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
+    RepeaterVersion, RuleAction, ScanConfidence, ScanIssue, ScanSeverity, Scheme, ScopeRule,
+    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, SiteMapEntry,
+    TagCount, TokenAnalysis, TokenSource,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 81], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 82], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -48,6 +49,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 81], ts_rs::ExportErro
         ("ScanSeverity.ts", ScanSeverity::export_to_string(&cfg)?),
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
+        ("CrawlReport.ts", CrawlReport::export_to_string(&cfg)?),
         ("TokenSource.ts", TokenSource::export_to_string(&cfg)?),
         (
             "SequencerConfig.ts",

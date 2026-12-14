@@ -95,6 +95,7 @@ export const SOURCE_WORDS: Record<HistorySource, string> = {
   intruder: "Intruder",
   scanner: "Scanner",
   sequencer: "Sequencer",
+  crawler: "Crawl",
   operation: "Kiro",
   import: "Import",
 };

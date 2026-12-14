@@ -23,6 +23,7 @@ pub enum Origin {
     Intruder,
     Scanner,
     Sequencer,
+    Crawler,
 }
 
 /// A body as it was sent: content coding kept, transfer coding removed.

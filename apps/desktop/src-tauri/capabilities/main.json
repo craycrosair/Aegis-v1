@@ -35,6 +35,8 @@
     "allow-history-exchange",
     "allow-history-annotate",
     "allow-history-tags",
+    "allow-crawl-cancel",
+    "allow-crawl-run",
     "allow-sequencer-cancel",
     "allow-sequencer-run",
     "allow-scan-report",

@@ -72,6 +72,7 @@ pub enum HistorySource {
     Intruder,
     Scanner,
     Sequencer,
+    Crawler,
 }
 
 /// History filters. Every field that is set must match.
@@ -823,4 +824,19 @@ pub struct SequencerReport {
     pub verdict: String,
     /// The run hit the request cap before sending them all.
     pub truncated: bool,
+}
+
+/// The outcome of a crawl: how far it reached and what the passive checks
+/// found along the way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct CrawlReport {
+    /// Pages fetched and recorded, so the site map now holds them.
+    pub pages_fetched: u32,
+    /// In-scope links discovered across those pages.
+    pub links_found: u32,
+    /// The crawl stopped at the page cap with links still queued.
+    pub truncated: bool,
+    /// Issues the passive checks raised on the crawled responses.
+    pub findings: Vec<ScanIssue>,
 }

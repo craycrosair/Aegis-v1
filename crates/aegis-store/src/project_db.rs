@@ -41,6 +41,7 @@ pub enum ExchangeSource {
     Intruder,
     Scanner,
     Sequencer,
+    Crawler,
 }
 
 impl ExchangeSource {
@@ -54,13 +55,16 @@ impl ExchangeSource {
             Self::Intruder => "intruder",
             Self::Scanner => "scanner",
             Self::Sequencer => "sequencer",
+            Self::Crawler => "crawler",
         }
     }
 
     /// The `source` and `tool` columns this origin is stored as.
     pub(crate) const fn columns(self) -> (&'static str, Option<&'static str>) {
         match self {
-            Self::Intruder | Self::Scanner | Self::Sequencer => ("repeater", Some(self.as_str())),
+            Self::Intruder | Self::Scanner | Self::Sequencer | Self::Crawler => {
+                ("repeater", Some(self.as_str()))
+            }
             other => (other.as_str(), None),
         }
     }
@@ -74,6 +78,7 @@ impl ExchangeSource {
             "intruder" => Ok(Self::Intruder),
             "scanner" => Ok(Self::Scanner),
             "sequencer" => Ok(Self::Sequencer),
+            "crawler" => Ok(Self::Crawler),
             _ => Err(StoreError::Corrupt),
         }
     }

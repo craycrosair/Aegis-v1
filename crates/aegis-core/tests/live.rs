@@ -1211,3 +1211,78 @@ async fn passive_scan_reports_the_issues_a_response_reveals() {
     aegis.scan_clear(&id).await.unwrap();
     assert!(aegis.scan_findings(&id).await.unwrap().is_empty());
 }
+
+/// An origin whose root page links to `/next`, so a crawl following links
+/// discovers a page the operator never browsed.
+async fn linked_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let line = req.lines().next().unwrap_or("");
+                let path = line.split(' ').nth(1).unwrap_or("");
+                let body = if path == "/" || path.is_empty() {
+                    "<html><body><a href=\"/next\">next</a> <a href=\"/next\">dup</a></body></html>"
+                        .to_string()
+                } else {
+                    format!("<html><body>page {path}</body></html>")
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crawl_follows_links_and_records_new_pages_through_the_scope_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = linked_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    // Browse only the root page; the crawl must discover /next on its own.
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let answer = through(proxy, get(port, "/")).await;
+    assert!(answer.contains("next"), "{answer}");
+    completed(&aegis, &id, 1).await;
+
+    let report = aegis.crawl_run(&id, Vec::new(), 50, 3).await.unwrap();
+    // The root is re-fetched and /next is discovered and fetched.
+    assert!(report.pages_fetched >= 2, "pages: {}", report.pages_fetched);
+    assert!(report.links_found >= 1, "links: {}", report.links_found);
+
+    // /next is now in history, marked as crawler traffic.
+    let paths: Vec<String> = rows(&aegis, &id, HistoryQuery::default())
+        .await
+        .into_iter()
+        .map(|r| r.path)
+        .collect();
+    assert!(paths.iter().any(|p| p == "/next"), "paths: {paths:?}");
+
+    // A crawl cannot be steered out of scope: an off-scope seed is refused and
+    // nothing out of scope is fetched.
+    let before = rows(&aegis, &id, HistoryQuery::default()).await.len();
+    let off = aegis
+        .crawl_run(&id, vec!["http://evil.test/".to_string()], 10, 2)
+        .await
+        .unwrap();
+    assert_eq!(off.pages_fetched, 0, "off-scope seed should be refused");
+    let after = rows(&aegis, &id, HistoryQuery::default()).await.len();
+    assert_eq!(before, after, "no out-of-scope page should be recorded");
+}
