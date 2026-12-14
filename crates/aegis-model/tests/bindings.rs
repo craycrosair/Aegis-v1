@@ -9,21 +9,33 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use aegis_model::{
-    AegisError, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
-    CaProtection, CaState, CaStatus, ErrorCode, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind,
-    MessageView, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
-    RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRule,
-    ScopeRuleInput, ScopeVerdict,
+    AegisError, AiAction, AiActionKind, AiActionState, AiModel, AiModelInput, AiProviderKind,
+    AiSettings, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
+    CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, ErrorCode,
+    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
+    HistoryRow, HistorySource, HostKind, MessageView, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
+    RepeaterVersion, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 36], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 47], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
+        ("AiAction.ts", AiAction::export_to_string(&cfg)?),
+        ("AiActionKind.ts", AiActionKind::export_to_string(&cfg)?),
+        ("AiActionState.ts", AiActionState::export_to_string(&cfg)?),
+        ("AiModel.ts", AiModel::export_to_string(&cfg)?),
+        ("AiModelInput.ts", AiModelInput::export_to_string(&cfg)?),
+        ("AiProviderKind.ts", AiProviderKind::export_to_string(&cfg)?),
+        ("AiSettings.ts", AiSettings::export_to_string(&cfg)?),
+        ("ChatContext.ts", ChatContext::export_to_string(&cfg)?),
+        ("ChatEntry.ts", ChatEntry::export_to_string(&cfg)?),
+        ("ChatRole.ts", ChatRole::export_to_string(&cfg)?),
+        ("ChatView.ts", ChatView::export_to_string(&cfg)?),
         ("BridgeState.ts", BridgeState::export_to_string(&cfg)?),
         ("BridgeStatus.ts", BridgeStatus::export_to_string(&cfg)?),
         ("ErrorCode.ts", ErrorCode::export_to_string(&cfg)?),

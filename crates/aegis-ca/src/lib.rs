@@ -18,7 +18,7 @@ mod seal;
 mod store;
 
 pub use authority::{CertificateAuthority, Leaf, LeafName};
-pub use keyring::{Keyring, KeyringError, MemoryKeyring, SecretServiceKeyring};
+pub use keyring::{Keyring, KeyringError, MemoryKeyring, ProviderKeyring, SecretServiceKeyring};
 pub use store::{CaInfo, CaStore, MIN_PASSPHRASE_CHARS, Protection};
 
 /// Why a CA operation failed. Messages hold no key material.

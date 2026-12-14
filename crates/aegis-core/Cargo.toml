@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aegis-ai.workspace = true
 aegis-browser.workspace = true
 aegis-ca.workspace = true
 aegis-http.workspace = true
@@ -20,6 +21,10 @@ aegis-net.workspace = true
 aegis-proxy.workspace = true
 aegis-scope.workspace = true
 aegis-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

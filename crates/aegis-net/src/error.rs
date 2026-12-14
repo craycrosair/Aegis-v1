@@ -32,6 +32,10 @@ pub enum NetError {
     AmbiguousRedirect,
     #[error("the URL cannot be sent as written; percent-encode unusual characters")]
     InvalidRequest,
+    #[error("{0}")]
+    Endpoint(crate::EndpointError),
+    #[error("the service sent a response larger than Aegis accepts")]
+    ResponseTooLarge,
 }
 
 impl NetError {
@@ -44,6 +48,8 @@ impl NetError {
             Self::Timeout => ErrorCode::Timeout,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::TooManyRedirects => ErrorCode::LimitExceeded,
+            Self::ResponseTooLarge => ErrorCode::LimitExceeded,
+            Self::Endpoint(_) => ErrorCode::PermissionDenied,
             Self::BadRedirect(_) | Self::AmbiguousRedirect | Self::InvalidRequest => {
                 ErrorCode::InvalidInput
             }

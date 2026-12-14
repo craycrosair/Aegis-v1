@@ -5,6 +5,7 @@
 //!
 //! Every operation that depends on a project names it explicitly.
 
+mod ai;
 mod browsers;
 mod capture;
 mod live;
@@ -17,7 +18,7 @@ use std::{
 };
 
 use aegis_browser::Browsers;
-use aegis_ca::{CaStore, CertificateAuthority, Keyring, SecretServiceKeyring};
+use aegis_ca::{CaStore, CertificateAuthority, Keyring, ProviderKeyring, SecretServiceKeyring};
 use aegis_net::Egress;
 
 use tokio::sync::Semaphore;
@@ -87,6 +88,8 @@ struct Inner {
     /// Bounds the history writes running on the blocking pool at once.
     record_slots: Arc<Semaphore>,
     browsers: Browsers,
+    /// Kiro: model settings and the chat of each project.
+    ai: ai::AiState,
 }
 
 impl Inner {
@@ -160,14 +163,29 @@ impl Aegis {
         let egress = Egress::system()
             .map(Arc::new)
             .map_err(|e| format!("the network layer could not start: {e}"));
-        Self::open_with(data_dir, Arc::new(SecretServiceKeyring), egress)
+        Self::open_with_keyrings(
+            data_dir,
+            Arc::new(SecretServiceKeyring),
+            Arc::new(ProviderKeyring),
+            egress,
+        )
     }
 
     /// The engine with the given keyring and network layer (tests use local
-    /// ones).
+    /// ones). The keyring holds both the CA key and model API keys.
     pub fn open_with(
         data_dir: &Path,
         keyring: Arc<dyn Keyring>,
+        egress: std::result::Result<Arc<Egress>, String>,
+    ) -> Self {
+        Self::open_with_keyrings(data_dir, keyring.clone(), keyring, egress)
+    }
+
+    /// The engine with one keyring for the CA key and one for model API keys.
+    pub fn open_with_keyrings(
+        data_dir: &Path,
+        keyring: Arc<dyn Keyring>,
+        ai_keyring: Arc<dyn Keyring>,
         egress: std::result::Result<Arc<Egress>, String>,
     ) -> Self {
         let inner = Store::open(data_dir)
@@ -185,6 +203,7 @@ impl Aegis {
                     proxy_ops: tokio::sync::Mutex::default(),
                     record_slots: Arc::new(Semaphore::new(capture::MAX_RECORD_WRITES)),
                     browsers: Browsers::new(data_dir.join("browsers")),
+                    ai: ai::AiState::new(data_dir, ai_keyring),
                 })
             })
             .map_err(from_store);

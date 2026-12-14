@@ -78,6 +78,31 @@ pub(crate) async fn connect_tunnel(
     Err(last)
 }
 
+/// Connects to an operator-configured service endpoint, such as an AI model
+/// server. The caller has already checked every address with
+/// [`crate::service::check_addresses`]; this takes addresses, never a name, so
+/// nothing is resolved again between that check and the connection.
+pub(crate) async fn connect_service(
+    addresses: &[SocketAddr],
+    per_address: Duration,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    let mut last = io::Error::new(io::ErrorKind::NotConnected, "no address");
+    for &address in addresses {
+        match tokio::time::timeout(per_address, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => {
+                let peer = stream.peer_addr()?;
+                if (peer.ip().to_canonical(), peer.port()) != (address.ip(), address.port()) {
+                    return Err(io::Error::other("connected to an unexpected address"));
+                }
+                return Ok((stream, address));
+            }
+            Ok(Err(e)) => last = e,
+            Err(_) => last = io::Error::from(io::ErrorKind::TimedOut),
+        }
+    }
+    Err(last)
+}
+
 #[cfg(test)]
 mod tests {
     //! `Egress` also drops a revoked request, which would hide a missing gate

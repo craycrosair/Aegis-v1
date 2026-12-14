@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
-//! Project, scope, CA, proxy, Intercept, history, Repeater and browser
-//! commands. Each is a thin call into `aegis-core`, run off
+//! Project, scope, CA, proxy, Intercept, history, Repeater, browser and
+//! Kiro commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.
 //!
 //! These exist only on the UI interface: the agent socket protocol has no
@@ -9,9 +9,10 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AegisError, BrowserKind, BrowserStatus, CaStatus, ErrorCode, ExchangeView, HeldDecision,
-    HeldDetail, HeldItem, HistoryPage, HistoryQuery, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScopeRuleInput, ScopeVerdict,
+    AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext,
+    ChatView, ErrorCode, ExchangeView, HeldDecision, HeldDetail, HeldItem, HistoryPage,
+    HistoryQuery, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult,
+    RepeaterTabView, ScopeRuleInput, ScopeVerdict,
 };
 use tauri::State;
 
@@ -320,4 +321,93 @@ pub(crate) async fn browser_remove_trust(
     aegis: State<'_, Aegis>,
 ) -> Result<Vec<BrowserStatus>, AegisError> {
     aegis.browser_remove_trust().await
+}
+
+// ---- Kiro ------------------------------------------------------------------
+
+#[tauri::command]
+pub(crate) async fn ai_settings_get(aegis: State<'_, Aegis>) -> Result<AiSettings, AegisError> {
+    run(aegis, |a| a.ai_settings()).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_model_save(
+    aegis: State<'_, Aegis>,
+    model: AiModelInput,
+) -> Result<AiSettings, AegisError> {
+    aegis.ai_model_save(model).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ai_model_delete(
+    aegis: State<'_, Aegis>,
+    model_id: String,
+) -> Result<AiSettings, AegisError> {
+    aegis.ai_model_delete(&model_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ai_set_active(
+    aegis: State<'_, Aegis>,
+    model_id: String,
+) -> Result<AiSettings, AegisError> {
+    run(aegis, move |a| a.ai_set_active(&model_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_models_discover(
+    aegis: State<'_, Aegis>,
+    model: AiModelInput,
+) -> Result<Vec<String>, AegisError> {
+    aegis.ai_models_discover(model).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_set_cloud_allowed(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    allowed: bool,
+) -> Result<ChatView, AegisError> {
+    run(aegis, move |a| a.ai_set_cloud_allowed(&id, allowed)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_chat_get(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    run(aegis, move |a| a.ai_chat(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_chat_send(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    text: String,
+    context: Option<ChatContext>,
+) -> Result<ChatView, AegisError> {
+    aegis.ai_chat_send(&id, text, context).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_chat_clear(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    run(aegis, move |a| a.ai_chat_clear(&id)).await
+}
+
+/// The operator's decision on one of Kiro's action cards. Approval must name
+/// the digest of the content the card showed.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ai_action_decide(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    action_id: u32,
+    digest: String,
+    approve: bool,
+) -> Result<ChatView, AegisError> {
+    aegis
+        .ai_action_decide(&id, action_id, &digest, approve)
+        .await
 }

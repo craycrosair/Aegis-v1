@@ -29,9 +29,12 @@ ALLOWED = {
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-proxy": {"aegis-model", "aegis-scope", "aegis-net", "aegis-http", "aegis-ca"},
     "aegis-browser": {"aegis-model"},
+    # Kiro's model client: pure request building and parsing, no I/O. The
+    # engine gives it a transport that goes through aegis-net.
+    "aegis-ai": {"aegis-model"},
     "aegis-core": {
         "aegis-model", "aegis-net", "aegis-scope", "aegis-store", "aegis-proxy", "aegis-ca",
-        "aegis-http", "aegis-browser",
+        "aegis-http", "aegis-browser", "aegis-ai",
     },
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
 }
@@ -42,7 +45,8 @@ EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-browser": "tempfile thiserror tracing",
-    "aegis-core": "tempfile tokio tracing",
+    "aegis-ai": "serde_json thiserror tokio",
+    "aegis-core": "serde serde_json sha2 tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
     "aegis-http": "brotli-decompressor flate2 proptest thiserror tokio",
@@ -107,6 +111,7 @@ NEVER = {
 # proxy through the real egress layer (SEC-1 F4). They bind 127.0.0.1 only.
 BAN_LIFTED = {
     "crates/aegis-browser/src/run.rs",
+    "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",
     "crates/aegis-core/tests/live.rs",
     "crates/aegis-mcp/tests/protocol.rs",

@@ -63,78 +63,108 @@ fn convert(error: secret_service::Error) -> KeyringError {
     }
 }
 
-/// The freedesktop Secret Service (GNOME Keyring, KWallet, KeePassXC).
+/// The freedesktop Secret Service (GNOME Keyring, KWallet, KeePassXC), for
+/// the key that seals the CA key.
 #[derive(Debug, Default)]
 pub struct SecretServiceKeyring;
 
-impl SecretServiceKeyring {
-    async fn connect() -> Result<SecretService<'static>, KeyringError> {
-        SecretService::connect(EncryptionType::Dh)
-            .await
-            .map_err(convert)
+/// The same Secret Service, for API keys of AI model providers. Kept apart from
+/// the CA's item so each shows under its own name in the keyring manager.
+#[derive(Debug, Default)]
+pub struct ProviderKeyring;
+
+const PROVIDER_PURPOSE: &str = "ai-provider-key";
+
+async fn connect() -> Result<SecretService<'static>, KeyringError> {
+    SecretService::connect(EncryptionType::Dh)
+        .await
+        .map_err(convert)
+}
+
+async fn store_item(
+    purpose: &str,
+    label: &str,
+    id: &str,
+    secret: &[u8],
+) -> Result<(), KeyringError> {
+    let service = connect().await?;
+    let collection = service.get_default_collection().await.map_err(convert)?;
+    collection.ensure_unlocked().await.map_err(convert)?;
+    let attributes = HashMap::from([
+        ("application", APPLICATION),
+        ("purpose", purpose),
+        ("ca", id),
+    ]);
+    collection
+        .create_item(label, attributes, secret, true, "application/octet-stream")
+        .await
+        .map_err(convert)?;
+    Ok(())
+}
+
+async fn fetch_item(purpose: &str, id: &str) -> Result<Zeroizing<Vec<u8>>, KeyringError> {
+    let service = connect().await?;
+    let attributes = HashMap::from([
+        ("application", APPLICATION),
+        ("purpose", purpose),
+        ("ca", id),
+    ]);
+    let found = service.search_items(attributes).await.map_err(convert)?;
+    let item = if let Some(item) = found.unlocked.into_iter().next() {
+        item
+    } else if let Some(item) = found.locked.into_iter().next() {
+        item.unlock().await.map_err(convert)?;
+        item
+    } else {
+        return Err(KeyringError::NotFound);
+    };
+    item.get_secret().await.map(Zeroizing::new).map_err(convert)
+}
+
+async fn remove_items(purpose: &str, id: &str) -> Result<(), KeyringError> {
+    let service = connect().await?;
+    let attributes = HashMap::from([
+        ("application", APPLICATION),
+        ("purpose", purpose),
+        ("ca", id),
+    ]);
+    let found = service.search_items(attributes).await.map_err(convert)?;
+    for item in found.unlocked.iter().chain(found.locked.iter()) {
+        item.delete().await.map_err(convert)?;
     }
+    Ok(())
 }
 
 impl Keyring for SecretServiceKeyring {
     fn store<'a>(&'a self, id: &'a str, secret: &'a [u8]) -> Boxed<'a, ()> {
-        Box::pin(async move {
-            let service = Self::connect().await?;
-            let collection = service.get_default_collection().await.map_err(convert)?;
-            collection.ensure_unlocked().await.map_err(convert)?;
-            let attributes = HashMap::from([
-                ("application", APPLICATION),
-                ("purpose", PURPOSE),
-                ("ca", id),
-            ]);
-            collection
-                .create_item(
-                    "Aegis interception CA key",
-                    attributes,
-                    secret,
-                    true,
-                    "application/octet-stream",
-                )
-                .await
-                .map_err(convert)?;
-            Ok(())
-        })
+        Box::pin(store_item(PURPOSE, "Aegis interception CA key", id, secret))
     }
 
     fn fetch<'a>(&'a self, id: &'a str) -> Boxed<'a, Zeroizing<Vec<u8>>> {
-        Box::pin(async move {
-            let service = Self::connect().await?;
-            let attributes = HashMap::from([
-                ("application", APPLICATION),
-                ("purpose", PURPOSE),
-                ("ca", id),
-            ]);
-            let found = service.search_items(attributes).await.map_err(convert)?;
-            let item = if let Some(item) = found.unlocked.into_iter().next() {
-                item
-            } else if let Some(item) = found.locked.into_iter().next() {
-                item.unlock().await.map_err(convert)?;
-                item
-            } else {
-                return Err(KeyringError::NotFound);
-            };
-            item.get_secret().await.map(Zeroizing::new).map_err(convert)
-        })
+        Box::pin(fetch_item(PURPOSE, id))
     }
 
     fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
-        Box::pin(async move {
-            let service = Self::connect().await?;
-            let attributes = HashMap::from([
-                ("application", APPLICATION),
-                ("purpose", PURPOSE),
-                ("ca", id),
-            ]);
-            let found = service.search_items(attributes).await.map_err(convert)?;
-            for item in found.unlocked.iter().chain(found.locked.iter()) {
-                item.delete().await.map_err(convert)?;
-            }
-            Ok(())
-        })
+        Box::pin(remove_items(PURPOSE, id))
+    }
+}
+
+impl Keyring for ProviderKeyring {
+    fn store<'a>(&'a self, id: &'a str, secret: &'a [u8]) -> Boxed<'a, ()> {
+        Box::pin(store_item(
+            PROVIDER_PURPOSE,
+            "Aegis AI model API key",
+            id,
+            secret,
+        ))
+    }
+
+    fn fetch<'a>(&'a self, id: &'a str) -> Boxed<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(fetch_item(PROVIDER_PURPOSE, id))
+    }
+
+    fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
+        Box::pin(remove_items(PROVIDER_PURPOSE, id))
     }
 }
 

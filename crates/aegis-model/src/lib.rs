@@ -90,9 +90,11 @@ pub struct AegisError {
     pub message: String,
 }
 
+mod ai;
 mod capture;
 mod project;
 
+pub use ai::*;
 pub use capture::*;
 pub use project::*;
 

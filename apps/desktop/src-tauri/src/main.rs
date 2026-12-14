@@ -115,6 +115,16 @@ fn main() -> ExitCode {
             commands::browser_status,
             commands::browser_open,
             commands::browser_remove_trust,
+            commands::ai_settings_get,
+            commands::ai_model_save,
+            commands::ai_model_delete,
+            commands::ai_set_active,
+            commands::ai_models_discover,
+            commands::ai_set_cloud_allowed,
+            commands::ai_chat_get,
+            commands::ai_chat_send,
+            commands::ai_chat_clear,
+            commands::ai_action_decide,
         ])
         .setup(|app| {
             let aegis = data_dir().map_or_else(

@@ -39,6 +39,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "browser_status",
         "browser_open",
         "browser_remove_trust",
+        "ai_settings_get",
+        "ai_model_save",
+        "ai_model_delete",
+        "ai_set_active",
+        "ai_models_discover",
+        "ai_set_cloud_allowed",
+        "ai_chat_get",
+        "ai_chat_send",
+        "ai_chat_clear",
+        "ai_action_decide",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

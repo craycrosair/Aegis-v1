@@ -10,6 +10,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [workspace.dependencies]
+aegis-ai = { path = "crates/aegis-ai", version = "0.2.0" }
 aegis-model = { path = "crates/aegis-model", version = "0.2.0" }
 aegis-ipc = { path = "crates/aegis-ipc", version = "0.2.0" }
 aegis-core = { path = "crates/aegis-core", version = "0.2.0" }
