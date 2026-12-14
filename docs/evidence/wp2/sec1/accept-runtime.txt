@@ -1,0 +1,12 @@
+      closed: 1 ms {"content": [{"text": "{\"code\":\"app_not_running\",\"message\":\"Aegis is not running. Start the Aegis desktop app and retry.\"}", "type": "text"}], "isError": true}
+PASS  AC-05 closed: app_not_running in 1 ms
+PASS  AC-03 running with a window after 30 s
+      screenshot: docs/evidence/wp2/sec1/aegis-window.png
+      open: 2 ms {"content": [{"text": "{\"app_version\":\"0.1.0\",\"contract_version\":0,\"shared_project\":null}", "type": "text"}], "isError": false, "structuredContent": {"app_version": "0.1.0", "contract_version": 0, "shared_project": null}}
+PASS  AC-05 open: version returned, only the three expected fields
+PASS  AC-07 live directory 700, socket 600
+      process tree: aegis-desktop WebKitNetworkPr WebKitWebProces 
+PASS  AC-08 no TCP or UDP listener
+PASS  no TCP or UDP connection either
+PASS  window close: clean exit, socket removed
+PASS  after close: app_not_running again

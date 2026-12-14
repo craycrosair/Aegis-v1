@@ -1,0 +1,33 @@
+Aegis
+Copyright (c) 2026 craycrosair. All rights reserved.
+
+PROPRIETARY SOFTWARE
+
+This software, including its source code, object code, documentation, artwork,
+branding and all other files in this repository (together, the "Software"), is
+the proprietary property of the copyright holder and is protected by copyright
+law and international treaties.
+
+The source code of the Software is publicly visible for continuous-integration
+convenience only. Public visibility of this repository does not grant any
+licence or right of any kind. In particular, no permission is granted to use,
+copy, modify, merge, publish, distribute, sublicense, sell, host, or otherwise
+commercially or non-commercially exploit the Software, in whole or in part,
+or to create derivative works based on it, without the prior written permission
+of the copyright holder.
+
+GitHub's Terms of Service let other GitHub users view and fork public
+repositories on GitHub. That allowance grants no other right in the Software.
+
+No open-source licence applies to the Software. Third-party components that are
+included in or used by the Software remain under their own licences, which are
+listed in THIRD_PARTY_NOTICES.md; nothing in this notice restricts the rights
+those licences grant for those components.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+For licensing enquiries, contact the repository owner through GitHub.

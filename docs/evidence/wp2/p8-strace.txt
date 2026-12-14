@@ -1,0 +1,4 @@
+$ strace -f -qq -e trace=connect  <egress test binary> --exact the_checked_address_is_the_connected_address
+(resolver answers 127.0.0.2 first, 127.0.0.1 on any later lookup; both addresses serve the same port)
+connect(8, {sa_family=AF_INET, sin_port=htons(45297), sin_addr=inet_addr("127.0.0.2")}, 16) = -1 EINPROGRESS (Operation now in progress)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.04s

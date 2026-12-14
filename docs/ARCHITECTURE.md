@@ -1,0 +1,202 @@
+# Aegis architecture
+
+Status: WP-2 implements the `model`, `scope`, `store`, `net`, `ipc`, `mcp`,
+`core` and desktop crates. No feature sends traffic yet: `net` is proven by tests
+and waits for its first caller. Everything else here is still design. Passages
+marked **Proposed (WP-3)** come from [WP3_DESIGN](WP3_DESIGN.md), which is a
+proposal: nothing in them is built or authorised, and the owner's decisions listed
+there (D1 to D9) are open.
+
+## 1. Process model
+
+```
+ ┌──────────── aegis-desktop (one process, the only engine) ─────────────┐
+ │  WebView (React/TS)  ──Tauri IPC──►  command layer                    │
+ │                                          │                            │
+ │  agent IPC server ───────────────►  aegis-core (use cases)            │
+ │   (Unix socket)                          │                            │
+ │                     policy ◄─────────────┼────────► store (SQLite)    │
+ │  proxy listener (127.0.0.1) ─────►  scope ──► net ──► target          │
+ └──────────▲────────────────────────────────────────────────────────────┘
+            │ $XDG_RUNTIME_DIR/aegis/agent.sock (0600, peer UID checked)
+      aegis-mcp (stdio bridge, no network, no database)
+            ▲ stdio (MCP)
+        Claude Code
+```
+
+- The engine runs only inside the desktop app. There is no daemon, so nothing
+  tests in the background when the window is closed.
+- `aegis-mcp` is a protocol adapter. If the app is not running, tools return
+  `app_not_running`.
+- Aegis is fully usable with no MCP client attached.
+- One process uses a data directory at a time, held by a file lock. Permission
+  changes can only withdraw authorisations inside the process that makes them.
+
+## 2. Rust crates
+
+| Crate | Responsibility | May depend on (internal) | First WP |
+|---|---|---|---|
+| `aegis-model` | Shared types, IDs, errors. No I/O. | none | 1 |
+| `aegis-scope` | URL/host canonicalisation, rules, IP classification, decisions. Pure. | model, lease | 1 skeleton, 2 |
+| `aegis-lease` | Revocable permission to send: `Authority`, `Lease`, `Grant`. **Only the engine may create it**: a crate can name this one only if its manifest lists it, and the boundary check allows that to `aegis-core` and `aegis-scope` (tests of `aegis-net` as a stand-in). | none | 2 (SEC-1) |
+| `aegis-ipc` | Agent socket wire types and framing. | model | 1 |
+| `aegis-mcp` (bin) | MCP server over stdio (`rmcp`), forwards to the socket. | model, ipc | 1 skeleton, 5 |
+| `aegis-core` | Use cases. The only façade used by UI and agent. | all library crates below | 1 skeleton |
+| `aegis-store` | SQLite, migrations, search, blobs. | model | 2 |
+| `aegis-policy` | Agent access levels, operation state machine, approvals, agent limits. | model | 5 |
+| `aegis-redact` | Secret detection, redaction, placeholders. | model | 4 |
+| `aegis-net` | **Only crate that opens outbound sockets.** Resolve, pin, TLS, HTTP/1.1 (`hyper`), rate and size limits, cancel. | model, scope | 2 |
+| `aegis-http` | Byte-preserving HTTP/1.1 codec, HTTP/2 adapter. | model | 3 |
+| `aegis-ca` | CA lifecycle, leaf issuance, key storage. | model | 3 |
+| `aegis-proxy` | Listener, CONNECT, tunnels, interception queue. Emits capture events through a trait that `aegis-core` implements; it never depends on `aegis-store`. | model, scope, net, http, ca | 3 |
+| `aegis-desktop` (`apps/desktop/src-tauri`) | Tauri shell, commands, agent socket server. | core, ipc, model | 1 |
+
+Crates are created in the WP that first needs them. No empty placeholders.
+
+### Boundary rules (checked in CI)
+
+1. `aegis-mcp` has no dependency path to `net`, `store`, `core`, `proxy` or `ca`.
+2. Outbound sockets, TCP listeners, name resolution and process spawning are
+   banned by Clippy; only `aegis-net/src/dial.rs` (and two named test files) may
+   lift the ban. `check-boundaries.py` also holds an allowlist of every crate's
+   direct dependencies, so network libraries cannot arrive unnoticed.
+3. Authorisation is two typed stages, both with private fields that only
+   `aegis-scope` can construct. A rule match yields a `ScopedRequest`.
+   `aegis-net` resolves it and passes the addresses, with Aegis's listener
+   addresses, to `aegis-scope::authorize_addresses`, which yields the
+   `AuthorizedTarget` that connect functions require.
+4. `aegis-scope` performs no I/O, so every decision is unit and fuzz testable.
+5. `unsafe_code = "forbid"` in workspace lints.
+
+The WP-3 proxy will forward the operator's own browser traffic, including out-of-scope
+hosts. That path uses a separate constructor, `AuthorizedTarget::passthrough`,
+callable only from `aegis-proxy` (enforced by a CI check). It applies the
+reduced address checks in specification §4, and its connections are never
+intercepted or recorded.
+
+**Proposed (WP-3)**, each change with a script proving the check fails when the
+violation is injected:
+
+- `aegis-proxy` may not connect or resolve names; only `aegis-net` dials. It binds
+  listeners, so the Clippy ban gets one named exception: the listener file in
+  `aegis-proxy`.
+- `passthrough` lives in `aegis-scope` (pure, fuzzed with the other address
+  rules). It takes the client's peer address and refuses unless that is loopback,
+  and it cannot produce a `ScopedRequest`, so a tunnel can never pass for tool
+  traffic.
+- The allowlist gains the three new crates and each new third-party dependency
+  (`rcgen`, server-side `tokio-rustls`, `h2`, a keyring crate).
+
+## 3. Outbound request pipeline
+
+```
+request ─► canonicalise ─► scope match ─► resolve once ─► classify every IP
+        ─► rate limiter ─► connect to the pinned IP (SNI = hostname)
+        ─► TLS verify ─► send exact bytes ─► record
+```
+
+Redirects are not followed by default. When following is enabled, each hop
+re-enters the pipeline from the start.
+
+A change to a project's rules or archive state withdraws the authorisation of
+every request of that project, from queue to last byte read
+([SEC-1](security/SEC-1.md)).
+
+### 3.1 Proxy pipeline (Proposed, WP-3)
+
+Two separate paths, chosen by the scope decision on the CONNECT or absolute-form
+target. Neither can be reached from the other.
+
+```
+accept (loopback) ─► read first request line (bounded)
+ ├─ CONNECT / absolute-form, in scope
+ │    ─► ScopedRequest ─► AuthorizedTarget ─► Egress::open (leased GatedStream)
+ │    ─► TLS accept with a leaf for the host ─► parse inner requests (strict)
+ │    ─► check Host == CONNECT origin ─► interception queue ─► record, then send
+ ├─ CONNECT, out of scope (or no CA)
+ │    ─► AuthorizedTarget::passthrough ─► copy opaque bytes; not intercepted or recorded
+ ├─ own listener, wildcard, link-local ─► refused
+ └─ origin-form request to the proxy port ─► refused, nothing served
+```
+
+- **`Egress::open`** is an addition to `aegis-net`, not a second dialer: resolve
+  once, classify, rate-limit, connect to the pinned address, verify TLS, and
+  return an async stream whose every poll runs under the lease. `send` stays for
+  tool traffic (GET, HEAD, OPTIONS, buffered, redirects inside); the proxy writes
+  exact bytes and reads responses with `aegis-http`, and never follows redirects.
+- **Tunnels** hold no lease. On each scope revision the proxy closes tunnels whose
+  host the new scope would include (decision D4).
+- **Recording** emits the attempt before the send and updates it with the
+  response, so a crash leaves an attempt without a response and never the reverse.
+  Back-pressure from the recorder slows the proxy; it does not drop records.
+- **Strict framing** on this path: conflicting lengths, line folding and bare LF
+  are refused, not repaired, and per-connection state is dropped on any parse
+  error.
+
+The CA (`aegis-ca`) keeps its key in the Secret Service or, failing that, under a
+passphrase, never in plaintext on disk. Leaves are per host, short-lived, held in
+memory only. The proxy offers only `http/1.1` through ALPN until HTTP/2 capture
+lands. Detail and open points: [WP3_DESIGN](WP3_DESIGN.md) sections 4 to 8.
+
+## 4. Frontend / backend interface
+
+Transport is Tauri 2 IPC only. The app opens no HTTP or WebSocket API.
+
+- **Commands** are `domain_verb` (`project_open`, `history_query`,
+  `operation_approve`). Each is a thin call into `aegis-core`.
+- **Types** are defined in Rust and exported with `ts-rs` to
+  `apps/desktop/src/bindings/`. CI fails if they drift.
+- **Errors** are one shape: `{ code: string, message: string, detail?: object }`.
+  Messages never contain secrets.
+- **Events** (`history://appended`, `intercept://queued`, `operation://changed`)
+  carry IDs and small summaries, batched at most every 100 ms. The UI then pulls.
+- **Lists** are keyset-paginated. **Bodies** are fetched by byte range as raw
+  binary responses, never inline in list results.
+- Commands that decide approvals exist only on this interface. The agent socket
+  protocol has no message that can express an approval.
+
+Current commands: `app_info`, `agent_bridge_status`, `project_{list,
+last_opened, create, open, rename, set_archived, delete, set_settings, verify}`,
+`scope_{add_rule, remove_rule, check}`. Every project command names its project;
+the backend holds no "current project". `scope_check` is pure and resolves
+nothing. Events arrive with capture in WP-3.
+
+Proposed (WP-3): `proxy_{start, stop}`, `intercept_*` and `ca_*` commands, all
+thin calls into `aegis-core`. The proxy has no control API of its own, and there
+is no private-key export command.
+
+### Frontend
+
+React 19 + TypeScript 6.0 + Vite. Captured data is rendered as text only: no
+`dangerouslySetInnerHTML`, no iframe preview of responses, strict CSP. State and
+component libraries are chosen in WP-1 and kept few.
+
+## 5. Data model
+
+Storage layout under `$XDG_DATA_HOME/aegis` (directories 0700, files 0600):
+
+```
+app.db                     project registry, audit log
+projects/<uuid>/project.db one self-contained database per project
+```
+
+The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
+`user_version`; a database newer than the program is refused.
+
+| Table | Database | Holds |
+|---|---|---|
+| `project` | app | identity, name, archived flag, last opened |
+| `audit_log` | app | append-only: time, actor, action, project, operation, approval reference, outcome. No request content. Outlives deleted projects. |
+| `project` | project | own id (must match the folder), scope revision, request limits |
+| `scope_rule` | project | at most 500 rules |
+| `exchange`, `body` | project | history; bodies deduplicated by SHA-256, not searchable |
+| `exchange_url_fts` | project | trigram index over URLs only ([P4](evidence/wp2/P4.md)) |
+
+Each project has one write and one read-only connection. Deleting a project
+moves its folder aside, removes the row, then removes the files; an interrupted
+deletion is settled at the next start. `app.db` is quick-checked at startup;
+projects are checked on demand ("Verify database").
+
+Later work packages add operations, approvals, findings, TLS exceptions and the
+redacted agent index. The migrations in `crates/aegis-store/migrations/` are the
+schema that is applied.

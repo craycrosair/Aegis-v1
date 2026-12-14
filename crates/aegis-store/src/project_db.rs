@@ -1,0 +1,857 @@
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
+
+use aegis_model::{
+    HostKind, ProjectId, ProjectSettings, RuleAction, Scheme, ScopeRule, ScopeRuleInput,
+};
+use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior, params_from_iter, types::Value,
+};
+
+use crate::{
+    db::{open_reader, run_check_pragma},
+    error::{StoreError, map_sqlite_err},
+};
+
+const MAX_HISTORY_LIMIT: u32 = 500;
+
+const HISTORY_COLUMNS: &str = "e.id, e.source, e.redirect_of, e.started_at, e.duration_ms, \
+    e.scheme, e.host, e.port, e.remote_ip, e.http_version, e.method, e.path, \
+    e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error";
+
+/// Origin of a recorded HTTP exchange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeSource {
+    Proxy,
+    Repeater,
+    Operation,
+    Import,
+}
+
+impl ExchangeSource {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Proxy => "proxy",
+            Self::Repeater => "repeater",
+            Self::Operation => "operation",
+            Self::Import => "import",
+        }
+    }
+
+    fn from_db(value: &str) -> Result<Self, StoreError> {
+        match value {
+            "proxy" => Ok(Self::Proxy),
+            "repeater" => Ok(Self::Repeater),
+            "operation" => Ok(Self::Operation),
+            "import" => Ok(Self::Import),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+}
+
+/// An HTTP exchange to record in a project database (headers and metadata only).
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewExchange {
+    pub source: ExchangeSource,
+    pub started_at: i64,
+    pub duration_ms: Option<i64>,
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub remote_ip: Option<String>,
+    pub http_version: String,
+    pub method: String,
+    pub path: String,
+    pub status: Option<u16>,
+    pub mime: Option<String>,
+    pub request_head: Vec<u8>,
+    pub response_head: Option<Vec<u8>>,
+    pub response_size: Option<i64>,
+    pub in_scope: bool,
+    pub error: Option<String>,
+}
+
+impl fmt::Debug for NewExchange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewExchange")
+            .field("source", &self.source)
+            .field("started_at", &self.started_at)
+            .field("duration_ms", &self.duration_ms)
+            .field("scheme", &self.scheme)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("remote_ip", &self.remote_ip)
+            .field("http_version", &self.http_version)
+            .field("method", &self.method)
+            .field("status", &self.status)
+            .field("mime", &self.mime)
+            .field("request_head_len", &self.request_head.len())
+            .field(
+                "response_head_len",
+                &self.response_head.as_ref().map(Vec::len),
+            )
+            .field("response_size", &self.response_size)
+            .field("in_scope", &self.in_scope)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Filter criteria for [`ProjectDb::history`]. All populated fields are ANDed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryFilter {
+    pub host: Option<String>,
+    pub method: Option<String>,
+    pub status: Option<u16>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub path_prefix: Option<String>,
+    pub url_contains: Option<String>,
+}
+
+/// Keyset pagination cursor returned by [`ProjectDb::history`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryCursor {
+    kind: CursorKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CursorKind {
+    Time { started_at: i64, id: i64 },
+    Id(i64),
+}
+
+/// Metadata-only history row returned by [`ProjectDb::history`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub id: i64,
+    pub source: ExchangeSource,
+    pub redirect_of: Option<i64>,
+    pub started_at: i64,
+    pub duration_ms: Option<i64>,
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub remote_ip: Option<String>,
+    pub http_version: String,
+    pub method: String,
+    pub path: String,
+    pub status: Option<u16>,
+    pub mime: Option<String>,
+    pub request_size: i64,
+    pub response_size: Option<i64>,
+    pub in_scope: bool,
+    pub error: Option<String>,
+}
+
+/// A page of history entries plus an optional cursor for the next page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub next: Option<HistoryCursor>,
+}
+
+/// Handle to one project's isolated SQLite database.
+///
+/// Holds separate writer and reader connections so reads proceed during writes.
+pub struct ProjectDb {
+    id: ProjectId,
+    path: PathBuf,
+    writer: Mutex<Connection>,
+    reader: Mutex<Connection>,
+}
+
+impl fmt::Debug for ProjectDb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProjectDb")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProjectDb {
+    pub(crate) fn from_connections(
+        id: ProjectId,
+        path: PathBuf,
+        writer: Connection,
+        reader: Connection,
+    ) -> Self {
+        Self {
+            id,
+            path,
+            writer: Mutex::new(writer),
+            reader: Mutex::new(reader),
+        }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> &ProjectId {
+        &self.id
+    }
+
+    fn lock_writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+        self.writer.lock().map_err(|_| StoreError::Database)
+    }
+
+    fn lock_reader(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+        self.reader.lock().map_err(|_| StoreError::Database)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_connections_for_test<F, R>(&self, f: F) -> R
+    where
+        F: FnOnce(&Connection, &Connection) -> R,
+    {
+        let writer = self.writer.lock().expect("writer lock");
+        let reader = self.reader.lock().expect("reader lock");
+        f(&writer, &reader)
+    }
+
+    pub fn settings(&self) -> Result<ProjectSettings, StoreError> {
+        let reader = self.lock_reader()?;
+        let row: Option<(f64, i64, i64)> = reader
+            .query_row(
+                "SELECT rate_per_sec, max_redirects, timeout_secs FROM project WHERE id = ?1",
+                [self.id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(map_sqlite_err)?;
+
+        let (rate_per_sec, max_redirects_raw, timeout_secs_raw) = row.ok_or(StoreError::Corrupt)?;
+        let max_redirects = u8::try_from(max_redirects_raw).map_err(|_| StoreError::Corrupt)?;
+        let timeout_secs = u16::try_from(timeout_secs_raw).map_err(|_| StoreError::Corrupt)?;
+        let settings = ProjectSettings {
+            rate_per_sec,
+            max_redirects,
+            timeout_secs,
+        };
+        if !settings.is_valid() {
+            return Err(StoreError::Corrupt);
+        }
+        Ok(settings)
+    }
+
+    pub fn set_settings(&self, settings: ProjectSettings) -> Result<(), StoreError> {
+        if !settings.is_valid() {
+            return Err(StoreError::InvalidSettings);
+        }
+        let writer = self.lock_writer()?;
+        let updated = writer
+            .execute(
+                "UPDATE project SET rate_per_sec = ?1, max_redirects = ?2, timeout_secs = ?3 WHERE id = ?4",
+                rusqlite::params![
+                    settings.rate_per_sec,
+                    i64::from(settings.max_redirects),
+                    i64::from(settings.timeout_secs),
+                    self.id.as_str(),
+                ],
+            )
+            .map_err(map_sqlite_err)?;
+        if updated != 1 {
+            return Err(StoreError::Corrupt);
+        }
+        Ok(())
+    }
+
+    pub fn scope(&self) -> Result<(i64, Vec<ScopeRule>), StoreError> {
+        let mut reader = self.lock_reader()?;
+        let tx = reader.transaction().map_err(map_sqlite_err)?;
+
+        let revision: i64 = tx
+            .query_row(
+                "SELECT scope_revision FROM project WHERE id = ?1",
+                [self.id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_sqlite_err)?
+            .ok_or(StoreError::Corrupt)?;
+
+        let mut rules = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, action, scheme, host_kind, host, port, path_prefix, allow_private, note \
+                     FROM scope_rule ORDER BY id ASC",
+                )
+                .map_err(map_sqlite_err)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(RawScopeRuleRow {
+                        id: row.get(0)?,
+                        action: row.get(1)?,
+                        scheme: row.get(2)?,
+                        host_kind: row.get(3)?,
+                        host: row.get(4)?,
+                        port: row.get(5)?,
+                        path_prefix: row.get(6)?,
+                        allow_private: row.get(7)?,
+                        note: row.get(8)?,
+                    })
+                })
+                .map_err(map_sqlite_err)?;
+
+            for raw in rows {
+                let raw = raw.map_err(map_sqlite_err)?;
+                rules.push(raw.into_scope_rule()?);
+            }
+        }
+
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok((revision, rules))
+    }
+
+    pub fn add_rule(&self, rule: &ScopeRuleInput) -> Result<ScopeRule, StoreError> {
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+
+        let action = match rule.action {
+            RuleAction::Include => "include",
+            RuleAction::Exclude => "exclude",
+        };
+        let scheme = rule.scheme.map(Scheme::as_str);
+        let host_kind = match rule.host_kind {
+            HostKind::Exact => "exact",
+            HostKind::Subdomains => "subdomains",
+            HostKind::Cidr => "cidr",
+        };
+        let port = rule.port.map(i64::from);
+
+        tx.execute(
+            "INSERT INTO scope_rule (action, scheme, host_kind, host, port, path_prefix, allow_private, note) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                action,
+                scheme,
+                host_kind,
+                rule.host,
+                port,
+                rule.path_prefix,
+                i64::from(rule.allow_private),
+                rule.note,
+            ],
+        )
+        .map_err(map_sqlite_err)?;
+
+        let id = tx.last_insert_rowid();
+        let updated = tx
+            .execute(
+                "UPDATE project SET scope_revision = scope_revision + 1 WHERE id = ?1",
+                [self.id.as_str()],
+            )
+            .map_err(map_sqlite_err)?;
+        if updated != 1 {
+            return Err(StoreError::Corrupt);
+        }
+
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok(ScopeRule {
+            id,
+            rule: rule.clone(),
+        })
+    }
+
+    pub fn remove_rule(&self, rule_id: i64) -> Result<(), StoreError> {
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+
+        let deleted = tx
+            .execute("DELETE FROM scope_rule WHERE id = ?1", [rule_id])
+            .map_err(map_sqlite_err)?;
+        if deleted == 0 {
+            return Err(StoreError::NotFound);
+        }
+
+        let updated = tx
+            .execute(
+                "UPDATE project SET scope_revision = scope_revision + 1 WHERE id = ?1",
+                [self.id.as_str()],
+            )
+            .map_err(map_sqlite_err)?;
+        if updated != 1 {
+            return Err(StoreError::Corrupt);
+        }
+
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok(())
+    }
+
+    pub fn record_exchange(&self, exchange: &NewExchange) -> Result<i64, StoreError> {
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+        let id = insert_exchange(&tx, exchange)?;
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok(id)
+    }
+
+    pub fn record_exchanges(&self, exchanges: &[NewExchange]) -> Result<Vec<i64>, StoreError> {
+        if exchanges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+        let mut ids = Vec::with_capacity(exchanges.len());
+        for exchange in exchanges {
+            ids.push(insert_exchange(&tx, exchange)?);
+        }
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok(ids)
+    }
+
+    pub fn delete_exchange(&self, id: i64) -> Result<(), StoreError> {
+        let writer = self.lock_writer()?;
+        let deleted = writer
+            .execute("DELETE FROM exchange WHERE id = ?1", [id])
+            .map_err(map_sqlite_err)?;
+        if deleted == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn history(
+        &self,
+        filter: &HistoryFilter,
+        cursor: Option<HistoryCursor>,
+        limit: u32,
+    ) -> Result<HistoryPage, StoreError> {
+        let page_limit = usize::try_from(limit.clamp(1, MAX_HISTORY_LIMIT))
+            .map_err(|_| StoreError::InvalidInput)?;
+        let query = build_history_query(filter, cursor, page_limit)?;
+
+        let reader = self.lock_reader()?;
+        let mut stmt = reader.prepare_cached(&query.sql).map_err(map_sqlite_err)?;
+        let rows = stmt
+            .query_map(params_from_iter(query.params), |row| {
+                Ok(RawHistoryRow {
+                    id: row.get(0)?,
+                    source: row.get(1)?,
+                    redirect_of: row.get(2)?,
+                    started_at: row.get(3)?,
+                    duration_ms: row.get(4)?,
+                    scheme: row.get(5)?,
+                    host: row.get(6)?,
+                    port: row.get(7)?,
+                    remote_ip: row.get(8)?,
+                    http_version: row.get(9)?,
+                    method: row.get(10)?,
+                    path: row.get(11)?,
+                    status: row.get(12)?,
+                    mime: row.get(13)?,
+                    request_size: row.get(14)?,
+                    response_size: row.get(15)?,
+                    in_scope: row.get(16)?,
+                    error: row.get(17)?,
+                })
+            })
+            .map_err(map_sqlite_err)?;
+
+        let mut entries = Vec::new();
+        for raw in rows {
+            let raw = raw.map_err(map_sqlite_err)?;
+            entries.push(raw.into_history_entry()?);
+        }
+
+        let has_more = entries.len() > page_limit;
+        if has_more {
+            entries.truncate(page_limit);
+        }
+
+        let next = if has_more {
+            entries.last().map(|last| match query.mode {
+                QueryMode::Time => HistoryCursor {
+                    kind: CursorKind::Time {
+                        started_at: last.started_at,
+                        id: last.id,
+                    },
+                },
+                QueryMode::UrlFts | QueryMode::UrlInstr => HistoryCursor {
+                    kind: CursorKind::Id(last.id),
+                },
+            })
+        } else {
+            None
+        };
+
+        Ok(HistoryPage { entries, next })
+    }
+
+    pub fn history_count(&self) -> Result<i64, StoreError> {
+        let reader = self.lock_reader()?;
+        reader
+            .query_row("SELECT COUNT(*) FROM exchange", [], |row| row.get(0))
+            .map_err(map_sqlite_err)
+    }
+
+    /// A full check, on a connection of its own. A connection that searched
+    /// before later writes keeps a stale copy of the search index layout and
+    /// reports corruption that is not there (tests/integrity.rs).
+    pub fn integrity_check(&self) -> Result<(), StoreError> {
+        run_check_pragma(&open_reader(&self.path)?, "PRAGMA integrity_check")
+    }
+}
+
+fn insert_exchange(tx: &rusqlite::Transaction<'_>, ex: &NewExchange) -> Result<i64, StoreError> {
+    let request_size =
+        i64::try_from(ex.request_head.len()).map_err(|_| StoreError::InvalidInput)?;
+    let status = ex.status.map(i64::from);
+
+    let id = {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO exchange (
+                    source, started_at, duration_ms, scheme, host, port, remote_ip,
+                    http_version, method, path, status, mime, request_size,
+                    response_size, request_head, response_head, in_scope, error
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            )
+            .map_err(map_sqlite_err)?;
+        stmt.execute(rusqlite::params![
+            ex.source.as_str(),
+            ex.started_at,
+            ex.duration_ms,
+            ex.scheme.as_str(),
+            ex.host,
+            i64::from(ex.port),
+            ex.remote_ip,
+            ex.http_version,
+            ex.method,
+            ex.path,
+            status,
+            ex.mime,
+            request_size,
+            ex.response_size,
+            ex.request_head,
+            ex.response_head,
+            i64::from(ex.in_scope),
+            ex.error,
+        ])
+        .map_err(map_sqlite_err)?;
+        tx.last_insert_rowid()
+    };
+
+    // As an operator would type it: a default port is left out.
+    let url = if ex.port == ex.scheme.default_port() {
+        format!("{}://{}{}", ex.scheme.as_str(), ex.host, ex.path)
+    } else {
+        format!(
+            "{}://{}:{}{}",
+            ex.scheme.as_str(),
+            ex.host,
+            ex.port,
+            ex.path
+        )
+    };
+    let mut fts_stmt = tx
+        .prepare_cached("INSERT INTO exchange_url_fts (rowid, url) VALUES (?1, ?2)")
+        .map_err(map_sqlite_err)?;
+    fts_stmt
+        .execute(rusqlite::params![id, url])
+        .map_err(map_sqlite_err)?;
+
+    Ok(id)
+}
+
+#[derive(Clone, Copy)]
+enum QueryMode {
+    Time,
+    UrlFts,
+    UrlInstr,
+}
+
+struct BuiltQuery {
+    mode: QueryMode,
+    sql: String,
+    params: Vec<Value>,
+}
+
+fn build_history_query(
+    filter: &HistoryFilter,
+    cursor: Option<HistoryCursor>,
+    page_limit: usize,
+) -> Result<BuiltQuery, StoreError> {
+    let url_term = filter.url_contains.as_deref().filter(|s| !s.is_empty());
+    let prefix = filter.path_prefix.as_deref().filter(|s| !s.is_empty());
+    // The trigram index needs three characters; shorter terms are compared row
+    // by row.
+    let indexable = |term: &&str| term.chars().count() >= 3;
+    let phrases: Vec<String> = [url_term, prefix]
+        .into_iter()
+        .flatten()
+        .filter(indexable)
+        .map(fts_phrase)
+        .collect();
+    let short_term = url_term.filter(|t| !indexable(t));
+    let mode = if !phrases.is_empty() {
+        QueryMode::UrlFts
+    } else if short_term.is_some() {
+        QueryMode::UrlInstr
+    } else {
+        QueryMode::Time
+    };
+
+    let mut conditions: Vec<&'static str> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+
+    if let QueryMode::UrlFts = mode {
+        conditions.push("exchange_url_fts MATCH ?");
+        params.push(Value::Text(phrases.join(" AND ")));
+    }
+    if let Some(term) = short_term {
+        conditions.push(
+            "instr(lower(e.scheme || '://' || e.host || CASE \
+             WHEN (e.scheme = 'http' AND e.port = 80) OR (e.scheme = 'https' AND e.port = 443) \
+             THEN '' ELSE ':' || e.port END || e.path), lower(?)) > 0",
+        );
+        params.push(Value::Text(term.to_owned()));
+    }
+    // Text searches page in capture order, everything else in time order.
+    match (mode, cursor.map(|c| c.kind)) {
+        (_, None) => {}
+        (QueryMode::Time, Some(CursorKind::Time { started_at, id })) => {
+            conditions.push("(e.started_at, e.id) < (?, ?)");
+            params.push(Value::Integer(started_at));
+            params.push(Value::Integer(id));
+        }
+        (QueryMode::UrlFts, Some(CursorKind::Id(id))) => {
+            conditions.push("f.rowid < ?");
+            params.push(Value::Integer(id));
+        }
+        (QueryMode::UrlInstr, Some(CursorKind::Id(id))) => {
+            conditions.push("e.id < ?");
+            params.push(Value::Integer(id));
+        }
+        _ => return Err(StoreError::InvalidInput),
+    }
+
+    if let Some(host) = &filter.host {
+        conditions.push("e.host = ?");
+        params.push(Value::Text(host.clone()));
+    }
+    if let Some(method) = &filter.method {
+        conditions.push("e.method = ?");
+        params.push(Value::Text(method.clone()));
+    }
+    if let Some(status) = filter.status {
+        conditions.push("e.status = ?");
+        params.push(Value::Integer(i64::from(status)));
+    }
+    if let Some(from) = filter.from {
+        conditions.push("e.started_at >= ?");
+        params.push(Value::Integer(from));
+    }
+    if let Some(to) = filter.to {
+        conditions.push("e.started_at < ?");
+        params.push(Value::Integer(to));
+    }
+    if let Some(prefix) = &filter.path_prefix
+        && !prefix.is_empty()
+    {
+        if let Some(upper) = prefix_successor(prefix) {
+            conditions.push("e.path >= ? AND e.path < ?");
+            params.push(Value::Text(prefix.clone()));
+            params.push(Value::Text(upper));
+        } else {
+            conditions.push("e.path >= ?");
+            params.push(Value::Text(prefix.clone()));
+        }
+    }
+
+    let from_clause = match mode {
+        QueryMode::Time | QueryMode::UrlInstr => "exchange e",
+        QueryMode::UrlFts => "exchange_url_fts f JOIN exchange e ON e.id = f.rowid",
+    };
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    };
+    let order_clause = match mode {
+        QueryMode::Time => "ORDER BY e.started_at DESC, e.id DESC",
+        QueryMode::UrlFts => "ORDER BY f.rowid DESC",
+        QueryMode::UrlInstr => "ORDER BY e.id DESC",
+    };
+
+    let fetch_limit = i64::try_from(page_limit + 1).map_err(|_| StoreError::InvalidInput)?;
+    params.push(Value::Integer(fetch_limit));
+
+    let sql =
+        format!("SELECT {HISTORY_COLUMNS} FROM {from_clause}{where_clause} {order_clause} LIMIT ?");
+
+    Ok(BuiltQuery { mode, sql, params })
+}
+
+fn fts_phrase(term: &str) -> String {
+    let mut out = String::with_capacity(term.len() + 2);
+    out.push('"');
+    for ch in term.chars() {
+        if ch == '"' {
+            out.push('"');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+fn prefix_successor(prefix: &str) -> Option<String> {
+    let mut s = prefix.to_owned();
+    while let Some(ch) = s.pop() {
+        if let Some(next_ch) = next_valid_char(ch) {
+            s.push(next_ch);
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn next_valid_char(ch: char) -> Option<char> {
+    let mut code = u32::from(ch).checked_add(1)?;
+    if (0xD800..=0xDFFF).contains(&code) {
+        code = 0xE000;
+    }
+    char::from_u32(code)
+}
+
+struct RawScopeRuleRow {
+    id: i64,
+    action: String,
+    scheme: Option<String>,
+    host_kind: String,
+    host: String,
+    port: Option<i64>,
+    path_prefix: Option<String>,
+    allow_private: i64,
+    note: Option<String>,
+}
+
+impl RawScopeRuleRow {
+    fn into_scope_rule(self) -> Result<ScopeRule, StoreError> {
+        let action = match self.action.as_str() {
+            "include" => RuleAction::Include,
+            "exclude" => RuleAction::Exclude,
+            _ => return Err(StoreError::Corrupt),
+        };
+        let scheme = match self.scheme.as_deref() {
+            None => None,
+            Some("http") => Some(Scheme::Http),
+            Some("https") => Some(Scheme::Https),
+            Some(_) => return Err(StoreError::Corrupt),
+        };
+        let host_kind = match self.host_kind.as_str() {
+            "exact" => HostKind::Exact,
+            "subdomains" => HostKind::Subdomains,
+            "cidr" => HostKind::Cidr,
+            _ => return Err(StoreError::Corrupt),
+        };
+        let port = match self.port {
+            None => None,
+            Some(p) => {
+                let port = u16::try_from(p).map_err(|_| StoreError::Corrupt)?;
+                if port == 0 {
+                    return Err(StoreError::Corrupt);
+                }
+                Some(port)
+            }
+        };
+        let allow_private = parse_db_bool(self.allow_private)?;
+        if action == RuleAction::Exclude && allow_private {
+            return Err(StoreError::Corrupt);
+        }
+        Ok(ScopeRule {
+            id: self.id,
+            rule: ScopeRuleInput {
+                action,
+                scheme,
+                host_kind,
+                host: self.host,
+                port,
+                path_prefix: self.path_prefix,
+                allow_private,
+                note: self.note,
+            },
+        })
+    }
+}
+
+struct RawHistoryRow {
+    id: i64,
+    source: String,
+    redirect_of: Option<i64>,
+    started_at: i64,
+    duration_ms: Option<i64>,
+    scheme: String,
+    host: String,
+    port: i64,
+    remote_ip: Option<String>,
+    http_version: String,
+    method: String,
+    path: String,
+    status: Option<i64>,
+    mime: Option<String>,
+    request_size: i64,
+    response_size: Option<i64>,
+    in_scope: i64,
+    error: Option<String>,
+}
+
+impl RawHistoryRow {
+    fn into_history_entry(self) -> Result<HistoryEntry, StoreError> {
+        let source = ExchangeSource::from_db(&self.source)?;
+        let scheme = match self.scheme.as_str() {
+            "http" => Scheme::Http,
+            "https" => Scheme::Https,
+            _ => return Err(StoreError::Corrupt),
+        };
+        let port = u16::try_from(self.port).map_err(|_| StoreError::Corrupt)?;
+        if port == 0 {
+            return Err(StoreError::Corrupt);
+        }
+        let status = match self.status {
+            None => None,
+            Some(s) => Some(u16::try_from(s).map_err(|_| StoreError::Corrupt)?),
+        };
+        let in_scope = parse_db_bool(self.in_scope)?;
+        Ok(HistoryEntry {
+            id: self.id,
+            source,
+            redirect_of: self.redirect_of,
+            started_at: self.started_at,
+            duration_ms: self.duration_ms,
+            scheme,
+            host: self.host,
+            port,
+            remote_ip: self.remote_ip,
+            http_version: self.http_version,
+            method: self.method,
+            path: self.path,
+            status,
+            mime: self.mime,
+            request_size: self.request_size,
+            response_size: self.response_size,
+            in_scope,
+            error: self.error,
+        })
+    }
+}
+
+fn parse_db_bool(value: i64) -> Result<bool, StoreError> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(StoreError::Corrupt),
+    }
+}

@@ -1,0 +1,341 @@
+//! The app side of the agent channel: a user-only Unix socket.
+//!
+//! Lifecycle rules (docs/MCP_INTEGRATION.md §1):
+//! - no `XDG_RUNTIME_DIR`, no channel: there is no `/tmp` fallback;
+//! - the directory must be a real directory, ours, mode 0700;
+//! - a lock file stops a second instance replacing a live socket;
+//! - every connection is checked with `SO_PEERCRED`.
+
+use std::{
+    ffi::OsStr,
+    fs::{self, DirBuilder, File, OpenOptions, TryLockError},
+    io,
+    os::unix::{
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        net::UnixListener as StdUnixListener,
+    },
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use aegis_core::Aegis;
+use aegis_ipc::{LOCK_NAME, Request, Response, SOCKET_NAME, read_frame, socket_dir, write_frame};
+use aegis_model::{AGENT_CONTRACT_VERSION, AegisError, ErrorCode};
+use rustix::fs::OFlags;
+use tokio::{
+    net::{UnixListener, UnixStream},
+    sync::Semaphore,
+};
+
+const MAX_CONNECTIONS: usize = 8;
+const CONNECTION_DEADLINE: Duration = Duration::from_secs(5);
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum StartError {
+    #[error("XDG_RUNTIME_DIR is not set")]
+    NoRuntimeDir,
+    #[error("the socket directory is not safe to use: {0}")]
+    Unsafe(&'static str),
+    #[error("another Aegis instance owns the agent channel")]
+    AlreadyRunning,
+    #[error("could not create the agent socket: {0}")]
+    Io(#[from] io::Error),
+}
+
+/// Owns the socket file. Dropping it removes the file while the lock is held.
+#[derive(Debug)]
+pub(crate) struct SocketGuard {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl SocketGuard {
+    pub(crate) fn is_present(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.file_type().is_socket())
+    }
+}
+
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        // Best effort: a leftover socket is replaced at next start.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn current_uid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+fn prepare_dir(dir: &Path) -> Result<(), StartError> {
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    // `symlink_metadata` does not follow links, so a symlink is not a directory.
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(StartError::Unsafe("not a directory"));
+    }
+    if meta.uid() != current_uid() {
+        return Err(StartError::Unsafe("owned by another user"));
+    }
+    if meta.mode() & 0o777 != 0o700 {
+        return Err(StartError::Unsafe("permissions are not 0700"));
+    }
+    Ok(())
+}
+
+/// Create the socket. Returns the listener and the guard that cleans it up.
+pub(crate) fn bind(
+    runtime_dir: Option<&OsStr>,
+) -> Result<(StdUnixListener, SocketGuard), StartError> {
+    let dir = socket_dir(runtime_dir).ok_or(StartError::NoRuntimeDir)?;
+    prepare_dir(&dir)?;
+
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(OFlags::NOFOLLOW.bits().cast_signed())
+        .open(dir.join(LOCK_NAME))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+
+    // We hold the lock, so an existing socket is stale.
+    let path = dir.join(SOCKET_NAME);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&path)?,
+        Ok(_) => return Err(StartError::Unsafe("a non-socket file is in the way")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+
+    let listener = StdUnixListener::bind(&path)?;
+    let guard = SocketGuard { path, _lock: lock };
+    // The 0700 directory protects the socket until this takes effect.
+    fs::set_permissions(&guard.path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok((listener, guard))
+}
+
+/// Accept loop. `expected_uid` is a parameter only so tests can prove that the
+/// peer check is enforced; the application always passes its own UID.
+async fn serve(listener: UnixListener, expected_uid: u32, aegis: Aegis) {
+    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tracing::warn!("agent socket accept failed");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        if !stream.peer_cred().is_ok_and(|c| c.uid() == expected_uid) {
+            tracing::warn!("refused an agent connection from another user");
+            continue;
+        }
+        let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+            tracing::warn!("too many agent connections; dropped one");
+            continue;
+        };
+        let aegis = aegis.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            if tokio::time::timeout(CONNECTION_DEADLINE, handle(stream, aegis))
+                .await
+                .is_err()
+            {
+                tracing::warn!("agent connection timed out");
+            }
+        });
+    }
+}
+
+/// Register the socket with the async runtime. Must be called inside it.
+pub(crate) fn register(listener: StdUnixListener) -> io::Result<UnixListener> {
+    UnixListener::from_std(listener)
+}
+
+/// Serve the socket for the lifetime of the application.
+pub(crate) async fn run(listener: UnixListener, aegis: Aegis) {
+    serve(listener, current_uid(), aegis).await;
+}
+
+/// One request, one response, close.
+async fn handle(mut stream: UnixStream, aegis: Aegis) {
+    let response = match read_frame::<_, Request>(&mut stream).await {
+        Ok(Request::Status { contract_version }) if contract_version == AGENT_CONTRACT_VERSION => {
+            tracing::info!("agent requested status");
+            // Recording the call writes to disk.
+            match tokio::task::spawn_blocking(move || aegis.agent_status()).await {
+                Ok(status) => Response::Status { status },
+                Err(_) => invalid("internal error"),
+            }
+        }
+        Ok(Request::Status { .. }) => invalid("bridge and app versions do not match"),
+        Err(_) => invalid("unsupported request"),
+    };
+    if write_frame(&mut stream, &response).await.is_err() {
+        tracing::warn!("could not answer the agent");
+    }
+}
+
+fn invalid(message: &str) -> Response {
+    Response::Error {
+        error: AegisError {
+            code: ErrorCode::InvalidInput,
+            message: message.to_owned(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().mode() & 0o777
+    }
+
+    fn runtime() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    async fn start(runtime: &Path, expected_uid: u32) -> (PathBuf, SocketGuard) {
+        let (listener, guard) = bind(Some(runtime.as_os_str())).unwrap();
+        tokio::spawn(serve(
+            UnixListener::from_std(listener).unwrap(),
+            expected_uid,
+            Aegis::unavailable("no storage in this test"),
+        ));
+        (runtime.join("aegis").join(SOCKET_NAME), guard)
+    }
+
+    async fn ask(path: &Path) -> Result<Response, aegis_ipc::FrameError> {
+        let mut stream = UnixStream::connect(path).await.unwrap();
+        let request = Request::Status {
+            contract_version: AGENT_CONTRACT_VERSION,
+        };
+        write_frame(&mut stream, &request).await?;
+        read_frame(&mut stream).await
+    }
+
+    #[test]
+    fn directory_is_0700_and_socket_0600() {
+        let rt = runtime();
+        let (_listener, _guard) = bind(Some(rt.path().as_os_str())).unwrap();
+        assert_eq!(mode(&rt.path().join("aegis")), 0o700);
+        assert_eq!(mode(&rt.path().join("aegis").join(SOCKET_NAME)), 0o600);
+        assert_eq!(mode(&rt.path().join("aegis").join(LOCK_NAME)), 0o600);
+    }
+
+    #[tokio::test]
+    async fn own_user_is_served() {
+        let rt = runtime();
+        let (path, _guard) = start(rt.path(), current_uid()).await;
+        let Response::Status { status } = ask(&path).await.unwrap() else {
+            panic!("expected a status");
+        };
+        assert_eq!(status, aegis_core::agent_status());
+    }
+
+    /// AC-07: a real connection is refused when the peer UID does not match.
+    #[tokio::test]
+    async fn peer_with_unexpected_uid_gets_nothing() {
+        let rt = runtime();
+        let (path, _guard) = start(rt.path(), current_uid().wrapping_add(1)).await;
+        assert!(ask(&path).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn unknown_and_oversized_requests_are_refused() {
+        let rt = runtime();
+        let (path, _guard) = start(rt.path(), current_uid()).await;
+
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        let body = br#"{"type":"approve","operation":"x"}"#;
+        let length = u32::try_from(body.len()).unwrap();
+        stream.write_all(&length.to_be_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+        let reply: Response = read_frame(&mut stream).await.unwrap();
+        assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
+        let reply: Response = read_frame(&mut stream).await.unwrap();
+        assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn second_instance_cannot_take_over() {
+        let rt = runtime();
+        let (_listener, guard) = bind(Some(rt.path().as_os_str())).unwrap();
+        let second = bind(Some(rt.path().as_os_str()));
+        assert!(matches!(second, Err(StartError::AlreadyRunning)));
+        assert!(guard.is_present(), "the live socket must survive");
+    }
+
+    #[test]
+    fn stale_socket_is_replaced_and_drop_removes_it() {
+        let rt = runtime();
+        let dir = rt.path().join("aegis");
+        prepare_dir(&dir).unwrap();
+        drop(StdUnixListener::bind(dir.join(SOCKET_NAME)).unwrap());
+        let (_listener, guard) = bind(Some(rt.path().as_os_str())).unwrap();
+        assert!(guard.is_present());
+        drop(guard);
+        assert!(!dir.join(SOCKET_NAME).exists());
+    }
+
+    #[test]
+    fn unsafe_locations_are_refused() {
+        assert!(matches!(bind(None), Err(StartError::NoRuntimeDir)));
+        assert!(matches!(
+            bind(Some(OsStr::new("relative"))),
+            Err(StartError::NoRuntimeDir)
+        ));
+
+        let loose = runtime();
+        let dir = loose.path().join("aegis");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            bind(Some(loose.path().as_os_str())),
+            Err(StartError::Unsafe(_))
+        ));
+        assert_eq!(mode(&dir), 0o755, "never silently repaired");
+
+        let linked = runtime();
+        let target = runtime();
+        symlink(target.path(), linked.path().join("aegis")).unwrap();
+        assert!(matches!(
+            bind(Some(linked.path().as_os_str())),
+            Err(StartError::Unsafe(_))
+        ));
+
+        let blocked = runtime();
+        let dir = blocked.path().join("aegis");
+        prepare_dir(&dir).unwrap();
+        fs::write(dir.join(SOCKET_NAME), "keep me").unwrap();
+        assert!(matches!(
+            bind(Some(blocked.path().as_os_str())),
+            Err(StartError::Unsafe(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.join(SOCKET_NAME)).unwrap(),
+            "keep me"
+        );
+    }
+}

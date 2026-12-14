@@ -1,0 +1,5 @@
+test a_mixed_public_and_private_answer_connects_nowhere ... ok
+test public_answers_are_pinned_and_rebinding_to_private_is_refused ... ok
+test public_ipv6_with_tls_needs_no_private_permission ... ok
+test the_system_resolver_answer_is_checked_too ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s

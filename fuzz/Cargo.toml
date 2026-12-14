@@ -1,0 +1,25 @@
+# Coverage-guided fuzzing of the scope engine. Not part of the app workspace.
+# Run with scripts/fuzz-scope.sh (needs a nightly toolchain and cargo-fuzz).
+[package]
+name = "aegis-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+aegis-model = { path = "../crates/aegis-model" }
+aegis-scope = { path = "../crates/aegis-scope" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "scope"
+path = "fuzz_targets/scope.rs"
+test = false
+doc = false
+bench = false

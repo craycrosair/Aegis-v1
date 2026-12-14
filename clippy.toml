@@ -1,0 +1,21 @@
+# Outbound sockets and name resolution belong to `aegis-net/src/dial.rs` alone
+# (ADR-0003). Clippy checks workspace code only, not dependencies.
+disallowed-methods = [
+    { path = "std::net::TcpStream::connect", reason = "only aegis-net opens outbound connections" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "only aegis-net opens outbound connections" },
+    { path = "tokio::net::TcpStream::connect", reason = "only aegis-net opens outbound connections", allow-invalid = true },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "only aegis-net resolves names" },
+    { path = "tokio::net::lookup_host", reason = "only aegis-net resolves names", allow-invalid = true },
+    { path = "std::net::TcpListener::bind", reason = "Aegis opens no TCP listener before the proxy (WP-3)" },
+    { path = "tokio::net::TcpListener::bind", reason = "Aegis opens no TCP listener before the proxy (WP-3)", allow-invalid = true },
+    { path = "std::process::Command::new", reason = "a spawned program could reach the network" },
+    { path = "tokio::process::Command::new", reason = "a spawned program could reach the network", allow-invalid = true },
+]
+disallowed-types = [
+    { path = "std::net::UdpSocket", reason = "only aegis-net opens sockets" },
+    { path = "tokio::net::UdpSocket", reason = "only aegis-net opens sockets", allow-invalid = true },
+    { path = "tokio::net::TcpSocket", reason = "only aegis-net opens sockets", allow-invalid = true },
+]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

@@ -1,0 +1,169 @@
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.settings-search-wrap {
+  min-width: 0;
+}
+
+.settings-search {
+  font-size: var(--text-sm);
+}
+
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-nav-item {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  text-align: left;
+  width: 100%;
+}
+
+.settings-nav-item:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-nav-item[aria-current="page"] {
+  background-color: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text-primary);
+}
+
+.settings-nav-item[aria-current="page"] .icon {
+  color: var(--accent);
+}
+
+.settings-nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-nav-empty-box {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.settings-nav-empty {
+  font-size: var(--text-sm);
+  margin: 0;
+}
+
+.settings-content {
+  min-width: 0;
+}
+
+.section h2.settings-section-title {
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: 0;
+  margin: 0 0 var(--space-3);
+  text-transform: none;
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-subsection-title {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  margin: 0 0 var(--space-2);
+  text-transform: uppercase;
+}
+
+.settings-row {
+  align-items: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.settings-row-text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.section .settings-desc {
+  margin: var(--space-1) 0 0;
+}
+
+.field-error {
+  color: var(--text-error);
+  font-size: var(--text-xs);
+}
+
+.text-input[aria-invalid="true"] {
+  border-color: var(--status-error);
+}
+
+@media (max-width: 900px) {
+  .view-container .settings-layout {
+    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-bottom: var(--space-1);
+  }
+
+  .settings-nav-item {
+    flex-shrink: 0;
+    width: auto;
+  }
+
+  .settings-nav-item[aria-current="page"] {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+}
+
+/* Loaded after styles.css, so the forced-colours state is restated here. */
+@media (forced-colors: active) {
+  .settings-nav-item[aria-current="page"] {
+    background-color: Highlight;
+    color: HighlightText;
+    font-weight: 700;
+    forced-color-adjust: none;
+  }
+
+  .settings-nav-item[aria-current="page"] * {
+    color: inherit;
+  }
+}

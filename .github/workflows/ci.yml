@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libxdo-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install verification tools
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          bin_dir="$HOME/.local/bin"
+          mkdir -p "$bin_dir"
+
+          install_tarball() {
+            local bin=$1 url=$2 sha=$3
+            local archive="$tmp/${bin}.tar.gz"
+            local unpack="$tmp/unpack-${bin}"
+            curl -fsSL --retry 3 -o "$archive" "$url"
+            printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+            mkdir -p "$unpack"
+            tar -xzf "$archive" -C "$unpack"
+            local found
+            found=$(find "$unpack" -type f -name "$bin" -print -quit)
+            if [[ -z $found ]]; then
+              echo "binary $bin not found in archive" >&2
+              exit 1
+            fi
+            install -m755 "$found" "$bin_dir/$bin"
+          }
+
+          install_tarball cargo-deny \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz" \
+            "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
+
+          install_tarball cargo-audit \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz" \
+            "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+
+          install_tarball gitleaks \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" \
+            "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Run repository checks
+        # Runners restrict unprivileged namespaces, so test-netns uses sudo.
+        env:
+          AEGIS_NETNS_SUDO: "1"
+        run: bash scripts/check.sh

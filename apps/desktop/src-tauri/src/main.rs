@@ -1,0 +1,117 @@
+//! Aegis desktop shell. Commands are thin calls into `aegis-core`.
+
+mod agent_socket;
+mod commands;
+
+use std::{path::PathBuf, process::ExitCode, sync::Mutex};
+
+use aegis_core::Aegis;
+use aegis_model::{AppInfo, BridgeState, BridgeStatus};
+use tauri::{Manager, RunEvent, State};
+
+/// The agent channel as it started: either a live socket or the reason why not.
+#[derive(Debug)]
+struct AgentChannel(Mutex<Result<agent_socket::SocketGuard, String>>);
+
+#[tauri::command]
+fn app_info() -> AppInfo {
+    aegis_core::app_info()
+}
+
+#[tauri::command]
+fn agent_bridge_status(channel: State<'_, AgentChannel>) -> BridgeStatus {
+    let disabled = |detail: &str| BridgeStatus {
+        state: BridgeState::Disabled,
+        detail: Some(detail.to_owned()),
+    };
+    match channel.0.lock().as_deref() {
+        Ok(Ok(guard)) if guard.is_present() => BridgeStatus {
+            state: BridgeState::Listening,
+            detail: None,
+        },
+        Ok(Ok(_)) => disabled("the agent socket was removed; restart Aegis"),
+        Ok(Err(reason)) => disabled(reason),
+        Err(_) => disabled("internal error"),
+    }
+}
+
+/// A failure here disables the agent channel only; the app stays usable.
+fn start_agent_channel(aegis: Aegis) -> AgentChannel {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    let started = agent_socket::bind(runtime_dir.as_deref()).and_then(|(listener, guard)| {
+        let listener = tauri::async_runtime::block_on(async { agent_socket::register(listener) })?;
+        tauri::async_runtime::spawn(agent_socket::run(listener, aegis));
+        Ok(guard)
+    });
+    let state = started.map_err(|e| {
+        tracing::warn!(error = %e, "agent channel disabled");
+        e.to_string()
+    });
+    AgentChannel(Mutex::new(state))
+}
+
+/// `$XDG_DATA_HOME/aegis`, or `~/.local/share/aegis`.
+fn data_dir() -> Option<PathBuf> {
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    absolute("XDG_DATA_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+        .map(|base| base.join("aegis"))
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            agent_bridge_status,
+            commands::project_list,
+            commands::project_last_opened,
+            commands::project_create,
+            commands::project_open,
+            commands::project_rename,
+            commands::project_set_archived,
+            commands::project_delete,
+            commands::project_set_settings,
+            commands::project_verify,
+            commands::scope_add_rule,
+            commands::scope_remove_rule,
+            commands::scope_check,
+        ])
+        .setup(|app| {
+            let aegis = data_dir().map_or_else(
+                || Aegis::unavailable("no data directory: HOME is not set"),
+                |dir| Aegis::open(&dir),
+            );
+            app.manage(start_agent_channel(aegis.clone()));
+            app.manage(aegis);
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+
+    match app {
+        Ok(app) => {
+            app.run(|handle, event| {
+                if let RunEvent::Exit = event
+                    && let Some(channel) = handle.try_state::<AgentChannel>()
+                    && let Ok(mut state) = channel.0.lock()
+                {
+                    // Dropping the guard removes the socket file.
+                    *state = Err("shutting down".to_owned());
+                }
+            });
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "Aegis could not start");
+            ExitCode::FAILURE
+        }
+    }
+}

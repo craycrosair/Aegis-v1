@@ -1,0 +1,116 @@
+==> npm ci
+found 0 vulnerabilities
+==> npm typecheck
+==> npm lint
+==> npm test
+      Tests  25 passed (25)
+==> npm build
+==> cargo fmt
+==> cargo clippy
+==> cargo test
+     Running unittests src/lib.rs
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/projects.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/revocation.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+     Running unittests src/main.rs
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/security_config.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/protocol.rs
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+     Running unittests src/lib.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/bindings.rs
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/egress.rs
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+     Running tests/public_address.rs
+test a_mixed_public_and_private_answer_connects_nowhere ... ignored, needs the isolated network namespace of scripts/test-netns.sh
+test public_answers_are_pinned_and_rebinding_to_private_is_refused ... ignored, needs the isolated network namespace of scripts/test-netns.sh
+test public_ipv6_with_tls_needs_no_private_permission ... ignored, needs the isolated network namespace of scripts/test-netns.sh
+test the_system_resolver_answer_is_checked_too ... ignored, needs the isolated network namespace of scripts/test-netns.sh
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/revocation.rs
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+     Running unittests src/lib.rs
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/adversarial.rs
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/lease.rs
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+     Running unittests src/lib.rs
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/history.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/integrity.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+     Running tests/isolation_and_audit.rs
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/migrations_and_perms.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/projects.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+   Doc-tests aegis_core
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests aegis_ipc
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests aegis_model
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests aegis_net
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests aegis_scope
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests aegis_store
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+==> check-boundaries
+boundary check passed: 8 workspace crates
+==> check-skills
+skill check passed: 10 skills, 21 vendored files
+==> test-guards
+ok    control: the unmodified copy passes
+ok    aegis-mcp gains a path to aegis-core
+ok    std TcpStream::connect
+ok    tokio TcpStream::connect
+ok    switching the ban off
+ok    switching the ban off, spelled differently
+ok    dropping the workspace lints
+ok    a UDP socket
+ok    SQLite outside aegis-store
+ok    HTTP outside aegis-net
+ok    a second HTTP client, even in aegis-net
+ok    the desktop shell reaching the network directly
+ok    lifting the ban elsewhere in aegis-net
+ok    a second DNS lookup
+ok    replacing certificate verification
+ok    spawning a program
+ok    an unlisted dependency
+ok    lifting the whole lint group
+ok    source hidden from the scan
+ok    granting permission outside the policy
+ok    granting permission after a test module
+ok    a second policy
+ok    a type change without regenerated bindings
+all guards verified
+==> test-netns
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+==> shellcheck
+==> cargo deny
+advisories ok, bans ok, licenses ok, sources ok
+==> cargo audit
+Crate:     chrono
+ID:        RUSTSEC-2026-0543
+warning: 1 allowed warning found
+==> npm audit
+found 0 vulnerabilities
+==> gitleaks (history)
+12:47AM INF no leaks found
+==> gitleaks (working tree)
+12:47AM INF no leaks found

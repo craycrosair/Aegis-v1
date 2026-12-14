@@ -1,0 +1,130 @@
+//! TypeScript binding generation and drift check for `aegis-model`.
+
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use aegis_model::{
+    AegisError, AppInfo, BridgeState, BridgeStatus, ErrorCode, HostKind, Project, ProjectDetail,
+    ProjectId, ProjectSettings, RuleAction, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+};
+use ts_rs::{Config, TS};
+
+const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
+
+fn generate_bindings() -> Result<[(&'static str, String); 15], ts_rs::ExportError> {
+    let cfg = Config::new();
+    Ok([
+        ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
+        ("BridgeState.ts", BridgeState::export_to_string(&cfg)?),
+        ("BridgeStatus.ts", BridgeStatus::export_to_string(&cfg)?),
+        ("ErrorCode.ts", ErrorCode::export_to_string(&cfg)?),
+        ("AegisError.ts", AegisError::export_to_string(&cfg)?),
+        ("HostKind.ts", HostKind::export_to_string(&cfg)?),
+        ("Project.ts", Project::export_to_string(&cfg)?),
+        ("ProjectDetail.ts", ProjectDetail::export_to_string(&cfg)?),
+        ("ProjectId.ts", ProjectId::export_to_string(&cfg)?),
+        (
+            "ProjectSettings.ts",
+            ProjectSettings::export_to_string(&cfg)?,
+        ),
+        ("RuleAction.ts", RuleAction::export_to_string(&cfg)?),
+        ("Scheme.ts", Scheme::export_to_string(&cfg)?),
+        ("ScopeRule.ts", ScopeRule::export_to_string(&cfg)?),
+        ("ScopeRuleInput.ts", ScopeRuleInput::export_to_string(&cfg)?),
+        ("ScopeVerdict.ts", ScopeVerdict::export_to_string(&cfg)?),
+    ])
+}
+
+#[test]
+fn typescript_bindings_match_rust_types() -> Result<(), Box<dyn std::error::Error>> {
+    let bindings = generate_bindings()?;
+
+    // A new exported type must be added to the list above.
+    let src = Path::new(&std::env::var("CARGO_MANIFEST_DIR")?).join("src");
+    let mut source = String::new();
+    for entry in fs::read_dir(src)? {
+        source.push_str(&fs::read_to_string(entry?.path())?);
+    }
+    let derived = source
+        .lines()
+        .filter(|line| line.starts_with("#[derive(") && line.ends_with(" TS)]"))
+        .count();
+    assert_eq!(
+        derived,
+        bindings.len(),
+        "a derived type is not drift-checked"
+    );
+    assert_eq!(
+        source.matches("TS)]").count(),
+        derived,
+        "put TS last in a one-line derive so it is counted"
+    );
+    // Read at run time: a cached test binary must not point at another checkout.
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
+    let dir = &Path::new(&manifest_dir).join("../../apps/desktop/src/bindings");
+
+    if std::env::var_os("AEGIS_UPDATE_BINDINGS").as_deref() == Some(OsStr::new("1")) {
+        fs::create_dir_all(dir)?;
+        for (filename, content) in &bindings {
+            fs::write(dir.join(filename), content)?;
+        }
+        return Ok(());
+    }
+
+    let mut problems = Vec::new();
+    let mut expected_names = BTreeSet::new();
+
+    for (filename, expected) in &bindings {
+        expected_names.insert(*filename);
+        let path = dir.join(filename);
+        match fs::read_to_string(&path) {
+            Ok(actual) => {
+                if actual != *expected {
+                    problems.push(format!("drift detected in {filename}"));
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                problems.push(format!("missing binding file: {filename}"));
+            }
+            Err(err) => {
+                problems.push(format!("failed to read {filename}: {err}"));
+            }
+        }
+    }
+
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                let path = entry.path();
+                if path.extension().and_then(OsStr::to_str) == Some("ts") {
+                    let name = entry.file_name();
+                    let name_str = name.to_string_lossy();
+                    if !expected_names.contains(name_str.as_ref()) {
+                        problems.push(format!("unexpected extra binding file: {name_str}"));
+                    }
+                }
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            problems.push(format!(
+                "bindings directory does not exist: {}",
+                dir.display()
+            ));
+        }
+        Err(err) => {
+            problems.push(format!("failed to read bindings directory: {err}"));
+        }
+    }
+
+    assert!(
+        problems.is_empty(),
+        "TypeScript bindings are out of date:\n  - {}\nRegenerate with: {REGEN_CMD}",
+        problems.join("\n  - ")
+    );
+
+    Ok(())
+}

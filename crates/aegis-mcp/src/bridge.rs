@@ -1,0 +1,77 @@
+//! Client side of the agent socket. Unix socket only; it reaches nothing else.
+
+use std::{ffi::OsStr, time::Duration};
+
+use aegis_ipc::{FrameError, Request, Response, SOCKET_NAME, read_frame, socket_dir, write_frame};
+use aegis_model::{AGENT_CONTRACT_VERSION, AegisError, AgentStatus, ErrorCode};
+use tokio::net::UnixStream;
+
+/// Bound on the whole exchange, so a hung app cannot hang the agent.
+const DEADLINE: Duration = Duration::from_millis(1500);
+
+fn error(code: ErrorCode, message: &str) -> AegisError {
+    AegisError {
+        code,
+        message: message.to_owned(),
+    }
+}
+
+pub(crate) async fn query_status(runtime_dir: Option<&OsStr>) -> Result<AgentStatus, AegisError> {
+    tokio::time::timeout(DEADLINE, exchange(runtime_dir))
+        .await
+        .unwrap_or_else(|_| {
+            Err(error(
+                ErrorCode::AppNotRunning,
+                "Aegis did not answer in time",
+            ))
+        })
+}
+
+async fn exchange(runtime_dir: Option<&OsStr>) -> Result<AgentStatus, AegisError> {
+    let dir = socket_dir(runtime_dir).ok_or_else(|| {
+        error(
+            ErrorCode::AppNotRunning,
+            "XDG_RUNTIME_DIR is not set, so the agent channel is unavailable",
+        )
+    })?;
+    let mut stream = UnixStream::connect(dir.join(SOCKET_NAME))
+        .await
+        .map_err(|_| {
+            error(
+                ErrorCode::AppNotRunning,
+                "Aegis is not running. Start the Aegis desktop app and retry.",
+            )
+        })?;
+
+    // Refuse to talk to a socket served by another user.
+    let peer = stream
+        .peer_cred()
+        .map_err(|_| error(ErrorCode::Internal, "cannot identify the socket owner"))?;
+    if peer.uid() != rustix::process::geteuid().as_raw() {
+        return Err(error(
+            ErrorCode::PermissionDenied,
+            "the agent socket belongs to another user",
+        ));
+    }
+
+    let request = Request::Status {
+        contract_version: AGENT_CONTRACT_VERSION,
+    };
+    // The app may hang up at either step, for example while closing.
+    let reply = match write_frame(&mut stream, &request).await {
+        Ok(()) => read_frame::<_, Response>(&mut stream).await,
+        Err(e) => Err(e),
+    };
+    match reply {
+        Ok(Response::Status { status }) => Ok(status),
+        Ok(Response::Error { error }) => Err(error),
+        Err(FrameError::Io(_)) => Err(error(
+            ErrorCode::AppNotRunning,
+            "Aegis closed the connection without replying. Retry shortly.",
+        )),
+        Err(_) => Err(error(
+            ErrorCode::Internal,
+            "Aegis sent an unreadable reply; check that app and bridge versions match",
+        )),
+    }
+}

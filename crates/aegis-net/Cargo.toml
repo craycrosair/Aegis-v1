@@ -1,0 +1,30 @@
+[package]
+name = "aegis-net"
+description = "The only outbound network path: resolve, check, pin, connect, verify."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-model.workspace = true
+aegis-scope.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Test fixtures stand in for the engine; the boundary check allows this and nothing else.
+aegis-lease.workspace = true
+rcgen.workspace = true

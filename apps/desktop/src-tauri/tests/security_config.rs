@@ -1,0 +1,125 @@
+//! AC-10: the WebView's privileges are exactly what is committed here.
+
+// Test code: a failed assumption should fail the test loudly.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+use serde_json::Value;
+
+const ALLOWED_PERMISSIONS: [&str; 14] = [
+    "allow-app-info",
+    "allow-agent-bridge-status",
+    "allow-project-list",
+    "allow-project-last-opened",
+    "allow-project-create",
+    "allow-project-open",
+    "allow-project-rename",
+    "allow-project-set-archived",
+    "allow-project-delete",
+    "allow-project-set-settings",
+    "allow-project-verify",
+    "allow-scope-add-rule",
+    "allow-scope-remove-rule",
+    "allow-scope-check",
+];
+
+fn read(relative: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn config() -> Value {
+    serde_json::from_str(&read("tauri.conf.json")).unwrap()
+}
+
+/// The whole production policy. Any change must be made here too.
+const EXPECTED_CSP: [(&str, &str); 11] = [
+    ("default-src", "'self'"),
+    ("script-src", "'self'"),
+    ("style-src", "'self'"),
+    ("img-src", "'self' data:"),
+    ("font-src", "'self'"),
+    ("connect-src", "ipc: http://ipc.localhost"),
+    ("object-src", "'none'"),
+    ("frame-src", "'none'"),
+    ("base-uri", "'none'"),
+    ("form-action", "'none'"),
+    ("frame-ancestors", "'none'"),
+];
+
+/// Browsers honour the first of duplicate directives, so duplicates are refused.
+fn parse_csp(policy: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut directives = BTreeMap::new();
+    for directive in policy.split(';') {
+        let mut words = directive.split_whitespace();
+        let Some(name) = words.next() else { continue };
+        let sources = words.collect::<Vec<_>>().join(" ");
+        if directives
+            .insert(name.to_ascii_lowercase(), sources)
+            .is_some()
+        {
+            return Err(format!("duplicate directive {name}"));
+        }
+    }
+    Ok(directives)
+}
+
+#[test]
+fn csp_is_exactly_the_strict_policy() {
+    let config = config();
+    let policy = config["app"]["security"]["csp"].as_str().expect("a CSP");
+    let expected: BTreeMap<String, String> = EXPECTED_CSP
+        .iter()
+        .map(|(name, sources)| ((*name).to_owned(), (*sources).to_owned()))
+        .collect();
+    assert_eq!(parse_csp(policy).unwrap(), expected);
+    assert!(parse_csp("script-src *; script-src 'self'").is_err());
+}
+
+#[test]
+fn no_global_api_and_no_security_escape_hatches() {
+    let config = config();
+    assert_eq!(config["app"]["withGlobalTauri"], false);
+    let security = &config["app"]["security"];
+    for key in [
+        "dangerousDisableAssetCspModification",
+        "assetProtocol",
+        "capabilities",
+        "dangerousRemoteDomainIpcAccess",
+    ] {
+        assert!(security[key].is_null(), "{key} must not be set");
+    }
+    assert!(config["plugins"].is_null());
+}
+
+#[test]
+fn capabilities_equal_the_allowlist_and_are_local_only() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+    let files: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["main.json"]);
+    let capability: Value = serde_json::from_str(&read("capabilities/main.json")).unwrap();
+    assert!(capability["remote"].is_null(), "no remote IPC access");
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    assert_eq!(
+        capability["permissions"],
+        serde_json::json!(ALLOWED_PERMISSIONS)
+    );
+}
+
+#[test]
+fn no_tauri_plugins_are_linked() {
+    assert!(!read("../../../Cargo.lock").contains("name = \"tauri-plugin-"));
+    assert!(!read("../package-lock.json").contains("@tauri-apps/plugin-"));
+}
+
+#[test]
+fn window_content_is_local_and_tauri_has_no_extra_features() {
+    for window in config()["app"]["windows"].as_array().unwrap() {
+        assert!(window["url"].is_null(), "windows load bundled content only");
+    }
+    assert!(read("Cargo.toml").contains("\ntauri = { version = \"2\", features = [] }\n"));
+}

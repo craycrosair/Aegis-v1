@@ -1,0 +1,51 @@
+caught    excludes ignored
+caught    any rule may allow private
+caught    private needs no permission
+caught    forbidden classes accepted
+caught    address excludes ignored
+caught    own listener reachable
+caught    IP literal may resolve elsewhere
+caught    mapped answers not unwrapped
+caught    only first address checked
+caught    subdomain boundary dropped
+caught    include ignores ambiguous path
+caught    exclude ignores ambiguous path
+caught    path prefix without boundary
+caught    huge include ranges accepted
+caught    backslash accepted
+caught    userinfo accepted
+caught    mapped literal accepted
+caught    redirect URL length unbounded
+caught    carrier NAT treated as public
+caught    translated IPv6 not unwrapped
+caught    final decision uses the queued scope
+caught    invalid limits accepted
+caught    redirect limit ignored
+caught    body size unbounded
+caught    time limit ignored
+caught    connection cap removed
+caught    rate limit removed
+caught    TLS name not the URL host
+caught    TLS resumption allowed
+accepted  peer address not verified
+caught    lease never checked
+caught    lease taken during a change is good
+caught    revocation wakes nobody
+caught    unleased scope may send
+caught    connect not gated
+caught    socket writes not gated
+caught    socket reads not gated
+caught    lookup started without the lease
+caught    hop not stopped on revocation
+caught    result of a revoked hop kept
+caught    adding a rule does not revoke
+caught    removing a rule does not revoke
+accepted  deleting does not revoke
+caught    requests spin during a change
+caught    permission writes overlap
+caught    queued wait ignores a change
+caught    archiving does not revoke
+caught    no change revokes anything
+caught    lease taken after reading
+caught    two processes may share the data
+50 mutants, 0 survived, 0 invalid or stale

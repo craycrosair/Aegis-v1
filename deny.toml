@@ -1,0 +1,29 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+# No ignored advisories. Add one only with a reason and a review date.
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC", # permissive; rustls certificate verification and crypto backend
+    "Unicode-3.0", # ICU data, via Tauri's URL handling
+    "Zlib",
+    "MPL-2.0", # file-level copyleft; unmodified crates via Tauri's HTML tooling
+]
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

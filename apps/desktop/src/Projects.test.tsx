@@ -1,0 +1,598 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import {
+  agentBridgeStatus,
+  appInfo,
+  projectCreate,
+  projectDelete,
+  projectLastOpened,
+  projectList,
+  projectOpen,
+  projectRename,
+  projectSetArchived,
+  projectSetSettings,
+  projectVerify,
+  scopeAddRule,
+  scopeCheck,
+  scopeRemoveRule,
+} from "./api";
+import type { Project } from "./bindings/Project";
+import type { ProjectDetail } from "./bindings/ProjectDetail";
+
+vi.mock("./api", () => ({
+  appInfo: vi.fn(),
+  agentBridgeStatus: vi.fn(),
+  projectList: vi.fn(),
+  projectLastOpened: vi.fn(),
+  projectCreate: vi.fn(),
+  projectOpen: vi.fn(),
+  projectRename: vi.fn(),
+  projectSetArchived: vi.fn(),
+  projectDelete: vi.fn(),
+  projectSetSettings: vi.fn(),
+  projectVerify: vi.fn(),
+  scopeAddRule: vi.fn(),
+  scopeRemoveRule: vi.fn(),
+  scopeCheck: vi.fn(),
+}));
+
+const mockAppInfo = vi.mocked(appInfo);
+const mockAgentBridgeStatus = vi.mocked(agentBridgeStatus);
+const mockProjectList = vi.mocked(projectList);
+const mockProjectLastOpened = vi.mocked(projectLastOpened);
+const mockProjectCreate = vi.mocked(projectCreate);
+const mockProjectOpen = vi.mocked(projectOpen);
+const mockProjectRename = vi.mocked(projectRename);
+const mockProjectSetArchived = vi.mocked(projectSetArchived);
+const mockProjectDelete = vi.mocked(projectDelete);
+const mockProjectSetSettings = vi.mocked(projectSetSettings);
+const mockScopeAddRule = vi.mocked(scopeAddRule);
+const mockScopeRemoveRule = vi.mocked(scopeRemoveRule);
+const mockScopeCheck = vi.mocked(scopeCheck);
+const mockProjectVerify = vi.mocked(projectVerify);
+
+const PROJECT_A: Project = {
+  id: "00000000-0000-4000-8000-000000000001",
+  name: "Alpha",
+  created_at: 1700000000000,
+  archived: false,
+};
+
+const PROJECT_B: Project = {
+  id: "00000000-0000-4000-8000-000000000002",
+  name: "Beta",
+  created_at: 1700000001000,
+  archived: false,
+};
+
+const ARCHIVED_PROJECT: Project = {
+  id: "00000000-0000-4000-8000-000000000003",
+  name: "Old Target",
+  created_at: 1700000002000,
+  archived: true,
+};
+
+function makeDetail(
+  project: Project,
+  rules: ProjectDetail["rules"] = [],
+): ProjectDetail {
+  return {
+    project,
+    settings: {
+      rate_per_sec: 10,
+      max_redirects: 5,
+      timeout_secs: 30,
+    },
+    rules,
+    scope_revision: 1,
+    history_count: 0,
+  };
+}
+
+describe("Projects and Scope UI", () => {
+  beforeEach(() => {
+    mockAppInfo.mockResolvedValue({ name: "Aegis", version: "0.1.0" });
+    mockAgentBridgeStatus.mockResolvedValue({
+      state: "listening",
+      detail: null,
+    });
+    mockProjectList.mockResolvedValue([]);
+    mockProjectLastOpened.mockResolvedValue(null);
+    mockProjectRename.mockResolvedValue(undefined);
+    mockProjectSetArchived.mockResolvedValue(undefined);
+    mockProjectDelete.mockResolvedValue(undefined);
+    mockProjectSetSettings.mockResolvedValue(undefined);
+    mockScopeRemoveRule.mockResolvedValue(makeDetail(PROJECT_A));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it("disables Scope and Settings when no project is open", async () => {
+    render(<App />);
+
+    await screen.findByText("No project");
+    const scopeButton = screen.getByRole("button", {
+      name: "Scope",
+    }) as HTMLButtonElement;
+    const settingsButton = screen.getByRole("button", {
+      name: "Settings",
+    }) as HTMLButtonElement;
+
+    expect(scopeButton.disabled).toBe(true);
+    expect(settingsButton.disabled).toBe(true);
+    expect(
+      screen.getByText(/No project is open/i),
+    ).toBeTruthy();
+  });
+
+  it("creates a project and opens it", async () => {
+    mockProjectCreate.mockResolvedValue(PROJECT_A);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+
+    render(<App />);
+    await screen.findByText("No project");
+
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+
+    fireEvent.change(screen.getByLabelText("Project name"), {
+      target: { value: "Alpha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(mockProjectCreate).toHaveBeenCalledWith("Alpha");
+    });
+
+    const openButton = await screen.findByRole("button", { name: "Open" });
+    fireEvent.click(openButton);
+
+    await waitFor(() => {
+      expect(mockProjectOpen).toHaveBeenCalledWith(PROJECT_A.id);
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByRole("button", { name: "Settings" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByLabelText("Project") as HTMLSelectElement).value,
+    ).toBe(PROJECT_A.id);
+  });
+
+  it("switching projects shows only the new project's rules", async () => {
+    const detailA = makeDetail(PROJECT_A, [
+      {
+        id: 1,
+        rule: {
+          action: "include",
+          scheme: "https",
+          host_kind: "exact",
+          host: "alpha.example.com",
+          port: null,
+          path_prefix: null,
+          allow_private: false,
+          note: null,
+        },
+      },
+    ]);
+    const detailB = makeDetail(PROJECT_B, [
+      {
+        id: 2,
+        rule: {
+          action: "include",
+          scheme: "https",
+          host_kind: "exact",
+          host: "beta.example.com",
+          port: null,
+          path_prefix: null,
+          allow_private: false,
+          note: null,
+        },
+      },
+    ]);
+
+    mockProjectList.mockResolvedValue([PROJECT_A, PROJECT_B]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockImplementation(async (id) =>
+      id === PROJECT_A.id ? detailA : detailB,
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    expect(screen.getByText("alpha.example.com")).toBeTruthy();
+    expect(screen.queryByText("beta.example.com")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: PROJECT_B.id },
+    });
+
+    await screen.findByText("beta.example.com");
+    expect(screen.queryByText("alpha.example.com")).toBeNull();
+  });
+
+  it("ignores a late reply for a previously selected project", async () => {
+    let resolveA!: (detail: ProjectDetail) => void;
+    const pendingA = new Promise<ProjectDetail>((resolve) => {
+      resolveA = resolve;
+    });
+
+    const detailA = makeDetail(PROJECT_A, [
+      {
+        id: 1,
+        rule: {
+          action: "include",
+          scheme: "https",
+          host_kind: "exact",
+          host: "stale.example.com",
+          port: null,
+          path_prefix: null,
+          allow_private: false,
+          note: null,
+        },
+      },
+    ]);
+    const detailB = makeDetail(PROJECT_B, [
+      {
+        id: 2,
+        rule: {
+          action: "include",
+          scheme: "https",
+          host_kind: "exact",
+          host: "fresh.example.com",
+          port: null,
+          path_prefix: null,
+          allow_private: false,
+          note: null,
+        },
+      },
+    ]);
+
+    mockProjectList.mockResolvedValue([PROJECT_A, PROJECT_B]);
+    mockProjectLastOpened.mockResolvedValue(null);
+    mockProjectOpen.mockImplementation((id) =>
+      id === PROJECT_A.id ? pendingA : Promise.resolve(detailB),
+    );
+
+    render(<App />);
+    await screen.findByText("No project");
+
+    const projectSelect = screen.getByLabelText("Project") as HTMLSelectElement;
+    fireEvent.change(projectSelect, { target: { value: PROJECT_A.id } });
+    fireEvent.change(projectSelect, { target: { value: PROJECT_B.id } });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    expect(screen.getByText("fresh.example.com")).toBeTruthy();
+
+    await act(async () => {
+      resolveA(detailA);
+    });
+
+    expect(screen.getByText("fresh.example.com")).toBeTruthy();
+    expect(screen.queryByText("stale.example.com")).toBeNull();
+    expect(projectSelect.value).toBe(PROJECT_B.id);
+  });
+
+  it("sends the exact ScopeRuleInput when adding a rule", async () => {
+    const initialDetail = makeDetail(PROJECT_A, []);
+    const expectedRule = {
+      action: "include" as const,
+      scheme: null,
+      host_kind: "subdomains" as const,
+      host: "example.com",
+      port: 8443,
+      path_prefix: "/api",
+      allow_private: true,
+      note: "API scope",
+    };
+    const updatedDetail = makeDetail(PROJECT_A, [
+      { id: 10, rule: expectedRule },
+    ]);
+
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(initialDetail);
+    mockScopeAddRule.mockResolvedValue(updatedDetail);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "include" },
+    });
+    fireEvent.change(screen.getByLabelText("Type"), {
+      target: { value: "subdomains" },
+    });
+    fireEvent.change(screen.getByLabelText("Scheme"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText("Host"), {
+      target: { value: "example.com" },
+    });
+    fireEvent.change(screen.getByLabelText(/Port/), {
+      target: { value: "8443" },
+    });
+    fireEvent.change(screen.getByLabelText(/Path prefix/), {
+      target: { value: "/api" },
+    });
+    fireEvent.change(screen.getByLabelText(/Note/), {
+      target: { value: "API scope" },
+    });
+    fireEvent.click(
+      screen.getByLabelText("Allow private and loopback addresses"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+
+    await waitFor(() => {
+      expect(mockScopeAddRule).toHaveBeenCalledWith(
+        PROJECT_A.id,
+        expectedRule,
+      );
+    });
+
+    expect(await screen.findByText("private allowed")).toBeTruthy();
+    expect(screen.getByText("API scope")).toBeTruthy();
+  });
+
+  it("shows backend errors from scopeAddRule without validating hosts in TS", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockScopeAddRule.mockRejectedValue({
+      code: "invalid_input",
+      message: "wildcards are not accepted; choose the subdomains rule type",
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.change(screen.getByLabelText("Host"), {
+      target: { value: "*.example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+
+    await waitFor(() => {
+      expect(mockScopeAddRule).toHaveBeenCalled();
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "wildcards are not accepted; choose the subdomains rule type (invalid_input)",
+    );
+  });
+
+  it("hides and clears allow_private for exclude rules so allow_private=true cannot be sent", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockScopeAddRule.mockResolvedValue(makeDetail(PROJECT_A));
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+
+    const allowPrivateCheckbox = screen.getByLabelText(
+      "Allow private and loopback addresses",
+    ) as HTMLInputElement;
+    fireEvent.click(allowPrivateCheckbox);
+    expect(allowPrivateCheckbox.checked).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "exclude" },
+    });
+
+    expect(
+      screen.queryByLabelText("Allow private and loopback addresses"),
+    ).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Host"), {
+      target: { value: "10.0.0.1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+
+    await waitFor(() => {
+      expect(mockScopeAddRule).toHaveBeenCalledWith(
+        PROJECT_A.id,
+        expect.objectContaining({
+          action: "exclude",
+          allow_private: false,
+          host: "10.0.0.1",
+        }),
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "include" },
+    });
+    expect(
+      (
+        screen.getByLabelText(
+          "Allow private and loopback addresses",
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  });
+
+  it("checks a URL and displays the verdict, canonical URL, and reason", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockScopeCheck.mockResolvedValue({
+      allowed: true,
+      canonical: "https://xn--bcher-kva.example/login",
+      reason:
+        "Allowed by name. Its addresses are checked when a request is made.",
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scope" }));
+    fireEvent.change(screen.getByLabelText("URL"), {
+      target: { value: "https://bücher.example/login" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check URL" }));
+
+    await waitFor(() => {
+      expect(mockScopeCheck).toHaveBeenCalledWith(
+        PROJECT_A.id,
+        "https://bücher.example/login",
+      );
+    });
+
+    expect(await screen.findByText("Allowed")).toBeTruthy();
+    expect(
+      screen.getByText("https://xn--bcher-kva.example/login"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Allowed by name. Its addresses are checked when a request is made.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps permanent delete disabled until the exact project name is typed", async () => {
+    mockProjectList.mockResolvedValue([ARCHIVED_PROJECT]);
+    mockProjectLastOpened.mockResolvedValue(null);
+
+    render(<App />);
+    await screen.findByText("No project");
+
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    fireEvent.click(deleteButton);
+
+    expect(screen.getByText(/Permanent deletion:/i)).toBeTruthy();
+    const confirmDeleteButton = screen.getByRole("button", {
+      name: "Delete permanently",
+    }) as HTMLButtonElement;
+    expect(confirmDeleteButton.disabled).toBe(true);
+
+    const confirmInput = screen.getByLabelText(/Type “Old Target” to confirm/);
+    fireEvent.change(confirmInput, { target: { value: "Old target" } });
+    expect(confirmDeleteButton.disabled).toBe(true);
+
+    fireEvent.change(confirmInput, { target: { value: "Old Target" } });
+    expect(confirmDeleteButton.disabled).toBe(false);
+
+    fireEvent.click(confirmDeleteButton);
+
+    await waitFor(() => {
+      expect(mockProjectDelete).toHaveBeenCalledWith(
+        ARCHIVED_PROJECT.id,
+        "Old Target",
+      );
+    });
+  });
+
+  it("leaves no project open when the current project is archived", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Settings" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Data and storage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm archive" }));
+
+    await waitFor(() => {
+      expect(mockProjectSetArchived).toHaveBeenCalledWith(PROJECT_A.id, true);
+    });
+
+    await screen.findByText("No project");
+    expect(
+      (screen.getByRole("button", { name: "Scope" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Settings" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("verifies the current project's database and reports damage", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockProjectVerify.mockResolvedValueOnce(undefined);
+    render(<App />);
+
+    await screen.findAllByText("Alpha");
+    const settings = screen.getByRole("button", { name: "Settings" });
+    await waitFor(() => expect(settings).toHaveProperty("disabled", false));
+    fireEvent.click(settings);
+    fireEvent.click(await screen.findByRole("button", { name: "Data and storage" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Verify database" }));
+    await screen.findByText("No damage found.");
+    expect(mockProjectVerify).toHaveBeenCalledWith(PROJECT_A.id);
+
+    mockProjectVerify.mockRejectedValueOnce({ code: "internal", message: "database is corrupt" });
+    fireEvent.click(screen.getByRole("button", { name: "Verify database" }));
+    await screen.findByText("database is corrupt (internal)");
+    expect(screen.queryByText("No damage found.")).toBeNull();
+  });
+});

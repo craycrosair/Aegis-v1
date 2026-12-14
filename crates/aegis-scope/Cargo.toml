@@ -1,0 +1,22 @@
+[package]
+name = "aegis-scope"
+description = "Every authorisation decision: URL parsing, scope rules and address policy. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aegis-lease.workspace = true
+aegis-model.workspace = true
+idna.workspace = true
+ipnet.workspace = true
+psl.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
