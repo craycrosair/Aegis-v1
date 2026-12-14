@@ -1,3 +1,11 @@
+aegis (0.9.1) unstable; urgency=medium
+
+  * Credential detector: match a PEM private-key block by its opening
+    marker in two parts, so the detector's own source no longer reads as
+    a complete key header. Detection is unchanged.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 03:55:00 +0530
+
 aegis (0.9.0) unstable; urgency=medium
 
   * Passive scanner: flags a credential exposed in a response body
