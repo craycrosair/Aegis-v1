@@ -14,7 +14,7 @@ use aegis_model::{
     ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryPage, HistoryQuery,
     HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MatchRule, MatchTestResult, Project,
     ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
-    ScanIssue, ScopeRuleInput, ScopeVerdict, SiteMap, TagCount,
+    ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -648,6 +648,27 @@ pub(crate) async fn scan_active(
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
     aegis.scan_cancel(&id);
+    Ok(())
+}
+
+/// Sends the request many times, takes a token from each response, and
+/// measures how much the tokens vary.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn sequencer_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    config: SequencerConfig,
+) -> Result<SequencerReport, AegisError> {
+    aegis.sequencer_run(&id, config).await
+}
+
+/// Cancels this project's running Sequencer collection.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn sequencer_cancel(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<(), AegisError> {
+    aegis.sequencer_cancel(&id);
     Ok(())
 }
 

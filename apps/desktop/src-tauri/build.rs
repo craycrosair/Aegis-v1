@@ -33,6 +33,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "history_exchange",
         "history_annotate",
         "history_tags",
+        "sequencer_cancel",
+        "sequencer_run",
         "scan_report",
         "scan_cancel",
         "scan_active",

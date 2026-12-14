@@ -28,6 +28,7 @@ mod passive;
 mod record;
 pub mod repeater;
 mod rewrite;
+mod sequencer;
 mod tunnel;
 
 use std::collections::HashMap;
@@ -64,6 +65,9 @@ pub use record::{
 pub use rewrite::{
     MAX_PATTERN_BYTES, MAX_REPLACEMENT_BYTES, MAX_RULES, RewriteRule, RewriteTarget, Rewriter,
     RuleError,
+};
+pub use sequencer::{
+    Analysis as TokenAnalysisRaw, Extractor as TokenExtractor, analyze as analyze_tokens,
 };
 
 /// True when a failure only means the scope changed since the connection was

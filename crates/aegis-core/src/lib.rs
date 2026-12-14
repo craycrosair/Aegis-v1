@@ -16,6 +16,7 @@ mod live;
 mod policy;
 mod report;
 mod scan;
+mod sequencer;
 
 use std::{
     collections::HashMap,
@@ -100,6 +101,8 @@ struct Inner {
     intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running active scan's cancel handle, per project.
     scan_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// A running Sequencer collection's cancel handle, per project.
+    sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
 }
 
 impl Inner {
@@ -216,6 +219,7 @@ impl Aegis {
                     ai: ai::AiState::new(data_dir, ai_keyring),
                     intruder_cancels: Mutex::default(),
                     scan_cancels: Mutex::default(),
+                    sequencer_cancels: Mutex::default(),
                 })
             })
             .map_err(from_store);

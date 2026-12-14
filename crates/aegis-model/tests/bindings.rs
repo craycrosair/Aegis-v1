@@ -19,14 +19,14 @@ use aegis_model::{
     IntruderReport, IntruderRow, MatchRule, MatchTarget, MatchTestResult, MessageView, PayloadRule,
     PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
-    ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SiteMap,
-    SiteMapEntry, TagCount,
+    ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 77], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 81], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -48,6 +48,16 @@ fn generate_bindings() -> Result<[(&'static str, String); 77], ts_rs::ExportErro
         ("ScanSeverity.ts", ScanSeverity::export_to_string(&cfg)?),
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
+        ("TokenSource.ts", TokenSource::export_to_string(&cfg)?),
+        (
+            "SequencerConfig.ts",
+            SequencerConfig::export_to_string(&cfg)?,
+        ),
+        ("TokenAnalysis.ts", TokenAnalysis::export_to_string(&cfg)?),
+        (
+            "SequencerReport.ts",
+            SequencerReport::export_to_string(&cfg)?,
+        ),
         ("SiteMapEntry.ts", SiteMapEntry::export_to_string(&cfg)?),
         ("AccessCell.ts", AccessCell::export_to_string(&cfg)?),
         ("AccessHeader.ts", AccessHeader::export_to_string(&cfg)?),

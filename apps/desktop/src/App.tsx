@@ -41,6 +41,7 @@ import {
 } from "./tools/AccessView";
 import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
 import { ScannerView } from "./tools/ScannerView";
+import { SequencerView, type SequencerSeed } from "./tools/SequencerView";
 import {
   ComparerView,
   EMPTY_COMPARER,
@@ -73,6 +74,7 @@ export type ViewId =
   | "access"
   | "intruder"
   | "scanner"
+  | "sequencer"
   | "decoder"
   | "comparer"
   | "logger"
@@ -101,6 +103,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "access", label: "Access", icon: "lock", needsProject: true },
   { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
   { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true },
+  { view: "sequencer", label: "Sequencer", icon: "repeater", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "command" },
   { view: "comparer", label: "Comparer", icon: "list" },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
@@ -146,6 +149,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "access",
   "intruder",
   "scanner",
+  "sequencer",
   "logger",
   "settings",
 ]);
@@ -270,6 +274,11 @@ function AppShell({ initial }: AppProps) {
     nonce: number;
   } | null>(null);
   const [scannerRefresh, setScannerRefresh] = useState(0);
+  const [sequencerSeed, setSequencerSeed] = useState<{
+    projectId: ProjectId;
+    seed: SequencerSeed;
+    nonce: number;
+  } | null>(null);
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
   );
@@ -679,6 +688,28 @@ function AppShell({ initial }: AppProps) {
     },
     [currentProjectId],
   );
+  const handleSendToSequencer = useCallback(
+    (row: HistoryRow) => {
+      if (currentProjectId === null) return;
+      historyExchange(currentProjectId, row.id).then(
+        (view) => {
+          setSequencerSeed({
+            projectId: currentProjectId,
+            nonce: Date.now(),
+            seed: {
+              scheme: row.scheme,
+              host: row.host,
+              port: row.port,
+              request: messageText(view.request),
+            },
+          });
+          setActiveView("sequencer");
+        },
+        () => {},
+      );
+    },
+    [currentProjectId],
+  );
 
   const selectedProjectId =
     currentProjectState.status === "ready"
@@ -895,6 +926,7 @@ function AppShell({ initial }: AppProps) {
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
+            onSendToSequencer={handleSendToSequencer}
           />
         )}
         {proxyTab === "match" && (
@@ -974,6 +1006,7 @@ function AppShell({ initial }: AppProps) {
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
+            onSendToSequencer={handleSendToSequencer}
           />
         );
       case "access":
@@ -984,6 +1017,9 @@ function AppShell({ initial }: AppProps) {
         return null;
       case "scanner":
         // Rendered below and kept mounted, so findings stay while other tools are open.
+        return null;
+      case "sequencer":
+        // Rendered below and kept mounted, so a sample stays while other tools are open.
         return null;
       case "repeater":
         return (
@@ -1212,6 +1248,23 @@ function AppShell({ initial }: AppProps) {
               projectId={currentProject.id}
               projectName={currentProject.name}
               refresh={scannerRefresh}
+            />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "sequencer"}>
+            <SequencerView
+              key={`${currentProject.id}:${
+                sequencerSeed !== null && sequencerSeed.projectId === currentProject.id
+                  ? sequencerSeed.nonce
+                  : "base"
+              }`}
+              projectId={currentProject.id}
+              seed={
+                sequencerSeed !== null && sequencerSeed.projectId === currentProject.id
+                  ? sequencerSeed.seed
+                  : null
+              }
             />
           </div>
         )}

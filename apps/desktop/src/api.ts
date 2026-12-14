@@ -5,6 +5,8 @@ import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
+import type { SequencerConfig } from "./bindings/SequencerConfig";
+import type { SequencerReport } from "./bindings/SequencerReport";
 import type { AccessRoleView } from "./bindings/AccessRoleView";
 import type { AiModelInput } from "./bindings/AiModelInput";
 import type { AiSettings } from "./bindings/AiSettings";
@@ -303,6 +305,16 @@ export function scanCancel(id: ProjectId): Promise<void> {
 /** Builds a scan report (findings + host summary) as HTML or XML text. */
 export function scanReport(id: ProjectId, project: string, format: "html" | "xml"): Promise<string> {
   return invoke<string>("scan_report", { id, project, format });
+}
+
+/** Sends the request many times and measures how much the extracted tokens vary. */
+export function sequencerRun(id: ProjectId, config: SequencerConfig): Promise<SequencerReport> {
+  return invoke<SequencerReport>("sequencer_run", { id, config });
+}
+
+/** Cancels this project's running Sequencer collection. */
+export function sequencerCancel(id: ProjectId): Promise<void> {
+  return invoke<void>("sequencer_cancel", { id });
 }
 
 // Repeater: tabs are saved with the project.

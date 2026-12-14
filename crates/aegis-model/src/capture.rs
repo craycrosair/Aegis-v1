@@ -766,3 +766,61 @@ pub struct ScanIssue {
     #[ts(type = "number")]
     pub created_at: i64,
 }
+
+/// Where in a response the Sequencer pulls the token to analyse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenSource {
+    /// The value of a `Set-Cookie` cookie with this name.
+    Cookie { name: String },
+    /// The value of this response header.
+    Header { name: String },
+    /// The text between the first `after` and the next `before` in the body.
+    Delimited { after: String, before: String },
+    /// Capture group `group` of this regex over the response body.
+    Regex { pattern: String, group: u32 },
+}
+
+/// A Sequencer run: send the request `count` times and take a token each time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct SequencerConfig {
+    pub scheme: Scheme,
+    pub host: String,
+    pub port: u16,
+    pub http2: bool,
+    /// The base request to send each time, as raw bytes of text.
+    pub request: String,
+    pub count: u32,
+    pub source: TokenSource,
+}
+
+/// How much a set of tokens varies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct TokenAnalysis {
+    pub count: u32,
+    pub distinct: u32,
+    pub min_len: u32,
+    pub max_len: u32,
+    pub charset_size: u32,
+    /// Shannon entropy in bits at each character position.
+    pub per_position_bits: Vec<f64>,
+    /// The sum of the per-position bits: the token's estimated entropy.
+    pub total_bits: f64,
+}
+
+/// The outcome of a Sequencer run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct SequencerReport {
+    pub collected: u32,
+    pub errors: u32,
+    /// The first few tokens, for display.
+    pub sample: Vec<String>,
+    pub analysis: Option<TokenAnalysis>,
+    /// A short quality word based on the estimated entropy.
+    pub verdict: String,
+    /// The run hit the request cap before sending them all.
+    pub truncated: bool,
+}

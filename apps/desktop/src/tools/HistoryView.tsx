@@ -541,6 +541,7 @@ export function ExchangeDetail(props: {
   onSendToAccess?: (row: HistoryRow) => void;
   onSendToIntruder?: (row: HistoryRow) => void;
   onSendToScanner?: (row: HistoryRow) => void;
+  onSendToSequencer?: (row: HistoryRow) => void;
   onAnnotated: (row: HistoryRow) => void;
   sending: boolean;
 }) {
@@ -615,6 +616,15 @@ export function ExchangeDetail(props: {
             Send to Scanner
           </button>
         )}
+        {props.onSendToSequencer !== undefined && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => props.onSendToSequencer?.(view.row)}
+          >
+            Send to Sequencer
+          </button>
+        )}
       </div>
       {view.row.error !== null && (
         <div className="notice notice-error ws-alert" role="status">
@@ -666,6 +676,7 @@ export function HistoryView(props: {
   onSendToAccess?: (row: HistoryRow) => void;
   onSendToIntruder?: (row: HistoryRow) => void;
   onSendToScanner?: (row: HistoryRow) => void;
+  onSendToSequencer?: (row: HistoryRow) => void;
   /** Every tool's requests with a Tool column (Logger); otherwise the proxy's only. */
   logger?: boolean;
 }) {
@@ -1082,6 +1093,7 @@ export function HistoryView(props: {
                 onSendToAccess={props.onSendToAccess}
                 onSendToIntruder={props.onSendToIntruder}
                 onSendToScanner={props.onSendToScanner}
+                onSendToSequencer={props.onSendToSequencer}
               />
             )
           }
