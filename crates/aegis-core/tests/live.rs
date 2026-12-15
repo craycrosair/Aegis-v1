@@ -23,8 +23,9 @@ use aegis_core::Aegis;
 use aegis_model::{
     AccessHeader, AccessRoleView, AccessVerdict, CaState, EnvVariable, EnvironmentView, ErrorCode,
     ExchangeAnnotation, HeldDecision, HeldDirection, Highlight, HistoryQuery, HostKind,
-    IntruderAttack, IntruderConfig, IntruderGrep, MatchRule, MatchTarget, ProjectId,
-    RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput, TagCount,
+    IntruderAttack, IntruderConfig, IntruderGrep, MacroExtractSource, MacroExtractor, MatchRule,
+    MatchTarget, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput,
+    SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, TagCount,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1398,4 +1399,198 @@ async fn crawl_follows_links_and_records_new_pages_through_the_scope_gate() {
     assert_eq!(off.pages_fetched, 0, "off-scope seed should be refused");
     let after = rows(&aegis, &id, HistoryQuery::default()).await.len();
     assert_eq!(before, after, "no out-of-scope page should be recorded");
+}
+
+async fn session_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let path = first_line.split(' ').nth(1).unwrap_or("");
+                let resp = if path == "/login" && first_line.starts_with("GET ") {
+                    let body = r#"<form><input type="hidden" name="csrf" value="csrf-77"></form>"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: pre=ready; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if path == "/login" && first_line.starts_with("POST ") {
+                    if req.contains("csrf=csrf-77") && req.contains("pre=ready") {
+                        let body = "logged in";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=fresh-99; Path=/; HttpOnly\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\nConnection: close\r\n\r\nbadcsrf".to_owned()
+                    }
+                } else if path == "/secret" {
+                    if req.contains("sid=fresh-99") {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\ngranted"
+                            .to_owned()
+                    } else {
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 7\r\nConnection: close\r\n\r\nexpired".to_owned()
+                    }
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned()
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_rule_refreshes_expired_cookie_with_csrf_macro_and_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = session_origin().await;
+    let project = aegis.create_project("session-lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    // Seed an expired/stale cookie.
+    aegis
+        .session_cookie_save(
+            &id,
+            SessionCookie {
+                id: 0,
+                domain: "lab.test".to_owned(),
+                path: "/".to_owned(),
+                name: "sid".to_owned(),
+                value: "stale".to_owned(),
+                secure: false,
+                http_only: true,
+                expires_at: None,
+                updated_at: 0,
+            },
+        )
+        .unwrap();
+
+    let macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "CSRF Login".to_owned(),
+                steps: vec![
+                    SessionMacroStep {
+                        scheme: Scheme::Http,
+                        host: "lab.test".to_owned(),
+                        port,
+                        protocol: RepeaterVersion::Http1,
+                        request: format!("GET /login HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                        extractors: vec![MacroExtractor {
+                            name: "csrf".to_owned(),
+                            source: MacroExtractSource::InputField,
+                            pattern: "csrf".to_owned(),
+                        }],
+                    },
+                    SessionMacroStep {
+                        scheme: Scheme::Http,
+                        host: "lab.test".to_owned(),
+                        port,
+                        protocol: RepeaterVersion::Http1,
+                        request: format!(
+                            "POST /login HTTP/1.1\r\nHost: lab.test:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\ncsrf={{{{macro.csrf}}}}"
+                        ),
+                        extractors: vec![],
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    let macro_id = macros[0].id;
+
+    aegis
+        .session_rule_save(
+            &id,
+            SessionRule {
+                id: 0,
+                enabled: true,
+                name: "Auto login".to_owned(),
+                position: 0,
+                host_pattern: "lab.test".to_owned(),
+                apply_repeater: true,
+                apply_scanner: true,
+                apply_intruder: false,
+                apply_crawler: false,
+                use_cookie_jar: true,
+                macro_id: Some(macro_id),
+                refresh_before_send: false,
+                validity: Some(SessionValidityCheck {
+                    status_codes: vec![401],
+                    redirect_contains: None,
+                    body_contains: Some("expired".to_owned()),
+                }),
+            },
+        )
+        .unwrap();
+
+    // Send /secret via Repeater: first try gets 401, triggers macro, gets fresh-99, retries -> 200 OK.
+    let res = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "secret".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port,
+                version: RepeaterVersion::Http1,
+                request: format!("GET /secret HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+    let resp = res.response.expect("response after refresh");
+    assert_eq!(resp.status, 200);
+    assert!(resp.text.ends_with("granted"), "{}", resp.text);
+
+    // Cookie jar now holds fresh-99.
+    let cookies = aegis.session_cookies(&id).unwrap();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.name == "sid" && c.value == "fresh-99")
+    );
+
+    // Out-of-scope macro step is refused by scope.
+    let bad_macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Out of scope".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "evil.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: "GET / HTTP/1.1\r\nHost: evil.test\r\n\r\n".to_owned(),
+                    extractors: vec![],
+                }],
+            },
+        )
+        .unwrap();
+    let bad_id = bad_macros
+        .iter()
+        .find(|m| m.name == "Out of scope")
+        .unwrap()
+        .id;
+    let report = aegis.session_macro_run(&id, bad_id).await.unwrap();
+    assert!(!report.succeeded);
+    assert!(report.steps[0].error.as_deref().unwrap().contains("scope"));
 }

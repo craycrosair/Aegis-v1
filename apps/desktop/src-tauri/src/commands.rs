@@ -13,10 +13,10 @@ use aegis_model::{
     BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
     HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
-    ImportPreview, IntruderConfig, IntruderReport, MatchRule, MatchTestResult, OrganizerItem,
-    OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
+    ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
+    OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SiteMap, TagCount,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -773,4 +773,99 @@ pub(crate) async fn scan_report(
     format: String,
 ) -> Result<String, AegisError> {
     aegis.scan_report(&id, project, format).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookies(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookies(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookie_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    cookie: SessionCookie,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookie_save(&id, cookie)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookie_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    cookie_id: i64,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookie_delete(&id, cookie_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookies_clear(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<(), AegisError> {
+    run(aegis, move |a| a.session_cookies_clear(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macros(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macros(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    item: SessionMacro,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macro_save(&id, item)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    macro_id: i64,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macro_delete(&id, macro_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    macro_id: i64,
+) -> Result<MacroRunReport, AegisError> {
+    aegis.session_macro_run(&id, macro_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rules(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rules(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rule_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rule: SessionRule,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rule_save(&id, rule)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rule_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rule_id: i64,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rule_delete(&id, rule_id)).await
 }

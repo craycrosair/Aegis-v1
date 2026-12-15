@@ -85,6 +85,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ai_action_decide",
         "agent_share",
         "agent_shared",
+        "session_cookies",
+        "session_cookie_save",
+        "session_cookie_delete",
+        "session_cookies_clear",
+        "session_macros",
+        "session_macro_save",
+        "session_macro_delete",
+        "session_macro_run",
+        "session_rules",
+        "session_rule_save",
+        "session_rule_delete",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

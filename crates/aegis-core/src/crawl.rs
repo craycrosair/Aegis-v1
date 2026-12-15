@@ -13,7 +13,7 @@ use std::sync::PoisonError;
 use aegis_http::decode_content;
 use aegis_model::{CrawlReport, ErrorCode, ProjectId, Scheme};
 use aegis_net::CancellationToken;
-use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
+use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     CrawlLink, Origin, PassiveObserved, crawl_links, crawl_request, crawl_resolve, passive_scan,
 };
@@ -21,6 +21,7 @@ use aegis_store::NewFinding;
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::blocking;
+use crate::session::SessionTool;
 use crate::{Aegis, Result, error, from_store};
 
 /// Most pages one crawl fetches, so a large site stays bounded.
@@ -155,12 +156,11 @@ impl Aegis {
         }
 
         let inner = self.inner()?.clone();
-        let egress = inner
+        let _ = inner
             .egress
-            .clone()
+            .as_ref()
             .map_err(|reason| error(ErrorCode::Network, reason))?;
         let db = self.db(id)?;
-        let policy = self.policy(id)?;
         let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
 
         let cancel = CancellationToken::new();
@@ -198,15 +198,16 @@ impl Aegis {
                 update_length: true,
                 note: Some(format!("Crawl {}", link.path)),
             };
-            let got = match repeater::send_as(
-                Origin::Crawler,
-                &egress,
-                &policy,
-                &recorder,
-                &req,
-                &cancel,
-            )
-            .await
+            let got = match self
+                .send_with_session(
+                    id,
+                    Origin::Crawler,
+                    SessionTool::Crawler,
+                    &recorder,
+                    req,
+                    &cancel,
+                )
+                .await
             {
                 Ok(sent) => sent,
                 Err(RepeaterError::Cancelled) => break,

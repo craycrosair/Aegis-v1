@@ -45,6 +45,10 @@ import type { ProjectId } from "./bindings/ProjectId";
 import type { ProjectSettings } from "./bindings/ProjectSettings";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import type { ScopeVerdict } from "./bindings/ScopeVerdict";
+import type { SessionCookie } from "./bindings/SessionCookie";
+import type { SessionMacro } from "./bindings/SessionMacro";
+import type { SessionRule } from "./bindings/SessionRule";
+import type { MacroRunReport } from "./bindings/MacroRunReport";
 import type { SiteMap } from "./bindings/SiteMap";
 import type { TagCount } from "./bindings/TagCount";
 
@@ -515,4 +519,50 @@ export function agentShare(id: ProjectId | null): Promise<ProjectId | null> {
 
 export function agentShared(): Promise<ProjectId | null> {
   return invoke<ProjectId | null>("agent_shared");
+}
+
+// Session handling (cookie jar, login macros, session rules).
+
+export function sessionCookies(id: ProjectId): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookies", { id });
+}
+
+export function sessionCookieSave(id: ProjectId, cookie: SessionCookie): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookie_save", { id, cookie });
+}
+
+export function sessionCookieDelete(id: ProjectId, cookieId: number): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookie_delete", { id, cookie_id: cookieId });
+}
+
+export function sessionCookiesClear(id: ProjectId): Promise<void> {
+  return invoke<void>("session_cookies_clear", { id });
+}
+
+export function sessionMacros(id: ProjectId): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macros", { id });
+}
+
+export function sessionMacroSave(id: ProjectId, item: SessionMacro): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macro_save", { id, item });
+}
+
+export function sessionMacroDelete(id: ProjectId, macroId: number): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macro_delete", { id, macro_id: macroId });
+}
+
+export function sessionMacroRun(id: ProjectId, macroId: number): Promise<MacroRunReport> {
+  return invoke<MacroRunReport>("session_macro_run", { id, macro_id: macroId });
+}
+
+export function sessionRules(id: ProjectId): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rules", { id });
+}
+
+export function sessionRuleSave(id: ProjectId, rule: SessionRule): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rule_save", { id, rule });
+}
+
+export function sessionRuleDelete(id: ProjectId, ruleId: number): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rule_delete", { id, rule_id: ruleId });
 }

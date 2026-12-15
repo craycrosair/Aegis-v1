@@ -29,6 +29,7 @@ use aegis_store::{
 
 use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, highlight_in, row};
 use crate::environment::expand;
+use crate::session::SessionTool;
 use crate::{Aegis, Inner, Result, error, from_store};
 
 /// Name given to the CA certificate.
@@ -806,14 +807,28 @@ impl Aegis {
             };
             let policy = self.policy(id)?;
             let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
-            let sent = repeater::send(
-                &egress,
-                &policy,
-                &recorder,
-                &request,
-                &CancellationToken::new(),
-            )
-            .await
+            let cancel = CancellationToken::new();
+            let sent = if variables {
+                self.send_with_session(
+                    id,
+                    aegis_proxy::Origin::Repeater,
+                    SessionTool::Repeater,
+                    &recorder,
+                    request,
+                    &cancel,
+                )
+                .await
+            } else {
+                repeater::send_as(
+                    aegis_proxy::Origin::Repeater,
+                    &egress,
+                    &policy,
+                    &recorder,
+                    &request,
+                    &cancel,
+                )
+                .await
+            }
             .map_err(|e| match e {
                 RepeaterError::OutOfScope(_) => error(ErrorCode::OutOfScope, e.to_string()),
                 RepeaterError::Invalid(_) => error(ErrorCode::InvalidInput, e.to_string()),

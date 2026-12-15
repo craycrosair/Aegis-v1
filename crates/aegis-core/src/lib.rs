@@ -20,6 +20,7 @@ mod policy;
 mod report;
 mod scan;
 mod sequencer;
+mod session;
 
 use std::{
     collections::HashMap,

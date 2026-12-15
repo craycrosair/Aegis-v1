@@ -12,13 +12,14 @@ use aegis_model::{
     IntruderRow, PayloadRule, PayloadSet, PayloadSource,
 };
 use aegis_net::CancellationToken;
-use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
+use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     AttackType, Grep, GrepSpec, IntruderError, IntruderPlan, Origin, PayloadRule as ProxyRule,
     PayloadSource as ProxySource, SetSpec,
 };
 
 use crate::capture::StoreRecorder;
+use crate::session::SessionTool;
 use crate::{Aegis, Result, error};
 
 /// Requests one attack sends in a single run. A larger plan is truncated to
@@ -184,12 +185,11 @@ impl Aegis {
         let plan = build_plan(&cfg)?;
         let grep = Grep::new(&grep_spec(&cfg.grep)).map_err(plan_error)?;
         let inner = self.inner()?.clone();
-        let egress = inner
+        let _ = inner
             .egress
-            .clone()
+            .as_ref()
             .map_err(|reason| error(ErrorCode::Network, reason))?;
         let db = self.db(id)?;
-        let policy = self.policy(id)?;
         let recorder = StoreRecorder::new(db, inner.record_slots.clone());
         let protocol = if cfg.http2 {
             RepeaterProtocol::Http2
@@ -247,15 +247,16 @@ impl Aegis {
                 reflected: false,
                 error: None,
             };
-            match repeater::send_as(
-                Origin::Intruder,
-                &egress,
-                &policy,
-                &recorder,
-                &request,
-                &cancel,
-            )
-            .await
+            match self
+                .send_with_session(
+                    id,
+                    Origin::Intruder,
+                    SessionTool::Intruder,
+                    &recorder,
+                    request,
+                    &cancel,
+                )
+                .await
             {
                 Ok(sent) => {
                     row.exchange_id = Some(sent.exchange_id);

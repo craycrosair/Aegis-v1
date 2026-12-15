@@ -56,6 +56,7 @@ import type { HistoryRow } from "./bindings/HistoryRow";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
+import { SessionView } from "./tools/SessionView";
 import { KiroFocusProvider } from "./kiro/context";
 import { KiroMascot } from "./kiro/KiroMascot";
 import { KiroPanel } from "./kiro/KiroPanel";
@@ -74,6 +75,7 @@ export type ViewId =
   | "proxy"
   | "repeater"
   | "access"
+  | "session"
   | "intruder"
   | "scanner"
   | "crawl"
@@ -105,6 +107,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
   { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
   { view: "access", label: "Access", icon: "lock", needsProject: true },
+  { view: "session", label: "Session", icon: "lock", needsProject: true },
   { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
   { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true },
   { view: "crawl", label: "Crawl", icon: "globe", needsProject: true },
@@ -153,6 +156,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "proxy",
   "repeater",
   "access",
+  "session",
   "intruder",
   "scanner",
   "crawl",
@@ -1248,6 +1252,11 @@ function AppShell({ initial }: AppProps) {
                 setAccessQueue({ projectId: currentProject.id, items })
               }
             />
+          </div>
+        )}
+        {currentProject !== null && (
+          <div hidden={activeView !== "session"}>
+            <SessionView key={currentProject.id} projectId={currentProject.id} />
           </div>
         )}
         {currentProject !== null && (

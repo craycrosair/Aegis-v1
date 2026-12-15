@@ -13,6 +13,7 @@ mod match_rule;
 mod organizer;
 mod project_db;
 mod scan;
+mod session;
 mod sitemap;
 mod store;
 
@@ -41,6 +42,10 @@ pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
 pub use scan::NewFinding;
+pub use session::{
+    MAX_COOKIES, MAX_MACRO_STEPS, MAX_MACROS, MAX_SESSION_RULES, MAX_STEP_EXTRACTORS,
+    normalize_cookie, normalize_macro, normalize_rule,
+};
 pub use sitemap::MAX_SITE_MAP_ENTRIES;
 pub use store::{AuditActor, AuditEntry, AuditEvent, AuditOutcome, Store};
 
