@@ -124,7 +124,8 @@ fn host_label(scheme: Scheme, host: &str, port: u16) -> String {
 
 impl Aegis {
     /// Builds a scan report for the project as HTML or XML. `project` is the
-    /// name to print; `format` is `"html"` or `"xml"`.
+    /// name to print; `format` is `"html"`, `"xml"` or `"burp-issues"`
+    /// (Burp's issues XML, which defect trackers such as DefectDojo import).
     pub async fn scan_report(
         &self,
         id: &ProjectId,
@@ -171,6 +172,7 @@ impl Aegis {
             match format.as_str() {
                 "html" => Ok(render_html(&data)),
                 "xml" => Ok(render_xml(&data)),
+                "burp-issues" => crate::interop::burp_issues_xml(&db, data.findings),
                 other => Err(error(
                     ErrorCode::InvalidInput,
                     format!("unknown report format: {other}"),

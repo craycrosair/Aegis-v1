@@ -841,6 +841,22 @@ pub struct CrawlReport {
     pub findings: Vec<ScanIssue>,
 }
 
+/// What a traffic import (HAR or Burp saved items) recorded. Imported
+/// exchanges are history only: nothing was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HistoryImportReport {
+    /// The format read, in words ("HAR", "Burp saved items XML").
+    pub format: String,
+    pub imported: u32,
+    /// How many of those the project's scope rules allow today.
+    pub in_scope: u32,
+    /// Entries left out (not http or https, unreadable, over the cap).
+    pub skipped: u32,
+    /// The first few reasons entries were left out or changed.
+    pub warnings: Vec<String>,
+}
+
 /// What an active scan did, beside the findings it left: how many probes went
 /// out, and how many could not be sent or answered, with the first few reasons,
 /// so a scan that silently probed nothing is visible.

@@ -682,3 +682,20 @@ tr.selected td { background: var(--accent-dim); }
   margin: var(--space-1) 0 0;
   padding-left: var(--space-4);
 }
+
+/* Traffic import and export in the History and Logger toolbars. */
+.traffic-transfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.traffic-transfer .notice {
+  flex-basis: 100%;
+}
+
+.traffic-warnings {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}

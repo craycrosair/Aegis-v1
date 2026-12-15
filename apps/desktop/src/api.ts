@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
+import type { HistoryImportReport } from "./bindings/HistoryImportReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
@@ -310,8 +311,39 @@ export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });
 }
 
-/** Builds a scan report (findings + host summary) as HTML or XML text. */
-export function scanReport(id: ProjectId, project: string, format: "html" | "xml"): Promise<string> {
+/** Traffic formats history reads and writes. */
+export type TrafficFormat = "har" | "burp-xml";
+
+/**
+ * Records a HAR or Burp saved-items file in history as imported traffic, each
+ * exchange marked in or out of scope by today's rules. Nothing is sent.
+ */
+export function historyImport(
+  id: ProjectId,
+  text: string,
+  format?: TrafficFormat,
+): Promise<HistoryImportReport> {
+  return invoke<HistoryImportReport>("history_import", { id, format: format ?? null, text });
+}
+
+/** Writes the given exchanges, or the whole history, as HAR or Burp XML text. */
+export function historyExport(
+  id: ProjectId,
+  format: TrafficFormat,
+  exchangeIds?: number[],
+): Promise<string> {
+  return invoke<string>("history_export", { id, format, exchange_ids: exchangeIds ?? null });
+}
+
+/**
+ * Builds a scan report (findings + host summary) as HTML or XML text, or the
+ * findings alone as Burp issues XML for defect trackers.
+ */
+export function scanReport(
+  id: ProjectId,
+  project: string,
+  format: "html" | "xml" | "burp-issues",
+): Promise<string> {
   return invoke<string>("scan_report", { id, project, format });
 }
 

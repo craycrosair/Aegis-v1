@@ -35,6 +35,8 @@
     "allow-history-exchange",
     "allow-history-annotate",
     "allow-history-tags",
+    "allow-history-import",
+    "allow-history-export",
     "allow-organizer-remove",
     "allow-organizer-edit",
     "allow-organizer-items",

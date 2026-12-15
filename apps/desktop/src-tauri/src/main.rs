@@ -109,6 +109,8 @@ fn main() -> ExitCode {
             commands::history_exchange,
             commands::history_annotate,
             commands::history_tags,
+            commands::history_import,
+            commands::history_export,
             commands::organizer_remove,
             commands::organizer_edit,
             commands::organizer_items,

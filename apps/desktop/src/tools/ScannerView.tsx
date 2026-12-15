@@ -113,7 +113,7 @@ export function ScannerView(props: {
   }, [props.projectId]);
 
   const exportReport = useCallback(
-    async (format: "html" | "xml") => {
+    async (format: "html" | "xml" | "burp-issues") => {
       setBusy(true);
       setError(null);
       try {
@@ -124,7 +124,8 @@ export function ScannerView(props: {
         const url = URL.createObjectURL(new Blob([text], { type }));
         const a = document.createElement("a");
         a.href = url;
-        a.download = `aegis-report-${slug}.${format}`;
+        a.download =
+          format === "burp-issues" ? `aegis-burp-issues-${slug}.xml` : `aegis-report-${slug}.${format}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -225,6 +226,15 @@ export function ScannerView(props: {
             </button>
             <button type="button" className="btn" onClick={() => void exportReport("xml")} disabled={busy}>
               Export XML
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void exportReport("burp-issues")}
+              disabled={busy}
+              title="Findings in Burp's issues XML, which DefectDojo and similar trackers import"
+            >
+              Export Burp issues
             </button>
             <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
               Clear findings

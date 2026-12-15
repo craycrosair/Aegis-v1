@@ -12,6 +12,7 @@ mod capture;
 mod crawl;
 mod environment;
 mod import;
+mod interop;
 mod intruder;
 mod live;
 mod organizer;
