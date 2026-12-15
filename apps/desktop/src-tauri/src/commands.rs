@@ -9,13 +9,13 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, AegisError, AiModelInput, AiSettings, BrowserKind, BrowserStatus,
-    CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView, Environments, ErrorCode,
-    ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem,
-    HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport,
-    MatchRule, MatchTestResult, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput,
-    ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
+    AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiModelInput, AiSettings,
+    BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView,
+    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
+    HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig,
+    IntruderReport, MatchRule, MatchTestResult, OrganizerItem, OrganizerState, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
+    ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -633,15 +633,16 @@ pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result
     aegis.scan_clear(&id).await
 }
 
-/// Probes the chosen recorded GET requests (or recent history with no ids):
-/// sends crafted query values through the scope gate as Scanner, reads the
-/// answers, and records a finding when a probe lands. Returns every finding.
+/// Probes the chosen recorded requests at their own method (or recent GET
+/// history with no ids): sends crafted values through the scope gate as
+/// Scanner, reads the answers, and records a finding when a probe lands.
+/// Returns what was sent, what failed and why, and every finding.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_active(
     aegis: State<'_, Aegis>,
     id: ProjectId,
     exchange_ids: Option<Vec<i64>>,
-) -> Result<Vec<ScanIssue>, AegisError> {
+) -> Result<ActiveScanReport, AegisError> {
     aegis.scan_active(&id, exchange_ids).await
 }
 

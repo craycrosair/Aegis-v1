@@ -5,6 +5,7 @@ import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
+import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
 import type { OrganizerItem } from "./bindings/OrganizerItem";
 import type { OrganizerState } from "./bindings/OrganizerState";
@@ -295,9 +296,13 @@ export function scanClear(id: ProjectId): Promise<void> {
   return invoke<void>("scan_clear", { id });
 }
 
-/** Actively probes the given GET exchanges (or recent history) through the scope gate. */
-export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<ScanIssue[]> {
-  return invoke<ScanIssue[]>("scan_active", { id, exchange_ids: exchangeIds ?? null });
+/**
+ * Actively probes the given exchanges at their own method (or recent GET history
+ * when none is given) through the scope gate. Reports what was sent, refused
+ * and failed, with every finding.
+ */
+export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<ActiveScanReport> {
+  return invoke<ActiveScanReport>("scan_active", { id, exchange_ids: exchangeIds ?? null });
 }
 
 /** Cancels this project's running active scan. */

@@ -72,3 +72,4 @@ Not acceptance. Recorded so a reviewer can see what the build session itself che
 | WP | Build | What passed in the cloud | Record |
 |---|---|---|---|
 | — | 0.10.0 `3ae35d4` | fmt, clippy `-D warnings`, `cargo test --workspace`, static checks, deny, audit, gitleaks, lintian 0 errors | release notes in `debian/changelog` |
+| A2 | 0.10.0+ (branch `claude/project-thread-765j5h`) | fmt, clippy `-D warnings`, `cargo test --workspace` (436 passed, 0 failed; includes `live.rs` active-scan tests that assert refused-by-scope counts), vitest 137 passed, typecheck, lint, vite build, boundaries, skills, no-stub, licensing, guards, forgery, shellcheck, deny, audit, notices | commit message of the A2 commit |

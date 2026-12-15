@@ -841,6 +841,38 @@ pub struct CrawlReport {
     pub findings: Vec<ScanIssue>,
 }
 
+/// What an active scan did, beside the findings it left: how many probes went
+/// out, and how many could not be sent or answered, with the first few reasons,
+/// so a scan that silently probed nothing is visible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ActiveScanReport {
+    /// Recorded requests that were probed.
+    pub exchanges: u32,
+    /// Probes that got an answer from the target.
+    pub answered: u32,
+    /// Probes the scope gate refused.
+    pub refused: u32,
+    /// Probes that were sent but failed (connection, TLS, timeout, invalid).
+    pub failed: u32,
+    /// The scan stopped at its request cap with probes left.
+    pub truncated: bool,
+    /// The scan was cancelled before it finished.
+    pub cancelled: bool,
+    /// Up to 20 distinct failure reasons, each with how often it happened.
+    pub errors: Vec<ScanError>,
+    /// Every finding the project now holds, worst first.
+    pub findings: Vec<ScanIssue>,
+}
+
+/// One reason probes failed, and how many failed for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanError {
+    pub reason: String,
+    pub count: u32,
+}
+
 /// How far along a saved request is in the Organizer worklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
