@@ -1,10 +1,10 @@
 # ADR-0039: Extension runtime (sandboxed, permissioned)
 
-Status: **Proposed** — awaiting the owner's decision. This ADR scopes the work so it can be
-approved and built on its merits, rather than rushed. No runtime is built yet. It is written
-instead of a half-finished spike branch: an extension runtime is a trust boundary (it runs
-code the user did not write), and the shape of that boundary is a decision to make before
-code, not after.
+Status: **Accepted** (15 December 2026). The owner asked for ADR-0039 to be resolved "using
+technical evidence" when the Burp replacement research became the baseline; the research
+recommends the same model. The decision, its evidence and the constraints that bind the
+build are in **Decision (15 December 2026)** at the end. Points 1–5 below are kept as the
+design that was approved.
 
 ## Context
 
@@ -69,3 +69,48 @@ the permission UI and store, and a reviewed set of example extensions), landed b
 off-by-default switch and kept out of any release until the trust boundary has been
 independently reviewed. Until then, Aegis ships with no extension mechanism, which is a
 deliberate, documented gap (see `docs/security/KNOWN_GAPS.md`).
+
+## Decision (15 December 2026)
+
+Points 1–5 are accepted, with these technical choices.
+
+### Evidence
+
+1. **Isolation without ambient authority.** A Wasm component can call only the functions the
+   host links into its world. If the host links no WASI interfaces at all, the component has
+   no file, socket, clock, random or environment access to restrict; denial is structural,
+   not a policy check that could be missed. A native `.so` or a JVM (Montoya) runs with the
+   full rights of the Aegis process, which the boundary guard and the socket-ban lints cannot
+   see.
+2. **Resource bounds exist in the runtime.** Wasmtime offers fuel metering
+   (`Config::consume_fuel`), epoch interruption (`Config::epoch_interruption`) and a
+   per-store `ResourceLimiter` for linear memory and tables, so a hostile extension can be
+   stopped deterministically (research R-12: "cannot hang the engine").
+3. **Licence fits.** Wasmtime is `Apache-2.0 WITH LLVM-exception`, already on the allow list
+   in `deny.toml`.
+4. **Competitors.** Caido runs JavaScript plugins in QuickJS; the research recommends Wasm
+   for language choice and a stronger sandbox. Burp's Montoya extensions are not a model to
+   copy (they hold full process rights), and binary compatibility with them is out of 1.0.
+
+### Constraints the build keeps
+
+1. **Runtime:** `wasmtime` with the component model; the host links **no WASI** in v1. The
+   only imports are the Aegis WIT world in a new crate `aegis-ext` (host) with its own entry in
+   `scripts/check-boundaries.py`. `aegis-ext` gets no socket, process or filesystem exception.
+2. **Host API v1 (WIT `aegis:extension@1.0.0`):** passive check over an offered exchange
+   (read-only request and response bytes, host, path), raise a finding, propose a request
+   rewrite for match-and-replace, and a small key-value state (≤ 64 KiB) stored in the
+   project database. **No send in v1.** When send is added it is one host call that enters
+   `aegis-net::Egress::send` with the project's policy as origin `Extension`, so scope and
+   lease apply as to every other tool.
+3. **Grants:** every capability is granted per extension by the user in the window and
+   shown on the extension's row; install grants nothing. A call the extension was not granted
+   traps.
+4. **Bounds:** fuel per call, an epoch deadline of 1 s per call, linear memory capped at
+   64 MiB and the component size capped at 16 MiB; a trap disables the extension for the
+   project until the user re-enables it.
+5. **Packages:** a local `.wasm` file the user picks, stored with its SHA-256 and shown
+   before it is enabled; no store, no update, no network fetch. Signing (research D1) is
+   a later decision with the store.
+6. **Off by default** and kept out of release notes as a feature until the trust boundary has
+   had the independent review (research E3) recorded in `docs/evidence/`.

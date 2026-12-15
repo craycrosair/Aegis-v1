@@ -1,0 +1,75 @@
+<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
+<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+# Acceptance tracker: Burp Suite Pro replacement
+
+One table for every acceptance test that stands between Aegis and replacing Burp Suite
+Professional: the M1 tests (AT-01..AT-14, `execution-sequence.md`) and the replacement tests
+(R-01..R-15, from the research baseline, see
+[BURP_REPLACEMENT_INTEGRATION.md](../roadmap/BURP_REPLACEMENT_INTEGRATION.md)).
+
+## Rules
+
+1. A test is **PASSED** only when its evidence file is committed under `docs/evidence/` and
+   that file shows the measured output, the build (version and commit) and who ran it.
+   A claim without a file stays at its previous status.
+2. Replacement tests (R-xx) count only when run on Kali by an operator other than the build
+   session (the research's rule). Cloud unit tests are **build evidence**, never acceptance
+   evidence, and are listed separately.
+3. A test that passed on an older build is **STALE** for a newer build until re-run, unless
+   the change log shows the newer build did not touch what it measures.
+4. Statuses: `PASSED`, `PARTIAL` (some clauses passed, each named), `FAILED`, `NOT RUN`,
+   `NEEDS-OPERATOR` (needs a person at the window), `BLOCKED` (by a decision or stop), `STALE`.
+
+## M1 acceptance (AT)
+
+Last Kali run: 0.2.0, commit `65f4929`, 14 Dec 2026 ([results.md](M1/results.md)).
+Current build: 0.10.0 (`3ae35d4`). Every row is STALE for 0.10.0 until the Kali job
+([kali/KALI_JOB.md](kali/KALI_JOB.md)) runs.
+
+| ID | Test | Status | Evidence |
+|---|---|---|---|
+| AT-01 | Install | PARTIAL (0.2.0: install, lintian, menu); STALE | [M1/at-01-install.md](M1/at-01-install.md) |
+| AT-02 | CA creation | NEEDS-OPERATOR | — |
+| AT-03 | Dedicated-profile trust | PARTIAL (baseline only); STALE | [M1/cert-stores-before.txt](M1/cert-stores-before.txt) |
+| AT-04 | HTTPS capture H1 + H2 | NEEDS-OPERATOR | — |
+| AT-05 | Byte fidelity | NEEDS-OPERATOR | fixtures only: [M1/server-hashes.txt](M1/server-hashes.txt) |
+| AT-06 | Intercept | NEEDS-OPERATOR | — |
+| AT-07 | Search and filter | NEEDS-OPERATOR | — |
+| AT-08 | Repeater | NEEDS-OPERATOR | — |
+| AT-09 | Scope enforcement | NEEDS-OPERATOR | — |
+| AT-10 | Projects | PARTIAL (modes 0700/0600 on 0.1.0 data); STALE | [M1/results.md](M1/results.md) |
+| AT-11 | Listener and egress | NEEDS-OPERATOR | — |
+| AT-12 | Trust removal | NEEDS-OPERATOR | — |
+| AT-13 | Stability | NEEDS-OPERATOR | — |
+| AT-14 | No dead ends | PARTIAL (no-stub check only); STALE | [M1/at-14-no-stub.txt](M1/at-14-no-stub.txt) |
+
+## Replacement acceptance (R)
+
+Thresholds are the research's proposals, to be calibrated in the first baseline run (WP A3).
+
+| ID | Test | Work packages | Status | Evidence |
+|---|---|---|---|---|
+| R-01 | Install, upgrade and purge on a fresh VM | A1 | NOT RUN | — |
+| R-02 | Capture fidelity H1/H2/WebSockets vs TLS-keylogged capture | A1, B1 | NOT RUN (WebSocket messages not recorded yet) | — |
+| R-03 | Egress isolation (`test-netns.sh` over every tool) | A1, B4, C4, D1 | NOT RUN | — |
+| R-04 | Session survival (60 min, 5-min expiry, CSRF rotation) | B2 | NOT RUN (B2 not built) | — |
+| R-05 | Race conditions | B3 | BLOCKED (safety stop) | — |
+| R-06 | Scanner accuracy (OWASP Benchmark) | A3, C2, C5 | NOT RUN | — |
+| R-07 | Detection breadth (WAVSEP + Aegis lab) | A3, C2, C5 | NOT RUN | — |
+| R-08 | Crawl coverage (Juice Shop, logged in) | C3 | NOT RUN (needs a Burp licence for the baseline) | — |
+| R-09 | Authenticated scanning | B2, C3 | NOT RUN | — |
+| R-10 | Out-of-band detection with restart | C4, C5 | NOT RUN (C4 not built) | — |
+| R-11 | Interoperability (HAR, Burp XML, DefectDojo, upstream) | B4, B5 | NOT RUN | — |
+| R-12 | Extension safety and power | D1, D2 | NOT RUN (D1 not built) | — |
+| R-13 | Performance at scale | C1, E1 | NOT RUN | — |
+| R-14 | Crash safety (`kill -9`) | B6, C1 | NOT RUN | — |
+| R-15 | Field trial (3 testers × 2 engagements) | all | NOT RUN | — |
+
+## Build evidence per work package (cloud)
+
+Not acceptance. Recorded so a reviewer can see what the build session itself checked.
+
+| WP | Build | What passed in the cloud | Record |
+|---|---|---|---|
+| — | 0.10.0 `3ae35d4` | fmt, clippy `-D warnings`, `cargo test --workspace`, static checks, deny, audit, gitleaks, lintian 0 errors | release notes in `debian/changelog` |
+| A2 | 0.10.0+ (branch `claude/project-thread-765j5h`) | fmt, clippy `-D warnings`, `cargo test --workspace` (436 passed, 0 failed; includes `live.rs` active-scan tests that assert refused-by-scope counts), vitest 137 passed, typecheck, lint, vite build, boundaries, skills, no-stub, licensing, guards, forgery, shellcheck, deny, audit, notices | commit message of the A2 commit |

@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use aegis_http::decode_content;
-use aegis_model::{ErrorCode, ProjectId, ScanIssue, Scheme};
+use aegis_model::{ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, Scheme};
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{Origin, PassiveObserved, active_detect, active_probes, passive_scan};
@@ -175,7 +175,7 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
-    ) -> Result<Vec<ScanIssue>> {
+    ) -> Result<ActiveScanReport> {
         let result = self.scan_active_inner(id, exchange_ids).await;
         self.audited("scan_active", Some(id), result)
     }
@@ -184,7 +184,7 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
-    ) -> Result<Vec<ScanIssue>> {
+    ) -> Result<ActiveScanReport> {
         // A user-named selection is probed at its own method; a broad scan is
         // held to idempotent GETs.
         let explicit = exchange_ids.is_some();
@@ -285,10 +285,16 @@ impl Aegis {
         let mut findings = Vec::new();
         let mut seq: u64 = 0;
         let mut sent = 0usize;
+        let mut tally = Tally::default();
         'outer: for base in &bases {
             let probes = active_probes(&base.request, &mut seq);
             for probe in probes {
-                if cancel.is_cancelled() || sent >= MAX_ACTIVE_REQUESTS {
+                if cancel.is_cancelled() {
+                    tally.cancelled = true;
+                    break 'outer;
+                }
+                if sent >= MAX_ACTIVE_REQUESTS {
+                    tally.truncated = true;
                     break 'outer;
                 }
                 sent += 1;
@@ -312,12 +318,30 @@ impl Aegis {
                 .await
                 {
                     Ok(sent) => sent,
-                    Err(RepeaterError::Cancelled) => break 'outer,
-                    Err(_) => continue,
+                    Err(RepeaterError::Cancelled) => {
+                        tally.cancelled = true;
+                        break 'outer;
+                    }
+                    Err(RepeaterError::OutOfScope(reason)) => {
+                        tally.refused += 1;
+                        tally.error(format!("refused by scope: {reason}"));
+                        continue;
+                    }
+                    Err(e) => {
+                        tally.failed += 1;
+                        tally.error(e.to_string());
+                        continue;
+                    }
                 };
-                let Ok(response) = got.response else {
-                    continue;
+                let response = match got.response {
+                    Ok(response) => response,
+                    Err(e) => {
+                        tally.failed += 1;
+                        tally.error(e);
+                        continue;
+                    }
                 };
+                tally.answered += 1;
                 let (head, raw_body) = split_message(&response.text);
                 let coding = header(head, "content-encoding");
                 let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT)
@@ -347,11 +371,13 @@ impl Aegis {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
 
-        blocking(move || {
+        let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
+        let findings = blocking(move || {
             db.scan_upsert(&findings).map_err(from_store)?;
             db.scan_findings().map_err(from_store)
         })
-        .await
+        .await?;
+        Ok(tally.into_report(exchanges, findings))
     }
 
     /// Every finding the project holds, worst first.
@@ -367,5 +393,71 @@ impl Aegis {
         let owned = id.clone();
         let result = blocking(move || this.db(&owned)?.scan_clear().map_err(from_store)).await;
         self.audited("scan_clear", Some(id), result)
+    }
+}
+
+/// Most distinct failure reasons an active scan reports.
+const MAX_SCAN_ERRORS: usize = 20;
+
+/// Counts what happened to each probe of an active scan.
+#[derive(Default)]
+struct Tally {
+    answered: u32,
+    refused: u32,
+    failed: u32,
+    truncated: bool,
+    cancelled: bool,
+    errors: Vec<ScanError>,
+}
+
+impl Tally {
+    /// Counts one failure under its reason; past the cap, new reasons are
+    /// still counted in `failed` or `refused` but not listed.
+    fn error(&mut self, reason: String) {
+        if let Some(e) = self.errors.iter_mut().find(|e| e.reason == reason) {
+            e.count = e.count.saturating_add(1);
+        } else if self.errors.len() < MAX_SCAN_ERRORS {
+            self.errors.push(ScanError { reason, count: 1 });
+        }
+    }
+
+    fn into_report(mut self, exchanges: u32, findings: Vec<ScanIssue>) -> ActiveScanReport {
+        self.errors.sort_by_key(|e| std::cmp::Reverse(e.count));
+        ActiveScanReport {
+            exchanges,
+            answered: self.answered,
+            refused: self.refused,
+            failed: self.failed,
+            truncated: self.truncated,
+            cancelled: self.cancelled,
+            errors: self.errors,
+            findings,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tally_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_reasons_are_counted_once_and_sorted_by_count() {
+        let mut t = Tally::default();
+        t.error("a".into());
+        t.error("b".into());
+        t.error("b".into());
+        let r = t.into_report(1, Vec::new());
+        assert_eq!(r.errors.len(), 2);
+        assert_eq!(r.errors[0].reason, "b");
+        assert_eq!(r.errors[0].count, 2);
+    }
+
+    #[test]
+    fn reasons_past_the_cap_are_not_listed() {
+        let mut t = Tally::default();
+        for i in 0..(MAX_SCAN_ERRORS + 5) {
+            t.error(format!("reason {i}"));
+        }
+        assert_eq!(t.errors.len(), MAX_SCAN_ERRORS);
     }
 }

@@ -1202,7 +1202,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     let exchange_id = history[0].id;
 
     // A broad scan leaves the POST alone, so it finds nothing.
-    let broad = aegis.scan_active(&id, None).await.unwrap();
+    let broad = aegis.scan_active(&id, None).await.unwrap().findings;
     assert!(
         broad.iter().all(|f| f.kind != "reflected-input"),
         "broad scan should not probe the POST, got {broad:?}"
@@ -1213,12 +1213,31 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
         .scan_active(&id, Some(vec![exchange_id]))
         .await
         .unwrap();
+    assert_eq!(found.exchanges, 1);
+    assert!(found.answered > 0, "{found:?}");
+    assert_eq!(found.failed, 0, "{found:?}");
+    let found = found.findings;
     let reflected = found.iter().find(|f| f.kind == "reflected-input");
     assert!(
         reflected.is_some(),
         "expected reflected-input from the selected POST, got {found:?}"
     );
     assert_eq!(reflected.unwrap().host, "lab.test");
+
+    // Once the scope no longer covers the host, every probe is refused and
+    // the report says so instead of finishing quietly.
+    let rules = aegis.project_detail(&id).unwrap().rules;
+    aegis.remove_rule(&id, rules[0].id).unwrap();
+    let refused = aegis
+        .scan_active(&id, Some(vec![exchange_id]))
+        .await
+        .unwrap();
+    assert_eq!(refused.answered, 0, "{refused:?}");
+    assert!(refused.refused > 0, "{refused:?}");
+    assert!(
+        refused.errors[0].reason.starts_with("refused by scope"),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
@@ -1236,7 +1255,7 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(answer.contains("You searched for hello"), "{answer}");
     completed(&aegis, &id, 1).await;
 
-    let found = aegis.scan_active(&id, None).await.unwrap();
+    let found = aegis.scan_active(&id, None).await.unwrap().findings;
     let reflected = found.iter().find(|f| f.kind == "reflected-input");
     assert!(
         reflected.is_some(),
@@ -1247,7 +1266,7 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(reflected.exchange_id.is_some());
 
     // A second active scan does not duplicate the finding.
-    let again = aegis.scan_active(&id, None).await.unwrap();
+    let again = aegis.scan_active(&id, None).await.unwrap().findings;
     assert_eq!(
         again.iter().filter(|f| f.kind == "reflected-input").count(),
         1

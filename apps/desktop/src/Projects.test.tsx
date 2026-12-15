@@ -34,7 +34,18 @@ vi.mock("./api", () => ({
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanClear: vi.fn(() => Promise.resolve()),
-  scanActive: vi.fn(() => Promise.resolve([])),
+  scanActive: vi.fn(() =>
+    Promise.resolve({
+      exchanges: 0,
+      answered: 0,
+      refused: 0,
+      failed: 0,
+      truncated: false,
+      cancelled: false,
+      errors: [],
+      findings: [],
+    }),
+  ),
   scanCancel: vi.fn(() => Promise.resolve()),
   scanReport: vi.fn(() => Promise.resolve("<!doctype html>")),
   sequencerRun: vi.fn(() =>

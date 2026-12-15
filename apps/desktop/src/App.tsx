@@ -7,7 +7,6 @@ import {
   appInfo,
   historyExchange,
   organizerAdd,
-  scanPassive,
   projectCreate,
   projectDelete,
   projectLastOpened,
@@ -282,7 +281,11 @@ function AppShell({ initial }: AppProps) {
     seed: IntruderSeed;
     nonce: number;
   } | null>(null);
-  const [scannerRefresh, setScannerRefresh] = useState(0);
+  const [scannerSeed, setScannerSeed] = useState<{
+    projectId: ProjectId;
+    row: HistoryRow;
+    nonce: number;
+  } | null>(null);
   const [sequencerSeed, setSequencerSeed] = useState<{
     projectId: ProjectId;
     seed: SequencerSeed;
@@ -687,13 +690,10 @@ function AppShell({ initial }: AppProps) {
   const handleSendToScanner = useCallback(
     (row: HistoryRow) => {
       if (currentProjectId === null) return;
-      scanPassive(currentProjectId, [row.id]).then(
-        () => {
-          setScannerRefresh((n) => n + 1);
-          setActiveView("scanner");
-        },
-        () => {},
-      );
+      // The Scanner tab shows the request and lets the user choose a passive
+      // check or an active scan at its own method; nothing is sent here.
+      setScannerSeed({ projectId: currentProjectId, row, nonce: Date.now() });
+      setActiveView("scanner");
     },
     [currentProjectId],
   );
@@ -1270,10 +1270,18 @@ function AppShell({ initial }: AppProps) {
         {currentProject !== null && (
           <div hidden={activeView !== "scanner"}>
             <ScannerView
-              key={currentProject.id}
+              key={`${currentProject.id}:${
+                scannerSeed !== null && scannerSeed.projectId === currentProject.id
+                  ? scannerSeed.nonce
+                  : 0
+              }`}
               projectId={currentProject.id}
               projectName={currentProject.name}
-              refresh={scannerRefresh}
+              seed={
+                scannerSeed !== null && scannerSeed.projectId === currentProject.id
+                  ? scannerSeed
+                  : null
+              }
             />
           </div>
         )}
