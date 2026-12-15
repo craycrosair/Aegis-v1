@@ -65,6 +65,34 @@ fn is_html(head: &[u8]) -> bool {
     header(head, "content-type").is_some_and(|v| v.to_ascii_lowercase().contains("text/html"))
 }
 
+/// The request target (the second token of the request line), which carries
+/// the path and any query string.
+fn request_target(head: &[u8]) -> Option<&str> {
+    let line_end = head.iter().position(|&b| b == b'\n')?;
+    let line = std::str::from_utf8(&head[..line_end])
+        .ok()?
+        .trim_end_matches('\r');
+    line.split(' ').nth(1)
+}
+
+/// Query-parameter names that carry a session token or key: a value in the URL
+/// under one of these names leaks through history, logs and the Referer header.
+const URL_TOKEN_NAMES: &[&str] = &[
+    "sessionid",
+    "session_id",
+    "sessiontoken",
+    "sid",
+    "jsessionid",
+    "phpsessid",
+    "aspsessionid",
+    "token",
+    "access_token",
+    "auth",
+    "auth_token",
+    "apikey",
+    "api_key",
+];
+
 fn body_lower(body: &[u8]) -> String {
     let end = body.len().min(MAX_PASSIVE_BODY);
     String::from_utf8_lossy(&body[..end]).to_ascii_lowercase()
@@ -505,6 +533,58 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         }
     }
 
+    if ob.https && html && (body.contains("src=\"http://") || body.contains("src='http://")) {
+        out.push(finding(
+            "mixed-content",
+            ScanSeverity::Low,
+            ScanConfidence::Firm,
+            "Active mixed content on an HTTPS page",
+            "The HTTPS page loaded a subresource (a script, image or frame) over plain HTTP \
+             through an src of http://, which a network attacker can tamper with and which \
+             browsers may block.",
+            "Load every subresource over HTTPS; use https:// URLs for scripts, images and \
+             frames.",
+            None,
+        ));
+    }
+
+    if body.contains("<title>index of /")
+        || (body.contains("index of /") && body.contains("parent directory"))
+    {
+        out.push(finding(
+            "directory-listing",
+            ScanSeverity::Low,
+            ScanConfidence::Firm,
+            "Directory listing exposed",
+            "The response looks like an automatic directory index, which reveals file names \
+             and the folder layout that are usually not meant to be browsed.",
+            "Turn off automatic directory listing (for example Options -Indexes on Apache) and \
+             serve an index file instead.",
+            None,
+        ));
+    }
+
+    if let Some(target) = request_target(ob.request_head)
+        && let Some((_, query)) = target.split_once('?')
+        && let Some(name) = query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            let key = key.trim().to_ascii_lowercase();
+            (URL_TOKEN_NAMES.contains(&key.as_str()) && value.trim().len() >= 8).then_some(key)
+        })
+    {
+        out.push(finding(
+            "session-token-in-url",
+            ScanSeverity::Medium,
+            ScanConfidence::Firm,
+            "Session token in the URL",
+            "A query parameter named like a session token or key carried a value in the URL, \
+             where it can leak through browser history, server and proxy logs, and the Referer \
+             header sent to other sites.",
+            "Carry session tokens and keys in cookies or headers, never in the URL.",
+            Some(format!("query parameter `{name}`")),
+        ));
+    }
+
     out
 }
 
@@ -765,5 +845,48 @@ mod tests {
         assert_eq!(leaked_secret(b"AKIAshort"), None);
         // Binary (invalid UTF-8) is skipped, not scanned.
         assert_eq!(leaked_secret(&[0xff, 0xfe, 0x00, 0x01]), None);
+    }
+
+    #[test]
+    fn mixed_content_fires_only_on_an_https_html_page_with_an_http_subresource() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let body = br#"<html><script src="http://cdn.test/a.js"></script></html>"#;
+        assert!(kinds(&scan(&ob(true, head, body))).contains(&"mixed-content"));
+        // An http link (href) is not a subresource and does not fire.
+        let link = br#"<html><a href="http://other.test/">x</a></html>"#;
+        assert!(!kinds(&scan(&ob(true, head, link))).contains(&"mixed-content"));
+        // The same page over plain HTTP is not mixed content.
+        assert!(!kinds(&scan(&ob(false, head, body))).contains(&"mixed-content"));
+    }
+
+    #[test]
+    fn directory_listing_is_detected_from_the_index_signature() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let body = b"<html><head><title>Index of /files</title></head>\
+            <body><a href=\"../\">Parent Directory</a></body></html>";
+        assert!(kinds(&scan(&ob(true, head, body))).contains(&"directory-listing"));
+        let plain = b"<html><body>welcome</body></html>";
+        assert!(!kinds(&scan(&ob(true, head, plain))).contains(&"directory-listing"));
+    }
+
+    #[test]
+    fn a_session_token_in_the_url_is_flagged() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let with_token = Observed {
+            https: true,
+            host: "lab.test",
+            path: "/account",
+            status: Some(200),
+            request_head: b"GET /account?sid=8f3kd91slahd HTTP/1.1\r\nHost: lab.test\r\n\r\n",
+            response_head: head,
+            response_body: b"{}",
+        };
+        assert!(kinds(&scan(&with_token)).contains(&"session-token-in-url"));
+        // A short value, or an ordinary parameter, does not fire.
+        let ordinary = Observed {
+            request_head: b"GET /list?page=2&sid=1 HTTP/1.1\r\nHost: lab.test\r\n\r\n",
+            ..with_token
+        };
+        assert!(!kinds(&scan(&ordinary)).contains(&"session-token-in-url"));
     }
 }

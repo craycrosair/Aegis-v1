@@ -1,3 +1,15 @@
+aegis (0.10.0) unstable; urgency=medium
+
+  * Active scanner: adds a response header injection (CRLF) check. A probe
+    places a carriage return, line feed and a marked header in each insertion
+    point; if the marked header comes back on its own response header line,
+    the value can inject headers or split the response.
+  * Passive scanner: three new checks - active mixed content (an HTTPS page
+    loading a script, image or frame over plain HTTP), an exposed directory
+    listing, and a session token or key carried in the URL.
+
+ -- craycrosair <craycrosair@gmail.com>  Mon, 15 Dec 2026 06:00:00 +0530
+
 aegis (0.9.1) unstable; urgency=medium
 
   * Credential detector: match a PEM private-key block by its opening

@@ -3,25 +3,25 @@ resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.9.1"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
 license = "LicenseRef-Proprietary"
 publish = false
 
 [workspace.dependencies]
-aegis-ai = { path = "crates/aegis-ai", version = "0.9.1" }
-aegis-model = { path = "crates/aegis-model", version = "0.9.1" }
-aegis-ipc = { path = "crates/aegis-ipc", version = "0.9.1" }
-aegis-core = { path = "crates/aegis-core", version = "0.9.1" }
-aegis-lease = { path = "crates/aegis-lease", version = "0.9.1" }
-aegis-net = { path = "crates/aegis-net", version = "0.9.1" }
-aegis-scope = { path = "crates/aegis-scope", version = "0.9.1" }
-aegis-store = { path = "crates/aegis-store", version = "0.9.1" }
-aegis-http = { path = "crates/aegis-http", version = "0.9.1" }
-aegis-ca = { path = "crates/aegis-ca", version = "0.9.1" }
-aegis-proxy = { path = "crates/aegis-proxy", version = "0.9.1" }
-aegis-browser = { path = "crates/aegis-browser", version = "0.9.1" }
+aegis-ai = { path = "crates/aegis-ai", version = "0.10.0" }
+aegis-model = { path = "crates/aegis-model", version = "0.10.0" }
+aegis-ipc = { path = "crates/aegis-ipc", version = "0.10.0" }
+aegis-core = { path = "crates/aegis-core", version = "0.10.0" }
+aegis-lease = { path = "crates/aegis-lease", version = "0.10.0" }
+aegis-net = { path = "crates/aegis-net", version = "0.10.0" }
+aegis-scope = { path = "crates/aegis-scope", version = "0.10.0" }
+aegis-store = { path = "crates/aegis-store", version = "0.10.0" }
+aegis-http = { path = "crates/aegis-http", version = "0.10.0" }
+aegis-ca = { path = "crates/aegis-ca", version = "0.10.0" }
+aegis-proxy = { path = "crates/aegis-proxy", version = "0.10.0" }
+aegis-browser = { path = "crates/aegis-browser", version = "0.10.0" }
 
 bytes = "1"
 h2 = "0.4"

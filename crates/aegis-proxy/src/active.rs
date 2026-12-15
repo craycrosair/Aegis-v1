@@ -82,6 +82,7 @@ pub enum Check {
     Ssti,
     PathTraversal,
     CommandInjection,
+    HeaderInjection,
 }
 
 impl Check {
@@ -93,6 +94,7 @@ impl Check {
             Check::Ssti => "template-injection",
             Check::PathTraversal => "path-traversal",
             Check::CommandInjection => "command-injection",
+            Check::HeaderInjection => "header-injection",
         }
     }
 }
@@ -285,6 +287,16 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
             check: Check::CommandInjection,
             point: point.name.clone(),
             request: place(request, point, &cmdi),
+            marker: marker.clone(),
+        });
+        // Header injection: a CRLF and a marked header in the value. place()
+        // percent-encodes it to %0D%0A..., so a server that writes the decoded
+        // value into a response header lets our header appear in the answer.
+        let crlf = format!("{marker}\r\naegiscrlf-{marker}: 1");
+        out.push(Probe {
+            check: Check::HeaderInjection,
+            point: point.name.clone(),
+            request: place(request, point, &crlf),
             marker: marker.clone(),
         });
         // Path traversal: climb to a file every Unix host has and read it back.
@@ -513,6 +525,33 @@ pub fn detect(
                 evidence: Some(snippet(&body, at)),
             })
         }
+        Check::HeaderInjection => {
+            let needle = format!("aegiscrlf-{}", probe.marker);
+            // Our injected header name appears as its own response header line
+            // (skipping the status line), so the CRLF created a new header.
+            let injected = response_head.split(|&b| b == b'\n').skip(1).any(|line| {
+                std::str::from_utf8(line)
+                    .ok()
+                    .and_then(|l| l.trim_end_matches('\r').split_once(':'))
+                    .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(&needle))
+            });
+            injected.then(|| Hit {
+                severity: ScanSeverity::High,
+                confidence: ScanConfidence::Firm,
+                title: "Response header injection (CRLF)".to_string(),
+                detail: format!(
+                    "A carriage return and line feed placed in `{}` added a new header to the \
+                     response, so the value can set headers or split the response (CRLF \
+                     injection).",
+                    probe.point
+                ),
+                remediation:
+                    "Reject carriage-return and line-feed characters in any value that reaches a \
+                     response header, and use an HTTP library that rejects them."
+                        .to_string(),
+                evidence: Some(format!("{needle}: 1")),
+            })
+        }
     }
 }
 
@@ -542,9 +581,9 @@ mod tests {
         let req = b"GET /s?q=hi&x=1 HTTP/1.1\r\nHost: x\r\n\r\n";
         let mut seq = 0;
         let ps = probes(req, &mut seq);
-        // Reflected + sql + ssti + command-injection + traversal per point (no
-        // redirect names here) = 5, over two points = 10.
-        assert_eq!(ps.len(), 10);
+        // Reflected + sql + ssti + command-injection + header-injection +
+        // traversal per point (no redirect names here) = 6, over two points = 12.
+        assert_eq!(ps.len(), 12);
         let refl = &ps[0];
         let sent = String::from_utf8_lossy(&refl.request);
         // The payload is encoded and only the first value changed.
@@ -597,6 +636,54 @@ mod tests {
         let head = b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/html\r\n\r\n";
         let body = b"You have an error in your SQL syntax near ''";
         assert!(detect(&probe, Some(500), head, body).is_some());
+    }
+
+    #[test]
+    fn header_injection_probe_is_percent_encoded_crlf() {
+        let req = b"GET /r?next=/home HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::HeaderInjection)
+            .unwrap();
+        let sent = String::from_utf8_lossy(&probe.request);
+        // The CRLF reaches the wire percent-encoded as part of the value.
+        assert!(sent.contains("%0D%0A"), "{sent}");
+        // The only raw CRLFs are the request's own line terminators: the head
+        // ends with exactly one blank line and there is no body after it.
+        assert!(sent.ends_with("\r\n\r\n"), "{sent}");
+        assert_eq!(
+            probe
+                .request
+                .windows(4)
+                .filter(|w| *w == b"\r\n\r\n")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn header_injection_fires_only_when_the_header_lands() {
+        let req = b"GET /r?next=/home HTTP/1.1\r\nHost: x\r\n\r\n";
+        let mut seq = 0;
+        let probe = probes(req, &mut seq)
+            .into_iter()
+            .find(|p| p.check == Check::HeaderInjection)
+            .unwrap();
+        // A server that wrote the decoded value into a response header: our
+        // marked header now appears on its own line.
+        let injected = format!(
+            "HTTP/1.1 302 Found\r\nLocation: /home\r\naegiscrlf-{}: 1\r\n\r\n",
+            probe.marker
+        );
+        let hit = detect(&probe, Some(302), injected.as_bytes(), b"").unwrap();
+        assert_eq!(hit.severity, ScanSeverity::High);
+        assert_eq!(hit.confidence, ScanConfidence::Firm);
+        // A server that kept the value out of its headers does not fire, even
+        // when the raw marker is echoed in the body.
+        let safe = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let body = format!("you asked for aegiscrlf-{}: 1", probe.marker);
+        assert!(detect(&probe, Some(200), safe, body.as_bytes()).is_none());
     }
 
     #[test]
