@@ -8,7 +8,7 @@ aegis (0.10.0) unstable; urgency=medium
     loading a script, image or frame over plain HTTP), an exposed directory
     listing, and a session token or key carried in the URL.
 
- -- craycrosair <craycrosair@gmail.com>  Mon, 15 Dec 2026 06:00:00 +0530
+ -- craycrosair <craycrosair@gmail.com>  Tue, 15 Dec 2026 06:00:00 +0530
 
 aegis (0.9.1) unstable; urgency=medium
 
