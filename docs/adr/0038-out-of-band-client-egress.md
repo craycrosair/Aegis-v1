@@ -1,9 +1,9 @@
 # ADR-0038: Out-of-band client polling and its egress path
 
-Status: **Proposed** — awaiting the owner's decision. This ADR records a choice that the
-build of 14 December 2026 did **not** make on the owner's behalf, because it widens the one
-network invariant (S-01) that the SEC-1 blocker was about. The server side (ADR-0037) ships
-complete and standalone; the client side described here is not built.
+Status: **Accepted** (15 December 2026). The owner asked for ADR-0038 to be resolved "using
+technical evidence" when the Burp replacement research became the baseline. The decision and
+its evidence are in **Decision** below. It was proposed on 14 December 2026 and left open then
+because it touches S-01, the SEC-1 invariant.
 
 ## Context
 
@@ -71,22 +71,60 @@ linked into the app." The crate also binds public DNS/HTTP/HTTPS listeners; link
 the desktop process to reuse one client function pulls that surface in with it. Taking this
 option means amending ADR-0037, not just extending it.
 
-## Recommendation
+## Decision
 
-Option A, gated on the owner's approval and an independent review at the SEC-1 bar. It keeps
-egress centralised, which is the property hardest to recover once lost, and it localises the
-new risk to a single reviewable change in `aegis-net` with an explicit, narrow admission rule
-(one configured endpoint, never a target, never following a redirect off it). The injection
-half and the correlation logic can be built and tested behind the off-by-default
-configuration in the meantime; only the poll connection waits on this decision.
+**Option A, realised through the egress path that already exists for operator services.**
 
-## Why this was not decided in the overnight build
+### Evidence
 
-The owner's standing instruction is to make product and design calls without asking. This is
-neither: it is a change to a security invariant that the owner personally accepted after
-independent review eleven days into the project, and the project's own gate is to stop for
-"major architecture decisions … [and] security-testing authorization." Shipping a
-non-scope-gated egress path unattended, on a schedule, with no second reviewer, would be the
-one kind of change that gate is for. The honest state for the morning is: the OOB **server**
-is a complete, tested, standalone tool in the package; the OOB **client** is one owner
-decision away, and this ADR is that decision written up to be made quickly.
+1. `aegis-net` already has a non-target path: `Egress::service_call`
+   (`crates/aegis-net/src/service.rs`), accepted in ADR-0036 for Kiro's model endpoints. It
+   dials only through `dial.rs` (`connect_service`), re-checks the connected peer against the
+   checked addresses, refuses unspecified, multicast, reserved and link-local addresses,
+   refuses Aegis's own listeners, allows plain `http` only to loopback and private addresses,
+   sends exactly one request per connection with `Connection: close`, follows no redirect,
+   records no history and caps the response size.
+2. The `aegis-oob` poll API (`crates/aegis-oob/src/server.rs`, `poll_reply`) is one
+   `GET /interactions?after=<id>` with the shared secret in `x-aegis-secret`, answering JSON.
+   That is exactly the shape `service_call` already supports.
+3. So option A needs **no new socket site and no new egress code**. ADR-0003's
+   centralisation is untouched, and option B's second socket site and option C's
+   amendment of ADR-0037 are both avoided.
+4. S-01 is about **target** traffic: "only currently authorised in-scope targets receive
+   traffic". The poll is not target traffic. The injection half (tokens inside probes)
+   still goes only to in-scope targets through `Egress::send` and `scope.admit`.
+
+### Rules the client must keep (each has a test)
+
+1. The poll endpoint comes from the project's OOB settings only, set by the operator in
+   the window. Off by default. Nothing a target, a model, an import or an extension says can
+   set or change it.
+2. The poll uses `Egress::service_call` with `ServiceMethod::Get`, a 5 s deadline and a
+   256 KiB response cap. No other method, no body.
+3. The poll endpoint's host must **not** be admitted by the project's scope. A configuration
+   that would send the OOB secret to a target is refused when it is saved and again before
+   each poll.
+4. The payload domain is a DNS name the operator controls; it must not be a public suffix and
+   must not be admitted by the project's scope (so a planted hostname cannot itself be a
+   target).
+5. Polling runs only while the project is open and OOB is enabled; closing the project,
+   disabling OOB or editing the settings cancels it.
+6. Every planted token is stored in the project (`oob_payloads`) with the exchange and probe
+   that carried it; every interaction pulled is stored (`oob_interactions`) before it is
+   correlated, so interactions survive a restart (research R-10).
+7. The OOB secret is kept in the OS keyring with the other secrets (ADR-0007), never in the
+   project database or a report.
+
+### Review
+
+The change is reviewed by a second reviewer (a separate review pass that did not write it)
+before it ships in a release, at the SEC-1 bar: that the endpoint cannot be steered to a
+target or a third party, that scope revocation and project close stop the poll, and that the
+secret never reaches a target. The review record goes in `docs/evidence/` beside the build.
+
+## History
+
+On 14 December 2026 the overnight build left this ADR Proposed, because a change to the
+invariant the owner had just accepted should not be made unattended. On 15 December 2026 the
+owner asked for it to be resolved on technical evidence; the evidence above shows that the
+accepted ADR-0036 path already carries the only network behaviour option A needs.
