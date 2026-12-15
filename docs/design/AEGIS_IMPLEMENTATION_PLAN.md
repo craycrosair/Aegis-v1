@@ -1,0 +1,122 @@
+# Aegis design implementation plan
+
+Status: proposed by Claude on 15 December 2026, and being carried out on the work branch in
+the order below. Each item lists what "done" means; an item is closed only when its checks
+pass, never because it renders.
+
+## Order of work
+
+Dependencies run top to bottom: screens use the shell, the shell uses components, components
+use tokens.
+
+| Phase | Item | Depends on | Owner |
+|---|---|---|---|
+| A. Tokens | A1 Day theme, theme switching, `color-scheme` per theme | — | design (this thread) |
+| | A2 Severity, diff and highlight tokens; remove the undefined `--ws-*` reads | A1 | design |
+| | A3 Density: Compact (default) and Comfortable | A1 | design |
+| | A4 Contrast test for both themes in the unit suite | A1, A2 | design |
+| B. Components | B1 Preferences store (`ui/preferences.ts`) | — | design |
+| | B2 Toast notifier with live-region announcements | A1 | design |
+| | B3 Menu and menu button (keyboard, focus return) | A1 | design |
+| | B4 Shortcut registry and shortcut sheet | B1 | design |
+| | B5 Severity chip | A2 | design |
+| C. Shell | C1 Tool bar: stage groups, one tab stop with arrows, distinct icons, shortcut tooltips | B4 | design |
+| | C2 Command palette v2: sections, actions, projects, settings, history search | B4 | design |
+| | C3 Global shortcuts: Ctrl+1 to 9, Ctrl+comma, Alt+Left, Ctrl+/ and F1 | B4 | design |
+| | C4 Remembered state per project and app | B1 | design |
+| | C5 Status bar: scope summary and Kiro approvals | — | design |
+| | C6 "Send to" failures shown as toasts | B2 | design |
+| | C7 Settings reachable without a project; General section with real controls | B1 | design |
+| | C8 Guidance layer: `Hint` follows the setting; Dashboard "First engagement" checklist | B1 | design |
+| D. Screens | D1 Scanner: keyboard table, severity chips, exchange evidence inline, confirm before clearing | B3, B5 | design, small change in a feature panel |
+| | D2 History and site map: Send to menu | B3 | design, small change in a feature panel |
+| | D3 One `h1` per tool | — | design |
+| | D4 Kiro panel: resizable and remembered width | B1 | design |
+| E. Proposed to the feature thread | E1 Intercept: Start proxy in its empty state; select the first held message | — | feature thread |
+| | E2 Tauri window background to match `--bg-app` | — | feature thread (`tauri.conf.json`) |
+| | E3 Inline history matches in the palette (bounded query) | C2 | feature thread (engine query limits) |
+| | E4 Customisable tool order and hidden tools (feature inventory, Workspace and UX) | C1, C4 | design, after D |
+
+## Acceptance criteria
+
+Each criterion is checked by a test in the unit suite (U), by a script (S), or on Kali (K).
+
+| Item | Criterion | Check |
+|---|---|---|
+| A1 | Setting Day sets `data-theme="day"` and `color-scheme: light` on the root; Night and "match the system" work; the choice survives a reload | U |
+| A2 | No `var(--ws-` reads remain; no hex or `rgba(` colour outside `design/tokens.css` except the Kiro glows that use `--kiro-glow` | S (grep in the unit suite) |
+| A3 | Comfortable raises row and control heights by 4 px through tokens only | U |
+| A4 | Every listed text pair is at least 4.5:1 and every listed non-text pair at least 3:1 in both themes, computed from `tokens.css` | U |
+| B1 | Preferences load with defaults when storage is empty, corrupt or from another version, and never throw | U |
+| B2 | An error toast uses `role="alert"`, others `role="status"`; toasts close with Esc or their button, and expire after 6 s unless they are errors | U |
+| B3 | Menu opens from its button with Enter, Space or Down, from a row with Shift+F10; arrows, Home, End and type-ahead move; Esc closes and returns focus | U |
+| B4 | Every shortcut shown in a tooltip, the palette or the sheet comes from the registry; the sheet lists all of them | U |
+| C1 | The tool bar is one tab stop; Left and Right move and activate; Home and End jump; disabled tools are skipped | U |
+| C2 | Actions run from the palette; unavailable entries show their reason and cannot be picked; "Search HTTP history for x" opens History with that search | U |
+| C3 | Ctrl+3 opens the third tool; Alt+Left returns to the previous tool; shortcuts other than Ctrl+K, Ctrl+L, Ctrl+/ and Esc do nothing while typing in a field | U |
+| C4 | Reopening a project restores its tool and sub-tabs; storage holds no captured data | U |
+| C5 | The status bar names the include-rule count, or says that nothing will be sent when there is none | U |
+| C6 | A failed Send to shows an error toast and stays on the current tool | U |
+| C7 | Settings opens with no project and shows General, Kiro models and About; project sections say a project is needed and offer Projects | U |
+| C8 | With guidance off no `Hint` renders and every control is still present; the checklist ticks from real state | U |
+| D1 | Scanner rows are reachable and selectable by keyboard; the detail pane shows the finding's exchange when it has one; Clear asks first | U |
+| D2 | History and site map show Send to Repeater plus one Send to menu; every action still reachable by keyboard | U |
+| D3 | Each tool's first heading is a single `h1` | U |
+| D4 | The panel width changes by keyboard (arrows on its edge) and comes back after reload | U |
+| all | `tsc`, `eslint --max-warnings 0`, `vitest` and `vite build` pass; check-no-stub and check-licensing pass | S |
+| all | `npm run e2e`, `npm run e2e:a11y`, `npm run e2e:scan` pass on Kali, both themes | K |
+
+## Per-screen quality gate
+
+No screen is complete because it renders. Before a screen is called done, each row is checked
+and the result recorded in the screen's line of `docs/design/QUALITY_GATE.md` (created when the
+first screen passes on Kali).
+
+| Check | Pass means |
+|---|---|
+| Visual consistency | Tokens only; components from `ui/`; one primary action; one `h1` |
+| Usability | The screen's workflow in the specification completes within its target count |
+| Accessibility | Names on every control; state by attribute, not colour; forced colours; 200 % zoom; Orca reads the main flow |
+| Responsiveness | Works from the minimum window (760 × 480) to 2560 px wide without horizontal page scroll |
+| Performance | No unbounded list; tables virtualise past 1,000 rows; polls bounded |
+| Keyboard | Every action reachable; focus visible and returned after dialogs and menus |
+| Empty state | Says why it is empty and offers the next action |
+| Error state | Says what failed and where, in words |
+| Real data | Shown only from engine commands; no sample, demo or invented data |
+| Workflow completion | The workflow ends in a real result (a send, a saved change, an export) |
+
+## Kali checks (the user's Kali session runs these)
+
+| Id | Check |
+|---|---|
+| K-1 | Timing protocol in the workflow specification, W2, W3, W6, W7 |
+| K-2 | `npm run e2e`, `npm run e2e:a11y`, `npm run e2e:scan`, Night and Day |
+| K-3 | Screenshots of every tool in both themes at 1280 × 800 and 1920 × 1080 into `docs/ui/evidence/` |
+| K-4 | Orca pass on the shell, palette, menu and toasts |
+| K-5 | Real Tauri window: preferences survive an app restart (WebKitGTK local storage) |
+| K-6 | Real Tauri window: Scanner's Export HTML saves a file |
+
+## Delegation to agy
+
+`agy` is not installed in this cloud workspace, so phases A to D are built and reviewed here
+directly. For later work on the Kali machine, these briefs fit agy (ADR-0008, run only through
+`scripts/agy-delegate.sh`; Claude reviews the patch and runs the tests):
+
+1. **Raw spacing sweep (VS-4):** replace raw pixel padding, margin and gap values in
+   `styles.css` and `tools/workbench.css` with the `--space-*` scale where the value is on the
+   scale; list the ones that are not. Brief names `docs/design/AEGIS_DESIGN_SYSTEM.md`.
+2. **Component catalogue page:** a dev-only route rendering every `ui/` component in every
+   state, both themes, for screenshot comparison. Brief names the same document and
+   `docs/ui/DESIGN_SYSTEM.md`.
+3. **Customisable tool order (E4):** after D is merged.
+
+## Roadmap proposals for the feature thread
+
+Not edited here, because `master-plan.md` and `work-packages.md` belong to the feature thread:
+
+- WP-4.1 (design system and tokens) can be marked as delivered for tokens, Day theme, density
+  and contrast tests once A passes on Kali; the W3C tokens JSON file it names stays open.
+- WP-4.2 (shell and palette) gains C1 to C8 as its delivered scope; the blob protocol stays open.
+- The master plan's "Radix where new primitives are needed" is superseded by `TOOLING_AUDIT.md`:
+  primitives stay in-house to keep the CSP strict and dependencies at three. The master plan's
+  "Inter and JetBrains Mono" is superseded by D15's "Aegis bundles no web font".
