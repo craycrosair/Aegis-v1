@@ -56,7 +56,7 @@ fn migration_from_empty_and_idempotent_reopen() {
         let v: i32 = raw_app
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 1);
+        assert_eq!(v, 2);
 
         let raw_proj = Connection::open(
             root.join("projects")

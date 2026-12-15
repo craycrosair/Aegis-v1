@@ -8,7 +8,7 @@ mod support;
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use aegis_model::{HostKind, RuleAction};
+use aegis_model::{HostKind, ProjectId, RuleAction};
 use aegis_net::{CancellationToken, Egress, NetError};
 use aegis_scope::Denied;
 use support::*;
@@ -763,4 +763,34 @@ async fn revocation_after_the_last_read_stops_the_request() {
         result.is_err(),
         "the request was still sent after revocation"
     );
+}
+
+#[tokio::test]
+async fn slow_rate_limit_in_one_project_does_not_delay_another_project() {
+    let server = Server::http("127.0.0.1", 0, Behaviour::Reply(ok("ok"))).await;
+    let egress = egress(ScriptedResolver::new(&[&["127.0.0.1"]]));
+    let slow_policy = TestPolicy::new(vec![lab("shared.test")]);
+    slow_policy.settings.lock().unwrap().rate_per_sec = 0.2; // 5 seconds per request
+
+    let fast_policy = TestPolicy::with_project(
+        ProjectId::parse("123e4567-e89b-12d3-a456-426614174002").unwrap(),
+        vec![lab("shared.test")],
+    );
+    fast_policy.settings.lock().unwrap().rate_per_sec = 100.0;
+
+    let url = format!("http://shared.test:{}/", server.port());
+    // First request in slow_policy sets a 5s cooldown for slow_policy on shared.test.
+    assert!(send(&egress, &slow_policy, get(&url)).await.is_ok());
+    // fast_policy targeting the same host must complete immediately rather than wait 5s.
+    let started = std::time::Instant::now();
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            send(&egress, &fast_policy, get(&url)),
+        )
+        .await
+        .expect("project B was delayed by project A's rate limit")
+        .is_ok()
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }

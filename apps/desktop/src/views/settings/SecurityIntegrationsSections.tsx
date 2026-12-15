@@ -7,6 +7,33 @@ export function SecuritySection() {
   return (
     <div className="settings-stack">
       <div>
+        <h3 className="settings-subsection-title">TLS certificate validation</h3>
+        <ul className="plain-list">
+          <li>
+            Upstream HTTPS connections verify server certificates against the
+            operating system trust store; there is no global option to bypass
+            TLS verification.
+          </li>
+          <li>
+            Certificate revocation (OCSP and CRL) is not checked (SEC-5,
+            ADR-0015). A revoked upstream certificate that chains to a trusted
+            root before its expiry date will still be accepted.
+          </li>
+        </ul>
+      </div>
+
+      <div>
+        <h3 className="settings-subsection-title">Storage and locking</h3>
+        <ul className="plain-list">
+          <li>
+            Databases are not encrypted at rest by Aegis (SEC-4, ADR-0022);
+            rely on full-disk encryption and 0700/0600 filesystem permissions.
+            Network filesystems (NFS, SMB) are unsupported for the data folder.
+          </li>
+        </ul>
+      </div>
+
+      <div>
         <h3 className="settings-subsection-title">Agent access</h3>
         <ul className="plain-list">
           <li>

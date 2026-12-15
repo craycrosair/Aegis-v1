@@ -4,6 +4,7 @@
 
 mod access;
 mod annotation;
+mod audit;
 mod capture;
 mod db;
 mod environment;
@@ -20,6 +21,9 @@ pub use access::{
     MAX_ROLE_NAME_CHARS, MAX_ROLES, RoleHeader, valid_header_name,
 };
 pub use annotation::{Annotation, Highlight, MAX_COMMENT_CHARS, MAX_TAG_CHARS, MAX_TAGS, TagCount};
+pub use audit::{
+    AuditArchiveSummary, AuditVerification, DEFAULT_KEEP_LIVE_AUDIT_ENTRIES, MAX_LIVE_AUDIT_ENTRIES,
+};
 pub use capture::{
     CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, InterceptSettings,
     PROJECT_BODY_CAP, RepeaterProtocol, RepeaterTab, StoredBody,

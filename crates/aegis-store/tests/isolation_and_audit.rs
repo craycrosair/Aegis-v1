@@ -220,3 +220,214 @@ fn audit_log_is_append_only_newest_first_and_outlives_deleted_projects() {
     let del_err = raw.execute("DELETE FROM audit_log", []).unwrap_err();
     assert!(del_err.to_string().contains("append-only"));
 }
+
+#[test]
+fn audit_log_hash_chain_detects_tampering_and_survives_rotation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let store = Store::open(&root).unwrap();
+
+    for i in 0..7 {
+        store
+            .audit(&AuditEvent {
+                actor: if i % 2 == 0 {
+                    AuditActor::Operator
+                } else {
+                    AuditActor::Agent
+                },
+                action: format!("action.\"{i}\"\\line\nend"),
+                project_id: None,
+                operation_id: Some(format!("op-{i}")),
+                approval_ref: (i % 3 == 0).then(|| format!("appr-{i}")),
+                outcome: AuditOutcome::Ok,
+            })
+            .unwrap();
+    }
+
+    let v0 = store.verify_audit_log().unwrap();
+    assert_eq!(v0.archived_files, 0);
+    assert_eq!(v0.archived_entries, 0);
+    assert_eq!(v0.live_entries, 7);
+    assert!(!v0.head_hash.is_empty());
+
+    // Rotate keeping 3 live entries -> 4 entries archived.
+    let seg1 = store.rotate_audit_log(3).unwrap().expect("archive created");
+    assert_eq!(seg1.min_id, 1);
+    assert_eq!(seg1.max_id, 4);
+    assert_eq!(seg1.entry_count, 4);
+    let archive_path = root.join("audit-archive").join(&seg1.file_name);
+    assert_eq!(
+        std::fs::metadata(&archive_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(store.audit_entries(100).unwrap().len(), 3);
+
+    // Append more entries and rotate again to test chaining across multiple segments.
+    for i in 7..10 {
+        store
+            .audit(&AuditEvent {
+                actor: AuditActor::System,
+                action: format!("later.{i}"),
+                project_id: None,
+                operation_id: None,
+                approval_ref: None,
+                outcome: AuditOutcome::Denied,
+            })
+            .unwrap();
+    }
+    let seg2 = store
+        .rotate_audit_log(2)
+        .unwrap()
+        .expect("second archive created");
+    assert_eq!(seg2.min_id, 5);
+    assert_eq!(seg2.max_id, 8);
+    assert_eq!(seg2.entry_count, 4);
+
+    let v1 = store.verify_audit_log().unwrap();
+    assert_eq!(v1.archived_files, 2);
+    assert_eq!(v1.archived_entries, 8);
+    assert_eq!(v1.live_entries, 2);
+    assert_eq!(store.audit_archives().unwrap().len(), 2);
+
+    // Reopening Store verifies the chain automatically.
+    drop(store);
+    let reopened = Store::open(&root).unwrap();
+    assert_eq!(reopened.verify_audit_log().unwrap(), v1);
+    drop(reopened);
+
+    // Tampering with an archived file must fail verification and refuse Store::open.
+    let orig = std::fs::read_to_string(&archive_path).unwrap();
+    let tampered = orig.replacen("action.", "tamper.", 1);
+    std::fs::write(&archive_path, &tampered).unwrap();
+    assert_eq!(Store::open(&root).unwrap_err(), StoreError::Corrupt);
+
+    // Restore archive, then tamper with live audit_log row after dropping trigger.
+    std::fs::write(&archive_path, orig).unwrap();
+    {
+        let raw = Connection::open(root.join("app.db")).unwrap();
+        raw.execute_batch(
+            "DROP TRIGGER audit_log_no_update;
+             UPDATE audit_log SET action = 'forged' WHERE id = 9;",
+        )
+        .unwrap();
+    }
+    assert_eq!(Store::open(&root).unwrap_err(), StoreError::Corrupt);
+}
+
+#[test]
+fn version_1_app_db_upgrades_to_v2_and_chains_new_entries() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("v1_root");
+    {
+        let store = Store::open(&root).unwrap();
+        drop(store);
+        // Downgrade to v1 schema with one legacy unhashed row.
+        let raw = Connection::open(root.join("app.db")).unwrap();
+        raw.execute_batch(
+            "DROP TRIGGER audit_log_no_delete;
+             DROP TRIGGER audit_archive_no_update;
+             DROP TRIGGER audit_archive_no_delete;
+             DROP TABLE audit_rotation_gate;
+             DROP TABLE audit_archive;
+             DROP TABLE audit_chain_state;
+             ALTER TABLE audit_log DROP COLUMN entry_hash;
+             ALTER TABLE audit_log DROP COLUMN prev_hash;
+             CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+             INSERT INTO audit_log (at, actor, action, outcome)
+             VALUES (1700000000000, 'operator', 'legacy.create', 'ok');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+
+    let store = Store::open(&root).unwrap();
+    let v_before = store.verify_audit_log().unwrap();
+    assert_eq!(v_before.unhashed_legacy_entries, 1);
+    assert_eq!(v_before.live_entries, 1);
+    assert_eq!(v_before.head_hash, "");
+
+    store
+        .audit(&AuditEvent {
+            actor: AuditActor::Operator,
+            action: "v2.event".to_owned(),
+            project_id: None,
+            operation_id: None,
+            approval_ref: None,
+            outcome: AuditOutcome::Ok,
+        })
+        .unwrap();
+    let v_after = store.verify_audit_log().unwrap();
+    assert_eq!(v_after.unhashed_legacy_entries, 1);
+    assert_eq!(v_after.live_entries, 2);
+    assert!(!v_after.head_hash.is_empty());
+}
+
+#[test]
+fn audit_verifier_rejects_injected_zero_id_and_stale_gate_and_recovers_crash_leftover() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let store = Store::open(&root).unwrap();
+    for i in 0..4 {
+        store
+            .audit(&AuditEvent {
+                actor: AuditActor::Operator,
+                action: format!("ev.{i}"),
+                project_id: None,
+                operation_id: None,
+                approval_ref: None,
+                outcome: AuditOutcome::Ok,
+            })
+            .unwrap();
+    }
+
+    // Simulate an uncommitted archive file left over after a crash before tx.commit().
+    let archive_dir = root.join("audit-archive");
+    std::fs::create_dir_all(&archive_dir).unwrap();
+    std::fs::set_permissions(&archive_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let orphan = archive_dir.join("audit-000000000001-000000000002.jsonl");
+    std::fs::write(&orphan, b"stale crash leftover\n").unwrap();
+    std::fs::set_permissions(&orphan, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let seg = store
+        .rotate_audit_log(2)
+        .unwrap()
+        .expect("rotates over orphan");
+    assert_eq!(seg.min_id, 1);
+    assert_eq!(seg.max_id, 2);
+    assert!(store.verify_audit_log().is_ok());
+    drop(store);
+
+    // Injecting an unhashed row at id=0 must be rejected.
+    {
+        let raw = Connection::open(root.join("app.db")).unwrap();
+        raw.execute(
+            "INSERT INTO audit_log (id, at, actor, action, outcome, prev_hash, entry_hash)
+             VALUES (0, 1700000000000, 'operator', 'injected', 'ok', '', '')",
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(Store::open(&root).unwrap_err(), StoreError::Corrupt);
+
+    // Remove the injected row, then leave a non-empty audit_rotation_gate row -> must be Corrupt.
+    {
+        let raw = Connection::open(root.join("app.db")).unwrap();
+        raw.execute(
+            "INSERT INTO audit_rotation_gate (id, allow_until_id) VALUES (1, 0)",
+            [],
+        )
+        .unwrap();
+        raw.execute("DELETE FROM audit_log WHERE id = 0", [])
+            .unwrap();
+    }
+    assert_eq!(Store::open(&root).unwrap_err(), StoreError::Corrupt);
+}

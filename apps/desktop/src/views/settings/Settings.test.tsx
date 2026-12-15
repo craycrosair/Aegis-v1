@@ -109,10 +109,11 @@ describe("Request limits", () => {
 });
 
 describe("honesty", () => {
-  it("shows no build-constant traffic claims or placeholder rows", () => {
+  it("shows no build-constant traffic claims or placeholder rows and discloses TLS revocation limits", () => {
     setup();
     open("Security and privacy");
     expect(screen.getByText(/do not sandbox Claude Code/)).toBeTruthy();
+    expect(screen.getByText(/OCSP and CRL.*not checked/i)).toBeTruthy();
     expect(screen.queryByText(/build constant/)).toBeNull();
     expect(screen.queryByText(/Not available yet/)).toBeNull();
   });

@@ -149,6 +149,7 @@ impl DerefMut for RulesGuard<'_> {
 }
 
 pub struct TestPolicy {
+    pub project: ProjectId,
     pub rules: Rules,
     pub settings: Mutex<ProjectSettings>,
     pub broken: Mutex<bool>,
@@ -156,7 +157,15 @@ pub struct TestPolicy {
 
 impl TestPolicy {
     pub fn new(rules: Vec<ScopeRuleInput>) -> Arc<Self> {
+        Self::with_project(
+            ProjectId::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+            rules,
+        )
+    }
+
+    pub fn with_project(project: ProjectId, rules: Vec<ScopeRuleInput>) -> Arc<Self> {
         Arc::new(Self {
+            project,
             rules: Rules::new(rules),
             settings: Mutex::new(ProjectSettings {
                 rate_per_sec: 100.0,
@@ -184,8 +193,8 @@ impl Policy for TestPolicy {
                     rule: rule.clone(),
                 })
                 .collect();
-            let project = ProjectId::parse("00000000-0000-4000-8000-000000000001").unwrap();
-            let scope = Scope::new(project, revision, &rules).map_err(|_| PolicyUnavailable)?;
+            let scope = Scope::new(self.project.clone(), revision, &rules)
+                .map_err(|_| PolicyUnavailable)?;
             Ok((scope.leased(grant), *self.settings.lock().unwrap()))
         })
     }

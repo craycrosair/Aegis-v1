@@ -10,6 +10,10 @@ use aegis_model::{Project, ProjectId, ProjectSettings};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
+    audit::{
+        AuditArchiveSummary, AuditVerification, append_audit, archives, rotate,
+        verify_audit_log_conn,
+    },
     db::{
         APP_MIGRATIONS, APP_SCHEMA_VERSION, PROJECT_MIGRATIONS, PROJECT_SCHEMA_VERSION,
         create_new_dir_0700, create_new_file_0600, ensure_dir_0700, ensure_file_0600, now_millis,
@@ -40,7 +44,7 @@ impl AuditActor {
         }
     }
 
-    fn from_db(value: &str) -> Result<Self, StoreError> {
+    pub(crate) fn from_db(value: &str) -> Result<Self, StoreError> {
         match value {
             "operator" => Ok(Self::Operator),
             "agent" => Ok(Self::Agent),
@@ -68,7 +72,7 @@ impl AuditOutcome {
         }
     }
 
-    fn from_db(value: &str) -> Result<Self, StoreError> {
+    pub(crate) fn from_db(value: &str) -> Result<Self, StoreError> {
         match value {
             "ok" => Ok(Self::Ok),
             "denied" => Ok(Self::Denied),
@@ -106,11 +110,26 @@ pub struct AuditEntry {
 const TRASH: &str = ".trash-";
 
 /// The operating system releases the lock when the file is closed, so a crashed
-/// process leaves nothing to clean up.
+/// process leaves nothing to clean up. Verifies the opened handle is the same
+/// regular 0600 file checked before opening (SEC-1 F3).
 fn lock_directory(root: &Path) -> Result<fs::File, StoreError> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
     let path = root.join("lock");
     ensure_file_0600(&path)?;
+    let before = fs::symlink_metadata(&path)?;
+    if before.file_type().is_symlink() || !before.is_file() {
+        return Err(StoreError::UnsafePermissions);
+    }
     let file = fs::File::options().write(true).open(&path)?;
+    let after = file.metadata()?;
+    if after.dev() != before.dev()
+        || after.ino() != before.ino()
+        || !after.is_file()
+        || (after.permissions().mode() & 0o777) != 0o600
+    {
+        return Err(StoreError::UnsafePermissions);
+    }
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::WouldBlock) => Err(StoreError::InUse),
@@ -153,6 +172,7 @@ fn finish_deletions(conn: &Connection, projects_dir: &Path) -> Result<(), StoreE
 pub struct Store {
     /// Held for as long as the store is open: one process per data directory.
     _lock: fs::File,
+    root: PathBuf,
     projects_dir: PathBuf,
     conn: Mutex<Connection>,
 }
@@ -178,10 +198,12 @@ impl Store {
 
         let conn = open_and_migrate(&app_db_path, APP_MIGRATIONS, APP_SCHEMA_VERSION, false)?;
         run_check_pragma(&conn, "PRAGMA quick_check")?;
+        verify_audit_log_conn(&conn, root)?;
         finish_deletions(&conn, &projects_dir)?;
 
         Ok(Self {
             _lock: lock,
+            root: root.to_path_buf(),
             projects_dir,
             conn: Mutex::new(conn),
         })
@@ -425,22 +447,26 @@ impl Store {
 
     pub fn audit(&self, event: &AuditEvent) -> Result<(), StoreError> {
         let at = now_millis()?;
+        let mut conn = self.lock_conn()?;
+        append_audit(&mut conn, &self.root, at, event)
+    }
+
+    pub fn rotate_audit_log(
+        &self,
+        keep_recent: usize,
+    ) -> Result<Option<AuditArchiveSummary>, StoreError> {
+        let mut conn = self.lock_conn()?;
+        rotate(&mut conn, &self.root, keep_recent)
+    }
+
+    pub fn verify_audit_log(&self) -> Result<AuditVerification, StoreError> {
         let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO audit_log (at, actor, action, project_id, operation_id, approval_ref, outcome) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                at,
-                event.actor.as_str(),
-                event.action,
-                event.project_id.as_ref().map(ProjectId::as_str),
-                event.operation_id,
-                event.approval_ref,
-                event.outcome.as_str(),
-            ],
-        )
-        .map_err(map_sqlite_err)?;
-        Ok(())
+        verify_audit_log_conn(&conn, &self.root)
+    }
+
+    pub fn audit_archives(&self) -> Result<Vec<AuditArchiveSummary>, StoreError> {
+        let conn = self.lock_conn()?;
+        archives(&conn)
     }
 
     pub fn audit_entries(&self, limit: u32) -> Result<Vec<AuditEntry>, StoreError> {
