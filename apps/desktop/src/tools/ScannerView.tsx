@@ -2,23 +2,26 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useCallback, useEffect, useState } from "react";
 import { formatError } from "../App";
-import { scanActive, scanCancel, scanClear, scanFindings, scanPassive, scanReport } from "../api";
+import {
+  historyExchange,
+  scanActive,
+  scanCancel,
+  scanClear,
+  scanFindings,
+  scanPassive,
+  scanReport,
+} from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
+import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanIssue } from "../bindings/ScanIssue";
-import type { ScanSeverity } from "../bindings/ScanSeverity";
-import { EmptyState } from "../ui/primitives";
+import { DataTable, type Column } from "../ui/DataTable";
+import { HttpView } from "../ui/HttpView";
+import { EmptyState, Tabs } from "../ui/primitives";
+import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
+import { messageText } from "./HistoryView";
 import "./workbench.css";
-
-const SEVERITY_WORDS: Record<ScanSeverity, string> = {
-  high: "High",
-  medium: "Medium",
-  low: "Low",
-  info: "Info",
-};
-
-const SEVERITY_ORDER: ScanSeverity[] = ["high", "medium", "low", "info"];
 
 const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
   certain: "Certain",
@@ -45,6 +48,53 @@ export function activeSummary(r: ActiveScanReport): string {
   return line;
 }
 
+/** The exchange a finding was found in, shown beside the finding. */
+function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exchangeId: number }) {
+  const [state, setState] = useState<
+    { id: number; view: ExchangeView } | { id: number; error: string } | null
+  >(null);
+  const [tab, setTab] = useState("ev-request");
+  useEffect(() => {
+    let cancelled = false;
+    historyExchange(projectId, exchangeId).then(
+      (view) => {
+        if (!cancelled) setState({ id: exchangeId, view });
+      },
+      (e: unknown) => {
+        if (!cancelled) setState({ id: exchangeId, error: formatError(e) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, exchangeId]);
+  const current = state !== null && state.id === exchangeId ? state : null;
+  if (current === null) return <p className="muted">Loading exchange #{exchangeId}…</p>;
+  if ("error" in current) {
+    return (
+      <div className="notice notice-error" role="status">
+        Exchange #{exchangeId} could not be loaded: {current.error}
+      </div>
+    );
+  }
+  const { view } = current;
+  const tabs = [{ id: "ev-request", label: "Request" }];
+  if (view.response !== null) tabs.push({ id: "ev-response", label: "Response" });
+  const active = tabs.some((t) => t.id === tab) ? tab : "ev-request";
+  return (
+    <div className="scanner-evidence">
+      <Tabs label={`Exchange #${exchangeId}`} active={active} onChange={setTab} tabs={tabs} />
+      <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`}>
+        {active === "ev-request" ? (
+          <HttpView raw={messageText(view.request)} label={`Request of exchange #${exchangeId}`} />
+        ) : view.response !== null ? (
+          <HttpView raw={messageText(view.response)} label={`Response of exchange #${exchangeId}`} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function ScannerView(props: {
   projectId: ProjectId;
   projectName?: string;
@@ -57,6 +107,7 @@ export function ScannerView(props: {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
 
@@ -140,6 +191,7 @@ export function ScannerView(props: {
 
   const clear = useCallback(async () => {
     setBusy(true);
+    setConfirmClear(false);
     try {
       await scanClear(props.projectId);
       setFindings([]);
@@ -155,11 +207,22 @@ export function ScannerView(props: {
     (s) => [s, findings.filter((f) => f.severity === s).length] as const,
   );
   const open = findings.find((f) => f.id === selected) ?? null;
+  // Highest severity first; the engine's order is kept within a level.
+  const sorted = [...findings].sort(
+    (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
+  );
+  const columns: Column<ScanIssue>[] = [
+    { key: "sev", header: "Severity", width: "120px", render: (f) => <SeverityChip severity={f.severity} /> },
+    { key: "issue", header: "Issue", clip: true, render: (f) => f.title },
+    { key: "host", header: "Host", width: "22%", mono: true, clip: true, render: (f) => f.host },
+    { key: "path", header: "Path", width: "24%", mono: true, clip: true, render: (f) => f.path },
+    { key: "conf", header: "Confidence", width: "100px", render: (f) => CONFIDENCE_WORDS[f.confidence] },
+  ];
 
   return (
     <div className="scanner-view">
       <header className="view-header">
-        <h2>Scanner</h2>
+        <h1>Scanner</h1>
         <p className="view-sub">
           Passive checks read the traffic already in history and send nothing. Active checks re-send
           a request with crafted values in its query and form parameters through the scope gate.
@@ -226,15 +289,35 @@ export function ScannerView(props: {
             <button type="button" className="btn" onClick={() => void exportReport("xml")} disabled={busy}>
               Export XML
             </button>
-            <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
-              Clear findings
-            </button>
+            {confirmClear ? (
+              <span className="scanner-confirm" role="group" aria-label="Confirm clearing findings">
+                <span>
+                  Clear all {findings.length} finding{findings.length === 1 ? "" : "s"}? They come
+                  back only by scanning again.
+                </span>
+                <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
+                  Clear {findings.length}
+                </button>
+                <button type="button" className="btn" onClick={() => setConfirmClear(false)}>
+                  Keep them
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmClear(true)}
+                disabled={busy}
+              >
+                Clear findings
+              </button>
+            )}
           </>
         )}
-        <span className="scanner-counts">
+        <span className="scanner-counts" role="group" aria-label="Findings by severity">
           {counts.map(([sev, n]) => (
             <span key={sev} className={`scanner-pill sev-${sev}`}>
-              {SEVERITY_WORDS[sev]} {n}
+              {SEVERITY_LABEL[sev]} {n}
             </span>
           ))}
         </span>
@@ -271,43 +354,22 @@ export function ScannerView(props: {
         </EmptyState>
       ) : (
         <div className="scanner-body">
-          <div className="table-wrap scanner-list">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Severity</th>
-                  <th scope="col">Issue</th>
-                  <th scope="col">Host</th>
-                  <th scope="col">Path</th>
-                  <th scope="col">Confidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {findings.map((f) => (
-                  <tr
-                    key={f.id}
-                    className={f.id === selected ? "is-selected" : ""}
-                    onClick={() => setSelected(f.id)}
-                  >
-                    <td>
-                      <span className={`scanner-dot sev-${f.severity}`} aria-hidden="true" />
-                      {SEVERITY_WORDS[f.severity]}
-                    </td>
-                    <td>{f.title}</td>
-                    <td className="mono">{f.host}</td>
-                    <td className="mono wrap">{f.path}</td>
-                    <td>{CONFIDENCE_WORDS[f.confidence]}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="scanner-list">
+            <DataTable
+              label="Findings"
+              columns={columns}
+              rows={sorted}
+              rowId={(f) => String(f.id)}
+              selectedId={selected === null ? null : String(selected)}
+              onSelect={(id) => setSelected(Number(id))}
+            />
           </div>
 
           {open !== null && (
-            <aside className="scanner-detail">
-              <h3>{open.title}</h3>
-              <p className={`scanner-sev-line sev-${open.severity}`}>
-                {SEVERITY_WORDS[open.severity]} severity · {CONFIDENCE_WORDS[open.confidence]}{" "}
+            <aside className="scanner-detail" aria-labelledby="finding-title">
+              <h2 id="finding-title">{open.title}</h2>
+              <p className="scanner-sev-line">
+                <SeverityChip severity={open.severity} /> {CONFIDENCE_WORDS[open.confidence]}{" "}
                 confidence
               </p>
               <dl>
@@ -326,6 +388,14 @@ export function ScannerView(props: {
                 )}
                 <dt>What to do</dt>
                 <dd>{open.remediation}</dd>
+                <dt>Exchange</dt>
+                <dd>
+                  {open.exchange_id === null ? (
+                    <span className="muted">This finding is not tied to one exchange.</span>
+                  ) : (
+                    <FindingEvidence projectId={props.projectId} exchangeId={open.exchange_id} />
+                  )}
+                </dd>
               </dl>
             </aside>
           )}

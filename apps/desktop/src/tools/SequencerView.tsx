@@ -111,7 +111,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
   return (
     <div className="sequencer-view">
       <header className="view-header">
-        <h2>Sequencer</h2>
+        <h1>Sequencer</h1>
         <p className="view-sub">
           Sends the request many times through the scope gate, takes a token from each response, and
           estimates how much the tokens vary (their Shannon entropy). Use it on session or anti-CSRF
@@ -297,7 +297,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
 
               {report.analysis !== null && report.analysis.per_position_bits.length > 0 && (
                 <div className="sequencer-entropy">
-                  <h3>Entropy by character position</h3>
+                  <h2>Entropy by character position</h2>
                   <div className="entropy-bars">
                     {report.analysis.per_position_bits.map((b, i) => (
                       <div key={i} className="entropy-bar" title={`Position ${i + 1}: ${b.toFixed(2)} bits`}>
@@ -313,7 +313,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
 
               {report.sample.length > 0 && (
                 <div className="sequencer-sample">
-                  <h3>Sample tokens</h3>
+                  <h2>Sample tokens</h2>
                   <pre className="mono">{report.sample.join("\n")}</pre>
                 </div>
               )}

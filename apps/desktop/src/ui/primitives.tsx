@@ -2,9 +2,16 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
+import { usePreferences } from "./preferences";
 
-/** A short explanation next to the controls it explains. */
+/**
+ * A short explanation next to the controls it explains. Part of the Guidance
+ * layer: hidden when guidance is off, and never the only way to learn
+ * something a control needs.
+ */
 export function Hint({ title, children }: { title?: string; children: ReactNode }) {
+  const { guidance } = usePreferences();
+  if (!guidance) return null;
   return (
     <div className="hint" role="group" aria-label="Guidance">
       <Icon name="info" />

@@ -77,7 +77,7 @@ export function OrganizerView(props: { projectId: ProjectId }) {
   return (
     <div className="organizer-view">
       <header className="view-header">
-        <h2>Organizer</h2>
+        <h1>Organizer</h1>
         <p className="view-sub">
           A worklist of requests you have set aside. Send an entry here from the Logger, give it a
           title and a note, and move it through To do, Doing and Done as you work. The request's key
@@ -154,7 +154,7 @@ export function OrganizerView(props: { projectId: ProjectId }) {
               <p className="view-sub">Select an item to read and edit its note.</p>
             ) : (
               <>
-                <h3>{current.title}</h3>
+                <h2>{current.title}</h2>
                 <p className="mono organizer-loc">
                   {current.scheme}://{current.host}
                   {current.path}

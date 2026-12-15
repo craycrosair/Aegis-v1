@@ -37,40 +37,56 @@ use tokens.
 | | E3 Inline history matches in the palette (bounded query) | C2 | feature thread (engine query limits) |
 | | E4 Customisable tool order and hidden tools (feature inventory, Workspace and UX) | C1, C4 | design, after D |
 
+## Progress on the work branch
+
+Built on `claude/project-thread-rweytu`, which is based on `claude/project-thread-765j5h`.
+"Met" means the named unit test passes, together with `tsc`, `eslint --max-warnings 0`,
+`vite build`, check-no-stub and check-licensing. Nothing below has been checked on screen.
+
+| Item | State |
+|---|---|
+| A1–A4 | Met |
+| B1, B2, B4, B5 | Met |
+| B3 | Met for the menu button. Shift+F10 on a table row is not built yet. |
+| C1–C8 | Met. C2's history search opens History with the words typed; inline matches wait on E3. |
+| D1, D2, D3, D4 | Met. D3 is checked by walking every tool in `Projects.test.tsx`. |
+| E1–E4 | Proposed only (the feature thread owns E1–E3) |
+
 ## Acceptance criteria
 
 Each criterion is checked by a test in the unit suite (U), by a script (S), or on Kali (K).
+Kali checks are deferred by the user (15 December) until the app is useful to pentesters.
 
 | Item | Criterion | Check |
 |---|---|---|
 | A1 | Setting Day sets `data-theme="day"` and `color-scheme: light` on the root; Night and "match the system" work; the choice survives a reload | U |
-| A2 | No `var(--ws-` reads remain; no hex or `rgba(` colour outside `design/tokens.css` except the Kiro glows that use `--kiro-glow` | S (grep in the unit suite) |
+| A2 | No `var(--ws-` reads remain; no read of an undefined custom property; no hex or `rgb()`/`rgba()` colour outside `design/tokens.css` | U (`design/tokens-only.test.ts`) |
 | A3 | Comfortable raises row and control heights by 4 px through tokens only | U |
 | A4 | Every listed text pair is at least 4.5:1 and every listed non-text pair at least 3:1 in both themes, computed from `tokens.css` | U |
 | B1 | Preferences load with defaults when storage is empty, corrupt or from another version, and never throw | U |
-| B2 | An error toast uses `role="alert"`, others `role="status"`; toasts close with Esc or their button, and expire after 6 s unless they are errors | U |
+| B2 | Errors are announced in an assertive live region, other toasts in a polite one; every toast has a dismiss button; toasts other than errors leave after 5 s | U |
 | B3 | Menu opens from its button with Enter, Space or Down, from a row with Shift+F10; arrows, Home, End and type-ahead move; Esc closes and returns focus | U |
 | B4 | Every shortcut shown in a tooltip, the palette or the sheet comes from the registry; the sheet lists all of them | U |
 | C1 | The tool bar is one tab stop; Left and Right move and activate; Home and End jump; disabled tools are skipped | U |
 | C2 | Actions run from the palette; unavailable entries show their reason and cannot be picked; "Search HTTP history for x" opens History with that search | U |
 | C3 | Ctrl+3 opens the third tool; Alt+Left returns to the previous tool; shortcuts other than Ctrl+K, Ctrl+L, Ctrl+/ and Esc do nothing while typing in a field | U |
 | C4 | Reopening a project restores its tool and sub-tabs; storage holds no captured data | U |
-| C5 | The status bar names the include-rule count, or says that nothing will be sent when there is none | U |
+| C5 | The status bar names the include-rule and exclude-rule counts, or says "no targets yet" when there is no include rule | U |
 | C6 | A failed Send to shows an error toast and stays on the current tool | U |
-| C7 | Settings opens with no project and shows General, Kiro models and About; project sections say a project is needed and offer Projects | U |
+| C7 | Settings opens with no project and shows only the app-wide sections (General, Kiro, Security, Integrations, About); the project sections appear once a project is open | U |
 | C8 | With guidance off no `Hint` renders and every control is still present; the checklist ticks from real state | U |
 | D1 | Scanner rows are reachable and selectable by keyboard; the detail pane shows the finding's exchange when it has one; Clear asks first | U |
 | D2 | History and site map show Send to Repeater plus one Send to menu; every action still reachable by keyboard | U |
 | D3 | Each tool's first heading is a single `h1` | U |
 | D4 | The panel width changes by keyboard (arrows on its edge) and comes back after reload | U |
 | all | `tsc`, `eslint --max-warnings 0`, `vitest` and `vite build` pass; check-no-stub and check-licensing pass | S |
-| all | `npm run e2e`, `npm run e2e:a11y`, `npm run e2e:scan` pass on Kali, both themes | K |
+| all | `npm run e2e`, `npm run e2e:a11y`, `npm run e2e:scan` pass on Kali, both themes | K (deferred) |
 
 ## Per-screen quality gate
 
 No screen is complete because it renders. Before a screen is called done, each row is checked
-and the result recorded in the screen's line of `docs/design/QUALITY_GATE.md` (created when the
-first screen passes on Kali).
+and the result recorded in the screen's line of [`QUALITY_GATE.md`](QUALITY_GATE.md). That file
+records what the unit suite shows today; the on-screen checks are open for every screen.
 
 | Check | Pass means |
 |---|---|
@@ -85,7 +101,10 @@ first screen passes on Kali).
 | Real data | Shown only from engine commands; no sample, demo or invented data |
 | Workflow completion | The workflow ends in a real result (a send, a saved change, an export) |
 
-## Kali checks (the user's Kali session runs these)
+## Kali checks (deferred)
+
+The user said on 15 December 2026: "No kali tests until it is something useful by pentesters".
+These stay listed so nothing is forgotten, and none is offered or run until then.
 
 | Id | Check |
 |---|---|

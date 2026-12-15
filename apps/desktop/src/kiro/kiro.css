@@ -6,17 +6,12 @@
   grid-area: kiro;
   background: var(--bg-sidebar);
   border-left: 1px solid var(--border);
-  box-shadow: -1px 0 0 rgba(74, 56, 255, 0.18);
+  box-shadow: -1px 0 0 var(--kiro-edge);
   display: flex;
   flex-direction: column;
+  max-width: 50vw;
   min-height: 0;
   width: var(--kiro-panel-width);
-}
-
-@media (max-width: 1100px) {
-  .kiro-panel {
-    width: 340px;
-  }
 }
 
 .kiro-head {
@@ -29,7 +24,7 @@
 }
 
 .kiro-head .kiro-mascot {
-  filter: drop-shadow(0 0 8px rgba(74, 56, 255, 0.5));
+  filter: drop-shadow(0 0 8px var(--kiro-halo-lg));
 }
 
 .kiro-head-text {
@@ -169,7 +164,7 @@
 }
 
 .kiro-empty .kiro-mascot {
-  filter: drop-shadow(0 0 18px rgba(74, 56, 255, 0.45));
+  filter: drop-shadow(0 0 18px var(--kiro-halo-sm));
 }
 
 /* Action cards */

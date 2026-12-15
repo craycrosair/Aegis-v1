@@ -4,17 +4,81 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type ViewId } from "../../App";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectId } from "../../bindings/ProjectId";
+import {
+  resetPreferences,
+  setPreference,
+  usePreferences,
+  type Density,
+  type ThemePreference,
+} from "../../ui/preferences";
 
+const THEMES: Array<{ id: ThemePreference; label: string; note: string }> = [
+  { id: "night", label: "Night", note: "Dark surfaces, the default for long sessions." },
+  { id: "day", label: "Day", note: "Light surfaces for bright rooms and screen sharing." },
+  { id: "system", label: "Match the system", note: "Follows the desktop's light or dark setting." },
+];
+
+const DENSITIES: Array<{ id: Density; label: string; note: string }> = [
+  { id: "compact", label: "Compact", note: "More rows on screen." },
+  { id: "comfortable", label: "Comfortable", note: "Taller rows and controls." },
+];
+
+/** App-wide preferences. They are stored on this machine only, outside any project. */
 export function GeneralSection() {
+  const prefs = usePreferences();
   return (
     <div className="settings-stack">
+      <fieldset className="form-fieldset">
+        <legend className="settings-subsection-title">Theme</legend>
+        {THEMES.map((t) => (
+          <label key={t.id} className="checkbox-label">
+            <input
+              type="radio"
+              name="pref-theme"
+              value={t.id}
+              checked={prefs.theme === t.id}
+              onChange={() => setPreference("theme", t.id)}
+            />
+            <span>
+              {t.label} <span className="muted">{t.note}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="form-fieldset">
+        <legend className="settings-subsection-title">Density</legend>
+        {DENSITIES.map((d) => (
+          <label key={d.id} className="checkbox-label">
+            <input
+              type="radio"
+              name="pref-density"
+              value={d.id}
+              checked={prefs.density === d.id}
+              onChange={() => setPreference("density", d.id)}
+            />
+            <span>
+              {d.label} <span className="muted">{d.note}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="form-fieldset">
+        <legend className="settings-subsection-title">Guidance</legend>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={prefs.guidance}
+            onChange={(e) => setPreference("guidance", e.target.checked)}
+          />
+          <span>
+            Show hints, concept notes and the first-engagement checklist{" "}
+            <span className="muted">Every tool and control stays available either way.</span>
+          </span>
+        </label>
+      </fieldset>
       <div>
-        <h3 className="settings-subsection-title">Appearance and startup</h3>
+        <h3 className="settings-subsection-title">Start-up and Kiro</h3>
         <dl className="kv-list">
-          <div className="kv-row">
-            <dt>Theme</dt>
-            <dd>Kiro dark</dd>
-          </div>
           <div className="kv-row">
             <dt>On start</dt>
             <dd>The start screen offers the last project you used, or a new one.</dd>
@@ -23,9 +87,22 @@ export function GeneralSection() {
             <dt>Kiro panel</dt>
             <dd>
               Closed until you open it with the Kiro button or <span className="kbd">Ctrl L</span>.
+              Drag its left edge, or focus the edge and use the arrow keys, to change its width.
+            </dd>
+          </div>
+          <div className="kv-row">
+            <dt>Remembered</dt>
+            <dd>
+              Each project reopens on the tool and tab you left it on. These preferences stay on
+              this machine and are not part of any project.
             </dd>
           </div>
         </dl>
+      </div>
+      <div>
+        <button type="button" className="btn btn-sm" onClick={resetPreferences}>
+          Reset appearance and guidance
+        </button>
       </div>
     </div>
   );

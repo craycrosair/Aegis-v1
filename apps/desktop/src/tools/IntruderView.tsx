@@ -226,7 +226,7 @@ export function IntruderView(props: {
   return (
     <div className="view-container view-container-wide">
       <header className="view-header">
-        <h2>Intruder</h2>
+        <h1>Intruder</h1>
         <p className="view-sub">
           Fire a request many times with payloads in the positions you mark. Every request passes the scope
           gate and is recorded in Logger as Intruder.
@@ -234,7 +234,7 @@ export function IntruderView(props: {
       </header>
 
       <section className="access-section">
-        <h3>Target</h3>
+        <h2>Target</h2>
         <div className="intruder-target">
           <label className="form-field">
             <span className="form-label">Target scheme</span>
@@ -266,7 +266,7 @@ export function IntruderView(props: {
 
       <section className="access-section">
         <div className="intruder-row-head">
-          <h3>Positions</h3>
+          <h2>Positions</h2>
           <button type="button" className="btn btn-sm" onClick={markSelection}>
             Mark selection
           </button>
@@ -290,7 +290,7 @@ export function IntruderView(props: {
       </section>
 
       <section className="access-section">
-        <h3>Attack type</h3>
+        <h2>Attack type</h2>
         <select className="text-input" value={attack} onChange={(e) => setAttack(e.target.value as IntruderAttack)}>
           {(Object.keys(ATTACK_WORDS) as IntruderAttack[]).map((a) => (
             <option key={a} value={a}>
@@ -302,7 +302,7 @@ export function IntruderView(props: {
       </section>
 
       <section className="access-section">
-        <h3>Payload sets</h3>
+        <h2>Payload sets</h2>
         {shown.map((set, i) => (
           <SetEditor
             key={i}
@@ -314,7 +314,7 @@ export function IntruderView(props: {
       </section>
 
       <section className="access-section">
-        <h3>Grep</h3>
+        <h2>Grep</h2>
         <div className="intruder-grep">
           <label className="form-field grow">
             <span className="form-label">Match terms (one per line)</span>
@@ -514,9 +514,9 @@ function Results(props: { report: IntruderReport }) {
   }
   return (
     <section className="access-section access-results">
-      <h3>
+      <h2>
         Results{report.truncated ? ` (first ${report.total})` : ""}
-      </h3>
+      </h2>
       <div className="table-wrap">
         <table className="data-table">
           <thead>

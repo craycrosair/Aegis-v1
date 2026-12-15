@@ -26,7 +26,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     id: "general",
     title: "General",
     icon: "settings",
-    keywords: "appearance dark theme kiro startup shortcuts panel",
+    keywords: "appearance dark light day night theme density compact comfortable guidance hints checklist kiro startup shortcuts panel width",
   },
   {
     id: "kiro",

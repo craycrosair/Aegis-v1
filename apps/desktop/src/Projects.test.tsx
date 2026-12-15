@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -58,6 +59,10 @@ vi.mock("./api", () => ({
   organizerRemove: vi.fn(() => Promise.resolve()),
   proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
+  repeaterTabs: vi.fn(() => Promise.resolve([])),
+  envList: vi.fn(() => Promise.resolve({ active: null, environments: [] })),
+  historyQuery: vi.fn(() => Promise.resolve({ rows: [], next: null })),
+  historyTags: vi.fn(() => Promise.resolve([])),
   appInfo: vi.fn(),
   agentBridgeStatus: vi.fn(),
   projectList: vi.fn(),
@@ -167,7 +172,7 @@ describe("Projects and Scope UI", () => {
     vi.clearAllMocks();
   });
 
-  it("disables Scope and Settings when no project is open", async () => {
+  it("disables project tools but keeps app-wide Settings when no project is open", async () => {
     render(<App />);
     await startWithoutProject();
     const scopeButton = screen.getByRole("button", {
@@ -178,10 +183,17 @@ describe("Projects and Scope UI", () => {
     }) as HTMLButtonElement;
 
     expect(scopeButton.disabled).toBe(true);
-    expect(settingsButton.disabled).toBe(true);
+    expect(settingsButton.disabled).toBe(false);
     expect(
       screen.getByText(/No project is open/i),
     ).toBeTruthy();
+
+    fireEvent.click(settingsButton);
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    const sections = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(sections).getByRole("button", { name: "General" })).toBeTruthy();
+    expect(within(sections).queryByRole("button", { name: "Data and storage" })).toBeNull();
+    expect(within(sections).queryByRole("button", { name: "Scope" })).toBeNull();
   });
 
   it("creates a project and opens it", async () => {
@@ -584,10 +596,9 @@ describe("Projects and Scope UI", () => {
       (screen.getByRole("button", { name: "Target" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "Settings" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    // Settings stays open with only the app-wide sections.
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Data and storage" })).toBeNull();
   });
 
   it("verifies the current project's database and reports damage", async () => {
@@ -609,5 +620,27 @@ describe("Projects and Scope UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify database" }));
     await screen.findByText("database is corrupt (internal)");
     expect(screen.queryByText("No damage found.")).toBeNull();
+  });
+
+  it("gives every tool exactly one top-level heading", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    render(<App />);
+    await continueWith("Alpha");
+    const bar = screen.getByRole("navigation", { name: "Tools" });
+    const names = within(bar)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("data-tool") ?? "");
+    expect(names.length).toBeGreaterThanOrEqual(16);
+    expect(names).not.toContain("");
+    for (const id of names) {
+      const button = bar.querySelector(`[data-tool="${id}"]`) as HTMLButtonElement;
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      const headings = screen.getAllByRole("heading", { level: 1 });
+      expect(headings, `tool ${id}`).toHaveLength(1);
+    }
   });
 });

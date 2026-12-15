@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Column } from "../ui/DataTable";
+import { rowHeightFor, usePreferences } from "../ui/preferences";
 
-/** Must match --row-height in tokens.css. */
-export const ROW_HEIGHT = 26;
 const OVERSCAN = 12;
 /** Ask for the next page when this many rows are left below the window. */
 const PREFETCH_ROWS = 40;
@@ -27,6 +26,8 @@ export function VirtualTable<T>(props: {
   empty?: ReactNode;
 }) {
   const { rows, onNearEnd } = props;
+  // Row height follows the density setting, the same value as --row-height.
+  const rowHeight = rowHeightFor(usePreferences().density);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(600);
@@ -44,8 +45,8 @@ export function VirtualTable<T>(props: {
     return () => observer.disconnect();
   }, []);
 
-  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-  const last = Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN);
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN);
 
   useEffect(() => {
     if (onNearEnd !== undefined && rows.length > 0 && last >= rows.length - PREFETCH_ROWS) {
@@ -54,7 +55,7 @@ export function VirtualTable<T>(props: {
   }, [last, rows.length, onNearEnd]);
 
   const index = rows.findIndex((r) => props.rowId(r) === props.selectedId);
-  const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
+  const page = Math.max(1, Math.floor(height / rowHeight) - 1);
 
   const select = (i: number) => {
     const target = Math.min(rows.length - 1, Math.max(0, i));
@@ -64,11 +65,11 @@ export function VirtualTable<T>(props: {
     const el = wrapRef.current;
     if (el === null) return;
     // Header row is sticky and one row tall.
-    const top = target * ROW_HEIGHT;
+    const top = target * rowHeight;
     const visibleTop = el.scrollTop;
-    const visibleBottom = el.scrollTop + el.clientHeight - ROW_HEIGHT * 2;
+    const visibleBottom = el.scrollTop + el.clientHeight - rowHeight * 2;
     if (top < visibleTop) el.scrollTop = top;
-    else if (top > visibleBottom) el.scrollTop = top - el.clientHeight + ROW_HEIGHT * 2;
+    else if (top > visibleBottom) el.scrollTop = top - el.clientHeight + rowHeight * 2;
   };
 
   const onKey = (event: KeyboardEvent) => {
@@ -106,7 +107,7 @@ export function VirtualTable<T>(props: {
         </thead>
         <tbody>
           {first > 0 && (
-            <tr aria-hidden="true" className="spacer-row" style={{ height: first * ROW_HEIGHT }} />
+            <tr aria-hidden="true" className="spacer-row" style={{ height: first * rowHeight }} />
           )}
           {rows.slice(first, last).map((row, offset) => {
             const id = props.rowId(row);
@@ -137,7 +138,7 @@ export function VirtualTable<T>(props: {
             <tr
               aria-hidden="true"
               className="spacer-row"
-              style={{ height: (rows.length - last) * ROW_HEIGHT }}
+              style={{ height: (rows.length - last) * rowHeight }}
             />
           )}
         </tbody>

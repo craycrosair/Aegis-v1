@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 craycrosair
+// SPDX-License-Identifier: LicenseRef-Proprietary
+//
+// The design-system pieces: preferences, shortcuts, menus, toasts, the
+// palette, and how the shell uses them.
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { agentBridgeStatus, appInfo } from "../api";
+import { CommandPalette } from "./CommandPalette";
+import { KiroResize } from "./KiroResize";
+import { MenuButton } from "./Menu";
+import {
+  DEFAULT_PREFERENCES,
+  KIRO_WIDTH_MAX,
+  KIRO_WIDTH_MIN,
+  STORAGE_KEY,
+  getPreferences,
+  parsePreferences,
+  projectNav,
+  rememberProjectNav,
+  reloadPreferences,
+  rowHeightFor,
+  setPreference,
+} from "./preferences";
+import { isTextField, matchShortcut } from "./shortcuts";
+import { clearToasts, notify, ToastRegion, TOAST_TIMEOUT_MS } from "./toast";
+
+vi.mock("../api", () => ({
+  accessRoles: vi.fn(() => Promise.resolve([])),
+  proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
+  proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
+  appInfo: vi.fn(),
+  agentBridgeStatus: vi.fn(),
+  projectList: vi.fn(() => Promise.resolve([])),
+  projectLastOpened: vi.fn(() => Promise.resolve(null)),
+  projectCreate: vi.fn(),
+  projectOpen: vi.fn(),
+  projectRename: vi.fn(),
+  projectSetArchived: vi.fn(),
+  projectDelete: vi.fn(),
+  projectSetSettings: vi.fn(),
+  scopeAddRule: vi.fn(),
+  scopeRemoveRule: vi.fn(),
+  scopeCheck: vi.fn(),
+  agentShared: vi.fn(() => Promise.resolve(null)),
+  agentShare: vi.fn(() => Promise.resolve(null)),
+  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
+  aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false })),
+}));
+
+beforeEach(() => {
+  window.localStorage.clear();
+  reloadPreferences();
+  clearToasts();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("preferences", () => {
+  it("starts from the defaults and keeps only valid stored fields", () => {
+    expect(parsePreferences(null)).toEqual(DEFAULT_PREFERENCES);
+    expect(parsePreferences("not json")).toEqual(DEFAULT_PREFERENCES);
+    const parsed = parsePreferences(
+      JSON.stringify({ theme: "day", density: "huge", guidance: "yes", kiroWidth: 5000, projects: { a: { view: "scanner", proxyTab: 7 } } }),
+    );
+    expect(parsed.theme).toBe("day");
+    expect(parsed.density).toBe("compact");
+    expect(parsed.guidance).toBe(true);
+    expect(parsed.kiroWidth).toBe(720);
+    expect(parsed.projects).toEqual({ a: { view: "scanner" } });
+  });
+
+  it("stores a change and puts theme and density on the root element", () => {
+    setPreference("theme", "day");
+    setPreference("density", "comfortable");
+    expect(document.documentElement.dataset.theme).toBe("day");
+    expect(document.documentElement.dataset.density).toBe("comfortable");
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ theme: "day", density: "comfortable" });
+    expect(rowHeightFor("comfortable")).toBe(30);
+    expect(rowHeightFor("compact")).toBe(26);
+  });
+
+  it("follows the system theme when asked to", () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes("light"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+    try {
+      setPreference("theme", "system");
+      expect(document.documentElement.dataset.theme).toBe("day");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("remembers where each project was left and picks up cleared storage", () => {
+    rememberProjectNav("p1", { view: "scanner", proxyTab: "history" });
+    rememberProjectNav("p1", { targetTab: "sitemap" });
+    expect(projectNav("p1")).toEqual({ view: "scanner", proxyTab: "history", targetTab: "sitemap" });
+    window.localStorage.clear();
+    expect(projectNav("p1")).toEqual({});
+    expect(getPreferences().theme).toBe("night");
+  });
+});
+
+describe("shortcuts", () => {
+  const key = (k: string, mods: Partial<KeyboardEvent> = {}, target: EventTarget | null = document.body) => ({
+    key: k,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target,
+    ...mods,
+  });
+
+  it("maps the documented keys", () => {
+    expect(matchShortcut(key("k", { ctrlKey: true }))).toEqual({ id: "palette" });
+    expect(matchShortcut(key("l", { ctrlKey: true }))).toEqual({ id: "kiro" });
+    expect(matchShortcut(key("3", { ctrlKey: true }))).toEqual({ id: "tool", index: 2 });
+    expect(matchShortcut(key(",", { ctrlKey: true }))).toEqual({ id: "settings" });
+    expect(matchShortcut(key("/", { ctrlKey: true }))).toEqual({ id: "sheet" });
+    expect(matchShortcut(key("F1"))).toEqual({ id: "sheet" });
+    expect(matchShortcut(key("ArrowLeft", { altKey: true }))).toEqual({ id: "back" });
+    expect(matchShortcut(key("a", { ctrlKey: true }))).toBeNull();
+  });
+
+  it("leaves typing alone except for the keys that work everywhere", () => {
+    const input = document.createElement("input");
+    expect(isTextField(input)).toBe(true);
+    expect(matchShortcut(key("3", { ctrlKey: true }, input))).toBeNull();
+    expect(matchShortcut(key(",", { ctrlKey: true }, input))).toBeNull();
+    expect(matchShortcut(key("ArrowLeft", { altKey: true }, input))).toBeNull();
+    expect(matchShortcut(key("k", { ctrlKey: true }, input))).toEqual({ id: "palette" });
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    expect(isTextField(box)).toBe(false);
+  });
+});
+
+describe("MenuButton", () => {
+  it("opens on the first item, moves with arrows and letters, runs with Enter and returns focus", () => {
+    const picked: string[] = [];
+    render(
+      <MenuButton
+        label="Send to"
+        items={[
+          { id: "a", label: "Intruder", onSelect: () => picked.push("a") },
+          { id: "b", label: "Access", disabled: true, disabledReason: "No", onSelect: () => picked.push("b") },
+          { id: "c", label: "Sequencer", onSelect: () => picked.push("c") },
+        ]}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Send to" });
+    fireEvent.keyDown(button, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "Send to" });
+    expect(document.activeElement?.textContent).toContain("Intruder");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    // The disabled item is skipped.
+    expect(document.activeElement?.textContent).toContain("Sequencer");
+    fireEvent.keyDown(menu, { key: "i" });
+    expect(document.activeElement?.textContent).toContain("Intruder");
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(picked).toEqual(["a"]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("closes on Escape without running anything", () => {
+    const onSelect = vi.fn();
+    render(<MenuButton label="Send to" items={[{ id: "a", label: "Intruder", onSelect }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send to" }));
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("toasts", () => {
+  it("lets a success leave by itself and keeps an error until dismissed", () => {
+    vi.useFakeTimers();
+    render(<ToastRegion />);
+    act(() => {
+      notify("ok", "Sent to Organizer");
+      notify("error", "Could not send to Intruder: denied");
+    });
+    expect(within(screen.getByLabelText("Notices")).getByText("Sent to Organizer")).toBeTruthy();
+    expect(within(screen.getByLabelText("Errors")).getByText(/denied/)).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(TOAST_TIMEOUT_MS + 10);
+    });
+    expect(screen.queryByText("Sent to Organizer")).toBeNull();
+    expect(screen.getByText(/denied/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByText(/denied/)).toBeNull();
+  });
+});
+
+describe("CommandPalette", () => {
+  it("groups results, lists unavailable items with the reason, and skips them", () => {
+    const onPick = vi.fn();
+    render(
+      <CommandPalette
+        items={[
+          { id: "view:scanner", label: "Scanner", icon: "scanner", section: "Tools", disabled: true, disabledReason: "Open a project first" },
+          { id: "view:decoder", label: "Decoder", icon: "decoder", section: "Tools" },
+          { id: "theme:day", label: "Theme: Day", icon: "theme", section: "Actions", keywords: "light" },
+        ]}
+        extra={(q) => (q.length >= 3 ? [{ id: `search:${q}`, label: `Search HTTP history for “${q}”`, icon: "search", section: "Search" }] : [])}
+        onPick={onPick}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Tools" })).toBeTruthy();
+    expect(screen.getByText("Open a project first")).toBeTruthy();
+    const input = screen.getByRole("combobox", { name: "Go to" });
+    // The first selectable item is active, not the disabled one.
+    expect(input.getAttribute("aria-activedescendant")).toBe("pal-view:decoder");
+    fireEvent.change(input, { target: { value: "light" } });
+    expect(screen.getByRole("option", { name: /Theme: Day/ })).toBeTruthy();
+    fireEvent.change(input, { target: { value: "admin" } });
+    expect(screen.getByRole("option", { name: /Search HTTP history for “admin”/ })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith("search:admin");
+  });
+});
+
+describe("KiroResize", () => {
+  it("changes and remembers the panel width from the keyboard, within its limits", () => {
+    render(<KiroResize />);
+    const edge = screen.getByRole("separator", { name: "Kiro panel width" });
+    const start = getPreferences().kiroWidth;
+    fireEvent.keyDown(edge, { key: "ArrowLeft" });
+    expect(getPreferences().kiroWidth).toBe(start + 16);
+    fireEvent.keyDown(edge, { key: "ArrowRight" });
+    fireEvent.keyDown(edge, { key: "ArrowRight" });
+    expect(getPreferences().kiroWidth).toBe(start - 16);
+    fireEvent.keyDown(edge, { key: "End" });
+    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MAX);
+    fireEvent.keyDown(edge, { key: "ArrowLeft" });
+    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MAX);
+    fireEvent.keyDown(edge, { key: "Home" });
+    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MIN);
+    expect(document.documentElement.style.getPropertyValue("--kiro-panel-width")).toBe(
+      `${KIRO_WIDTH_MIN}px`,
+    );
+    // A reload reads the same width back from storage.
+    reloadPreferences();
+    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MIN);
+  });
+});
+
+describe("shell", () => {
+  beforeEach(() => {
+    vi.mocked(appInfo).mockResolvedValue({ name: "Aegis", version: "0.1.0" });
+    vi.mocked(agentBridgeStatus).mockResolvedValue({ state: "listening", detail: null });
+  });
+
+  async function enter() {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue without a project" }));
+    await screen.findByText("0.1.0");
+  }
+
+  it("orders the tool bar by stage with one tab stop", async () => {
+    await enter();
+    const nav = screen.getByRole("navigation", { name: "Tools" });
+    const labels = within(nav).getAllByRole("button").map((b) => b.textContent);
+    expect(labels).toEqual([
+      "Dashboard", "Target", "Proxy", "Crawl", "Repeater", "Intruder", "Access", "Sequencer",
+      "Scanner", "Logger", "Organizer", "Decoder", "Comparer", "Projects", "Agents", "Settings",
+    ]);
+    const stops = within(nav).getAllByRole("button").filter((b) => b.tabIndex === 0);
+    expect(stops.map((b) => b.textContent)).toEqual(["Dashboard"]);
+    const dashboard = within(nav).getByRole("button", { name: "Dashboard" });
+    dashboard.focus();
+    fireEvent.keyDown(dashboard, { key: "ArrowRight" });
+    // Project tools are disabled, so the next stop is Decoder.
+    expect(document.activeElement?.textContent).toBe("Decoder");
+  });
+
+  it("reaches tools, Settings and the previous tool from the keyboard", async () => {
+    await enter();
+    fireEvent.keyDown(window, { key: "1", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
+    // Ctrl+2 is Target, which needs a project: nothing happens.
+    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("shows the shortcut sheet with Ctrl+/ and closes it with Escape", async () => {
+    await enter();
+    fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+    const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Open the command palette")).toBeTruthy();
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+  });
+
+  it("switches theme, density and guidance from Settings, General", async () => {
+    await enter();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Day/ }));
+    expect(document.documentElement.dataset.theme).toBe("day");
+    fireEvent.click(screen.getByRole("radio", { name: /^Comfortable/ }));
+    expect(document.documentElement.dataset.density).toBe("comfortable");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show hints/ }));
+    expect(getPreferences().guidance).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    expect(screen.queryByRole("group", { name: "Guidance" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "First engagement" })).toBeNull();
+  });
+
+  it("shows the first-engagement checklist from real state while guidance is on", async () => {
+    await enter();
+    const checklist = screen.getByRole("heading", { name: "First engagement" }).closest("section");
+    expect(checklist).not.toBeNull();
+    expect(within(checklist as HTMLElement).getByText("0 of 3 done")).toBeTruthy();
+    fireEvent.click(within(checklist as HTMLElement).getByRole("button", { name: "Hide checklist" }));
+    expect(screen.queryByRole("heading", { name: "First engagement" })).toBeNull();
+  });
+
+  it("offers themes and grouped tools in the palette", async () => {
+    await enter();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByRole("combobox", { name: "Go to" });
+    expect(screen.getByRole("group", { name: "Tools" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Tools" })).getByRole("option", { name: /Scanner.*Open a project first/ }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(input, { target: { value: "theme day" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.documentElement.dataset.theme).toBe("day");
+    expect(screen.queryByRole("dialog", { name: "Go to" })).toBeNull();
+  });
+});

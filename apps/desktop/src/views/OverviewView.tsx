@@ -17,13 +17,15 @@ interface OverviewViewProps {
   onOpenHistory: () => void;
   /** First launch: the setup wizard, shown instead of the dashboard panels. */
   setup?: ReactNode;
+  /** The Guidance layer's first-engagement checklist, when it is on. */
+  checklist?: ReactNode;
 }
 
 const SHORTCUTS: Array<{ view: ViewId; icon: IconName; title: string; text: string; needsProject?: boolean }> = [
   { view: "target", icon: "target", title: "Define scope", text: "Choose which hosts Aegis may ever contact.", needsProject: true },
   { view: "proxy", icon: "proxy", title: "Capture traffic", text: "Start the proxy and open a browser.", needsProject: true },
   { view: "repeater", icon: "repeater", title: "Repeat a request", text: "Edit and resend requests by hand.", needsProject: true },
-  { view: "decoder", icon: "command", title: "Decode", text: "Encode, decode and hash text." },
+  { view: "decoder", icon: "decoder", title: "Decode", text: "Encode, decode and hash text." },
   { view: "agents", icon: "agent", title: "Connect an agent", text: "Claude Code, Antigravity or any MCP client." },
   { view: "projects", icon: "projects", title: "Projects", text: "Create, open or archive projects." },
 ];
@@ -36,6 +38,7 @@ export function OverviewView({
   onNavigate,
   onOpenHistory,
   setup,
+  checklist,
 }: OverviewViewProps) {
   const detail = currentProjectState.status === "ready" ? currentProjectState.data : null;
   const includeRules = detail?.rules.filter((r) => r.rule.action === "include").length ?? 0;
@@ -57,6 +60,8 @@ export function OverviewView({
       <Hint title="Start here.">
         Add the sites you are authorised to test in Target, start the proxy, then press Ctrl L to ask Kiro about what you capture.
       </Hint>
+
+      {checklist}
 
       <div className="stat-row" aria-label="Project summary">
         <div className="stat">

@@ -32,6 +32,13 @@ const PATHS = {
   bug: "M9 8a3 3 0 0 1 6 0v1H9zM7 11h10v4a5 5 0 0 1-10 0zM3 11h4M17 11h4M4 18l3-2M20 18l-3-2",
   swap: "M4 8h15l-3-3M20 16H5l3 3",
   list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  sequencer: "M4 20h16M6 20v-6M10 20V8M14 20v-9M18 20V5",
+  comparer: "M4 5h6v14H4zM14 5h6v14h-6zM6.5 9h1M16.5 9h1M6.5 13h1M16.5 13h1",
+  organizer: "M6 3h12v18l-6-4-6 4z",
+  decoder: "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14",
+  keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10",
+  theme: "M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z",
+  back: "M15 6l-6 6 6 6",
   command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
 } as const;
 

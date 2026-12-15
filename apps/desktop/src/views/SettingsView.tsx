@@ -31,8 +31,18 @@ import { SettingsNav } from "./settings/SettingsNav";
 import { AiModelsManager } from "../kiro/AiModelsManager";
 import "./settings/settings.css";
 
+/** Sections that belong to the open project; the rest are app-wide. */
+const PROJECT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
+  "project",
+  "limits",
+  "scope",
+  "data",
+  "advanced",
+]);
+
 interface SettingsViewProps {
-  detail: ProjectDetail;
+  /** The open project, or null for the app-wide sections only. */
+  detail: ProjectDetail | null;
   onSaveSettings: (
     projectId: ProjectId,
     settings: ProjectSettings,
@@ -64,15 +74,16 @@ export function SettingsView({
     if (chosen > 0) headingRef.current?.focus();
   }, [chosen]);
 
-  const filteredSections = filterSettingsSections(query);
+  const available = (id: SettingsSectionId) => detail !== null || !PROJECT_SECTIONS.has(id);
+  const filteredSections = filterSettingsSections(query).filter((s) => available(s.id));
   const activeSection =
-    SETTINGS_SECTIONS.find((section) => section.id === selectedId) ??
+    SETTINGS_SECTIONS.find((section) => section.id === selectedId && available(section.id)) ??
     SETTINGS_SECTIONS[0];
 
   const handleSearchChange = (nextQuery: string) => {
     setQuery(nextQuery);
     if (nextQuery.trim() !== "") {
-      const firstMatch = filterSettingsSections(nextQuery)[0];
+      const firstMatch = filterSettingsSections(nextQuery).filter((s) => available(s.id))[0];
       if (firstMatch !== undefined) {
         setSelectedId(firstMatch.id);
       }
@@ -80,6 +91,22 @@ export function SettingsView({
   };
 
   const renderSection = (id: SettingsSectionId) => {
+    if (detail === null) {
+      switch (id) {
+        case "general":
+          return <GeneralSection />;
+        case "kiro":
+          return <AiModelsManager />;
+        case "security":
+          return <SecuritySection />;
+        case "integrations":
+          return <IntegrationsSection bridgeState={bridgeState} onNavigate={onNavigate} />;
+        case "about":
+          return <AboutSection appInfoState={appInfoState} />;
+        default:
+          return null;
+      }
+    }
     switch (id) {
       case "general":
         return <GeneralSection />;
@@ -132,7 +159,13 @@ export function SettingsView({
   return (
     <div className="view-container view-container-wide">
       <header className="view-header">
-        <h1>Settings — {detail.project.name}</h1>
+        <h1>{detail === null ? "Settings" : `Settings — ${detail.project.name}`}</h1>
+        {detail === null && (
+          <p className="muted">
+            No project is open, so only app-wide settings are shown. Open a project for its scope,
+            limits and data.
+          </p>
+        )}
       </header>
 
       <div className="settings-layout">

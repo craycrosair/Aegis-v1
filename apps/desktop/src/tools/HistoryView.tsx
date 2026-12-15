@@ -28,6 +28,7 @@ import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
+import { MenuButton, type MenuItem } from "../ui/Menu";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
 import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
@@ -534,6 +535,52 @@ export interface ComparerItem {
   text: string;
 }
 
+/** The Send to menu: every other tool that can take this exchange. */
+function sendToItems(
+  props: {
+    view: ExchangeView;
+    onSendToComparer?: (item: ComparerItem) => void;
+    onSendToAccess?: (row: HistoryRow) => void;
+    onSendToIntruder?: (row: HistoryRow) => void;
+    onSendToScanner?: (row: HistoryRow) => void;
+    onSendToSequencer?: (row: HistoryRow) => void;
+    onSendToOrganizer?: (row: HistoryRow) => void;
+  },
+  active: string,
+): MenuItem[] {
+  const { view } = props;
+  const items: MenuItem[] = [];
+  const toComparer = props.onSendToComparer;
+  if (toComparer !== undefined) {
+    const part = active === "response" ? "response" : "request";
+    const message = part === "request" ? view.request : view.response;
+    items.push({
+      id: "comparer",
+      label: `Comparer (this ${part})`,
+      disabled: message === null,
+      disabledReason: "This exchange has no response.",
+      onSelect: () => {
+        if (message === null) return;
+        toComparer({
+          label: `#${view.row.id} ${part} ${view.row.method} ${view.row.host}${view.row.path}`,
+          text: messageText(message),
+        });
+      },
+    });
+  }
+  const rowTargets: Array<[string, string, ((row: HistoryRow) => void) | undefined]> = [
+    ["intruder", "Intruder", props.onSendToIntruder],
+    ["access", "Access", props.onSendToAccess],
+    ["sequencer", "Sequencer", props.onSendToSequencer],
+    ["scanner", "Scanner", props.onSendToScanner],
+    ["organizer", "Organizer", props.onSendToOrganizer],
+  ];
+  for (const [id, label, send] of rowTargets) {
+    if (send !== undefined) items.push({ id, label, onSelect: () => send(view.row) });
+  }
+  return items;
+}
+
 export function ExchangeDetail(props: {
   projectId: ProjectId;
   view: ExchangeView;
@@ -572,70 +619,9 @@ export function ExchangeDetail(props: {
         >
           Send to Repeater
         </button>
-        {props.onSendToComparer !== undefined &&
-          (active === "request" ||
-            (active === "response" && view.response !== null)) && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                const message =
-                  active === "request" ? view.request : view.response;
-                if (message === null) return;
-                props.onSendToComparer?.({
-                  label: `#${view.row.id} ${active} ${view.row.method} ${view.row.host}${view.row.path}`,
-                  text: messageText(message),
-                });
-              }}
-            >
-              Send to Comparer
-            </button>
-          )}
-        {props.onSendToAccess !== undefined && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => props.onSendToAccess?.(view.row)}
-          >
-            Send to Access
-          </button>
-        )}
-        {props.onSendToIntruder !== undefined && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => props.onSendToIntruder?.(view.row)}
-          >
-            Send to Intruder
-          </button>
-        )}
-        {props.onSendToScanner !== undefined && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => props.onSendToScanner?.(view.row)}
-          >
-            Send to Scanner
-          </button>
-        )}
-        {props.onSendToSequencer !== undefined && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => props.onSendToSequencer?.(view.row)}
-          >
-            Send to Sequencer
-          </button>
-        )}
-        {props.onSendToOrganizer !== undefined && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => props.onSendToOrganizer?.(view.row)}
-          >
-            Send to Organizer
-          </button>
-        )}
+        <MenuButton label="Send to" items={sendToItems(props, active)}>
+          Send to
+        </MenuButton>
       </div>
       {view.row.error !== null && (
         <div className="notice notice-error ws-alert" role="status">
@@ -691,8 +677,13 @@ export function HistoryView(props: {
   onSendToOrganizer?: (row: HistoryRow) => void;
   /** Every tool's requests with a Tool column (Logger); otherwise the proxy's only. */
   logger?: boolean;
+  /** A full-text search to start with, such as one typed in the command palette. */
+  initialText?: string;
 }) {
   const { projectId, logger = false } = props;
+  const [initialFilters] = useState<Filters>(() =>
+    props.initialText ? { ...NO_FILTERS, text: props.initialText } : NO_FILTERS,
+  );
   const build = useCallback(
     (f: Filters): HistoryQuery | string => {
       const q = toQuery(f);
@@ -700,10 +691,11 @@ export function HistoryView(props: {
     },
     [logger],
   );
-  const [form, setForm] = useState<Filters>(NO_FILTERS);
-  const [query, setQuery] = useState<HistoryQuery | null>(
-    () => build(NO_FILTERS) as HistoryQuery,
-  );
+  const [form, setForm] = useState<Filters>(initialFilters);
+  const [query, setQuery] = useState<HistoryQuery | null>(() => {
+    const q = build(initialFilters);
+    return typeof q === "string" ? (build(NO_FILTERS) as HistoryQuery) : q;
+  });
   const [showFilters, setShowFilters] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [rows, setRows] = useState<HistoryRow[]>([]);

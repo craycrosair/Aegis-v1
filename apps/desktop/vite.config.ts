@@ -17,5 +17,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // design/contrast.test.ts and design/tokens-only.test.ts read the
+    // stylesheets as text.
+    css: { include: [/\.css(\?|$)/] },
   },
 });

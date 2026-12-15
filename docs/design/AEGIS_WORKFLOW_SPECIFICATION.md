@@ -1,6 +1,8 @@
 # Aegis workflow specification
 
-Status: proposed by Claude on 15 December 2026. Baselines are from `3ae35d4` (0.10.0).
+Status: proposed by Claude on 15 December 2026. Baselines are from `3ae35d4` (0.10.0). The
+summary table also gives counts for the design work on branch `claude/project-thread-rweytu`,
+counted the same way from its code.
 
 ## How to read the numbers
 
@@ -10,7 +12,8 @@ Status: proposed by Claude on 15 December 2026. Baselines are from `3ae35d4` (0.
 - **Counted** means the number comes from the code at the named commit. It is exact for the
   path described and says nothing about how long a person takes.
 - **Time** is **unmeasured** for every workflow. No timing was taken: this workspace cannot
-  run the app. The protocol at the end says how the Kali run records it. Until then no time
+  run the app, and on 15 December the user deferred Kali runs until the app is useful to
+  pentesters. The protocol at the end says how a later run records it. Until then no time
   claim may be made about Aegis, and no comparison with Burp, Caido or ZAP timings is made at
   all, because none was measured on the same machine.
 
@@ -115,19 +118,22 @@ the panel keeps its width across sessions and can be resized from the keyboard.
 
 ## Summary of counted targets
 
-| Workflow | 0.10.0 | Target | Change |
-|---|---|---|---|
-| W1 first intercepted request | 2 fields, 11 | 2 fields, 8 | −3 |
-| W2 replay from history | 5 | 4 | −1 |
-| W2b back to history | 1 to 2 | 1 | up to −1 |
-| W3 finding to its evidence | 2 fields, 7 | 2 | −5 and no typing |
-| W6 reach a tool by keyboard | up to 19 | 1 | up to −18 |
-| W7 theme, density, guidance | not possible | 3 | new |
-| W8 failed Send to | silent | toast | fixed |
+| Workflow | 0.10.0 | Target | Work branch (counted) | Notes |
+|---|---|---|---|---|
+| W1 first intercepted request | 2 fields, 11 | 2 fields, 8 | 2 fields, 11 | Proxy is Ctrl+3 now, which is still one step. The two Intercept changes belong to the feature thread (E1). |
+| W2 replay from history | 5 | 4 | 4 | Ctrl+3 returns to the last Proxy sub-tab, which is remembered per project. |
+| W2b back to history | 1 to 2 | 1 | 1 | Alt+← |
+| W3 finding to its evidence | 2 fields, 7 | 2 | 2 | Open Scanner, select; the exchange shows in the detail pane |
+| W6 reach a tool by keyboard | up to 19 | 1 | 1 for the first nine tools; 3 for the rest (Ctrl+K, type, Enter) | Ctrl+, opens Settings in 1 |
+| W7 theme, density, guidance | not possible | 3 | 3 (palette) or 2 (Ctrl+, then the choice) | |
+| W8 failed Send to | silent | toast | toast for Intruder, Sequencer and Organizer | Scanner now queues the request in its own tab (feature thread), so it has nothing to drop |
 
-## Timing protocol for Kali (K-1 in the implementation plan)
+Not built yet: W4's Send to Repeater from the finding's detail pane.
 
-Run on the Kali machine that holds the M1 install, after installing the build under test.
+## Timing protocol (K-1 in the implementation plan, deferred)
+
+Deferred by the user on 15 December 2026 until the app is useful to pentesters. When it runs,
+it runs on the Kali machine that holds the M1 install, after installing the build under test.
 
 1. Machine time: the Playwright harness (`apps/desktop/e2e/`) scripts W2, W3, W6 and W7
    against the built frontend with the mocked IPC and records wall-clock time per step, five

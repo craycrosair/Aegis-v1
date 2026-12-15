@@ -33,6 +33,16 @@ import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
+import { FirstEngagementChecklist } from "./ui/Checklist";
+import { KiroResize } from "./ui/KiroResize";
+import {
+  projectNav,
+  rememberProjectNav,
+  setPreference,
+  usePreferences,
+} from "./ui/preferences";
+import { matchShortcut, ShortcutSheet, shortcutKeys } from "./ui/shortcuts";
+import { notify, ToastRegion } from "./ui/toast";
 import {
   AccessView,
   accessItem,
@@ -98,25 +108,32 @@ interface ToolTab {
   group?: boolean;
 }
 
-/** The tool tabs, Burp-style: every tool is a top-level tab. */
+/**
+ * The tool tabs: every tool is a top-level tab (D19), in the order of an
+ * engagement (docs/design/AEGIS_INFORMATION_ARCHITECTURE.md): overview,
+ * discover, test, analyse, utilities, workspace. Ctrl+1 to Ctrl+9 reach the
+ * first nine.
+ */
 const TOOL_TABS: ToolTab[] = [
   { view: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { view: "target", label: "Target", icon: "target", needsProject: true },
+  { view: "target", label: "Target", icon: "target", needsProject: true, group: true },
   { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
-  { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true },
-  { view: "access", label: "Access", icon: "lock", needsProject: true },
-  { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
-  { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true },
   { view: "crawl", label: "Crawl", icon: "globe", needsProject: true },
-  { view: "sequencer", label: "Sequencer", icon: "repeater", needsProject: true },
-  { view: "decoder", label: "Decoder", icon: "command" },
-  { view: "comparer", label: "Comparer", icon: "list" },
+  { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true, group: true },
+  { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
+  { view: "access", label: "Access", icon: "lock", needsProject: true },
+  { view: "sequencer", label: "Sequencer", icon: "sequencer", needsProject: true },
+  { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true, group: true },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
-  { view: "organizer", label: "Organizer", icon: "list", needsProject: true },
+  { view: "organizer", label: "Organizer", icon: "organizer", needsProject: true },
+  { view: "decoder", label: "Decoder", icon: "decoder", group: true },
+  { view: "comparer", label: "Comparer", icon: "comparer" },
   { view: "projects", label: "Projects", icon: "projects", group: true },
   { view: "agents", label: "Agents", icon: "agent" },
-  { view: "settings", label: "Settings", icon: "settings", needsProject: true },
+  { view: "settings", label: "Settings", icon: "settings" },
 ];
+
+const VIEW_IDS: ReadonlySet<string> = new Set(TOOL_TABS.map((t) => t.view));
 
 const TARGET_TABS: Array<{ id: TargetTab; label: string }> = [
   { id: "sitemap", label: "Site map" },
@@ -159,7 +176,6 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "sequencer",
   "logger",
   "organizer",
-  "settings",
 ]);
 
 function isAegisError(value: unknown): value is AegisError {
@@ -247,7 +263,11 @@ export default function App(props: AppProps) {
 }
 
 function AppShell({ initial }: AppProps) {
+  const prefs = usePreferences();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // A history search typed in the palette; the nonce remounts HTTP history with it.
+  const [historySearch, setHistorySearch] = useState<{ text: string; nonce: number } | null>(null);
   const [kiroOpen, setKiroOpen] = useState(false);
   const [pendingPoll, setPendingPoll] = useState<{
     id: ProjectId;
@@ -682,7 +702,7 @@ function AppShell({ initial }: AppProps) {
           });
           setActiveView("intruder");
         },
-        () => {},
+        (err: unknown) => notify("error", `Could not send to Intruder: ${formatError(err)}`),
       );
     },
     [currentProjectId],
@@ -714,7 +734,7 @@ function AppShell({ initial }: AppProps) {
           });
           setActiveView("sequencer");
         },
-        () => {},
+        (err: unknown) => notify("error", `Could not send to Sequencer: ${formatError(err)}`),
       );
     },
     [currentProjectId],
@@ -724,7 +744,7 @@ function AppShell({ initial }: AppProps) {
       if (currentProjectId === null) return;
       organizerAdd(currentProjectId, row.id).then(
         () => setActiveView("organizer"),
-        () => {},
+        (err: unknown) => notify("error", `Could not add to Organizer: ${formatError(err)}`),
       );
     },
     [currentProjectId],
@@ -775,22 +795,98 @@ function AppShell({ initial }: AppProps) {
     setActiveView(view);
   }, []);
 
+  // Alt+← goes back through the tools visited, most recent first.
+  // The trail is state so the palette can say when there is nothing to go back to.
+  const [viewTrail, setViewTrail] = useState<{ last: ViewId; trail: ViewId[] }>({
+    last: activeView,
+    trail: [],
+  });
+  if (viewTrail.last !== activeView) {
+    // Adjusting state while rendering, the pattern React documents for derived history.
+    setViewTrail((t) => ({ last: activeView, trail: [...t.trail, t.last].slice(-30) }));
+  }
+  const goBack = useCallback(() => {
+    const target = viewTrail.trail[viewTrail.trail.length - 1];
+    if (target === undefined) return;
+    // Moving `last` with the view keeps the step back off the trail.
+    setViewTrail({ last: target, trail: viewTrail.trail.slice(0, -1) });
+    setActiveView(target);
+  }, [viewTrail]);
+
+  // Each project reopens on the tool and tabs it was left on.
+  useEffect(() => {
+    if (!started || currentProjectId === null) return;
+    rememberProjectNav(currentProjectId, { view: activeView, proxyTab, targetTab });
+  }, [started, currentProjectId, activeView, proxyTab, targetTab]);
+  const pendingNav = useRef<ReturnType<typeof projectNav> | null>(null);
+  const applyNav = useCallback((nav: ReturnType<typeof projectNav> | null, fallback: ViewId) => {
+    if (nav?.proxyTab !== undefined && PROXY_TABS.some((t) => t.id === nav.proxyTab)) {
+      setProxyTab(nav.proxyTab as ProxyTab);
+    }
+    if (nav?.targetTab !== undefined && TARGET_TABS.some((t) => t.id === nav.targetTab)) {
+      setTargetTab(nav.targetTab as TargetTab);
+    }
+    setActiveView(
+      nav?.view !== undefined && VIEW_IDS.has(nav.view) ? (nav.view as ViewId) : fallback,
+    );
+  }, []);
+  const openAndRestore = useCallback(
+    async (id: ProjectId, fallback: ViewId) => {
+      const nav = projectNav(id);
+      const remembered = nav.view !== undefined ? nav : null;
+      await openProjectById(id);
+      if (mountedRef.current) applyNav(remembered, fallback);
+    },
+    [openProjectById, applyNav],
+  );
+
+  const tools = TOOL_TABS.map((t) => ({
+    ...t,
+    disabled: t.needsProject === true && !hasOpenProject,
+  }));
+
+  // Global shortcuts, from the one list in ui/shortcuts.tsx.
+  const toolsRef = useRef(tools);
+  useEffect(() => {
+    toolsRef.current = tools;
+  });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
-        return;
-      const key = event.key.toLowerCase();
-      if (key === "k") {
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-      } else if (key === "l") {
-        event.preventDefault();
-        setKiroOpen((open) => !open);
+      const action = matchShortcut(event);
+      if (action === null) return;
+      event.preventDefault();
+      switch (action.id) {
+        case "palette":
+          setSheetOpen(false);
+          setPaletteOpen((open) => !open);
+          break;
+        case "kiro":
+          setKiroOpen((open) => !open);
+          break;
+        case "sheet":
+          setPaletteOpen(false);
+          setSheetOpen((open) => !open);
+          break;
+        case "settings":
+          setStarted(true);
+          setActiveView("settings");
+          break;
+        case "back":
+          goBack();
+          break;
+        case "tool": {
+          const tool = toolsRef.current[action.index];
+          if (tool !== undefined && !tool.disabled) {
+            setStarted(true);
+            setActiveView(tool.view);
+          }
+          break;
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [goBack]);
 
   // While the panel is closed, the Kiro button shows how many actions wait for approval,
   // including requests an agent proposed.
@@ -824,22 +920,124 @@ function AppShell({ initial }: AppProps) {
       ? pendingPoll.count
       : 0;
 
+  const noProjectReason = "Open a project first";
   const paletteItems: PaletteItem[] = [
-    ...TOOL_TABS.map((t) => ({
-      id: t.view,
+    ...tools.map((t, i) => ({
+      id: `view:${t.view}`,
       label: t.label,
       icon: t.icon,
-      hint: "Tool",
-      disabled: t.needsProject === true && !hasOpenProject,
+      section: "Tools",
+      hint: i < 9 ? `Ctrl ${i + 1}` : t.view === "settings" ? "Ctrl ," : undefined,
+      disabled: t.disabled,
+      disabledReason: noProjectReason,
+    })),
+    ...TARGET_TABS.map((t) => ({
+      id: `target:${t.id}`,
+      label: `Target: ${t.label}`,
+      icon: "target" as IconName,
+      section: "Tools",
+      disabled: !hasOpenProject,
+      disabledReason: noProjectReason,
+    })),
+    ...PROXY_TABS.map((t) => ({
+      id: `proxy:${t.id}`,
+      label: `Proxy: ${t.label}`,
+      icon: "proxy" as IconName,
+      section: "Tools",
+      keywords: t.id === "history" ? "traffic requests exchanges" : undefined,
+      disabled: !hasOpenProject,
+      disabledReason: noProjectReason,
+    })),
+    { id: "action:kiro", label: kiroOpen ? "Close Kiro" : "Open Kiro", icon: "agent", section: "Actions", hint: shortcutKeys("kiro"), keywords: "assistant ai chat" },
+    { id: "action:sheet", label: "Show keyboard shortcuts", icon: "keyboard", section: "Actions", hint: "Ctrl /", keywords: "keys help" },
+    { id: "action:back", label: "Go back", icon: "back", section: "Actions", hint: "Alt ←", disabled: viewTrail.trail.length === 0, disabledReason: "Nothing to go back to" },
+    ...(["night", "day", "system"] as const).map((theme) => ({
+      id: `theme:${theme}`,
+      label: theme === "system" ? "Theme: match the system" : `Theme: ${theme === "night" ? "Night" : "Day"}`,
+      icon: "theme" as IconName,
+      section: "Actions",
+      keywords: "appearance dark light colour color",
+      hint: prefs.theme === theme ? "Current" : undefined,
     })),
     {
-      id: "kiro",
-      label: "Kiro",
-      icon: "agent" as IconName,
-      hint: "Ctrl L",
-      disabled: false,
+      id: "action:density",
+      label: prefs.density === "compact" ? "Density: comfortable" : "Density: compact",
+      icon: "list",
+      section: "Actions",
+      keywords: "rows spacing compact comfortable",
     },
+    {
+      id: "action:guidance",
+      label: prefs.guidance ? "Turn guidance off" : "Turn guidance on",
+      icon: "info",
+      section: "Actions",
+      keywords: "hints help checklist beginner guided",
+    },
+    ...activeProjects.map((p) => ({
+      id: `project:${p.id}`,
+      label: p.name,
+      icon: "projects" as IconName,
+      section: "Projects",
+      keywords: "open switch project",
+      hint: p.id === currentProjectId ? "Open now" : undefined,
+    })),
   ];
+
+  const historySearchItem = (query: string): PaletteItem[] =>
+    hasOpenProject && query.length >= 3
+      ? [
+          {
+            id: `search:${query}`,
+            label: `Search HTTP history for “${query}”`,
+            icon: "search",
+            section: "Search",
+          },
+        ]
+      : [];
+
+  const pickPalette = (id: string) => {
+    setPaletteOpen(false);
+    const [kind, ...rest] = id.split(":");
+    const value = rest.join(":");
+    switch (kind) {
+      case "view":
+        navigate(value as ViewId);
+        setPickedTick((n) => n + 1);
+        return;
+      case "target":
+        setTargetTab(value as TargetTab);
+        navigate("target");
+        setPickedTick((n) => n + 1);
+        return;
+      case "proxy":
+        setProxyTab(value as ProxyTab);
+        navigate("proxy");
+        setPickedTick((n) => n + 1);
+        return;
+      case "search":
+        setHistorySearch({ text: value, nonce: Date.now() });
+        setProxyTab("history");
+        navigate("proxy");
+        setPickedTick((n) => n + 1);
+        return;
+      case "theme":
+        setPreference("theme", value as "night" | "day" | "system");
+        return;
+      case "project":
+        void openAndRestore(value, "target").catch((err: unknown) =>
+          notify("error", `Could not open the project: ${formatError(err)}`),
+        );
+        return;
+      case "action":
+        if (value === "kiro") setKiroOpen((open) => !open);
+        else if (value === "sheet") setSheetOpen(true);
+        else if (value === "back") goBack();
+        else if (value === "density")
+          setPreference("density", prefs.density === "compact" ? "comfortable" : "compact");
+        else if (value === "guidance") setPreference("guidance", !prefs.guidance);
+        return;
+    }
+  };
 
   const openingNotice = (() => {
     if (currentProjectState.status === "loading") {
@@ -888,6 +1086,7 @@ function AppShell({ initial }: AppProps) {
         aria-labelledby={`tab-target-${targetTab}`}
         className={targetTab === "scope" ? "ws-scroll" : "ws-body"}
       >
+        {targetTab === "sitemap" && <h1 className="sr-only">Target: site map</h1>}
         {targetTab === "sitemap" && (
           <SiteMapView
             key={detail.project.id}
@@ -938,8 +1137,9 @@ function AppShell({ initial }: AppProps) {
         )}
         {proxyTab === "history" && (
           <HistoryView
-            key={projectId}
+            key={`${projectId}:${historySearch?.nonce ?? "base"}`}
             projectId={projectId}
+            initialText={historySearch?.text}
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
@@ -981,12 +1181,22 @@ function AppShell({ initial }: AppProps) {
             currentProjectId={currentProjectId}
             openingProjectId={openingProjectId}
             onCreate={handleCreateProject}
-            onOpen={async (id) => {
-              await openProjectById(id);
-              if (mountedRef.current) setActiveView("target");
-            }}
+            onOpen={(id) => openAndRestore(id, "target")}
             onRestore={(id) => handleArchiveProject(id, false)}
             onDelete={handleDeleteProject}
+          />
+        );
+      case "settings":
+        if (currentProjectState.status === "ready") break;
+        return (
+          <SettingsView
+            detail={null}
+            onSaveSettings={handleSaveSettings}
+            onRename={handleRenameProject}
+            onArchive={(id) => handleArchiveProject(id, true)}
+            appInfoState={appInfoState}
+            bridgeState={bridgeState}
+            onNavigate={setActiveView}
           />
         );
       case "dashboard":
@@ -1001,6 +1211,51 @@ function AppShell({ initial }: AppProps) {
               setProxyTab("history");
               setActiveView("proxy");
             }}
+            checklist={
+              <FirstEngagementChecklist
+                steps={[
+                  {
+                    id: "project",
+                    label: "Open a project",
+                    why: "A project keeps one engagement's scope, traffic and findings together.",
+                    done: hasOpenProject,
+                    action: { label: "Choose a project", onClick: () => setActiveView("projects") },
+                  },
+                  {
+                    id: "scope",
+                    label: "Add the targets you are authorised to test",
+                    why: "Aegis never sends anything to a host outside scope.",
+                    done:
+                      currentProjectState.status === "ready" &&
+                      currentProjectState.data.rules.some((r) => r.rule.action === "include"),
+                    action: hasOpenProject
+                      ? {
+                          label: "Scope",
+                          onClick: () => {
+                            setTargetTab("scope");
+                            setActiveView("target");
+                          },
+                        }
+                      : undefined,
+                  },
+                  {
+                    id: "proxy",
+                    label: "Start the proxy",
+                    why: "Your browser's traffic then appears in HTTP history.",
+                    done: proxyState?.running === true,
+                    action: hasOpenProject
+                      ? {
+                          label: "Proxy settings",
+                          onClick: () => {
+                            setProxyTab("settings");
+                            setActiveView("proxy");
+                          },
+                        }
+                      : undefined,
+                  },
+                ]}
+              />
+            }
           />
         );
       default:
@@ -1090,11 +1345,19 @@ function AppShell({ initial }: AppProps) {
         projectsState={projectsState}
         lastOpened={lastOpened}
         openingProjectId={openingProjectId}
-        onOpen={openProjectById}
-        onCreate={handleOnboardingCreate}
+        onOpen={async (id) => {
+          const nav = projectNav(id);
+          pendingNav.current = nav.view !== undefined ? nav : null;
+          await openProjectById(id);
+        }}
+        onCreate={async (name) => {
+          pendingNav.current = null;
+          return handleOnboardingCreate(name);
+        }}
         onAddRule={handleAddRule}
         onStarted={() => {
-          setActiveView("target");
+          applyNav(pendingNav.current, "target");
+          pendingNav.current = null;
           setStarted(true);
         }}
         onSkip={() => {
@@ -1133,7 +1396,8 @@ function AppShell({ initial }: AppProps) {
             onChange={(e) => {
               const nextId = e.target.value;
               if (nextId) {
-                void openProjectById(nextId).catch(() => undefined);
+                // A failure shows in the open tool's notice; the switch itself stays quiet.
+                void openAndRestore(nextId, activeView).catch(() => undefined);
               }
             }}
           >
@@ -1192,7 +1456,7 @@ function AppShell({ initial }: AppProps) {
       </header>
 
       <nav className="tabbar" aria-label="Tools">
-        {TOOL_TABS.map((tab) => (
+        {tools.map((tab, index) => (
           <Fragment key={tab.view}>
             {tab.group === true && (
               <span className="tabbar-sep" aria-hidden="true" />
@@ -1200,10 +1464,40 @@ function AppShell({ initial }: AppProps) {
             <button
               type="button"
               className="tool-tab"
-              title={tab.label}
+              data-tool={tab.view}
+              title={
+                tab.disabled
+                  ? `${tab.label}: open a project first`
+                  : index < 9
+                    ? `${tab.label} (Ctrl+${index + 1})`
+                    : tab.label
+              }
+              aria-keyshortcuts={index < 9 ? `Control+${index + 1}` : undefined}
               aria-current={activeView === tab.view ? "page" : undefined}
-              disabled={tab.needsProject === true && !hasOpenProject}
+              // One tab stop: the open tool, or the first one when none is shown.
+              tabIndex={
+                activeView === tab.view ||
+                (!tools.some((t) => t.view === activeView && !t.disabled) && index === 0)
+                  ? 0
+                  : -1
+              }
+              disabled={tab.disabled}
               onClick={() => setActiveView(tab.view)}
+              onKeyDown={(e) => {
+                const enabled = tools.filter((t) => !t.disabled);
+                const at = enabled.findIndex((t) => t.view === tab.view);
+                let next: (typeof tools)[number] | undefined;
+                if (e.key === "ArrowRight") next = enabled[(at + 1) % enabled.length];
+                else if (e.key === "ArrowLeft") next = enabled[(at - 1 + enabled.length) % enabled.length];
+                else if (e.key === "Home") next = enabled[0];
+                else if (e.key === "End") next = enabled[enabled.length - 1];
+                else return;
+                e.preventDefault();
+                const el = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                  `[data-tool="${next?.view ?? ""}"]`,
+                );
+                el?.focus();
+              }}
             >
               <Icon name={tab.icon} />
               <span className="nav-text">{tab.label}</span>
@@ -1315,6 +1609,8 @@ function AppShell({ initial }: AppProps) {
       </main>
 
       {kiroOpen && (
+        <div className="kiro-dock">
+        <KiroResize />
         <KiroPanel
           key={currentProjectId ?? "none"}
           projectId={currentProjectId}
@@ -1325,6 +1621,7 @@ function AppShell({ initial }: AppProps) {
             mainRef.current?.focus();
           }}
         />
+        </div>
       )}
 
       <footer className="status-bar" aria-label="Status">
@@ -1334,6 +1631,28 @@ function AppShell({ initial }: AppProps) {
             <span>Project:</span>
             <span>{statusBarProjectName}</span>
           </span>
+          {currentProjectState.status === "ready" && (
+            <span className="status-bar-item">
+              <span>
+                Scope:{" "}
+                {(() => {
+                  const include = currentProjectState.data.rules.filter(
+                    (r) => r.rule.action === "include",
+                  ).length;
+                  const exclude = currentProjectState.data.rules.length - include;
+                  if (include === 0) return "no targets yet";
+                  return `${include} included${exclude > 0 ? `, ${exclude} excluded` : ""}`;
+                })()}
+              </span>
+            </span>
+          )}
+          {kiroPending > 0 && (
+            <span className="status-bar-item">
+              <span>
+                Kiro: {kiroPending} {kiroPending === 1 ? "action waits" : "actions wait"} for approval
+              </span>
+            </span>
+          )}
           {hasOpenProject && (
             <span className="status-bar-item">
               <span
@@ -1369,18 +1688,13 @@ function AppShell({ initial }: AppProps) {
       {paletteOpen && (
         <CommandPalette
           items={paletteItems}
+          extra={historySearchItem}
           onClose={() => setPaletteOpen(false)}
-          onPick={(id) => {
-            setPaletteOpen(false);
-            if (id === "kiro") {
-              setKiroOpen(true);
-              return;
-            }
-            navigate(id as ViewId);
-            setPickedTick((n) => n + 1);
-          }}
+          onPick={pickPalette}
         />
       )}
+      {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
+      <ToastRegion />
     </div>
   );
 }

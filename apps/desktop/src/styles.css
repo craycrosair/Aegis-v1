@@ -100,7 +100,7 @@ body {
 }
 
 .brand .kiro-mascot {
-  filter: drop-shadow(0 0 6px rgba(74, 56, 255, 0.45));
+  filter: drop-shadow(0 0 6px var(--kiro-halo-sm));
 }
 
 .topbar-divider {
@@ -1679,7 +1679,7 @@ input[type="radio"] {
 /* Start screen (D20). */
 .start-screen {
   align-items: flex-start;
-  background: radial-gradient(ellipse at 50% -10%, rgba(27, 0, 255, 0.22), transparent 60%), var(--bg-app);
+  background: radial-gradient(ellipse at 50% -10%, var(--kiro-edge), transparent 60%), var(--bg-app);
   display: flex;
   justify-content: center;
   min-height: 100vh;
@@ -1708,7 +1708,7 @@ input[type="radio"] {
 }
 
 .start-hero .kiro-mascot {
-  filter: drop-shadow(0 0 14px rgba(74, 56, 255, 0.55));
+  filter: drop-shadow(0 0 14px var(--kiro-halo-lg));
   flex-shrink: 0;
 }
 
@@ -1794,5 +1794,5 @@ input[type="radio"] {
 }
 
 .startup .kiro-mascot {
-  filter: drop-shadow(0 0 14px rgba(74, 56, 255, 0.5));
+  filter: drop-shadow(0 0 14px var(--kiro-halo-lg));
 }

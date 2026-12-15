@@ -70,7 +70,7 @@ export function CrawlView(props: { projectId: ProjectId }) {
   return (
     <div className="crawl-view">
       <header className="view-header">
-        <h2>Crawl</h2>
+        <h1>Crawl</h1>
         <p className="view-sub">
           Walks the site from the seed URLs (or the in-scope endpoints already in the site map),
           following same-origin links through the scope gate. Every page it fetches is recorded, so
