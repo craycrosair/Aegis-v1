@@ -1,0 +1,5 @@
+# One known false positive, pinned by fingerprint so nothing else is allowed.
+# Commit bb855ed9 (0.9.0) held the PEM header strings that the passive scanner
+# looks for in response bodies, as detection needles. No key material was ever
+# committed; 0.9.1 split the literals so the current tree does not match.
+bb855ed9dfbdfbdc9eeb1440ec9662454d1cc9c0:crates/aegis-proxy/src/passive.rs:private-key:103
