@@ -93,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "session_macro_save",
         "session_macro_delete",
         "session_macro_run",
+        "session_macro_cancel",
         "session_rules",
         "session_rule_save",
         "session_rule_delete",

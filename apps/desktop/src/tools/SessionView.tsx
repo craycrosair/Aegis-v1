@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import {
   sessionCookieDelete,
   sessionCookies,
   sessionCookiesClear,
   sessionCookieSave,
+  sessionMacroCancel,
   sessionMacroDelete,
   sessionMacroRun,
   sessionMacros,
@@ -19,11 +20,12 @@ import type { MacroExtractSource } from "../bindings/MacroExtractSource";
 import type { MacroExtractor } from "../bindings/MacroExtractor";
 import type { MacroRunReport } from "../bindings/MacroRunReport";
 import type { ProjectId } from "../bindings/ProjectId";
+import type { RepeaterVersion } from "../bindings/RepeaterVersion";
 import type { SessionCookie } from "../bindings/SessionCookie";
 import type { SessionMacro } from "../bindings/SessionMacro";
 import type { SessionMacroStep } from "../bindings/SessionMacroStep";
 import type { SessionRule } from "../bindings/SessionRule";
-import { EmptyState, Tabs } from "../ui/primitives";
+import { EmptyState, Hint, Tabs } from "../ui/primitives";
 import "./workbench.css";
 
 type SessionTab = "rules" | "macros" | "cookies";
@@ -33,6 +35,12 @@ const SESSION_TABS: Array<{ id: SessionTab; label: string }> = [
   { id: "macros", label: "Login macros" },
   { id: "cookies", label: "Cookie jar" },
 ];
+
+const EXTRACTOR_PLACEHOLDERS: Record<MacroExtractSource, string> = {
+  input_field: "csrf_token",
+  header: "X-CSRF-Token",
+  body_regex: 'name="csrf"\\s+value="([^"]+)"',
+};
 
 function blankCookie(): SessionCookie {
   return {
@@ -67,12 +75,12 @@ function blankMacro(): SessionMacro {
   return { id: 0, name: "", steps: [blankStep()] };
 }
 
-function blankRule(): SessionRule {
+function blankRule(position = 0): SessionRule {
   return {
     id: 0,
     enabled: true,
     name: "",
-    position: 0,
+    position,
     host_pattern: "",
     apply_repeater: true,
     apply_scanner: true,
@@ -99,10 +107,44 @@ function parseStatusCodes(text: string): { codes: number[]; error: string | null
   return { codes, error: null };
 }
 
+function formatExpiry(expiresAt: number | null): string {
+  if (expiresAt === null) return "Session";
+  const dt = new Date(expiresAt);
+  if (Number.isNaN(dt.getTime())) return "Session";
+  return dt.toISOString().replace("T", " ").slice(0, 19) + "Z";
+}
+
+function toolSummary(rule: SessionRule): string[] {
+  const out: string[] = [];
+  if (rule.apply_repeater) out.push("Repeater");
+  if (rule.apply_scanner) out.push("Scanner");
+  if (rule.apply_intruder) out.push("Intruder");
+  if (rule.apply_crawler) out.push("Crawl");
+  return out;
+}
+
+function validitySummary(rule: SessionRule): string {
+  const parts: string[] = [];
+  if (rule.refresh_before_send) parts.push("Refresh before send");
+  if (rule.validity !== null) {
+    if (rule.validity.status_codes.length > 0) {
+      parts.push(`Status ${rule.validity.status_codes.join(", ")}`);
+    }
+    if (rule.validity.redirect_contains !== null) {
+      parts.push(`Redirect "${rule.validity.redirect_contains}"`);
+    }
+    if (rule.validity.body_contains !== null) {
+      parts.push(`Body "${rule.validity.body_contains}"`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" · ") : "Cookie jar only";
+}
+
 export function SessionView({ projectId }: { projectId: ProjectId }) {
   const [tab, setTab] = useState<SessionTab>("rules");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [runningMacroId, setRunningMacroId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [cookies, setCookies] = useState<SessionCookie[]>([]);
@@ -110,13 +152,18 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
   const [rules, setRules] = useState<SessionRule[]>([]);
 
   const [cookieDraft, setCookieDraft] = useState<SessionCookie>(blankCookie);
+  const [revealDraftValue, setRevealDraftValue] = useState(false);
   const [revealValues, setRevealValues] = useState(false);
+  const [cookieFilter, setCookieFilter] = useState("");
   const [confirmClearJar, setConfirmClearJar] = useState(false);
+  const clearJarBtnRef = useRef<HTMLButtonElement>(null);
+  const cancelClearBtnRef = useRef<HTMLButtonElement>(null);
 
   const [macroDraft, setMacroDraft] = useState<SessionMacro>(blankMacro);
   const [macroReport, setMacroReport] = useState<MacroRunReport | null>(null);
+  const [revealExtracted, setRevealExtracted] = useState(false);
 
-  const [ruleDraft, setRuleDraft] = useState<SessionRule>(blankRule);
+  const [ruleDraft, setRuleDraft] = useState<SessionRule>(() => blankRule(0));
   const [statusText, setStatusText] = useState("401, 403");
 
   useEffect(() => {
@@ -131,6 +178,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
         setCookies(c);
         setMacros(m);
         setRules(r);
+        setRuleDraft((prev) => (prev.id === 0 ? { ...prev, position: r.length } : prev));
         setLoading(false);
       },
       (err) => {
@@ -144,10 +192,23 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    if (confirmClearJar) {
+      cancelClearBtnRef.current?.focus();
+    }
+  }, [confirmClearJar]);
+
+  const nextRulePosition = (list: SessionRule[]): number =>
+    list.reduce((max, r) => Math.max(max, r.position + 1), 0);
+
   const handleSaveRule = async () => {
     const parsed = parseStatusCodes(statusText);
     if (parsed.error !== null) {
       setError(parsed.error);
+      return;
+    }
+    if (ruleDraft.refresh_before_send && ruleDraft.macro_id === null) {
+      setError("Run macro before send requires selecting a login macro.");
       return;
     }
     setBusy(true);
@@ -165,8 +226,41 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
             };
       const updated = await sessionRuleSave(projectId, { ...ruleDraft, validity });
       setRules(updated);
-      setRuleDraft(blankRule());
+      setRuleDraft(blankRule(nextRulePosition(updated)));
       setStatusText("401, 403");
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMoveRule = async (index: number, delta: -1 | 1) => {
+    const targetIndex = index + delta;
+    const current = rules[index];
+    const neighbor = rules[targetIndex];
+    if (current === undefined || neighbor === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const posA = current.position === neighbor.position ? index : current.position;
+      const posB = current.position === neighbor.position ? targetIndex : neighbor.position;
+      await sessionRuleSave(projectId, { ...current, position: posB });
+      const updated = await sessionRuleSave(projectId, { ...neighbor, position: posA });
+      setRules(updated);
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleRuleEnabled = async (rule: SessionRule) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await sessionRuleSave(projectId, { ...rule, enabled: !rule.enabled });
+      setRules(updated);
     } catch (err) {
       setError(formatError(err));
     } finally {
@@ -180,7 +274,10 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     try {
       const updated = await sessionRuleDelete(projectId, ruleId);
       setRules(updated);
-      if (ruleDraft.id === ruleId) setRuleDraft(blankRule());
+      if (ruleDraft.id === ruleId) {
+        setRuleDraft(blankRule(nextRulePosition(updated)));
+        setStatusText("401, 403");
+      }
     } catch (err) {
       setError(formatError(err));
     } finally {
@@ -220,8 +317,10 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
 
   const handleRunMacro = async (macroId: number) => {
     setBusy(true);
+    setRunningMacroId(macroId);
     setError(null);
     setMacroReport(null);
+    setRevealExtracted(false);
     try {
       const report = await sessionMacroRun(projectId, macroId);
       setMacroReport(report);
@@ -230,8 +329,29 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     } catch (err) {
       setError(formatError(err));
     } finally {
+      setRunningMacroId(null);
       setBusy(false);
     }
+  };
+
+  const handleCancelMacro = async () => {
+    try {
+      await sessionMacroCancel(projectId);
+    } catch (err) {
+      setError(formatError(err));
+    }
+  };
+
+  const moveStep = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= macroDraft.steps.length) return;
+    const steps = [...macroDraft.steps];
+    const a = steps[index];
+    const b = steps[target];
+    if (a === undefined || b === undefined) return;
+    steps[index] = b;
+    steps[target] = a;
+    setMacroDraft({ ...macroDraft, steps });
   };
 
   const handleSaveCookie = async () => {
@@ -241,6 +361,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
       const updated = await sessionCookieSave(projectId, cookieDraft);
       setCookies(updated);
       setCookieDraft(blankCookie());
+      setRevealDraftValue(false);
     } catch (err) {
       setError(formatError(err));
     } finally {
@@ -254,6 +375,9 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     try {
       const updated = await sessionCookieDelete(projectId, cookieId);
       setCookies(updated);
+      if (cookieDraft.id === cookieId) {
+        setCookieDraft(blankCookie());
+      }
     } catch (err) {
       setError(formatError(err));
     } finally {
@@ -280,11 +404,31 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setStatusText((r.validity?.status_codes ?? []).join(", "));
   };
 
+  const editCookie = (c: SessionCookie) => {
+    setCookieDraft({ ...c });
+    setRevealDraftValue(false);
+  };
+
+  const filteredCookies = cookies.filter((c) => {
+    const needle = cookieFilter.trim().toLowerCase();
+    if (needle === "") return true;
+    return (
+      c.domain.toLowerCase().includes(needle) ||
+      c.path.toLowerCase().includes(needle) ||
+      c.name.toLowerCase().includes(needle)
+    );
+  });
+
+  const runningMacroName =
+    runningMacroId !== null
+      ? macros.find((m) => m.id === runningMacroId)?.name ?? `#${runningMacroId}`
+      : null;
+
   return (
     <div className="view-container view-container-wide">
       <header className="view-header">
         <h1>Session</h1>
-        <p className="muted">
+        <p className="view-sub">
           Keep authenticated sessions alive across Repeater, Scanner, Intruder, and Crawl.
           Every macro step and retry is checked by project scope.
         </p>
@@ -301,667 +445,1000 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
         <div className="notice notice-error section-alert" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
           <span>{error}</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Dismiss error"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
       {loading ? (
-        <p className="muted">Loading session configuration…</p>
-      ) : tab === "rules" ? (
-        <div className="stack">
-          <section className="panel">
-            <h2 className="panel-title">
-              {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${ruleDraft.name}`}
-            </h2>
-            <div className="form-grid">
-              <label className="field">
-                <span>Rule name</span>
-                <input
-                  className="text-input"
-                  value={ruleDraft.name}
-                  placeholder="Keep app session alive"
-                  onChange={(e) => setRuleDraft({ ...ruleDraft, name: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Host pattern (optional, e.g. .example.test)</span>
-                <input
-                  className="text-input mono"
-                  value={ruleDraft.host_pattern}
-                  placeholder="All in-scope hosts"
-                  onChange={(e) => setRuleDraft({ ...ruleDraft, host_pattern: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Refresh macro</span>
-                <select
-                  className="text-input"
-                  value={ruleDraft.macro_id ?? ""}
-                  onChange={(e) =>
-                    setRuleDraft({
-                      ...ruleDraft,
-                      macro_id: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                >
-                  <option value="">None (cookie jar only)</option>
-                  {macros.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Invalid status codes</span>
-                <input
-                  className="text-input mono"
-                  value={statusText}
-                  placeholder="401, 403"
-                  onChange={(e) => setStatusText(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span>Invalid redirect contains</span>
-                <input
-                  className="text-input mono"
-                  value={ruleDraft.validity?.redirect_contains ?? ""}
-                  placeholder="/login"
-                  onChange={(e) =>
-                    setRuleDraft({
-                      ...ruleDraft,
-                      validity: {
-                        status_codes: ruleDraft.validity?.status_codes ?? [],
-                        redirect_contains: e.target.value || null,
-                        body_contains: ruleDraft.validity?.body_contains ?? null,
-                      },
-                    })
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Invalid body contains</span>
-                <input
-                  className="text-input mono"
-                  value={ruleDraft.validity?.body_contains ?? ""}
-                  placeholder="Session expired"
-                  onChange={(e) =>
-                    setRuleDraft({
-                      ...ruleDraft,
-                      validity: {
-                        status_codes: ruleDraft.validity?.status_codes ?? [],
-                        redirect_contains: ruleDraft.validity?.redirect_contains ?? null,
-                        body_contains: e.target.value || null,
-                      },
-                    })
-                  }
-                />
-              </label>
-            </div>
-            <div className="inline-controls">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.enabled}
-                  onChange={(e) => setRuleDraft({ ...ruleDraft, enabled: e.target.checked })}
-                />
-                <span>Enabled</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.use_cookie_jar}
-                  onChange={(e) =>
-                    setRuleDraft({ ...ruleDraft, use_cookie_jar: e.target.checked })
-                  }
-                />
-                <span>Use cookie jar</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.refresh_before_send}
-                  onChange={(e) =>
-                    setRuleDraft({ ...ruleDraft, refresh_before_send: e.target.checked })
-                  }
-                />
-                <span>Run macro before send</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.apply_repeater}
-                  onChange={(e) =>
-                    setRuleDraft({ ...ruleDraft, apply_repeater: e.target.checked })
-                  }
-                />
-                <span>Repeater</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.apply_scanner}
-                  onChange={(e) => setRuleDraft({ ...ruleDraft, apply_scanner: e.target.checked })}
-                />
-                <span>Scanner</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.apply_intruder}
-                  onChange={(e) =>
-                    setRuleDraft({ ...ruleDraft, apply_intruder: e.target.checked })
-                  }
-                />
-                <span>Intruder</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ruleDraft.apply_crawler}
-                  onChange={(e) => setRuleDraft({ ...ruleDraft, apply_crawler: e.target.checked })}
-                />
-                <span>Crawl</span>
-              </label>
-            </div>
-            <div className="inline-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void handleSaveRule()}
-              >
-                Save rule
-              </button>
-              {ruleDraft.id !== 0 && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => {
-                    setRuleDraft(blankRule());
-                    setStatusText("401, 403");
-                  }}
-                >
-                  Cancel edit
-                </button>
-              )}
-            </div>
-          </section>
-
-          <section className="panel">
-            <h2 className="panel-title">Configured session rules ({rules.length})</h2>
-            {rules.length === 0 ? (
-              <EmptyState icon="lock" title="No session rules">
-                Add a rule above to inject cookies from the jar or refresh expired sessions automatically.
-              </EmptyState>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Host</th>
-                    <th>State</th>
-                    <th>Macro</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rules.map((r) => (
-                    <tr key={r.id}>
-                      <td>{r.name}</td>
-                      <td className="mono">{r.host_pattern || "All hosts"}</td>
-                      <td>{r.enabled ? "Enabled" : "Disabled"}</td>
-                      <td>
-                        {r.macro_id === null
-                          ? "Cookie jar only"
-                          : macros.find((m) => m.id === r.macro_id)?.name ?? `#${r.macro_id}`}
-                      </td>
-                      <td className="inline-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => editRule(r)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => void handleDeleteRule(r.id)}
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        </div>
-      ) : tab === "macros" ? (
-        <div className="stack">
-          <section className="panel">
-            <h2 className="panel-title">
-              {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${macroDraft.name}`}
-            </h2>
-            <label className="field">
-              <span>Macro name</span>
-              <input
-                className="text-input"
-                value={macroDraft.name}
-                placeholder="CSRF login flow"
-                onChange={(e) => setMacroDraft({ ...macroDraft, name: e.target.value })}
-              />
-            </label>
-
-            {macroDraft.steps.map((step, sIdx) => (
-              <div key={sIdx} className="panel stack">
-                <div className="inline-actions">
-                  <strong>Step {sIdx + 1}</strong>
-                  {macroDraft.steps.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() =>
-                        setMacroDraft({
-                          ...macroDraft,
-                          steps: macroDraft.steps.filter((_, i) => i !== sIdx),
-                        })
-                      }
-                    >
-                      Remove step
-                    </button>
-                  )}
+        <p className="view-sub" role="status">
+          Loading session configuration…
+        </p>
+      ) : (
+        <div
+          id={`panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${tab}`}
+          className="session-stack"
+        >
+          {tab === "rules" ? (
+            <>
+              <section className="panel session-panel">
+                <div className="panel-head">
+                  <span>
+                    {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${ruleDraft.name}`}
+                  </span>
                 </div>
-                <div className="form-grid">
-                  <label className="field">
-                    <span>Scheme</span>
-                    <select
-                      className="text-input"
-                      value={step.scheme}
-                      onChange={(e) => {
-                        const steps = [...macroDraft.steps];
-                        steps[sIdx] = { ...step, scheme: e.target.value as "http" | "https" };
-                        setMacroDraft({ ...macroDraft, steps });
-                      }}
-                    >
-                      <option value="https">https</option>
-                      <option value="http">http</option>
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Host</span>
-                    <input
-                      className="text-input mono"
-                      value={step.host}
-                      placeholder="app.example.test"
-                      onChange={(e) => {
-                        const steps = [...macroDraft.steps];
-                        steps[sIdx] = { ...step, host: e.target.value };
-                        setMacroDraft({ ...macroDraft, steps });
-                      }}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Port</span>
-                    <input
-                      type="number"
-                      className="text-input mono"
-                      value={step.port}
-                      onChange={(e) => {
-                        const steps = [...macroDraft.steps];
-                        steps[sIdx] = { ...step, port: Number(e.target.value) || 443 };
-                        setMacroDraft({ ...macroDraft, steps });
-                      }}
-                    />
-                  </label>
-                </div>
-                <label className="field">
-                  <span>Raw HTTP request (supports {"{{macro.name}}"})</span>
-                  <textarea
-                    rows={5}
-                    className="text-input mono"
-                    value={step.request}
-                    onChange={(e) => {
-                      const steps = [...macroDraft.steps];
-                      steps[sIdx] = { ...step, request: e.target.value };
-                      setMacroDraft({ ...macroDraft, steps });
-                    }}
-                  />
-                </label>
-
-                <div className="stack">
-                  <div className="inline-actions">
-                    <span className="muted">Variable extractors ({step.extractors.length})</span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        const steps = [...macroDraft.steps];
-                        steps[sIdx] = {
-                          ...step,
-                          extractors: [...step.extractors, blankExtractor()],
-                        };
-                        setMacroDraft({ ...macroDraft, steps });
-                      }}
-                    >
-                      Add extractor
-                    </button>
-                  </div>
-                  {step.extractors.map((ex, eIdx) => (
-                    <div key={eIdx} className="inline-controls">
+                <div className="session-panel-body">
+                  <div className="form-grid">
+                    <label className="form-field">
+                      <span className="form-label">Rule name</span>
                       <input
-                        className="text-input mono"
-                        aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} name`}
-                        value={ex.name}
-                        placeholder="csrf"
-                        onChange={(e) => {
-                          const steps = [...macroDraft.steps];
-                          const exs = [...step.extractors];
-                          exs[eIdx] = { ...ex, name: e.target.value };
-                          steps[sIdx] = { ...step, extractors: exs };
-                          setMacroDraft({ ...macroDraft, steps });
-                        }}
-                      />
-                      <select
                         className="text-input"
-                        aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} source`}
-                        value={ex.source}
-                        onChange={(e) => {
-                          const steps = [...macroDraft.steps];
-                          const exs = [...step.extractors];
-                          exs[eIdx] = { ...ex, source: e.target.value as MacroExtractSource };
-                          steps[sIdx] = { ...step, extractors: exs };
-                          setMacroDraft({ ...macroDraft, steps });
-                        }}
-                      >
-                        <option value="input_field">HTML input field</option>
-                        <option value="header">Response header</option>
-                        <option value="body_regex">Body regex</option>
-                      </select>
+                        value={ruleDraft.name}
+                        placeholder="Keep app session alive"
+                        onChange={(e) => setRuleDraft({ ...ruleDraft, name: e.target.value })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Host pattern</span>
                       <input
                         className="text-input mono"
-                        aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} pattern`}
-                        value={ex.pattern}
-                        placeholder="csrf_token"
-                        onChange={(e) => {
-                          const steps = [...macroDraft.steps];
-                          const exs = [...step.extractors];
-                          exs[eIdx] = { ...ex, pattern: e.target.value };
-                          steps[sIdx] = { ...step, extractors: exs };
-                          setMacroDraft({ ...macroDraft, steps });
-                        }}
+                        value={ruleDraft.host_pattern}
+                        placeholder="All in-scope hosts (or .example.test)"
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, host_pattern: e.target.value })
+                        }
                       />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Refresh macro</span>
+                      <select
+                        className="text-input select-input"
+                        value={ruleDraft.macro_id ?? ""}
+                        onChange={(e) =>
+                          setRuleDraft({
+                            ...ruleDraft,
+                            macro_id: e.target.value === "" ? null : Number(e.target.value),
+                          })
+                        }
+                      >
+                        <option value="">None (cookie jar only)</option>
+                        {macros.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Invalid status codes</span>
+                      <input
+                        className="text-input mono"
+                        value={statusText}
+                        placeholder="401, 403"
+                        onChange={(e) => setStatusText(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Invalid redirect contains</span>
+                      <input
+                        className="text-input mono"
+                        value={ruleDraft.validity?.redirect_contains ?? ""}
+                        placeholder="/login"
+                        onChange={(e) =>
+                          setRuleDraft({
+                            ...ruleDraft,
+                            validity: {
+                              status_codes: ruleDraft.validity?.status_codes ?? [],
+                              redirect_contains: e.target.value || null,
+                              body_contains: ruleDraft.validity?.body_contains ?? null,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Invalid body contains</span>
+                      <input
+                        className="text-input mono"
+                        value={ruleDraft.validity?.body_contains ?? ""}
+                        placeholder="Session expired"
+                        onChange={(e) =>
+                          setRuleDraft({
+                            ...ruleDraft,
+                            validity: {
+                              status_codes: ruleDraft.validity?.status_codes ?? [],
+                              redirect_contains: ruleDraft.validity?.redirect_contains ?? null,
+                              body_contains: e.target.value || null,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="session-checks">
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.enabled}
+                        onChange={(e) => setRuleDraft({ ...ruleDraft, enabled: e.target.checked })}
+                      />
+                      <span>Enabled</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.use_cookie_jar}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, use_cookie_jar: e.target.checked })
+                        }
+                      />
+                      <span>Use cookie jar</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.refresh_before_send}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, refresh_before_send: e.target.checked })
+                        }
+                      />
+                      <span>Run macro before send</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.apply_repeater}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, apply_repeater: e.target.checked })
+                        }
+                      />
+                      <span>Repeater</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.apply_scanner}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, apply_scanner: e.target.checked })
+                        }
+                      />
+                      <span>Scanner</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.apply_intruder}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, apply_intruder: e.target.checked })
+                        }
+                      />
+                      <span>Intruder</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={ruleDraft.apply_crawler}
+                        onChange={(e) =>
+                          setRuleDraft({ ...ruleDraft, apply_crawler: e.target.checked })
+                        }
+                      />
+                      <span>Crawl</span>
+                    </label>
+                  </div>
+                  {ruleDraft.refresh_before_send && (
+                    <Hint title="Fail-closed pre-send refresh:">
+                      If this macro fails or is blocked by scope, requests matching this rule are
+                      stopped rather than sent with stale credentials.
+                    </Hint>
+                  )}
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleSaveRule()}
+                    >
+                      Save rule
+                    </button>
+                    {ruleDraft.id !== 0 && (
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
+                        disabled={busy}
                         onClick={() => {
-                          const steps = [...macroDraft.steps];
-                          steps[sIdx] = {
-                            ...step,
-                            extractors: step.extractors.filter((_, j) => j !== eIdx),
-                          };
-                          setMacroDraft({ ...macroDraft, steps });
+                          setRuleDraft(blankRule(nextRulePosition(rules)));
+                          setStatusText("401, 403");
                         }}
                       >
-                        Remove
+                        Cancel edit
                       </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel session-panel">
+                <div className="panel-head session-panel-head">
+                  <span>Configured session rules ({rules.length})</span>
+                  <span className="field-hint">Evaluated top to bottom</span>
+                </div>
+                <div className="session-panel-body">
+                  {rules.length === 0 ? (
+                    <EmptyState icon="lock" title="No session rules">
+                      Add a rule above to inject cookies from the jar or refresh expired sessions
+                      automatically.
+                    </EmptyState>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Order</th>
+                            <th>Name</th>
+                            <th>Host</th>
+                            <th>Tools</th>
+                            <th>Trigger &amp; Macro</th>
+                            <th>State</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rules.map((r, idx) => {
+                            const macroName =
+                              r.macro_id === null
+                                ? null
+                                : macros.find((m) => m.id === r.macro_id)?.name ??
+                                  `#${r.macro_id}`;
+                            return (
+                              <tr key={r.id}>
+                                <td className="mono">#{idx + 1}</td>
+                                <td>{r.name}</td>
+                                <td className="mono">{r.host_pattern || "All hosts"}</td>
+                                <td>
+                                  <div className="session-badges">
+                                    {toolSummary(r).map((tool) => (
+                                      <span key={tool} className="badge">
+                                        {tool}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div>
+                                    {macroName !== null ? (
+                                      <span className="badge badge-accent">{macroName}</span>
+                                    ) : r.refresh_before_send ? (
+                                      <span className="badge badge-caution">Macro missing</span>
+                                    ) : (
+                                      <span className="badge">Cookie jar only</span>
+                                    )}
+                                  </div>
+                                  <div className="field-hint">{validitySummary(r)}</div>
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={`badge ${r.enabled ? "badge-include" : ""}`}
+                                    aria-label={`Toggle ${r.name} ${r.enabled ? "off" : "on"}`}
+                                    disabled={busy}
+                                    onClick={() => void handleToggleRuleEnabled(r)}
+                                  >
+                                    {r.enabled ? "Enabled" : "Disabled"}
+                                  </button>
+                                </td>
+                                <td>
+                                  <div className="session-panel-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      aria-label={`Move rule ${r.name} up`}
+                                      disabled={busy || idx === 0}
+                                      onClick={() => void handleMoveRule(idx, -1)}
+                                    >
+                                      Up
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      aria-label={`Move rule ${r.name} down`}
+                                      disabled={busy || idx === rules.length - 1}
+                                      onClick={() => void handleMoveRule(idx, 1)}
+                                    >
+                                      Down
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() => editRule(r)}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-danger"
+                                      disabled={busy}
+                                      onClick={() => void handleDeleteRule(r.id)}
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </>
+          ) : tab === "macros" ? (
+            <>
+              <section className="panel session-panel">
+                <div className="panel-head">
+                  <span>
+                    {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${macroDraft.name}`}
+                  </span>
+                </div>
+                <div className="session-panel-body">
+                  <label className="form-field">
+                    <span className="form-label">Macro name</span>
+                    <input
+                      className="text-input"
+                      value={macroDraft.name}
+                      placeholder="CSRF login flow"
+                      onChange={(e) => setMacroDraft({ ...macroDraft, name: e.target.value })}
+                    />
+                  </label>
+
+                  <Hint title="Variables &amp; cookies:">
+                    Cookies set by Step 1 are stored in the project jar and sent on Step 2.
+                    Extracted values can be referenced in later steps via{" "}
+                    <code>{"{{macro.name}}"}</code> alongside active environment variables.
+                  </Hint>
+
+                  {macroDraft.steps.map((step, sIdx) => (
+                    <div key={sIdx} className="session-step-card">
+                      <div className="session-step-head">
+                        <strong>Step {sIdx + 1}</strong>
+                        <div className="session-panel-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`Move step ${sIdx + 1} up`}
+                            disabled={sIdx === 0}
+                            onClick={() => moveStep(sIdx, -1)}
+                          >
+                            Move up
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`Move step ${sIdx + 1} down`}
+                            disabled={sIdx === macroDraft.steps.length - 1}
+                            onClick={() => moveStep(sIdx, 1)}
+                          >
+                            Move down
+                          </button>
+                          {macroDraft.steps.length > 1 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              onClick={() =>
+                                setMacroDraft({
+                                  ...macroDraft,
+                                  steps: macroDraft.steps.filter((_, i) => i !== sIdx),
+                                })
+                              }
+                            >
+                              Remove step
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="form-grid">
+                        <label className="form-field">
+                          <span className="form-label">Scheme</span>
+                          <select
+                            className="text-input select-input"
+                            value={step.scheme}
+                            onChange={(e) => {
+                              const nextScheme = e.target.value as "http" | "https";
+                              const steps = [...macroDraft.steps];
+                              const nextPort =
+                                nextScheme === "http" && step.port === 443
+                                  ? 80
+                                  : nextScheme === "https" && step.port === 80
+                                    ? 443
+                                    : step.port;
+                              steps[sIdx] = {
+                                ...step,
+                                scheme: nextScheme,
+                                port: nextPort,
+                                protocol: nextScheme === "http" ? "http1" : step.protocol,
+                              };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          >
+                            <option value="https">https</option>
+                            <option value="http">http</option>
+                          </select>
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Protocol</span>
+                          <select
+                            className="text-input select-input"
+                            value={step.protocol}
+                            disabled={step.scheme === "http"}
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              steps[sIdx] = {
+                                ...step,
+                                protocol: e.target.value as RepeaterVersion,
+                              };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          >
+                            <option value="http1">HTTP/1.1</option>
+                            <option value="http2">HTTP/2</option>
+                          </select>
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Host</span>
+                          <input
+                            className="text-input mono"
+                            value={step.host}
+                            placeholder="app.example.test"
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              steps[sIdx] = { ...step, host: e.target.value };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Port</span>
+                          <input
+                            type="number"
+                            className="text-input mono"
+                            min={1}
+                            max={65535}
+                            value={step.port}
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              steps[sIdx] = { ...step, port: Number(e.target.value) || 443 };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <label className="form-field">
+                        <span className="form-label">
+                          Raw HTTP request (supports {"{{macro.name}}"})
+                        </span>
+                        <textarea
+                          rows={5}
+                          className="text-input text-area"
+                          value={step.request}
+                          spellCheck={false}
+                          onChange={(e) => {
+                            const steps = [...macroDraft.steps];
+                            steps[sIdx] = { ...step, request: e.target.value };
+                            setMacroDraft({ ...macroDraft, steps });
+                          }}
+                        />
+                      </label>
+
+                      <div className="session-panel-actions">
+                        <span className="form-label">
+                          Variable extractors ({step.extractors.length})
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            const steps = [...macroDraft.steps];
+                            steps[sIdx] = {
+                              ...step,
+                              extractors: [...step.extractors, blankExtractor()],
+                            };
+                            setMacroDraft({ ...macroDraft, steps });
+                          }}
+                        >
+                          Add extractor
+                        </button>
+                      </div>
+                      {step.extractors.map((ex, eIdx) => (
+                        <div key={eIdx} className="session-extractor-row">
+                          <input
+                            className="text-input mono"
+                            aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} name`}
+                            value={ex.name}
+                            placeholder="csrf"
+                            spellCheck={false}
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              const exs = [...step.extractors];
+                              exs[eIdx] = { ...ex, name: e.target.value };
+                              steps[sIdx] = { ...step, extractors: exs };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          />
+                          <select
+                            className="text-input select-input"
+                            aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} source`}
+                            value={ex.source}
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              const exs = [...step.extractors];
+                              exs[eIdx] = { ...ex, source: e.target.value as MacroExtractSource };
+                              steps[sIdx] = { ...step, extractors: exs };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          >
+                            <option value="input_field">HTML input field</option>
+                            <option value="header">Response header</option>
+                            <option value="body_regex">Body regex</option>
+                          </select>
+                          <input
+                            className="text-input mono"
+                            aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} pattern`}
+                            value={ex.pattern}
+                            placeholder={EXTRACTOR_PLACEHOLDERS[ex.source]}
+                            spellCheck={false}
+                            onChange={(e) => {
+                              const steps = [...macroDraft.steps];
+                              const exs = [...step.extractors];
+                              exs[eIdx] = { ...ex, pattern: e.target.value };
+                              steps[sIdx] = { ...step, extractors: exs };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => {
+                              const steps = [...macroDraft.steps];
+                              steps[sIdx] = {
+                                ...step,
+                                extractors: step.extractors.filter((_, j) => j !== eIdx),
+                              };
+                              setMacroDraft({ ...macroDraft, steps });
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   ))}
+
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        setMacroDraft({ ...macroDraft, steps: [...macroDraft.steps, blankStep()] })
+                      }
+                    >
+                      Add step
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleSaveMacro()}
+                    >
+                      Save macro
+                    </button>
+                    {macroDraft.id !== 0 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => setMacroDraft(blankMacro())}
+                      >
+                        Cancel edit
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              </section>
 
-            <div className="inline-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() =>
-                  setMacroDraft({ ...macroDraft, steps: [...macroDraft.steps, blankStep()] })
-                }
-              >
-                Add step
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void handleSaveMacro()}
-              >
-                Save macro
-              </button>
-              {macroDraft.id !== 0 && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => setMacroDraft(blankMacro())}
-                >
-                  Cancel edit
-                </button>
-              )}
-            </div>
-          </section>
+              <section className="panel session-panel">
+                <div className="panel-head session-panel-head">
+                  <span>Saved macros ({macros.length})</span>
+                </div>
+                <div className="session-panel-body">
+                  {macros.length === 0 ? (
+                    <EmptyState icon="lock" title="No login macros">
+                      Create a multi-step macro above to fetch CSRF tokens and refresh session
+                      cookies.
+                    </EmptyState>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Name</th>
+                            <th>Steps</th>
+                            <th>Extractors</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {macros.map((m) => {
+                            const extractorCount = m.steps.reduce(
+                              (sum, s) => sum + s.extractors.length,
+                              0,
+                            );
+                            return (
+                              <tr key={m.id}>
+                                <td>{m.name}</td>
+                                <td className="mono">{m.steps.length}</td>
+                                <td className="mono">{extractorCount}</td>
+                                <td>
+                                  <div className="session-panel-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-primary"
+                                      disabled={busy}
+                                      onClick={() => void handleRunMacro(m.id)}
+                                    >
+                                      {runningMacroId === m.id ? "Running…" : "Run macro"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      disabled={busy}
+                                      onClick={() => setMacroDraft(m)}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-danger"
+                                      disabled={busy}
+                                      onClick={() => void handleDeleteMacro(m.id)}
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
 
-          <section className="panel">
-            <h2 className="panel-title">Saved macros ({macros.length})</h2>
-            {macros.length === 0 ? (
-              <EmptyState icon="lock" title="No login macros">
-                Create a multi-step macro above to fetch CSRF tokens and refresh session cookies.
-              </EmptyState>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Steps</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {macros.map((m) => (
-                    <tr key={m.id}>
-                      <td>{m.name}</td>
-                      <td>{m.steps.length}</td>
-                      <td className="inline-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={busy}
-                          onClick={() => void handleRunMacro(m.id)}
-                        >
-                          Run macro
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setMacroDraft(m)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => void handleDeleteMacro(m.id)}
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+                  {runningMacroName !== null && (
+                    <div className="notice" role="status">
+                      <span>Running macro &ldquo;{runningMacroName}&rdquo;…</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() => void handleCancelMacro()}
+                      >
+                        Cancel run
+                      </button>
+                    </div>
+                  )}
 
-            {macroReport !== null && (
-              <div className="notice">
-                <strong>
-                  Macro #{macroReport.macro_id}:{" "}
-                  {macroReport.succeeded ? "Succeeded" : "Failed"} (
-                  {macroReport.cookies_updated} cookies updated)
-                </strong>
-                <ul className="plain-list">
-                  {macroReport.steps.map((s) => (
-                    <li key={s.step}>
-                      Step {s.step}: {s.status !== null ? `HTTP ${s.status}` : s.error ?? "Failed"}
-                      {s.extracted.length > 0 &&
-                        ` — extracted: ${s.extracted.map((v) => v.name).join(", ")}`}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-        </div>
-      ) : (
-        <div className="stack">
-          <section className="panel">
-            <h2 className="panel-title">Add or update cookie</h2>
-            <div className="form-grid">
-              <label className="field">
-                <span>Domain</span>
-                <input
-                  className="text-input mono"
-                  value={cookieDraft.domain}
-                  placeholder=".example.test"
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, domain: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Path</span>
-                <input
-                  className="text-input mono"
-                  value={cookieDraft.path}
-                  placeholder="/"
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, path: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Name</span>
-                <input
-                  className="text-input mono"
-                  value={cookieDraft.name}
-                  placeholder="session_id"
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, name: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Value</span>
-                <input
-                  className="text-input mono"
-                  value={cookieDraft.value}
-                  placeholder="token"
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, value: e.target.value })}
-                />
-              </label>
-            </div>
-            <div className="inline-controls">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={cookieDraft.secure}
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, secure: e.target.checked })}
-                />
-                <span>Secure</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={cookieDraft.http_only}
-                  onChange={(e) => setCookieDraft({ ...cookieDraft, http_only: e.target.checked })}
-                />
-                <span>HttpOnly</span>
-              </label>
-            </div>
-            <div className="inline-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void handleSaveCookie()}
-              >
-                Save cookie
-              </button>
-            </div>
-          </section>
-
-          <section className="panel">
-            <div className="inline-actions">
-              <h2 className="panel-title">Project cookie jar ({cookies.length})</h2>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setRevealValues((v) => !v)}
-              >
-                {revealValues ? "Mask values" : "Reveal values"}
-              </button>
-              {cookies.length > 0 && !confirmClearJar && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setConfirmClearJar(true)}
-                >
-                  Clear jar
-                </button>
-              )}
-              {confirmClearJar && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy}
-                  onClick={() => void handleClearCookies()}
-                >
-                  Confirm clear jar
-                </button>
-              )}
-            </div>
-            {cookies.length === 0 ? (
-              <EmptyState icon="lock" title="Cookie jar is empty">
-                Cookies captured from Set-Cookie headers or added manually appear here.
-              </EmptyState>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Domain</th>
-                    <th>Path</th>
-                    <th>Name</th>
-                    <th>Value</th>
-                    <th>Flags</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cookies.map((c) => (
-                    <tr key={c.id}>
-                      <td className="mono">{c.domain}</td>
-                      <td className="mono">{c.path}</td>
-                      <td className="mono">{c.name}</td>
-                      <td className="mono">{revealValues ? c.value : "••••••••"}</td>
-                      <td>
-                        {[c.secure ? "Secure" : null, c.http_only ? "HttpOnly" : null]
-                          .filter(Boolean)
-                          .join(", ") || "—"}
-                      </td>
-                      <td>
+                  {macroReport !== null && (
+                    <div
+                      className={`notice session-report ${
+                        macroReport.succeeded ? "notice-ok" : "notice-error"
+                      }`}
+                    >
+                      <div className="session-report-head">
+                        <div className="session-panel-actions">
+                          <span
+                            className={`badge ${
+                              macroReport.succeeded ? "badge-include" : "badge-exclude"
+                            }`}
+                          >
+                            {macroReport.succeeded ? "Succeeded" : "Failed"}
+                          </span>
+                          <strong>
+                            {macros.find((m) => m.id === macroReport.macro_id)?.name ??
+                              `Macro #${macroReport.macro_id}`}
+                          </strong>
+                          <span className="field-hint">
+                            {macroReport.cookies_updated} cookies updated
+                          </span>
+                        </div>
+                        {macroReport.steps.some((s) => s.extracted.length > 0) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setRevealExtracted((v) => !v)}
+                          >
+                            {revealExtracted ? "Mask extracted values" : "Reveal extracted values"}
+                          </button>
+                        )}
+                      </div>
+                      <ul className="plain-list">
+                        {macroReport.steps.map((s) => (
+                          <li key={s.step} className="session-step-result">
+                            <strong>Step {s.step}</strong>
+                            {s.status !== null && (
+                              <span className="badge mono">HTTP {s.status}</span>
+                            )}
+                            {s.exchange_id !== null && (
+                              <span className="field-hint mono">Exchange #{s.exchange_id}</span>
+                            )}
+                            {s.error !== null && <span>{s.error}</span>}
+                            {s.extracted.length > 0 && (
+                              <span className="session-panel-actions">
+                                <span>extracted:</span>
+                                {s.extracted.map((v) => (
+                                  <span key={v.name} className="session-secret-chip">
+                                    {v.name}={revealExtracted ? v.value : "••••••••"}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </>
+          ) : (
+            <>
+              <section className="panel session-panel">
+                <div className="panel-head">
+                  <span>{cookieDraft.id === 0 ? "Add or update cookie" : "Edit cookie"}</span>
+                </div>
+                <div className="session-panel-body">
+                  <div className="form-grid">
+                    <label className="form-field">
+                      <span className="form-label">Domain</span>
+                      <input
+                        className="text-input mono"
+                        value={cookieDraft.domain}
+                        placeholder=".example.test"
+                        spellCheck={false}
+                        onChange={(e) => setCookieDraft({ ...cookieDraft, domain: e.target.value })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Path</span>
+                      <input
+                        className="text-input mono"
+                        value={cookieDraft.path}
+                        placeholder="/"
+                        spellCheck={false}
+                        onChange={(e) => setCookieDraft({ ...cookieDraft, path: e.target.value })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Name</span>
+                      <input
+                        className="text-input mono"
+                        value={cookieDraft.name}
+                        placeholder="session_id"
+                        spellCheck={false}
+                        onChange={(e) => setCookieDraft({ ...cookieDraft, name: e.target.value })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Value</span>
+                      <div className="session-cookie-value-row">
+                        <input
+                          type={revealDraftValue ? "text" : "password"}
+                          className="text-input mono"
+                          value={cookieDraft.value}
+                          placeholder="token"
+                          autoComplete="off"
+                          spellCheck={false}
+                          onChange={(e) =>
+                            setCookieDraft({ ...cookieDraft, value: e.target.value })
+                          }
+                        />
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => void handleDeleteCookie(c.id)}
+                          aria-label={revealDraftValue ? "Hide value" : "Show value"}
+                          onClick={() => setRevealDraftValue((v) => !v)}
                         >
-                          Delete
+                          {revealDraftValue ? "Hide" : "Show"}
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
+                      </div>
+                    </label>
+                  </div>
+                  <div className="session-checks">
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={cookieDraft.secure}
+                        onChange={(e) =>
+                          setCookieDraft({ ...cookieDraft, secure: e.target.checked })
+                        }
+                      />
+                      <span>Secure</span>
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={cookieDraft.http_only}
+                        onChange={(e) =>
+                          setCookieDraft({ ...cookieDraft, http_only: e.target.checked })
+                        }
+                      />
+                      <span>HttpOnly</span>
+                    </label>
+                  </div>
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleSaveCookie()}
+                    >
+                      Save cookie
+                    </button>
+                    {cookieDraft.id !== 0 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setCookieDraft(blankCookie());
+                          setRevealDraftValue(false);
+                        }}
+                      >
+                        Cancel edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel session-panel">
+                <div className="panel-head session-panel-head">
+                  <span>Project cookie jar ({cookies.length})</span>
+                  <div className="session-panel-actions">
+                    <input
+                      type="search"
+                      className="text-input session-filter-input"
+                      aria-label="Filter cookies"
+                      placeholder="Filter by domain, path, or name"
+                      value={cookieFilter}
+                      onChange={(e) => setCookieFilter(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setRevealValues((v) => !v)}
+                    >
+                      {revealValues ? "Mask values" : "Reveal values"}
+                    </button>
+                    {cookies.length > 0 && !confirmClearJar && (
+                      <button
+                        ref={clearJarBtnRef}
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() => setConfirmClearJar(true)}
+                      >
+                        Clear jar
+                      </button>
+                    )}
+                    {confirmClearJar && (
+                      <span className="inline-confirm">
+                        <button
+                          ref={cancelClearBtnRef}
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmClearJar(false);
+                            clearJarBtnRef.current?.focus();
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setConfirmClearJar(false);
+                              clearJarBtnRef.current?.focus();
+                            }
+                          }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={busy}
+                          onClick={() => void handleClearCookies()}
+                        >
+                          Confirm clear jar
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="session-panel-body">
+                  {cookies.length === 0 ? (
+                    <EmptyState icon="lock" title="Cookie jar is empty">
+                      Cookies captured from Set-Cookie headers or added manually appear here.
+                    </EmptyState>
+                  ) : filteredCookies.length === 0 ? (
+                    <EmptyState icon="lock" title="No matching cookies">
+                      No cookies match &ldquo;{cookieFilter}&rdquo;.
+                    </EmptyState>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Domain</th>
+                            <th>Path</th>
+                            <th>Name</th>
+                            <th>Value</th>
+                            <th>Flags</th>
+                            <th>Expires</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredCookies.map((c) => (
+                            <tr key={c.id}>
+                              <td className="mono">
+                                <span>{c.domain}</span>{" "}
+                                <span className="badge">
+                                  {c.domain.startsWith(".") ? "Domain" : "Host-only"}
+                                </span>
+                              </td>
+                              <td className="mono">{c.path}</td>
+                              <td className="mono">{c.name}</td>
+                              <td className="mono">{revealValues ? c.value : "••••••••"}</td>
+                              <td>
+                                {[c.secure ? "Secure" : null, c.http_only ? "HttpOnly" : null]
+                                  .filter(Boolean)
+                                  .join(", ") || "—"}
+                              </td>
+                              <td className="mono">{formatExpiry(c.expires_at)}</td>
+                              <td>
+                                <div className="session-panel-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => editCookie(c)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-danger"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteCookie(c.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </>
+          )}
         </div>
       )}
     </div>

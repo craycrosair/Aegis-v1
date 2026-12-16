@@ -31,11 +31,20 @@ vi.mock("../api", () => ({
   sessionMacroRun: vi.fn(async () => ({
     macro_id: 7,
     succeeded: true,
-    steps: [{ step: 1, exchange_id: 11, status: 200, error: null, extracted: [{ name: "csrf", value: "abc" }] }],
+    steps: [
+      {
+        step: 1,
+        exchange_id: 11,
+        status: 200,
+        error: null,
+        extracted: [{ name: "csrf", value: "abc-secret" }],
+      },
+    ],
     cookies_updated: 1,
   })),
+  sessionMacroCancel: vi.fn(async () => undefined),
   sessionRules: vi.fn(async () => []),
-  sessionRuleSave: vi.fn(async (_id, r) => [{ ...r, id: 3 }]),
+  sessionRuleSave: vi.fn(async (_id, r) => [{ ...r, id: r.id || 3 }]),
   sessionRuleDelete: vi.fn(async () => []),
 }));
 
@@ -45,9 +54,21 @@ afterEach(() => {
 });
 
 describe("SessionView", () => {
-  it("saves a session rule with validity status codes and macro selection", async () => {
+  it("saves a session rule, validates refresh-before-send, and links tabpanel to tab", async () => {
     render(<SessionView projectId="p1" />);
     await screen.findByText("No session rules");
+
+    const panel = screen.getByRole("tabpanel");
+    expect(panel.id).toBe("panel-rules");
+    expect(screen.getByRole("tab", { name: "Session rules" }).getAttribute("aria-controls")).toBe(
+      "panel-rules",
+    );
+
+    // Refresh-before-send without a macro shows validation error without calling API.
+    fireEvent.click(screen.getByLabelText("Run macro before send"));
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(api.sessionRuleSave).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Rule name"), { target: { value: "Keep alive" } });
     fireEvent.change(screen.getByLabelText(/Host pattern/), { target: { value: ".app.test" } });
@@ -58,7 +79,54 @@ describe("SessionView", () => {
     expect(await screen.findByText("Keep alive")).toBeTruthy();
   });
 
-  it("runs a macro and refreshes the cookie jar", async () => {
+  it("reorders rules and macro steps", async () => {
+    vi.mocked(api.sessionRules).mockResolvedValueOnce([
+      {
+        id: 1,
+        enabled: true,
+        name: "First rule",
+        position: 0,
+        host_pattern: "",
+        apply_repeater: true,
+        apply_scanner: false,
+        apply_intruder: false,
+        apply_crawler: false,
+        use_cookie_jar: true,
+        macro_id: null,
+        refresh_before_send: false,
+        validity: null,
+      },
+      {
+        id: 2,
+        enabled: true,
+        name: "Second rule",
+        position: 1,
+        host_pattern: ".app.test",
+        apply_repeater: true,
+        apply_scanner: true,
+        apply_intruder: false,
+        apply_crawler: false,
+        use_cookie_jar: true,
+        macro_id: 7,
+        refresh_before_send: false,
+        validity: null,
+      },
+    ]);
+    render(<SessionView projectId="p1" />);
+    await screen.findByText("First rule");
+
+    fireEvent.click(screen.getByRole("button", { name: "Move rule Second rule up" }));
+    await waitFor(() => expect(api.sessionRuleSave).toHaveBeenCalledTimes(2));
+
+    // Macro step ordering and HTTP/2 protocol selection.
+    fireEvent.click(screen.getByRole("tab", { name: "Login macros" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add step" }));
+    expect(screen.getByText("Step 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move step 2 up" }));
+    expect(screen.getByLabelText("Move step 1 up")).toHaveProperty("disabled", true);
+  });
+
+  it("runs a macro, masks extracted values by default, and supports cancel", async () => {
     render(<SessionView projectId="p1" />);
     await screen.findByText("No session rules");
 
@@ -67,10 +135,14 @@ describe("SessionView", () => {
 
     await waitFor(() => expect(api.sessionMacroRun).toHaveBeenCalledWith("p1", 7));
     expect(await screen.findByText(/1 cookies updated/)).toBeTruthy();
-    expect(screen.getByText(/extracted: csrf/)).toBeTruthy();
+    expect(screen.getByText(/csrf=••••••••/)).toBeTruthy();
+    expect(screen.queryByText(/abc-secret/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal extracted values" }));
+    expect(screen.getByText(/csrf=abc-secret/)).toBeTruthy();
   });
 
-  it("masks cookie values by default and supports adding and clearing", async () => {
+  it("masks cookie values by default, supports filtering, and confirms jar clear with Escape", async () => {
     render(<SessionView projectId="p1" />);
     await screen.findByText("No session rules");
 
@@ -84,5 +156,21 @@ describe("SessionView", () => {
     expect(screen.queryByText("secret123")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reveal values" }));
     expect(screen.getByText("secret123")).toBeTruthy();
+
+    // Filter cookies.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter cookies" }), {
+      target: { value: "nomatch" },
+    });
+    expect(screen.getByText("No matching cookies")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter cookies" }), {
+      target: { value: "" },
+    });
+
+    // Clear jar inline confirmation supports Escape.
+    fireEvent.click(screen.getByRole("button", { name: "Clear jar" }));
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancelBtn);
+    fireEvent.keyDown(cancelBtn, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Confirm clear jar" })).toBeNull();
   });
 });

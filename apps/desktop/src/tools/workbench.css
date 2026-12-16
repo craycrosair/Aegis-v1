@@ -699,3 +699,119 @@ tr.selected td { background: var(--accent-dim); }
   margin: var(--space-1) 0 0;
   padding-left: var(--space-4);
 }
+
+/* Session handling: rules, login macros, and project cookie jar. */
+.session-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.session-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.session-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.session-panel-head {
+  justify-content: space-between;
+}
+
+.session-panel-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.session-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-1) 0;
+}
+
+.session-step-card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.session-step-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.session-extractor-row {
+  align-items: center;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(120px, 1fr) minmax(150px, 1fr) minmax(180px, 2fr) auto;
+}
+
+.session-cookie-value-row {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.session-cookie-value-row .text-input {
+  flex: 1 1 auto;
+}
+
+.session-filter-input {
+  max-width: 240px;
+}
+
+.session-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.session-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.session-report-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.session-step-result {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.session-secret-chip {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 2px 6px;
+}

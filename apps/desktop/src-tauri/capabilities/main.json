@@ -95,6 +95,7 @@
     "allow-session-macro-save",
     "allow-session-macro-delete",
     "allow-session-macro-run",
+    "allow-session-macro-cancel",
     "allow-session-rules",
     "allow-session-rule-save",
     "allow-session-rule-delete"

@@ -845,6 +845,15 @@ pub(crate) async fn session_macro_run(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_cancel(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<(), AegisError> {
+    aegis.session_macro_cancel(&id);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn session_rules(
     aegis: State<'_, Aegis>,
     id: ProjectId,
