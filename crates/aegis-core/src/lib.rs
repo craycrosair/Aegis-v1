@@ -109,6 +109,8 @@ struct Inner {
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running crawl's cancel handle, per project.
     crawl_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// A running interactive session macro's cancel handle, per project.
+    macro_cancels: Mutex<HashMap<ProjectId, (u64, aegis_net::CancellationToken)>>,
 }
 
 impl Inner {
@@ -227,6 +229,7 @@ impl Aegis {
                     scan_cancels: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
+                    macro_cancels: Mutex::default(),
                 })
             })
             .map_err(from_store);

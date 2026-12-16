@@ -84,7 +84,10 @@ impl Recorder for StoreRecorder {
                 && rules.iter().any(|r| {
                     r.enabled
                         && r.use_cookie_jar
-                        && aegis_proxy::session::rule_matches_host(&r.host_pattern, &detail.entry.host)
+                        && aegis_proxy::session::rule_matches_host(
+                            &r.host_pattern,
+                            &detail.entry.host,
+                        )
                 })
             {
                 crate::session::record_set_cookies(
