@@ -4,10 +4,13 @@ A local-first desktop platform for **authorised** web application security
 testing on Debian and Kali Linux, with a Claude Code (MCP) integration that runs
 under human approval.
 
-> **Status: early development.** This release is the foundation: projects, scope
-> rules, local storage and the scoped network layer. There are no traffic
-> features yet: no proxy, repeater or scanner. The MCP channel has one read-only
-> tool, `aegis_status`.
+> **Status: 0.10.0+ development (`b2-session-handling`).** Core proxy (HTTP/1.1 and
+> HTTP/2), intercept, match-and-replace, history search, Repeater with
+> environments, Access testing, Session handling (B2: cookie jar, login macros,
+> rules), Intruder, passive/active Scanner, Crawl, Sequencer, Organizer, HAR/Burp
+> XML interop, and Kiro / MCP (`aegis_status` & contract v1) are implemented.
+> Full Kali operator acceptance (A1 / R-xx) and native `aegis-desktop` packaging
+> remain pending.
 
 Use Aegis only against systems you have explicit permission to test.
 

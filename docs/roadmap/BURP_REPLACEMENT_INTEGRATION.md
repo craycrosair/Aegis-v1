@@ -26,9 +26,9 @@ Status words:
 | 4 | Repeater with variables | Implemented | `aegis-proxy/src/repeater.rs`, `core/src/environment.rs`, `store/src/environment.rs`, `tools/EnvironmentsPanel.tsx` | none |
 | 5 | Request groups and race sending | **Blocked** (B3) | Nothing in the tree; the single-packet HTTP/2 work was stopped by a platform safety check on 14 Dec 2026 | The research asks to "resolve the earlier safety stop". A safety stop is final and is not retried or worked around; B3 stays blocked (see §4) |
 | 6 | Intruder | Implemented | `aegis-proxy/src/intruder.rs` (`AttackType`: Sniper, BatteringRam, Pitchfork, ClusterBomb), cap `MAX_RUN_REQUESTS = 5_000` in `core/src/intruder.rs` | none |
-| 7 | Session handling (cookie jar, macros, validity rules) | Missing | No cookie jar, macro or session-rule code; Access roles are static header sets (`core/src/access.rs`) | none |
+| 7 | Session handling (cookie jar, macros, validity rules) | Implemented | `crates/aegis-core/src/session.rs`, `crates/aegis-proxy/src/session.rs`, `crates/aegis-store/src/session.rs`, `crates/aegis-model/src/session.rs`, `apps/desktop/src/tools/SessionView.tsx`; tests `crates/aegis-core/tests/live.rs`, `crates/aegis-store/tests/session.rs`, `SessionView.test.tsx` | Operator acceptance (R-04) pending |
 | 8 | Crawling | Partial | `core/src/crawl.rs`: breadth-first, `MAX_CRAWL_PAGES = 300`, `MAX_CRAWL_DEPTH = 10`; `proxy/src/crawl.rs` builds GET requests only; no JavaScript | none |
-| 9 | Authenticated scanning | Missing | No login recorder or replay | none |
+| 9 | Authenticated scanning | Partial | B2 session rules apply cookie jar, pre-send refresh, and validity-triggered login macros across Scanner, Crawl, Intruder, and Repeater (`core/src/session.rs`); automated browser login recorder (C3) remains planned | none |
 | 10 | Active scanning | Partial | 7 checks in `proxy/src/active.rs`. Engine probes selected exchanges at their own method (`core/src/scan.rs` `scan_active_inner`, `explicit`); the Scanner tab calls `scanActive(projectId)` with no ids, so the UI reaches only the GET-only broad scan. Insertion points are query and form-body values only (`active.rs` `insertion_points`). Failed probes are dropped with `Err(_) => continue`, so errors are invisible | Confirms the research; adds the silent error drop |
 | 11 | Send to Scanner | Partial | `App.tsx` calls `scanPassive(projectId, [row.id])` only; failures are not shown | none |
 | 12 | Passive scanning | Implemented | `aegis-proxy/src/passive.rs`, `MAX_SCAN_EXCHANGES = 20_000` | No consolidation of repeated issues across hosts beyond upsert by kind/host/path |
@@ -72,7 +72,7 @@ there. Order is by dependency, then by how often an ordinary engagement needs it
 | 1 | A1 | Kali acceptance run of the current build | — | Job written: [`docs/evidence/kali/KALI_JOB.md`](../evidence/kali/KALI_JOB.md). Held by the owner on 15 Dec 2026 until the build is useful to pentesters day to day; every R-xx stays NOT RUN until then |
 | 2 | A2 | Wire the scanner UI (active on selection, Send to Scanner active, errors shown) | — | Built (cloud checks); Kali NOT RUN |
 | 3 | B5 | HAR and Burp saved-items XML import/export; Burp issues XML export | — | Built (cloud checks); Kali NOT RUN |
-| 4 | B2 | Session handling: cookie jar, session rules, login macros, validity checks | — | Next |
+| 4 | B2 | Session handling: cookie jar, session rules, login macros, validity checks | — | Implemented (unit, integration & frontend tests pass); Kali operator acceptance (R-04) pending |
 | 5 | B1 | WebSocket message recording, history and replay | — | Planned |
 | 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Planned |
 | 7 | B6 | Temporary project, project bundle export/import, start-up config | — | Planned |
