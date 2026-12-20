@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The proxy end to end on loopback: real TLS on both sides, real HTTP/1.1
 //! and HTTP/2, the real egress layer and scope decisions.
 

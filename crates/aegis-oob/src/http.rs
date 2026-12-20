@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Reading just enough of an HTTP request to record a callback, and the fixed
 //! replies the server sends back. The server never acts on a request; it only
 //! notes that one arrived and for which host.

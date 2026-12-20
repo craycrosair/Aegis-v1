@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // How the operator likes the window: theme, density, guidance, the Kiro panel's
 // width and, per project, which tool and sub-tab were open. UI state only. It

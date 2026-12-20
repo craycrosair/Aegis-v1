@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # Kali/Debian environment setup for building and checking Aegis.
 # Installs missing system libraries, rustup, the Rust toolchain pinned by
 # rust-toolchain.toml, Node.js and the CI verification binaries. Everything it

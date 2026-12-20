@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Multi-role access testing. Requests from history are sent again as other
 //! users (or as nobody) by replacing the headers that say who is asking, and
 //! each answer is compared with the original one. Where a lower-privileged

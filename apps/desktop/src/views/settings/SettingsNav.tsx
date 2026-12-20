@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 import { useId, useRef, type KeyboardEvent } from "react";
 import { Icon } from "../../ui/Icon";
 import type { SettingsSectionDef, SettingsSectionId } from "./sections";

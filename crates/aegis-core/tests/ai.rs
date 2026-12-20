@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Kiro through the real engine, against a local model server that speaks the
 //! OpenAI chat API: model settings and keys, the cloud gate, tools reading the
 //! project, an action card that sends nothing until approved, approval bound

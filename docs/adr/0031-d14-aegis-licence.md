@@ -2,7 +2,7 @@
 
 Decision: D14 in the Aegis 1.0 master plan decision register
 
-Status: **Accepted**: approved by the owner on 14 December 2026
+Status: **Superseded** by [ADR-0040](0040-open-source-licence.md) on 20 December 2026 (Aegis is open source under Apache-2.0). Accepted by the owner on 14 December 2026.
 
 ## Decision
 

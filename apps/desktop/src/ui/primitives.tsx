@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { KiroMascot } from "../kiro/KiroMascot";
 import type { KiroMood } from "../kiro/mascot";

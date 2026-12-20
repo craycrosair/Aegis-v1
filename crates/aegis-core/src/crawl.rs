@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The crawl: a bounded, in-scope breadth-first walk of a site. It fetches a
 //! seed set of pages, follows the same-origin links each one holds, and keeps
 //! going until it runs out of links or hits the page cap. Every fetch goes

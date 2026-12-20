@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The intercepting proxy (`docs/WP3_DESIGN.md`, ADR-0010 to ADR-0016).
 //!
 //! The operator's browser connects to a loopback listener. A CONNECT to a

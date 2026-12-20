@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The listeners. DNS, HTTP and HTTPS record every callback they see; a
 //! loopback polling API hands the log to a client that knows the secret. The
 //! server only observes: it answers DNS so a lookup resolves and replies 200

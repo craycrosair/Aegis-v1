@@ -1,5 +1,5 @@
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name = "aegis-oob"
 description = "Self-hosted out-of-band (Collaborator-style) callback server for Aegis."

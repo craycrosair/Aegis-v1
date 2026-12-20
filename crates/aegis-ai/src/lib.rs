@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Kiro's side of a conversation with a model: building requests in the two
 //! wire formats Aegis supports, reading the answers, and running the tool loop.
 //!

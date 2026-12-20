@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Running an Intruder attack through the engine. The plan is built and
 //! checked in `aegis-proxy`; here each request is sent through Repeater's
 //! path, so the scope gate applies and every request is recorded in history

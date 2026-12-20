@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # Builds the unsigned local .deb (WP-10.3, M1). Runtime dependencies come from
 # dpkg-shlibdeps on the two shipped binaries, plus certutil (libnss3-tools),
 # which Aegis runs to put its CA into the dedicated browser profiles.
@@ -44,13 +44,18 @@ depends = [d.strip() for d in shlibs.split(",") if d.strip()] + ["libnss3-tools"
 overlay = {"bundle": {"linux": {"deb": {
     "depends": depends,
     "recommends": ["firefox-esr", "chromium"],
-    "section": "non-free/net",
+    # Free software since ADR-0040 (Apache-2.0); the brand assets ship
+    # unmodified under BRAND.md, which Debian treats like an upstream logo.
+    "section": "net",
     "priority": "optional",
     "files": {
         "/usr/bin/aegis-mcp": "../../../target/release/aegis-mcp",
         "/usr/bin/aegis-oob": "../../../target/release/aegis-oob",
         "/usr/share/doc/aegis/copyright": "../../../packaging/debian/copyright",
         "/usr/share/doc/aegis/THIRD_PARTY_NOTICES.md": "../../../THIRD_PARTY_NOTICES.md",
+        # Apache-2.0 section 4(d): the NOTICE travels with the binaries.
+        "/usr/share/doc/aegis/NOTICE": "../../../NOTICE",
+        "/usr/share/doc/aegis/BRAND.md": "../../../BRAND.md",
     },
 }}}}
 # Debian wants the changelog at usr/share/doc/<binary package>/changelog.gz.

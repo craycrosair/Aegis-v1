@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 """No-stub check (WP-0.1; acceptance AT-14).
 
 Fails when shipped code holds a stub, a debugging leftover or a marker of

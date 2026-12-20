@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // The Scanner screen's design contracts (D1 in the design plan): findings in a
 // keyboard table ordered by severity, the finding's own exchange shown beside

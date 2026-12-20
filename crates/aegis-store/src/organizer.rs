@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The Organizer: requests a tester set aside to work through. Each item keeps
 //! a reference to the exchange it was saved from and a copy of the key details,
 //! so it still reads if that exchange is later removed from history.

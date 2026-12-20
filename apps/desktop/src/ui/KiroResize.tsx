@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // The Kiro panel's left edge: drag it, or focus it and use the arrow keys, to
 // change the panel's width. The width is remembered on this machine.

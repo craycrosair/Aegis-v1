@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Running a Sequencer collection. The request is sent many times through the
 //! scope gate as Sequencer, a token is taken from each response, and the set
 //! is measured by the pure analysis in `aegis-proxy`. The run is bounded and

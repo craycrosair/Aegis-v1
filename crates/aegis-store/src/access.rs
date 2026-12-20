@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Access roles: for each role, the request headers that make a request come
 //! from that user, or from nobody. Replaying a request with each role's
 //! headers shows where the server does not check who is asking.

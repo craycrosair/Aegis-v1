@@ -6,7 +6,7 @@ members = ["crates/*", "apps/desktop/src-tauri"]
 version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
-license = "LicenseRef-Proprietary"
+license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]

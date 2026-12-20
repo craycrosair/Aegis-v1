@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Traffic and findings in other tools' formats (research work package B5,
 //! ADR-0024): HAR 1.2 and Burp's saved-items XML into and out of history, and
 //! findings as Burp's issues XML for tools such as DefectDojo.

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The only place Aegis starts other programs: `certutil` on an Aegis-owned
 //! NSS database, and the browsers. Arguments are passed as a list, never
 //! through a shell, and nothing is read from the program but `certutil`'s

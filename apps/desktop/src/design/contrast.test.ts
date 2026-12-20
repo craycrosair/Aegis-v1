@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // Holds both themes to WCAG 2.1 AA by reading the real token file: 4.5:1 for
 // text, 3:1 for marks and control outlines (1.4.3 and 1.4.11). A token change

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The passive scanner: it reads exchanges already in history and records the
 //! issues their responses reveal. It sends nothing, so it needs no scope gate;
 //! the active scanner, which does send, lives elsewhere.

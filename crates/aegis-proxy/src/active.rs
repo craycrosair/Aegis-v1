@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Active scan checks. Unlike the passive checks, these send crafted requests
 //! and read the answer, so the caller runs them through the scope gate and
 //! records each send. This module only builds the probes and reads the

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 
 /** Raw HTTP text with line numbers and light syntax colour. Text only: never parsed as HTML. */

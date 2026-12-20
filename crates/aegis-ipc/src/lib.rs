@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Agent IPC protocol types, framing, and socket path helpers.
 //!
 //! This crate performs framing and path resolution only; it never opens or binds sockets.

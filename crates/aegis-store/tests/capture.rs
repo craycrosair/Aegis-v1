@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! M1 capture: attempt-first recording with bodies, detail, full-text search
 //! and the new filters, intercept settings, Repeater tabs, and the upgrade of a
 //! version 1 project database.

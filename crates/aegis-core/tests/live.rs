@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! M1 through the real engine: CA lifecycle, the proxy of a project writing
 //! history, history search and detail with decoding, Intercept, Repeater and
 //! scope refusal, archive stopping the proxy, and projects kept apart.

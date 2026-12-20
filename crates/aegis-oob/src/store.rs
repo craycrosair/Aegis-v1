@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The record of callbacks the server has seen. It holds a bounded, in-memory
 //! log so a long-running server never grows without limit; the oldest entries
 //! fall off once the cap is reached. Nothing is written to disk.

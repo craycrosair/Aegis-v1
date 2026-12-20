@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";

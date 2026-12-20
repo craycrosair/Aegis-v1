@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # SR-28: prove what the delegation jail can and cannot reach.
 #
 # A stand-in `agy` is put first on PATH, so the unmodified wrapper runs it inside

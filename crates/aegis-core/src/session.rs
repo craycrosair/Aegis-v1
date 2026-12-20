@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Session handling engine (WP B2): per-project cookie jar, login/refresh
 //! macros with dynamic CSRF/token extraction, and session validity rules.
 //!

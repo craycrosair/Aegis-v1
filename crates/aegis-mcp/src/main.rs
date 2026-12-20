@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! `aegis-mcp`: MCP over stdio, forwarded to the running Aegis app.
 //!
 //! stdout carries the protocol, so logs go to stderr and never include tool

@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # M1 packaging: the `.deb` and lintian
 
 Built on 14 Dec 2026 from `65f4929` with `scripts/build-deb.sh`. See

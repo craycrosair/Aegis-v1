@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # AT-01: install
 
 Run on 14 Dec 2026 against `Aegis_0.2.0_amd64.deb`

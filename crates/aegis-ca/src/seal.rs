@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! XChaCha20-Poly1305 sealing and Argon2id key derivation.
 
 use argon2::{Algorithm, Argon2, Params, Version};

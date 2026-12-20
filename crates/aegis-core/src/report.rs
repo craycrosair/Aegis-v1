@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Scan reports. Turns the findings a project holds, with a summary of the
 //! hosts covered, into a self-contained HTML page or an XML document for
 //! archiving or sharing. The rendering is pure, so it is tested without a

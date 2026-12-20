@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The Organizer worklist: set a request aside with a title, note and state,
 //! and work through it. The request is saved from an exchange; the Organizer
 //! keeps a reference and a copy of the key details.

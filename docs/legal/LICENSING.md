@@ -1,66 +1,79 @@
 # Licensing and ownership
 
-Decision D14, final on 14 December 2026: Aegis is proprietary. All rights reserved.
-This page records what the repository and packages say, and what `scripts/check-licensing.sh`
-enforces. It is not legal advice. The EULA, the plugin distribution agreement and the export
-check get a lawyer's review before any commercial release.
+Decision [ADR-0040](../adr/0040-open-source-licence.md), 20 December 2026: Aegis is open
+source under the Apache License 2.0. It supersedes D14 (proprietary, ADR-0031). This page
+records what the repository and packages say, and what `scripts/check-licensing.sh`
+enforces. It is not legal advice.
 
-## What is proprietary
+## What is Apache-2.0
 
 Everything first-party: every Rust crate, the desktop frontend, the MCP bridge, scripts,
-tests, specifications, ADRs, design tokens, icons and packaging. The plugin SDK's licence is
-decision D17, which is still open; until it is decided the SDK is not published outside this
-repository.
+tests, specifications, ADRs, design tokens and packaging, and the plugin SDK when it exists.
+
+## What is not: brand assets
+
+The name "Aegis" and the Kiro mascot artwork are brand assets under
+[BRAND.md](../../BRAND.md), identified as `LicenseRef-Aegis-Brand`:
+
+- `apps/desktop/src/kiro/mascot.ts`, the artwork's one source (its SPDX line says
+  `LicenseRef-Aegis-Brand`);
+- `apps/desktop/src-tauri/icons/`, drawn from it (marked by `BRAND-ASSETS.md` there and by
+  its own stanza in `packaging/debian/copyright`).
+
+The code that draws, animates and themes Kiro is Apache-2.0.
 
 ## Holder and notices
 
-- **Holder:** `craycrosair`, the name the repository uses. Before commercial release the owner
-  confirms the legal name or business that holds the rights; if it changes, every notice
-  changes in one commit.
-- **Notice line:** `Copyright (c) 2026 craycrosair. All rights reserved.` It appears in
-  `LICENSE`, `README.md`, the Tauri bundle copyright and `/usr/share/doc/aegis/copyright`.
+- **Copyright line:** `Copyright 2026 The Aegis Authors`, in `NOTICE`, `README.md`, the Tauri
+  bundle copyright and `/usr/share/doc/aegis/copyright`. Contributors keep the copyright in
+  their contributions. The legal name behind the original work is still to be confirmed by
+  the owner; if it is added, every notice changes in one commit.
 - **Source files** start with two lines:
-  - `SPDX-FileCopyrightText: 2026 craycrosair`
-  - `SPDX-License-Identifier: LicenseRef-Proprietary`
+  - `SPDX-FileCopyrightText: 2026 The Aegis Authors`
+  - `SPDX-License-Identifier: Apache-2.0` (or `LicenseRef-Aegis-Brand` for brand artwork)
 
   Files that ts-rs generates in `apps/desktop/src/bindings/` are left as generated, because
   the bindings drift check compares them byte for byte.
 
 ## Manifests
 
-- The workspace `Cargo.toml` sets `license = "LicenseRef-Proprietary"` and `publish = false`;
-  every crate inherits both, and the fuzz crate sets them itself.
-- `apps/desktop/package.json` is `"private": true` and `"license": "UNLICENSED"`.
+- The workspace `Cargo.toml` sets `license = "Apache-2.0"` and `publish = false`; every
+  crate inherits both, and the fuzz crate sets them itself.
+- `apps/desktop/package.json` is `"private": true` and `"license": "Apache-2.0"`.
+- Nothing is published to crates.io or npm until that is decided separately.
 
-## Public repository
+## Contributions
 
-The repository is public so that CI runs. GitHub's Terms of Service let GitHub users view
-and fork public repositories on GitHub; that grants no right to use, modify or redistribute
-Aegis elsewhere. Making the repository private later does not recall forks or clones that
-already exist. Outside contributions are not accepted without a signed agreement.
+Inbound = outbound under Apache-2.0 section 5. Every commit carries a Developer Certificate of
+Origin `Signed-off-by` line; there is no contributor licence agreement
+([CONTRIBUTING.md](../../CONTRIBUTING.md)). Security reports go through GitHub's private
+vulnerability reporting ([SECURITY.md](../../SECURITY.md)).
 
 ## Third-party components
 
 `THIRD_PARTY_NOTICES.md` lists every component compiled into the shipped binaries and
 every npm package in the frontend bundle, with licence texts. `scripts/third-party-notices.py
---check` fails CI when it is out of date. `cargo deny` enforces the licence policy in
-`deny.toml`:
+--check` fails CI when it is out of date; it treats the workspace members as Aegis's own
+code. `cargo deny` enforces the licence policy in `deny.toml`:
 
-- Permissive licences are allowed.
+- Permissive licences (MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib, Unicode-3.0) are allowed.
 - MPL-2.0 is allowed for crates used unmodified. The notices name each one with its
   source location.
 - GPL, AGPL, SSPL, BUSL, Commons Clause, non-commercial licences and undeclared licences are
   denied. A dependency under any other licence needs an ADR before `deny.toml` changes.
+
+All of these are compatible with distributing Aegis as a whole under Apache-2.0.
 
 The `.deb` depends on Debian's WebKitGTK, GTK and libsoup packages and does not redistribute
 them. No fonts or AI models are bundled.
 
 ## What `check-licensing.sh` checks
 
-1. `LICENSE`, `README.md` and the Tauri bundle copyright carry the notice line, and `LICENSE`
-   says the software is proprietary.
-2. Every Cargo manifest uses the proprietary licence and cannot be published; the npm
-   package is private and `UNLICENSED`.
-3. No first-party file holds open-source licence text. The notices, lock files and this
-   folder are excepted.
-4. Every first-party source file carries the two SPDX lines in its first five lines.
+1. `LICENSE` is the Apache License 2.0 text; `NOTICE`, `BRAND.md`, `CONTRIBUTING.md` (with
+   DCO) and `SECURITY.md` exist; `README.md`, the Tauri bundle copyright and
+   `debian/copyright` carry the notice, and `debian/copyright` marks the brand assets.
+2. Every Cargo manifest is Apache-2.0 and cannot be published; the npm package is private
+   and Apache-2.0.
+3. No first-party file still carries a proprietary notice (ADRs keep their history).
+4. Every first-party source file carries the two SPDX lines in its first five lines, with
+   the brand identifier on the brand artwork.

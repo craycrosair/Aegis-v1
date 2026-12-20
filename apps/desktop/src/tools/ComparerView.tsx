@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Comparer: two items, compared by lines or by words. Items come from HTTP
 // history ("Send to Comparer") or are pasted.
 import { useId, useMemo, useState } from "react";

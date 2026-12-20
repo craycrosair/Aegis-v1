@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Burp Suite Pro replacement: research integrated against the code
 
 Baseline: the research report "Aegis vs Burp Suite Pro: replacement research" (15 Dec 2026),
@@ -108,7 +108,7 @@ tester uses every day. C1 moves the same `Engine` behind a socket later.
 | Chromium automation boundary | `aegis-browser` owns the DevTools controller; the exception goes in `scripts/check-boundaries.py` with its own ADR when C3 starts. |
 | Burp baseline runs | Need a Burp Pro licence on the Kali machine; only the owner can provide one. R-06..R-08 and R-13 cannot pass without it. |
 | BCheck subset legality | Open; D2's importer is not built until a licence or legal check is recorded. The Aegis check language is built regardless. |
-| Solo or team | Treated as solo for 1.0 (no team features), consistent with D14. |
+| Solo or team | Treated as solo for 1.0 (no team features). |
 
 ## 5. Delegation to Antigravity (agy)
 

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! A self-signed certificate for the HTTPS callback listener. The listener
 //! only needs to complete a handshake so a client's HTTPS callback is seen;
 //! clients do not verify it, so a self-signed leaf for the server's domain and

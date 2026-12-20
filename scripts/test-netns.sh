@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # Exercise public-address behaviour with no real network: the tests run in a new
 # network and mount namespace where "public" addresses live on loopback and
 # /etc/hosts is a test file. Needs unprivileged user namespaces (Kali), or run

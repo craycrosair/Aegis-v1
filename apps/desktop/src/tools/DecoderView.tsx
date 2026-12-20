@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Decoder: a chain of panes. Each pane's text can be encoded, decoded or
 // hashed into the pane below it. Everything runs in this window.
 import { useId, useRef, useState } from "react";
