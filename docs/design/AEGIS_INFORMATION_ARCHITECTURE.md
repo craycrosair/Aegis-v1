@@ -34,8 +34,8 @@ reads as the engagement does.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Top bar   Kiro·Aegis │ Project ▾ │                 Go to… Ctrl K │ Kiro Ctrl L│
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Tool bar  Dashboard │ Target Proxy Crawl │ Repeater Intruder Access Sequencer │
-│           Scanner Logger Organizer │ Decoder Comparer │ Projects Agents Settings│
+│ Tool bar  Dashboard │ Target Proxy Crawl │ Repeater Intruder Access Session   │
+│           Sequencer │ Scanner Logger Organizer │ Decoder Comparer │ Projects …  │
 ├──────────────────────────────────────────────────────────┬───────────────────┤
 │ Sub-tabs (Target: Site map, Scope; Proxy: Intercept, …)   │                   │
 │                                                          │  Kiro panel (D18) │
@@ -61,7 +61,7 @@ reads as the engagement does.
 |---|---|---|---|
 | Overview | Dashboard | all | no (shows "No project open" with the next step) |
 | Discover | Target (Site map, Scope), Proxy (Intercept, HTTP history, Match and replace, Proxy settings), Crawl | set up, discover | yes |
-| Test | Repeater, Intruder, Access, Sequencer | test | yes |
+| Test | Repeater, Intruder, Access, Session, Sequencer | test | yes |
 | Analyse | Scanner, Logger, Organizer | analyse, report | yes |
 | Utilities | Decoder, Comparer | any | no |
 | Workspace | Projects, Agents, Settings | any | no (Settings shows the app-level sections without a project) |
@@ -72,6 +72,11 @@ get their own icons (Sequencer, Comparer, Organizer, Decoder). A tab still appea
 tool ships, as D19 requires. Future tools take their place by stage: WebSockets history is a Proxy
 sub-tab; Findings with evidence, and Reports, join Analyse; Workflows and Plugins join
 Workspace when they ship.
+
+Session (session-handling rules, macros and the cookie jar) was added by the feature thread
+after this was written. It sits in Test beside Access, because both decide which identity a
+request is sent with. It moves Scanner to tenth place, out of reach of Ctrl+1 to Ctrl+9;
+Scanner stays one Ctrl+K search away.
 
 ## Getting anywhere
 

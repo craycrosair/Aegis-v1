@@ -35,6 +35,8 @@
     "allow-history-exchange",
     "allow-history-annotate",
     "allow-history-tags",
+    "allow-history-import",
+    "allow-history-export",
     "allow-organizer-remove",
     "allow-organizer-edit",
     "allow-organizer-items",
@@ -84,6 +86,17 @@
     "allow-ai-chat-clear",
     "allow-ai-action-decide",
     "allow-agent-share",
-    "allow-agent-shared"
+    "allow-agent-shared",
+    "allow-session-cookies",
+    "allow-session-cookie-save",
+    "allow-session-cookie-delete",
+    "allow-session-cookies-clear",
+    "allow-session-macros",
+    "allow-session-macro-save",
+    "allow-session-macro-delete",
+    "allow-session-macro-run",
+    "allow-session-rules",
+    "allow-session-rule-save",
+    "allow-session-rule-delete"
   ]
 }

@@ -39,6 +39,7 @@ also deferred Kali runs until the app is useful to pentesters. Those columns the
 | Repeater | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
 | Intruder | pass | pass | not tested by keyboard (behaviour: `IntruderView.test.tsx`) | pass (code read) | open |
 | Access | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
+| Session | pass | pass | not tested by keyboard (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
 | Sequencer | pass | pass | not tested by keyboard | pass (code read) | open |
 | Scanner | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
 | Logger | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`, history view) | pass (code read) | open |

@@ -33,6 +33,7 @@ import { formatBytes, formatTime, headerLines, startLine } from "./text";
 import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
+import { TrafficTransfer } from "./TrafficTransfer";
 
 const PAGE_SIZE = 200;
 const LIVE_POLL_MS = 2000;
@@ -899,6 +900,13 @@ export function HistoryView(props: {
           </button>
         )}
         <span className="grow" />
+        <TrafficTransfer
+          projectId={projectId}
+          shownIds={rows.map((r) => r.id)}
+          onImported={() => {
+            if (query !== null) void loadFirst(query);
+          }}
+        />
         <label className="checkbox-label">
           <input
             type="checkbox"

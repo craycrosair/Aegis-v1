@@ -93,10 +93,12 @@ pub struct AegisError {
 mod ai;
 mod capture;
 mod project;
+mod session;
 
 pub use ai::*;
 pub use capture::*;
 pub use project::*;
+pub use session::*;
 
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
+import type { HistoryImportReport } from "./bindings/HistoryImportReport";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
@@ -44,6 +45,10 @@ import type { ProjectId } from "./bindings/ProjectId";
 import type { ProjectSettings } from "./bindings/ProjectSettings";
 import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import type { ScopeVerdict } from "./bindings/ScopeVerdict";
+import type { SessionCookie } from "./bindings/SessionCookie";
+import type { SessionMacro } from "./bindings/SessionMacro";
+import type { SessionRule } from "./bindings/SessionRule";
+import type { MacroRunReport } from "./bindings/MacroRunReport";
 import type { SiteMap } from "./bindings/SiteMap";
 import type { TagCount } from "./bindings/TagCount";
 
@@ -310,8 +315,39 @@ export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });
 }
 
-/** Builds a scan report (findings + host summary) as HTML or XML text. */
-export function scanReport(id: ProjectId, project: string, format: "html" | "xml"): Promise<string> {
+/** Traffic formats history reads and writes. */
+export type TrafficFormat = "har" | "burp-xml";
+
+/**
+ * Records a HAR or Burp saved-items file in history as imported traffic, each
+ * exchange marked in or out of scope by today's rules. Nothing is sent.
+ */
+export function historyImport(
+  id: ProjectId,
+  text: string,
+  format?: TrafficFormat,
+): Promise<HistoryImportReport> {
+  return invoke<HistoryImportReport>("history_import", { id, format: format ?? null, text });
+}
+
+/** Writes the given exchanges, or the whole history, as HAR or Burp XML text. */
+export function historyExport(
+  id: ProjectId,
+  format: TrafficFormat,
+  exchangeIds?: number[],
+): Promise<string> {
+  return invoke<string>("history_export", { id, format, exchange_ids: exchangeIds ?? null });
+}
+
+/**
+ * Builds a scan report (findings + host summary) as HTML or XML text, or the
+ * findings alone as Burp issues XML for defect trackers.
+ */
+export function scanReport(
+  id: ProjectId,
+  project: string,
+  format: "html" | "xml" | "burp-issues",
+): Promise<string> {
   return invoke<string>("scan_report", { id, project, format });
 }
 
@@ -483,4 +519,50 @@ export function agentShare(id: ProjectId | null): Promise<ProjectId | null> {
 
 export function agentShared(): Promise<ProjectId | null> {
   return invoke<ProjectId | null>("agent_shared");
+}
+
+// Session handling (cookie jar, login macros, session rules).
+
+export function sessionCookies(id: ProjectId): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookies", { id });
+}
+
+export function sessionCookieSave(id: ProjectId, cookie: SessionCookie): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookie_save", { id, cookie });
+}
+
+export function sessionCookieDelete(id: ProjectId, cookieId: number): Promise<SessionCookie[]> {
+  return invoke<SessionCookie[]>("session_cookie_delete", { id, cookie_id: cookieId });
+}
+
+export function sessionCookiesClear(id: ProjectId): Promise<void> {
+  return invoke<void>("session_cookies_clear", { id });
+}
+
+export function sessionMacros(id: ProjectId): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macros", { id });
+}
+
+export function sessionMacroSave(id: ProjectId, item: SessionMacro): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macro_save", { id, item });
+}
+
+export function sessionMacroDelete(id: ProjectId, macroId: number): Promise<SessionMacro[]> {
+  return invoke<SessionMacro[]>("session_macro_delete", { id, macro_id: macroId });
+}
+
+export function sessionMacroRun(id: ProjectId, macroId: number): Promise<MacroRunReport> {
+  return invoke<MacroRunReport>("session_macro_run", { id, macro_id: macroId });
+}
+
+export function sessionRules(id: ProjectId): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rules", { id });
+}
+
+export function sessionRuleSave(id: ProjectId, rule: SessionRule): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rule_save", { id, rule });
+}
+
+export function sessionRuleDelete(id: ProjectId, ruleId: number): Promise<SessionRule[]> {
+  return invoke<SessionRule[]>("session_rule_delete", { id, rule_id: ruleId });
 }

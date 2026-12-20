@@ -109,6 +109,8 @@ fn main() -> ExitCode {
             commands::history_exchange,
             commands::history_annotate,
             commands::history_tags,
+            commands::history_import,
+            commands::history_export,
             commands::organizer_remove,
             commands::organizer_edit,
             commands::organizer_items,
@@ -159,6 +161,17 @@ fn main() -> ExitCode {
             commands::ai_action_decide,
             commands::agent_share,
             commands::agent_shared,
+            commands::session_cookies,
+            commands::session_cookie_save,
+            commands::session_cookie_delete,
+            commands::session_cookies_clear,
+            commands::session_macros,
+            commands::session_macro_save,
+            commands::session_macro_delete,
+            commands::session_macro_run,
+            commands::session_rules,
+            commands::session_rule_save,
+            commands::session_rule_delete,
         ])
         .setup(|app| {
             let aegis = data_dir().map_or_else(

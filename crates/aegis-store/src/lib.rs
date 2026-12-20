@@ -4,6 +4,7 @@
 
 mod access;
 mod annotation;
+mod audit;
 mod capture;
 mod db;
 mod environment;
@@ -12,6 +13,7 @@ mod match_rule;
 mod organizer;
 mod project_db;
 mod scan;
+mod session;
 mod sitemap;
 mod store;
 
@@ -20,6 +22,9 @@ pub use access::{
     MAX_ROLE_NAME_CHARS, MAX_ROLES, RoleHeader, valid_header_name,
 };
 pub use annotation::{Annotation, Highlight, MAX_COMMENT_CHARS, MAX_TAG_CHARS, MAX_TAGS, TagCount};
+pub use audit::{
+    AuditArchiveSummary, AuditVerification, DEFAULT_KEEP_LIVE_AUDIT_ENTRIES, MAX_LIVE_AUDIT_ENTRIES,
+};
 pub use capture::{
     CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, InterceptSettings,
     PROJECT_BODY_CAP, RepeaterProtocol, RepeaterTab, StoredBody,
@@ -37,6 +42,10 @@ pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
 pub use scan::NewFinding;
+pub use session::{
+    MAX_COOKIES, MAX_MACRO_STEPS, MAX_MACROS, MAX_SESSION_RULES, MAX_STEP_EXTRACTORS,
+    normalize_cookie, normalize_macro, normalize_rule,
+};
 pub use sitemap::MAX_SITE_MAP_ENTRIES;
 pub use store::{AuditActor, AuditEntry, AuditEvent, AuditOutcome, Store};
 

@@ -39,6 +39,7 @@ const PATHS = {
   keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10",
   theme: "M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z",
   back: "M15 6l-6 6 6 6",
+  session: "M4 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0zM12 12h9M17 12v3M20 12v2",
   command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
 } as const;
 

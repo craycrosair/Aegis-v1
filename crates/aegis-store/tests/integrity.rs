@@ -152,3 +152,22 @@ fn a_data_directory_is_used_by_one_store_at_a_time() {
         1
     );
 }
+
+#[test]
+fn symlink_lock_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(
+        &root,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+    )
+    .unwrap();
+    let target = dir.path().join("outside");
+    std::fs::write(&target, b"").unwrap();
+    std::os::unix::fs::symlink(&target, root.join("lock")).unwrap();
+    assert!(matches!(
+        Store::open(&root),
+        Err(StoreError::UnsafePermissions)
+    ));
+}

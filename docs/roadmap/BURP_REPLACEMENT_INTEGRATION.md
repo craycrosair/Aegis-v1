@@ -41,7 +41,7 @@ Status words:
 | 19 | Extensions | Missing | No runtime; `wasmtime` not a dependency | Decided in ADR-0039 (Accepted) |
 | 20 | Headless engine daemon / CLI | Missing | The engine lives in the Tauri process (`apps/desktop/src-tauri`); `aegis-ipc` is the agent socket only | none |
 | 21 | MCP and AI | Implemented | `crates/aegis-mcp`, `crates/aegis-ai`, Kiro panel (`apps/desktop/src/kiro`) | none |
-| 22 | Burp data interop, HAR, upstream proxy | Missing | No HAR or Burp XML reader or writer; no upstream proxy in `aegis-net` | none |
+| 22 | Burp data interop, HAR, upstream proxy | Partial | HAR 1.2 and Burp saved-items XML import and export, and Burp issues XML export, built in B5 (`crates/aegis-core/src/interop.rs`). No upstream proxy in `aegis-net` (B4) | `crates/aegis-core/tests/interop.rs` |
 | 23 | Reporting | Partial | `core/src/report.rs`: HTML and XML (own schema). No Burp issues XML schema, no Markdown/DOCX, no CVSS | none |
 | 24 | Project lifecycle | Partial | One SQLite database per project (`store/src/project_db.rs`); no temporary project, no bundle export/import, no start-up config | none |
 | 25 | Kali verification | Missing for ≥ 0.3.0 | `docs/evidence/M1/results.md`: AT-01 partial, AT-02..AT-13 NEEDS-OPERATOR; nothing after 0.2.0 driven on Kali | none |
@@ -69,9 +69,9 @@ there. Order is by dependency, then by how often an ordinary engagement needs it
 
 | Order | WP | Title | Depends on | Status |
 |---|---|---|---|---|
-| 1 | A1 | Kali acceptance run of the current build | — | Job written: [`docs/evidence/kali/KALI_JOB.md`](../evidence/kali/KALI_JOB.md); waits on the operator |
-| 2 | A2 | Wire the scanner UI (active on selection, Send to Scanner active, errors shown) | — | Building |
-| 3 | B5 | HAR and Burp saved-items XML import/export; Burp issues XML export | — | Next |
+| 1 | A1 | Kali acceptance run of the current build | — | Job written: [`docs/evidence/kali/KALI_JOB.md`](../evidence/kali/KALI_JOB.md). Held by the owner on 15 Dec 2026 until the build is useful to pentesters day to day; every R-xx stays NOT RUN until then |
+| 2 | A2 | Wire the scanner UI (active on selection, Send to Scanner active, errors shown) | — | Built (cloud checks); Kali NOT RUN |
+| 3 | B5 | HAR and Burp saved-items XML import/export; Burp issues XML export | — | Built (cloud checks); Kali NOT RUN |
 | 4 | B2 | Session handling: cookie jar, session rules, login macros, validity checks | — | Next |
 | 5 | B1 | WebSocket message recording, history and replay | — | Planned |
 | 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Planned |

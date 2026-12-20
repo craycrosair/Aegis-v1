@@ -50,7 +50,9 @@ EXTERNAL = {
     "aegis-oob": "rcgen rustls serde serde_json thiserror tokio tokio-rustls tracing"
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
-    "aegis-core": "serde serde_json sha2 tempfile tokio tracing",
+    # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
+    # pull parser that never expands DTD entities; no I/O of their own).
+    "aegis-core": "base64 quick-xml serde serde_json sha2 tempfile tokio tracing",
     "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
     "aegis-http": "brotli-decompressor flate2 proptest thiserror tokio",

@@ -14,20 +14,22 @@ use aegis_model::{
     AiProviderKind, AiSettings, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind,
     BrowserStatus, CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView,
     CrawlReport, EnvVariable, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
-    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, Highlight, HistoryPage,
-    HistoryQuery, HistoryRow, HistorySource, HostKind, ImportPreview, ImportedRequest,
-    IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MatchRule,
+    ExchangeView, ExtractedVar, HeldDecision, HeldDetail, HeldDirection, HeldItem, Highlight,
+    HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind,
+    ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport,
+    IntruderRow, MacroExtractSource, MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule,
     MatchTarget, MatchTestResult, MessageView, OrganizerItem, OrganizerState, PayloadRule,
     PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
     ScanError, ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
-    SequencerConfig, SequencerReport, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
+    SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 86], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 97], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -130,6 +132,10 @@ fn generate_bindings() -> Result<[(&'static str, String); 86], ts_rs::ExportErro
         ("HeldDetail.ts", HeldDetail::export_to_string(&cfg)?),
         ("HeldDirection.ts", HeldDirection::export_to_string(&cfg)?),
         ("HeldItem.ts", HeldItem::export_to_string(&cfg)?),
+        (
+            "HistoryImportReport.ts",
+            HistoryImportReport::export_to_string(&cfg)?,
+        ),
         ("HistoryPage.ts", HistoryPage::export_to_string(&cfg)?),
         ("HistoryQuery.ts", HistoryQuery::export_to_string(&cfg)?),
         ("HistoryRow.ts", HistoryRow::export_to_string(&cfg)?),
@@ -149,6 +155,28 @@ fn generate_bindings() -> Result<[(&'static str, String); 86], ts_rs::ExportErro
             "RepeaterVersion.ts",
             RepeaterVersion::export_to_string(&cfg)?,
         ),
+        ("SessionCookie.ts", SessionCookie::export_to_string(&cfg)?),
+        (
+            "MacroExtractSource.ts",
+            MacroExtractSource::export_to_string(&cfg)?,
+        ),
+        ("MacroExtractor.ts", MacroExtractor::export_to_string(&cfg)?),
+        (
+            "SessionMacroStep.ts",
+            SessionMacroStep::export_to_string(&cfg)?,
+        ),
+        ("SessionMacro.ts", SessionMacro::export_to_string(&cfg)?),
+        (
+            "SessionValidityCheck.ts",
+            SessionValidityCheck::export_to_string(&cfg)?,
+        ),
+        ("SessionRule.ts", SessionRule::export_to_string(&cfg)?),
+        ("ExtractedVar.ts", ExtractedVar::export_to_string(&cfg)?),
+        (
+            "MacroStepOutcome.ts",
+            MacroStepOutcome::export_to_string(&cfg)?,
+        ),
+        ("MacroRunReport.ts", MacroRunReport::export_to_string(&cfg)?),
     ])
 }
 

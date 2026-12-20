@@ -47,17 +47,18 @@ names as the quality bar.
 
 ## The same measures on the work branch
 
-Measured on `claude/project-thread-rweytu` on 15 December 2026, after the design work and the
-feature thread's scanner changes it is based on. Sizes therefore include both.
+Measured on `claude/project-thread-rweytu` on 20 December 2026, after the design work and the
+feature thread's work it is merged with (scanner queue, HAR and Burp XML transfer, the Session
+tool). Sizes therefore include both.
 
 | Measure | 3ae35d4 | Work branch | How |
 |---|---|---|---|
-| Production CSS | 55.93 kB (10.21 kB gzip) | 63.10 kB (11.57 kB gzip) | `npm run build` |
-| Production JS | 472.28 kB (130.56 kB gzip) | 497.36 kB (138.23 kB gzip) | `npm run build` |
+| Production CSS | 55.93 kB (10.21 kB gzip) | 63.30 kB (11.61 kB gzip) | `npm run build` |
+| Production JS | 472.28 kB (130.56 kB gzip) | 519.83 kB (142.89 kB gzip) | `npm run build` |
 | Runtime dependencies | 3 | 3 | `package.json` |
 | Tab stops from the top bar to the open tool | 19 | 4 (project picker, Go to, Kiro, the tool bar) | the tool bar is one tab stop with arrow keys |
 | Global keyboard shortcuts | 2 | 7 entries in the registry (Ctrl+K, Ctrl+1–9, Ctrl+comma, Alt+Left, Ctrl+L, Esc, Ctrl+/ or F1) | `ui/shortcuts.tsx` |
-| Command palette entries | 17 destinations | 30 plus one per project and the history search (16 tools, 6 sub-tabs, 8 actions) | `paletteItems` in `App.tsx` |
+| Command palette entries | 17 destinations | 31 plus one per project and the history search (17 tools, 6 sub-tabs, 8 actions) | `paletteItems` in `App.tsx` |
 | Themes | 1 | 2 plus "match the system" | `design/tokens.css` |
 | Undefined custom properties read | 17 | 0 | `design/tokens-only.test.ts` |
 | Hard-coded colours outside the token file | 32 | 0 | `design/tokens-only.test.ts` |

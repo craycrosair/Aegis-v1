@@ -467,8 +467,9 @@ impl Egress {
             let (scope, settings, early) = current(policy).await?;
             scope.admit(&destination)?;
             let host = destination.host().to_string();
+            let project = scope.project().clone();
             let queue = async {
-                self.rate.wait(&host, settings.rate_per_sec).await;
+                self.rate.wait(&project, &host, settings.rate_per_sec).await;
                 // Taken after the rate wait, so a slow host holds no slot.
                 self.connections
                     .acquire()

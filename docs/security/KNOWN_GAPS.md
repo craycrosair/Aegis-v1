@@ -1,15 +1,15 @@
 # Known security gaps
 
-Tracked as issues in the private tracker. **SEC-3 and SEC-5 are not solved; SEC-4 is an accepted risk for 1.0.** Detail,
+Tracked as issues in the private tracker. **SEC-5 (OCSP/CRL checking) remains unimplemented and is now visibly disclosed in Settings → Security; SEC-4 is an accepted risk for 1.0.** Detail,
 options and acceptance conditions are in each issue.
 
 | ID | Gap | Decide or fix by | Issue |
 |---|---|---|---|
-| SEC-1 | Revoking scope did not stop a request that had passed its last check | **Fixed; accepted by the owner on 2026-12-14** as independently reviewed. Follow-ups F3, F5, F6 and F7 stay open below | #1 (private tracker) |
+| SEC-1 | Revoking scope did not stop a request that had passed its last check | **Fixed; accepted by the owner on 2026-12-14** as independently reviewed. Follow-ups F3 and F5 fixed; F6 and F7 stay open below | #1 (private tracker) |
 | SEC-2 | Subdomain rules accepted public suffixes such as `co.uk` | **Fixed** (see below); limits remain | #2 (private tracker) |
-| SEC-3 | Audit log has no rotation and is not tamper-evident | before WP-5 | #3 (private tracker) |
+| SEC-3 | Audit log has no rotation and is not tamper-evident | **Fixed** (`app_0002.sql`, SHA-256 hash chain + bounded JSONL rotation archives + startup verification in `aegis-store`) | #3 (private tracker) |
 | SEC-4 | Databases are not encrypted at rest | **Accepted risk for 1.0** by decision D5 (14 Dec 2026): rely on disk encryption; encrypted project archives come with M3; SQLCipher is evaluated for 1.1 | #4 (private tracker) |
-| SEC-5 | TLS certificate revocation is not checked | Not checked in M1 ([ADR-0015](../adr/0015-certificate-revocation-documented-limitation.md)); revocation checking is planned in WP-3.1 rest | #5 (private tracker) |
+| SEC-5 | TLS certificate revocation is not checked | Not checked in M1 ([ADR-0015](../adr/0015-certificate-revocation-documented-limitation.md)); limitation visibly disclosed in Settings → Security | #5 (private tracker) |
 
 ## SEC-1 blocker (lifted 2026-12-14)
 
@@ -38,8 +38,8 @@ Not silently closed; no GitHub issue has been opened for them yet.
 
 | ID | Item | Priority | Decide or fix by |
 |---|---|---|---|
-| F3 | The data-directory lock is advisory `flock`: unreliable on network filesystems; racing creators of `lock` can see `Io` instead of `InUse` (fails closed); opened without `O_NOFOLLOW`. Document network filesystems as unsupported, then harden. | Low | before the app is offered for use on shared storage |
-| F5 | The rate limiter is keyed by host only, so one project's slow rate delays another project's requests to the same host (availability only). Key it by project and host. | Low | WP-3 (many projects, one engine) |
+| F3 | The data-directory lock is advisory `flock`: unreliable on network filesystems; racing creators of `lock` can see `Io` instead of `InUse` (fails closed); opened without `O_NOFOLLOW`. Document network filesystems as unsupported, then harden. | **Fixed (hardened + documented)** | Lock open now verifies `(dev, ino)` and `0600` regular-file metadata on the opened handle (`store.rs`); network filesystems (NFS, SMB) are documented as unsupported in Settings → Security |
+| F5 | The rate limiter is keyed by host only, so one project's slow rate delays another project's requests to the same host (availability only). Key it by project and host. | **Fixed** | `RateLimiter` (`aegis-net/src/limit.rs`) is now keyed by `(ProjectId, host)` |
 | F6 | A `Revoked` result drops earlier redirect hops; `timeout_secs` is read once per `send`. The caller that records history must record the attempt before sending. | Info | WP-3, with the history recorder |
 | F7 | The regression test asserts only `is_err()`. Unchanged by the owner's rule; case 1 (`a_rule_removed_after_authorisation_connects_nowhere`) asserts more. | Info | none unless the owner lifts the rule |
 | Policy reads | **Implemented 2026-12-09, awaiting the owner's acceptance** ([record](SEC-1-POLICY-READS.md#implementation-2026-12-09)): async `Policy::current`, blocking pool inside `ProjectPolicy`, bounded at 8. Uncommitted. | Medium (latency) | owner acceptance before the first production caller of `Egress::send` |
@@ -97,4 +97,5 @@ deliberate gap with a reason, not an oversight.
 |---|---|---|
 | Out-of-band (Collaborator) | The callback **server** ships complete and standalone (`aegis-oob`, [ADR-0037](../adr/0037-out-of-band-callback-server.md)). The **client** (payload injection, polling, correlation) is not yet wired into the app. | Decided 15 Dec 2026: [ADR-0038](../adr/0038-out-of-band-client-egress.md) **Accepted**, option A through the existing `Egress::service_call` path. Being built as work package C4; not shipped in a release until its independent review is recorded. |
 | Extensions | No extension runtime. Burp loads BApp/Montoya extensions; Aegis loads none. | Decided 15 Dec 2026: [ADR-0039](../adr/0039-extension-runtime.md) **Accepted** (Wasmtime components, no WASI, deny-by-default grants). Work package D1; off by default and out of release notes until independently reviewed. |
+| Burp project files | Aegis reads and writes HAR, Burp saved-items XML and Burp issues XML, not Burp's binary `.burp` project files. | The `.burp` format is proprietary and undocumented; the XML exports cover moving traffic and findings between the tools. |
 | Race sending | No Repeater groups, no HTTP/2 single-packet or HTTP/1.1 last-byte-sync sending. | The single-packet work was stopped by a platform safety check on 14 Dec 2026. That stop is final: it is not retried or routed around. Work package B3 stays blocked. |

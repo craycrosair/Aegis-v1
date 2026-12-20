@@ -12,10 +12,11 @@ use aegis_model::{
     AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiModelInput, AiSettings,
     BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig,
-    IntruderReport, MatchRule, MatchTestResult, OrganizerItem, OrganizerState, Project,
-    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
-    ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SiteMap, TagCount,
+    HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
+    ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
+    OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
+    RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
 };
 use tauri::State;
 
@@ -738,7 +739,32 @@ pub(crate) async fn organizer_remove(
     aegis.organizer_remove(&id, item_id).await
 }
 
-/// Builds a scan report (the findings and a host summary) as HTML or XML text.
+/// Records a HAR or Burp saved-items file in history as imported traffic.
+/// `format` is `"har"`, `"burp-xml"` or absent to detect it. Nothing is sent.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_import(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    format: Option<String>,
+    text: String,
+) -> Result<HistoryImportReport, AegisError> {
+    aegis.history_import(&id, format, text).await
+}
+
+/// Writes the given exchanges, or the whole history, as HAR (`"har"`) or
+/// Burp saved-items XML (`"burp-xml"`).
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_export(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_ids: Option<Vec<i64>>,
+    format: String,
+) -> Result<String, AegisError> {
+    aegis.history_export(&id, exchange_ids, format).await
+}
+
+/// Builds a scan report (the findings and a host summary) as HTML or XML text,
+/// or the findings alone as Burp issues XML (`"burp-issues"`).
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_report(
     aegis: State<'_, Aegis>,
@@ -747,4 +773,99 @@ pub(crate) async fn scan_report(
     format: String,
 ) -> Result<String, AegisError> {
     aegis.scan_report(&id, project, format).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookies(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookies(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookie_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    cookie: SessionCookie,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookie_save(&id, cookie)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookie_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    cookie_id: i64,
+) -> Result<Vec<SessionCookie>, AegisError> {
+    run(aegis, move |a| a.session_cookie_delete(&id, cookie_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_cookies_clear(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<(), AegisError> {
+    run(aegis, move |a| a.session_cookies_clear(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macros(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macros(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    item: SessionMacro,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macro_save(&id, item)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    macro_id: i64,
+) -> Result<Vec<SessionMacro>, AegisError> {
+    run(aegis, move |a| a.session_macro_delete(&id, macro_id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_macro_run(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    macro_id: i64,
+) -> Result<MacroRunReport, AegisError> {
+    aegis.session_macro_run(&id, macro_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rules(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rules(&id)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rule_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rule: SessionRule,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rule_save(&id, rule)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn session_rule_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rule_id: i64,
+) -> Result<Vec<SessionRule>, AegisError> {
+    run(aegis, move |a| a.session_rule_delete(&id, rule_id)).await
 }

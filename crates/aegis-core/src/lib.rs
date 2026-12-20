@@ -12,6 +12,7 @@ mod capture;
 mod crawl;
 mod environment;
 mod import;
+mod interop;
 mod intruder;
 mod live;
 mod organizer;
@@ -19,6 +20,7 @@ mod policy;
 mod report;
 mod scan;
 mod sequencer;
+mod session;
 
 use std::{
     collections::HashMap,

@@ -74,6 +74,8 @@ dependencies = [
  "aegis-proxy",
  "aegis-scope",
  "aegis-store",
+ "base64 0.23.1",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -14,11 +14,13 @@ use crate::error::{StoreError, map_sqlite_err};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(crate) const APP_SCHEMA_VERSION: i32 = 1;
-pub(crate) const PROJECT_SCHEMA_VERSION: i32 = 9;
+pub(crate) const APP_SCHEMA_VERSION: i32 = 2;
+pub(crate) const PROJECT_SCHEMA_VERSION: i32 = 10;
 
-pub(crate) const APP_MIGRATIONS: &[(i32, &str)] =
-    &[(1, include_str!("../migrations/app_0001.sql"))];
+pub(crate) const APP_MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/app_0001.sql")),
+    (2, include_str!("../migrations/app_0002.sql")),
+];
 
 pub(crate) const PROJECT_MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/project_0001.sql")),
@@ -30,6 +32,7 @@ pub(crate) const PROJECT_MIGRATIONS: &[(i32, &str)] = &[
     (7, include_str!("../migrations/project_0007.sql")),
     (8, include_str!("../migrations/project_0008.sql")),
     (9, include_str!("../migrations/project_0009.sql")),
+    (10, include_str!("../migrations/project_0010.sql")),
 ];
 
 pub(crate) fn now_millis() -> Result<i64, StoreError> {

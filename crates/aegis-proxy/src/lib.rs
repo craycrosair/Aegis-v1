@@ -30,6 +30,7 @@ mod record;
 pub mod repeater;
 mod rewrite;
 mod sequencer;
+pub mod session;
 mod tunnel;
 
 use std::collections::HashMap;

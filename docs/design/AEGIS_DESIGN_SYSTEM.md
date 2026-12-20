@@ -115,7 +115,7 @@ All of them have forced-colours rules in `ui/components.css`.
 ## Shell rules
 
 - **Tool bar order by stage** (D19 kept: each tool is still its own top-level tab):
-  Dashboard | Target, Proxy, Crawl | Repeater, Intruder, Access, Sequencer | Scanner, Logger,
+  Dashboard | Target, Proxy, Crawl | Repeater, Intruder, Access, Session, Sequencer | Scanner, Logger,
   Organizer | Decoder, Comparer | Projects, Agents, Settings. Dividers mark the stages.
 - The tool bar is one tab stop. The arrow keys, Home and End move along it, skipping
   disabled tools.
