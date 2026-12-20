@@ -64,7 +64,7 @@ tool). Sizes therefore include both.
 | Hard-coded colours outside the token file | 32 | 0 | `design/tokens-only.test.ts` |
 | "Send to" handlers that drop errors | 4 of 7 | 0 | `App.tsx` |
 | UI state kept across restarts | none | theme, density, guidance, Kiro width, and per project the open tool and the Proxy and Target sub-tabs | `ui/preferences.ts` |
-| Raw pixel spacing outside the scale | 65 | not remeasured | left for the spacing sweep (agy brief 1 in the plan) |
+| Raw pixel spacing outside the scale | 65 | 37, all 1, 2, 3 or 6 px nudges (none larger) | `design/tokens-only.test.ts` |
 
 ## What already works and must be preserved
 

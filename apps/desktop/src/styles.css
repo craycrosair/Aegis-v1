@@ -442,7 +442,7 @@ body {
   background-repeat: no-repeat;
   background-size: 4px 4px;
   cursor: pointer;
-  padding-right: 24px;
+  padding-right: var(--space-6);
 }
 
 .text-input:hover:not(:disabled),
@@ -486,7 +486,7 @@ input[type="radio"] {
   display: inline-flex;
   font-size: var(--text-xs);
   font-weight: 600;
-  gap: 4px;
+  gap: var(--space-1);
   line-height: 16px;
   padding: 0 6px;
   white-space: nowrap;
@@ -528,7 +528,7 @@ input[type="radio"] {
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
 }
 
 .segmented {
@@ -564,7 +564,7 @@ input[type="radio"] {
   align-items: center;
   display: inline-flex;
   font-weight: 500;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .status-listening { color: var(--status-ok); }
@@ -1672,7 +1672,7 @@ input[type="radio"] {
   font-weight: 700;
   line-height: 18px;
   min-width: 18px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   text-align: center;
 }
 

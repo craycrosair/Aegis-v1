@@ -460,7 +460,7 @@ tr.selected td { background: var(--accent-dim); }
 .intruder-target {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: flex-end;
 }
 .intruder-check {
@@ -472,8 +472,8 @@ tr.selected td { background: var(--accent-dim); }
 .intruder-row-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 .intruder-template {
   width: 100%;
@@ -481,39 +481,39 @@ tr.selected td { background: var(--accent-dim); }
 }
 .intruder-grep {
   display: flex;
-  gap: 16px;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 .intruder-grep-opts {
   display: flex;
-  gap: 18px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  margin-top: 10px;
+  margin-top: var(--space-3);
 }
 .intruder-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin: 16px 0;
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
 }
 .intruder-set {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 12px;
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 .intruder-numbers {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
   align-items: flex-end;
 }
 .intruder-rules {
-  margin-top: 10px;
+  margin-top: var(--space-3);
 }
 .intruder-rule {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   margin-bottom: 6px;
 }
@@ -522,20 +522,20 @@ tr.selected td { background: var(--accent-dim); }
 .scanner-view {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--space-3);
+  padding: var(--space-4);
   height: 100%;
   box-sizing: border-box;
 }
 .scanner-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .scanner-counts {
   display: inline-flex;
-  gap: 8px;
+  gap: var(--space-2);
   margin-left: auto;
 }
 .scanner-pill {
@@ -568,7 +568,7 @@ tr.selected td { background: var(--accent-dim); }
 .scanner-dot.sev-info { background: var(--sev-info); }
 .scanner-body {
   display: flex;
-  gap: 14px;
+  gap: var(--space-4);
   min-height: 0;
   flex: 1;
 }
@@ -585,20 +585,20 @@ tr.selected td { background: var(--accent-dim); }
 .scanner-detail {
   flex: 1 1 40%;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
 .scanner-detail dt {
   font-weight: 600;
-  margin-top: 10px;
+  margin-top: var(--space-3);
 }
 .scanner-detail dd {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
 }
 .scanner-sev-line {
   font-size: 13px;
-  margin: 2px 0 8px;
+  margin: 2px 0 var(--space-2);
 }
 
 /* Sequencer */
@@ -762,7 +762,7 @@ tr.selected td { background: var(--accent-dim); }
 .session-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .session-report {

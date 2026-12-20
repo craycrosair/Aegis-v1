@@ -31,6 +31,24 @@ describe("tokens only", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("spaces with the 4px scale, leaving only small optical nudges as raw pixels", () => {
+    // Padding, margin and gap use --space-*; raw values are allowed only below
+    // one step of the scale (1, 2, 3 and 6 px) for chips, badges and hairlines.
+    const allowed = /^(0|auto|inherit|-?[1236]px|var\(--space-[0-9]+\)|calc\(.*\)|[0-9.]+(%|vh|vw))$/;
+    const offenders: string[] = [];
+    for (const [file, raw] of css) {
+      if (file === "./tokens.css" || file.endsWith("/design/tokens.css")) continue;
+      const text = raw.replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const m of text.matchAll(/^\s*((?:padding|margin|gap|row-gap|column-gap)[a-z-]*)\s*:\s*([^;]+);/gm)) {
+        const value = (m[2] ?? "").replace(/\s*!important$/, "");
+        for (const part of value.split(/\s+(?![^(]*\))/)) {
+          if (!allowed.test(part)) offenders.push(`${file}: ${m[1] ?? ""}: ${value}`);
+        }
+      }
+    }
+    expect([...new Set(offenders)]).toEqual([]);
+  });
+
   it("reads only custom properties that something defines", () => {
     const defined = new Set<string>();
     const read = new Map<string, string>();

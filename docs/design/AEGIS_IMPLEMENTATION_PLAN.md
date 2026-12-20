@@ -121,7 +121,10 @@ These stay listed so nothing is forgotten, and none is offered or run until then
 directly. For later work on the Kali machine, these briefs fit agy (ADR-0008, run only through
 `scripts/agy-delegate.sh`; Claude reviews the patch and runs the tests):
 
-1. **Raw spacing sweep (VS-4):** replace raw pixel padding, margin and gap values in
+1. **Raw spacing sweep (VS-4), done here on 20 December without agy:** 29 declarations moved
+   onto `--space-*` (10, 14 and 18 px snapped to the nearest step, 5 and 7 px to 4 and 8);
+   the rest are 1, 2, 3 or 6 px optical nudges, which `design/tokens-only.test.ts` allows and
+   nothing larger. Original brief: replace raw pixel padding, margin and gap values in
    `styles.css` and `tools/workbench.css` with the `--space-*` scale where the value is on the
    scale; list the ones that are not. Brief names `docs/design/AEGIS_DESIGN_SYSTEM.md`.
 2. **Component catalogue page:** a dev-only route rendering every `ui/` component in every
