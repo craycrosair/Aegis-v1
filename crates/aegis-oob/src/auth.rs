@@ -12,7 +12,8 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use sha2::{Digest, Sha256};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 
 /// Protocol label, bound into every MAC.
 pub const LABEL: &str = "aegis-oob/1";
@@ -20,67 +21,82 @@ pub const LABEL: &str = "aegis-oob/1";
 const CHALLENGE_TTL: Duration = Duration::from_secs(30);
 /// Outstanding nonces kept; the oldest goes first.
 const MAX_CHALLENGES: usize = 64;
+/// The shortest secret accepted: 32 characters (re-review check C-2), since
+/// `/challenge` answers anyone who reaches the poll port and so lets a local
+/// program collect MACs to guess a short secret offline.
+pub const MIN_SECRET: usize = 32;
 
-/// HMAC-SHA256 (RFC 2104).
-#[must_use]
-pub fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    if key.len() > 64 {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let pad = |byte: u8| block.map(|b| b ^ byte);
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(0x5c))
-        .chain_update(inner)
+fn mac(secret: &str, message: &[u8]) -> Hmac<Sha256> {
+    // HMAC takes a key of any length, so this cannot fail.
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes())
+        .unwrap_or_else(|_| unreachable!("HMAC accepts keys of any length"));
+    mac.update(message);
+    mac
+}
+
+fn sign(secret: &str, message: &[u8]) -> String {
+    mac(secret, message)
         .finalize()
-        .into()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
-#[must_use]
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// Checks a hex MAC over `message` in constant time (the crate's check).
+fn verify(secret: &str, message: &[u8], hex: &str) -> bool {
+    let Some(bytes) = unhex(hex) else {
+        return false;
+    };
+    mac(secret, message).verify_slice(&bytes).is_ok()
 }
 
-/// Equal in time that does not depend on where the values differ.
-#[must_use]
-pub fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
+fn unhex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() != 64 || !hex.is_ascii() {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
+}
+
+fn server_message(client: &str, server: &str) -> Vec<u8> {
+    format!("{LABEL} server\n{client}\n{server}").into_bytes()
+}
+
+fn client_message(client: &str, server: &str, target: &str) -> Vec<u8> {
+    format!("{LABEL} client\n{client}\n{server}\n{target}").into_bytes()
+}
+
+fn page_message(server: &str, body: &[u8]) -> Vec<u8> {
+    let mut message = format!("{LABEL} page\n{server}\n").into_bytes();
+    message.extend_from_slice(body);
+    message
 }
 
 /// The server's proof for a challenge.
 #[must_use]
 pub fn server_proof(secret: &str, client: &str, server: &str) -> String {
-    hex(&hmac(
-        secret.as_bytes(),
-        format!("{LABEL} server\n{client}\n{server}").as_bytes(),
-    ))
+    sign(secret, &server_message(client, server))
 }
 
 /// The client's answer, bound to the request target it is sent with.
 #[must_use]
 pub fn client_answer(secret: &str, client: &str, server: &str, target: &str) -> String {
-    hex(&hmac(
-        secret.as_bytes(),
-        format!("{LABEL} client\n{client}\n{server}\n{target}").as_bytes(),
-    ))
+    sign(secret, &client_message(client, server, target))
+}
+
+/// Whether `answer` is the client's answer for this exchange and target.
+#[must_use]
+pub fn answer_ok(secret: &str, client: &str, server: &str, target: &str, answer: &str) -> bool {
+    verify(secret, &client_message(client, server, target), answer)
 }
 
 /// The MAC over a page body.
 #[must_use]
 pub fn page_mac(secret: &str, server: &str, body: &[u8]) -> String {
-    let mut message = format!("{LABEL} page\n{server}\n").into_bytes();
-    message.extend_from_slice(body);
-    hex(&hmac(secret.as_bytes(), &message))
+    sign(secret, &page_message(server, body))
 }
 
 /// Whether `nonce` is 32 to 64 lower-case hex characters.
@@ -116,7 +132,7 @@ impl Challenges {
     /// server nonce can be taken once.
     pub fn take(&self, server: &str) -> Option<String> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = open.iter().position(|(s, _, _)| same(s, server))?;
+        let at = open.iter().position(|(s, _, _)| s == server)?;
         let (_, client, issued) = open.remove(at)?;
         (issued.elapsed() < CHALLENGE_TTL).then_some(client)
     }
@@ -127,11 +143,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hmac_matches_rfc_4231_case_2() {
+    fn hmac_matches_rfc_4231_cases_2_and_6() {
         assert_eq!(
-            hex(&hmac(b"Jefe", b"what do ya want for nothing?")),
+            sign("Jefe", b"what do ya want for nothing?"),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+        // Case 6 uses a 131-byte key of 0xaa, longer than a block; as text
+        // that is not valid UTF-8, so check the crate on bytes directly.
+        let mut long = <Hmac<Sha256> as KeyInit>::new_from_slice(&[0xaa; 131]).unwrap();
+        long.update(b"Test Using Larger Than Block-Size Key - Hash Key First");
+        let out: String = long
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            out,
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+        assert!(verify(
+            "Jefe",
+            b"what do ya want for nothing?",
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        ));
+        assert!(!verify(
+            "Jefe",
+            b"what do ya want for nothing?",
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3844"
+        ));
+        assert!(!verify("Jefe", b"x", "zz"));
     }
 
     #[test]

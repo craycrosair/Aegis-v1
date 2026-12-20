@@ -63,6 +63,52 @@ fn confidence_of(text: &str) -> Option<ScanConfidence> {
     })
 }
 
+/// Writes findings inside a transaction the caller holds, so they commit or
+/// fail together with what raised them.
+pub(crate) fn upsert_in(
+    tx: &rusqlite::Transaction<'_>,
+    findings: &[NewFinding],
+) -> Result<(), StoreError> {
+    let at = now_millis()?;
+    let mut insert = tx
+        .prepare_cached(
+            "INSERT INTO scan_finding
+               (kind, severity, confidence, title, detail, remediation,
+                host, path, exchange_id, evidence, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (kind, host, path) DO UPDATE SET
+                severity = excluded.severity,
+                confidence = excluded.confidence,
+                title = excluded.title,
+                detail = excluded.detail,
+                remediation = excluded.remediation,
+                exchange_id = excluded.exchange_id,
+                evidence = excluded.evidence,
+                created_at = excluded.created_at
+             WHERE (CASE excluded.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE excluded.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)
+                >= (CASE scan_finding.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE scan_finding.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)",
+        )
+        .map_err(map_sqlite_err)?;
+    for f in findings {
+        insert
+            .execute(rusqlite::params![
+                f.kind,
+                severity_text(f.severity),
+                confidence_text(f.confidence),
+                f.title,
+                f.detail,
+                f.remediation,
+                f.host,
+                f.path,
+                f.exchange_id,
+                f.evidence,
+                at,
+            ])
+            .map_err(map_sqlite_err)?;
+    }
+    Ok(())
+}
+
 impl ProjectDb {
     /// Records findings, replacing any with the same kind, host and path. The
     /// highest severity and confidence seen for a kind at a location is kept.
@@ -70,49 +116,11 @@ impl ProjectDb {
         if findings.is_empty() {
             return Ok(());
         }
-        let at = now_millis()?;
         let mut writer = self.lock_writer()?;
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sqlite_err)?;
-        {
-            let mut insert = tx
-                .prepare_cached(
-                    "INSERT INTO scan_finding
-                       (kind, severity, confidence, title, detail, remediation,
-                        host, path, exchange_id, evidence, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                     ON CONFLICT (kind, host, path) DO UPDATE SET
-                        severity = excluded.severity,
-                        confidence = excluded.confidence,
-                        title = excluded.title,
-                        detail = excluded.detail,
-                        remediation = excluded.remediation,
-                        exchange_id = excluded.exchange_id,
-                        evidence = excluded.evidence,
-                        created_at = excluded.created_at
-                     WHERE (CASE excluded.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE excluded.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)
-                        >= (CASE scan_finding.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE scan_finding.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)",
-                )
-                .map_err(map_sqlite_err)?;
-            for f in findings {
-                insert
-                    .execute(rusqlite::params![
-                        f.kind,
-                        severity_text(f.severity),
-                        confidence_text(f.confidence),
-                        f.title,
-                        f.detail,
-                        f.remediation,
-                        f.host,
-                        f.path,
-                        f.exchange_id,
-                        f.evidence,
-                        at,
-                    ])
-                    .map_err(map_sqlite_err)?;
-            }
-        }
+        upsert_in(&tx, findings)?;
         tx.commit().map_err(map_sqlite_err)
     }
 

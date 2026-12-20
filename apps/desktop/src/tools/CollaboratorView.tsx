@@ -283,7 +283,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               </label>
               <label className="form-field">
                 <span className="form-label">
-                  Poll secret{settings?.secret_set === true ? " (kept in the keyring; type to replace)" : ""}
+                  Poll secret{settings?.secret_set === true ? " (kept in the keyring; type to replace)" : " (32 characters or more; aegis-oob prints one when started without --secret)"}
                 </span>
                 <input
                   className="text-input mono"

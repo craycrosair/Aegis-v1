@@ -79,6 +79,8 @@ const TOKEN_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const TOKEN_LEN: usize = 20;
 /// The longest secret kept.
 const MAX_SECRET: usize = 512;
+/// The shortest secret accepted, as in `aegis-oob`.
+const MIN_SECRET: usize = 32;
 
 /// Callbacks asked for in one page.
 const POLL_PAGE: usize = 200;
@@ -213,43 +215,42 @@ fn refuse_for(scope: &Scope) -> RefuseAddress {
     })
 }
 
-/// HMAC-SHA256 (RFC 2104), for the poll's challenge-response.
-fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut block = [0u8; 64];
-    if key.len() > 64 {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let pad = |byte: u8| block.map(|b| b ^ byte);
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(0x5c))
-        .chain_update(inner)
-        .finalize()
-        .into()
+fn mac(secret: &str, message: &str, body: &[u8]) -> hmac::Hmac<sha2::Sha256> {
+    use hmac::{KeyInit, Mac};
+    // HMAC takes a key of any length, so this cannot fail.
+    let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes())
+        .unwrap_or_else(|_| unreachable!("HMAC accepts keys of any length"));
+    mac.update(message.as_bytes());
+    mac.update(body);
+    mac
 }
 
-fn mac_hex(secret: &str, message: &str, body: &[u8]) -> String {
-    let mut bytes = message.as_bytes().to_vec();
-    bytes.extend_from_slice(body);
-    hmac(secret.as_bytes(), &bytes)
+/// HMAC-SHA256 of `message` then `body` under the secret, as hex.
+fn sign(secret: &str, message: &str, body: &[u8]) -> String {
+    use hmac::Mac;
+    mac(secret, message, body)
+        .finalize()
+        .into_bytes()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-/// Equal in time that does not depend on where the values differ.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
+/// Checks a hex MAC with the crate's constant-time comparison.
+fn verify(secret: &str, message: &str, body: &[u8], hex: &[u8]) -> bool {
+    use hmac::Mac;
+    if hex.len() != 64 {
+        return false;
+    }
+    let bytes: Option<Vec<u8>> = hex
+        .chunks(2)
+        .map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|p| u8::from_str_radix(p, 16).ok())
+        })
+        .collect();
+    bytes.is_some_and(|b| mac(secret, message, body).verify_slice(&b).is_ok())
 }
 
 /// The protocol label `aegis-oob` binds into every MAC (ADR-0037 amendment).
@@ -330,15 +331,15 @@ async fn pull_page(
                 "the poll address does not answer like an aegis-oob server of this version",
             )
         })?;
-    let expected = mac_hex(
+    if !verify(
         secret,
         &format!("{AUTH_LABEL} server\n{client}\n{}", challenge.server),
         b"",
-    );
-    if !same(&challenge.proof, &expected) {
+        challenge.proof.as_bytes(),
+    ) {
         return Err(error(ErrorCode::PermissionDenied, NOT_OURS));
     }
-    let answer = mac_hex(
+    let answer = sign(
         secret,
         &format!(
             "{AUTH_LABEL} client\n{client}\n{}\n{target}",
@@ -375,12 +376,12 @@ async fn pull_page(
         ));
     };
     let (mac, page) = (&reply.body[..split], &reply.body[split + 1..]);
-    let expected = mac_hex(
+    if !verify(
         secret,
         &format!("{AUTH_LABEL} page\n{}\n", challenge.server),
         page,
-    );
-    if !same(std::str::from_utf8(mac).unwrap_or(""), &expected) {
+        mac,
+    ) {
         return Err(error(
             ErrorCode::PermissionDenied,
             "the callback server's answer did not carry a valid signature; nothing from it was kept",
@@ -452,17 +453,19 @@ async fn secret_state(secrets: &Secrets, id: &ProjectId) -> (bool, Option<String
     }
 }
 
-/// The server reads the secret from a header, so only visible ASCII can be
-/// sent as it was typed.
+/// Visible ASCII, as `aegis-oob` takes it on its command line, and at least
+/// [`MIN_SECRET`] characters: the challenge answers anyone who reaches the
+/// poll port, so a short secret could be guessed offline (re-review check
+/// C-2).
 fn checked_secret(secret: &str) -> Result<()> {
-    if secret.is_empty()
+    if secret.len() < MIN_SECRET
         || secret.len() > MAX_SECRET
         || !secret.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(error(
             ErrorCode::InvalidInput,
             format!(
-                "the secret must be 1 to {MAX_SECRET} visible ASCII characters, with no spaces"
+                "the secret must be {MIN_SECRET} to {MAX_SECRET} visible ASCII characters, with no spaces; aegis-oob prints one when started without --secret"
             ),
         ));
     }
@@ -529,7 +532,13 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
     let (Some(probe), Some(exchange_id)) = (payload.probe.as_deref(), payload.exchange_id) else {
         return Ok(None);
     };
-    let entry = db.exchange_entry(exchange_id).map_err(from_store)?;
+    // The probe's exchange may have been deleted since; the callback is
+    // still kept and shown, with no finding to attach.
+    let entry = match db.exchange_entry(exchange_id) {
+        Ok(entry) => entry,
+        Err(aegis_store::StoreError::NotFound) => return Ok(None),
+        Err(e) => return Err(from_store(e)),
+    };
     let point = payload.point.as_deref().unwrap_or("a parameter");
     let how = match callback.protocol {
         StoredProtocol::Dns => "DNS lookup",
@@ -631,6 +640,18 @@ pub(crate) fn plant(
 }
 
 /// What storing one page came to.
+/// Why a page could not be stored: the store, or raising a finding.
+enum PageError {
+    Store(aegis_store::StoreError),
+    Raise(aegis_model::AegisError),
+}
+
+impl From<aegis_store::StoreError> for PageError {
+    fn from(e: aegis_store::StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
 struct PageStep {
     added: Vec<OobInteractionView>,
     ignored: u32,
@@ -678,7 +699,20 @@ fn store_page(
         None => 0,
     };
     let oldest = i64::try_from(page.oldest).unwrap_or(i64::MAX);
-    if oldest > after.saturating_add(1) {
+    // On a first read the server's dropped callbacks may all predate this
+    // project: they matter only if the oldest one it still holds came after
+    // the first payload, so a dropped one could have been ours (re-review
+    // check C-4).
+    let could_be_ours = after > 0
+        || match (
+            db.oob_first_payload_at().map_err(from_store)?,
+            page.interactions.first(),
+        ) {
+            (None, _) => false,
+            (Some(first), Some(held)) => i64::try_from(held.at_unix_ms).unwrap_or(i64::MAX) > first,
+            (Some(_), None) => true,
+        };
+    if oldest > after.saturating_add(1) && could_be_ours {
         // Also on the first poll: payloads may have been planted by a scan
         // while nobody had the Collaborator screen open (re-review RR-7).
         step.warnings.push(format!(
@@ -719,11 +753,17 @@ fn store_page(
             payload_id: 0,
         });
     }
+    // Findings are written in the same transaction as the callbacks that
+    // raise them (re-review check C-5).
     let mut outcomes = db
-        .add_oob_interactions(url, &readable, pulled_at)
-        .map_err(from_store)?
+        .add_oob_page(url, &readable, pulled_at, |stored| {
+            scanner_finding(db, stored).map_err(PageError::Raise)
+        })
+        .map_err(|e| match e {
+            PageError::Store(e) => from_store(e),
+            PageError::Raise(e) => e,
+        })?
         .into_iter();
-    let mut findings = Vec::new();
     for (server_id, read) in order {
         if !read {
             step.ignored += 1;
@@ -732,9 +772,6 @@ fn store_page(
         }
         match outcomes.next() {
             Some(OobStored::Added(stored)) => {
-                if let Some(finding) = scanner_finding(db, &stored)? {
-                    findings.push(finding);
-                }
                 step.added.push(interaction_view(db, stored)?);
             }
             Some(OobStored::NotOurs) => step.ignored += 1,
@@ -751,9 +788,6 @@ fn store_page(
             }
         }
         after = after.max(server_id);
-    }
-    if !findings.is_empty() {
-        db.scan_upsert(&findings).map_err(from_store)?;
     }
     db.set_oob_cursor(
         url,
@@ -1005,13 +1039,33 @@ mod tests {
     }
 
     #[test]
-    fn hmac_matches_rfc_4231_case_2() {
-        let mac = hmac(b"Jefe", b"what do ya want for nothing?");
-        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(
-            hex,
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
+    fn hmac_matches_rfc_4231_case_2_and_checks_in_constant_time() {
+        let good = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+        assert_eq!(sign("Jefe", "what do ya want ", b"for nothing?"), good);
+        assert!(verify(
+            "Jefe",
+            "what do ya want for nothing?",
+            b"",
+            good.as_bytes()
+        ));
+        let mut bad = good.as_bytes().to_vec();
+        bad[63] = b'4';
+        assert!(!verify("Jefe", "what do ya want for nothing?", b"", &bad));
+        assert!(!verify("Jefe", "what do ya want for nothing?", b"", b"zz"));
+        assert!(!verify(
+            "Jefe",
+            "what do ya want for nothing?",
+            b"",
+            &[b'g'; 64]
+        ));
+    }
+
+    #[test]
+    fn secrets_must_be_long_visible_ascii() {
+        assert!(checked_secret(&"a".repeat(31)).is_err());
+        assert!(checked_secret(&"a".repeat(32)).is_ok());
+        assert!(checked_secret(&format!("{} b", "a".repeat(32))).is_err());
+        assert!(checked_secret(&"a".repeat(513)).is_err());
     }
 
     #[test]

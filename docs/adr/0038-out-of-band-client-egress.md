@@ -208,6 +208,26 @@ fixed rather than recorded as gaps.
 - **Notes** (RR-7): drops before a project's first poll are reported; the cap is counted
   once per page in one transaction.
 
+## Third amendment, 20 December 2026: after the reviewer's check
+
+The reviewer's check of the re-review fixes (`docs/evidence/reviews/ADR-0038-collaborator-check.md`)
+cleared the client and the scanner's payloads for release. Its follow-ups:
+
+- The MACs use the RustCrypto `hmac` crate (0.13, with `sha2` 0.11), whose
+  `verify_slice` compares in constant time; the hand-written copies are gone. RFC 4231
+  vectors stay as tests on both sides.
+- Tests now fail if either client check is removed: a server with another secret gets one
+  nonce request and nothing else, and a page signed with another key is not read.
+- The secret is at least 32 characters in Aegis and in `aegis-oob`. Started without one,
+  `aegis-oob` makes a 64-character secret and prints it once on standard output; it is not
+  logged and nothing keeps it.
+- A callback and the finding it raises are written in one transaction, so a finding cannot
+  be lost; a callback whose probe exchange was deleted is still kept, with no finding.
+- The first poll reports dropped callbacks only when one of them could have been this
+  project's, that is when the oldest callback the server still holds is newer than the
+  project's first payload.
+- The relay case (C-3) is recorded in KNOWN_GAPS.
+
 ## History
 
 On 14 December 2026 the overnight build left this ADR Proposed, because a change to the

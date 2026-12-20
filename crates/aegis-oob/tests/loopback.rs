@@ -33,7 +33,7 @@ fn config() -> Config {
     Config {
         domain: "oob.example".into(),
         answer_ip: Ipv4Addr::new(203, 0, 113, 9),
-        secret: "test-secret".into(),
+        secret: "test-secret-test-secret-test-secret".into(),
         dns_port: 0,
         http_port: 0,
         https_port: 0,
@@ -127,7 +127,12 @@ async fn callbacks_land_and_the_poll_api_returns_them() {
     // Poll until both callbacks are visible (capture runs in spawned tasks).
     let mut body = String::new();
     for _ in 0..50 {
-        body = poll(addrs.poll, "/interactions", "test-secret").await;
+        body = poll(
+            addrs.poll,
+            "/interactions",
+            "test-secret-test-secret-test-secret",
+        )
+        .await;
         if body.contains("dnsprobe") && body.contains("httpprobe") {
             break;
         }
@@ -148,7 +153,7 @@ async fn callbacks_land_and_the_poll_api_returns_them() {
     let raw = get(
         addrs.poll,
         "/interactions",
-        "X-Aegis-Secret: test-secret\r\n",
+        "X-Aegis-Secret: test-secret-test-secret-test-secret\r\n",
     )
     .await;
     assert!(raw.starts_with("HTTP/1.1 401"), "{raw}");
@@ -188,7 +193,7 @@ async fn escape_heavy_callbacks_page_under_what_a_client_reads() {
         let reply = poll(
             addrs.poll,
             &format!("/interactions?after={after}&limit=200"),
-            "test-secret",
+            "test-secret-test-secret-test-secret",
         )
         .await;
         assert!(reply.len() < 256 * 1024, "{}", reply.len());

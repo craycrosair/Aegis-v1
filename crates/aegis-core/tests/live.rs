@@ -2368,21 +2368,18 @@ async fn holding_websocket_messages_is_saved_with_the_project_apart_from_http() 
 
 /// HMAC-SHA256, as `aegis-oob` computes it.
 fn hmac_hex(key: &str, message: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut block = [0u8; 64];
-    block[..key.len()].copy_from_slice(key.as_bytes());
-    let inner = Sha256::new()
-        .chain_update(block.map(|b| b ^ 0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(block.map(|b| b ^ 0x5c))
-        .chain_update(inner)
-        .finalize()
+    use hmac::{KeyInit, Mac};
+    let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).unwrap();
+    mac.update(message);
+    mac.finalize()
+        .into_bytes()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+
+/// A poll secret of the length Aegis and aegis-oob require.
+const SECRET: &str = "s3cret-s3cret-s3cret-s3cret-s3cret";
 
 /// A stand-in for an aegis-oob poll API (ADR-0037): the challenge-response
 /// (`/challenge`, then `/interactions` with `x-aegis-auth`), one page of the
@@ -2396,6 +2393,8 @@ struct FakeOob {
     connections: std::sync::atomic::AtomicUsize,
     challenges: Mutex<Vec<(String, String)>>,
     heads: Mutex<Vec<String>>,
+    /// When set, pages are signed with this key instead of the secret.
+    page_key: Mutex<Option<String>>,
 }
 
 impl FakeOob {
@@ -2403,9 +2402,18 @@ impl FakeOob {
         self.connections.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A callback received now.
     fn push(&self, id: u64, token: &str, protocol: &str, detail: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        self.push_at(id, token, protocol, detail, now + id);
+    }
+
+    fn push_at(&self, id: u64, token: &str, protocol: &str, detail: &str, at: u64) {
         self.callbacks.lock().unwrap().push(serde_json::json!({
-            "id": id, "protocol": protocol, "at_unix_ms": 1_700_000_000_000u64 + id,
+            "id": id, "protocol": protocol, "at_unix_ms": at,
             "source": "198.51.100.7", "token": token, "detail": detail
         }));
     }
@@ -2488,8 +2496,14 @@ impl FakeOob {
             return ("401 Unauthorized", String::new());
         }
         let body = self.page(query);
+        let key = self
+            .page_key
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| secret.to_owned());
         let mac = hmac_hex(
-            secret,
+            &key,
             format!("aegis-oob/1 page\n{server}\n{body}").as_bytes(),
         );
         ("200 OK", format!("{mac}\n{body}"))
@@ -2545,7 +2559,7 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("oob").unwrap().id;
     aegis.add_rule(&id, &lab("lab.test")).unwrap();
     let input = oob_input;
@@ -2625,7 +2639,7 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
                 true,
                 &format!("{poll_url}/"),
                 "CB.Example.org.",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2667,7 +2681,15 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
 
     // A wrong secret is reported as such.
     aegis
-        .oob_settings_set(&id, input(true, &poll_url, "cb.example.org", Some("wrong")))
+        .oob_settings_set(
+            &id,
+            input(
+                true,
+                &poll_url,
+                "cb.example.org",
+                Some("wrong-secret-wrong-secret-wrong-xx"),
+            ),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -2685,10 +2707,7 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
     // Rule 3 again before each poll: once the poll host is in scope, nothing
     // is sent.
     aegis
-        .oob_settings_set(
-            &id,
-            input(true, &poll_url, "cb.example.org", Some("s3cret")),
-        )
+        .oob_settings_set(&id, input(true, &poll_url, "cb.example.org", Some(SECRET)))
         .await
         .unwrap();
     let before = oob.connections();
@@ -2712,7 +2731,7 @@ async fn deleting_a_project_removes_its_callback_secret_from_the_keyring() {
     aegis
         .oob_settings_set(
             &id,
-            oob_input(false, "http://127.0.0.1:8899", "", Some("s3cret")),
+            oob_input(false, "http://127.0.0.1:8899", "", Some(SECRET)),
         )
         .await
         .unwrap();
@@ -2748,7 +2767,7 @@ async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program(
                 true,
                 &format!("http://127.0.0.1:{lab_app}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2760,7 +2779,7 @@ async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program(
 
     // Against the real server: the secret is in no request either.
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let ok = aegis.create_project("rr2-ok").unwrap().id;
     aegis
         .oob_settings_set(
@@ -2769,7 +2788,7 @@ async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program(
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2819,7 +2838,7 @@ async fn a_poll_name_resolving_off_this_machine_is_refused_before_it_is_dialled(
                 true,
                 "http://remote.test:8899",
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2846,7 +2865,7 @@ async fn a_full_project_skips_no_callbacks_and_clearing_makes_room() {
     };
     let aegis = open(keyring.clone());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("full").unwrap().id;
     aegis
         .oob_settings_set(
@@ -2855,7 +2874,7 @@ async fn a_full_project_skips_no_callbacks_and_clearing_makes_room() {
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2916,7 +2935,7 @@ async fn callbacks_dropped_before_the_first_poll_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("first").unwrap().id;
     aegis
         .oob_settings_set(
@@ -2925,7 +2944,7 @@ async fn callbacks_dropped_before_the_first_poll_are_reported() {
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -2944,6 +2963,66 @@ async fn callbacks_dropped_before_the_first_poll_are_reported() {
     );
 }
 
+/// Re-review check C-1: the client's own checks. A server that cannot prove
+/// the secret gets nothing after the nonce request, and a page signed with
+/// another key is not read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_server_proof_or_a_wrongly_signed_page_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+
+    // A server that knows another secret: its proof is well formed but wrong.
+    let impostor = Arc::new(FakeOob::default());
+    let port = poll_api("another-secret-another-secret-xx", impostor.clone()).await;
+    let id = aegis.create_project("c1-proof").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap();
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert_eq!(impostor.connections(), 1);
+    assert!(impostor.heads.lock().unwrap()[0].starts_with("GET /challenge?client="));
+
+    // A server whose pages are signed with another key: nothing is kept.
+    let forger = Arc::new(FakeOob::default());
+    let port = poll_api(SECRET, forger.clone()).await;
+    *forger.page_key.lock().unwrap() = Some("not-the-secret-not-the-secret-xx".to_owned());
+    let id = aegis.create_project("c1-page").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap();
+    let payload = aegis.oob_payload_new(&id, None).await.unwrap();
+    forger.push(1, &payload.token, "http", "GET / HTTP/1.1");
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert!(refused.message.contains("signature"), "{}", refused.message);
+    assert!(
+        aegis
+            .oob_interactions(&id, None, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// Review R1: a rule limited to another port, scheme or path still makes the
 /// poll host a target, so it is refused when set and before each poll.
 #[tokio::test(flavor = "multi_thread")]
@@ -2951,7 +3030,7 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let poll_url = format!("http://callback.test:{port}");
     let variants = [
         ScopeRuleInput {
@@ -2974,7 +3053,7 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
             aegis
                 .oob_settings_set(
                     &id,
-                    oob_input(true, &poll_url, "cb.example.org", Some("s3cret"))
+                    oob_input(true, &poll_url, "cb.example.org", Some(SECRET))
                 )
                 .await
                 .unwrap_err()
@@ -2988,7 +3067,7 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
     aegis
         .oob_settings_set(
             &id,
-            oob_input(true, &poll_url, "cb.example.org", Some("s3cret")),
+            oob_input(true, &poll_url, "cb.example.org", Some(SECRET)),
         )
         .await
         .unwrap();
@@ -3009,7 +3088,7 @@ async fn a_poll_name_resolving_into_an_in_scope_range_is_refused_before_it_is_di
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("r2").unwrap().id;
     aegis
         .oob_settings_set(
@@ -3018,7 +3097,7 @@ async fn a_poll_name_resolving_into_an_in_scope_range_is_refused_before_it_is_di
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -3039,7 +3118,7 @@ async fn a_poll_name_resolving_into_an_in_scope_range_is_refused_before_it_is_di
                     true,
                     &format!("http://127.0.0.1:{port}"),
                     "cb.example.org",
-                    Some("s3cret")
+                    Some(SECRET)
                 ),
             )
             .await
@@ -3081,7 +3160,7 @@ async fn a_flood_of_large_callbacks_does_not_stop_a_real_one_being_stored() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("r4").unwrap().id;
     aegis
         .oob_settings_set(
@@ -3090,7 +3169,7 @@ async fn a_flood_of_large_callbacks_does_not_stop_a_real_one_being_stored() {
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -3119,7 +3198,7 @@ async fn callbacks_lost_to_a_restart_or_a_full_server_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("f3").unwrap().id;
     aegis
         .oob_settings_set(
@@ -3128,7 +3207,7 @@ async fn callbacks_lost_to_a_restart_or_a_full_server_are_reported() {
                 true,
                 &format!("http://callback.test:{port}"),
                 "cb.example.org",
-                Some("s3cret"),
+                Some(SECRET),
             ),
         )
         .await
@@ -3176,13 +3255,13 @@ async fn two_projects_on_one_callback_server_keep_only_their_own_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
-    let port = poll_api("s3cret", oob.clone()).await;
+    let port = poll_api(SECRET, oob.clone()).await;
     let url = format!("http://callback.test:{port}");
     let a = aegis.create_project("a").unwrap().id;
     let b = aegis.create_project("b").unwrap().id;
     for id in [&a, &b] {
         aegis
-            .oob_settings_set(id, oob_input(true, &url, "cb.example.org", Some("s3cret")))
+            .oob_settings_set(id, oob_input(true, &url, "cb.example.org", Some(SECRET)))
             .await
             .unwrap();
     }
@@ -3234,7 +3313,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
     let seen = Arc::new(Mutex::new(Vec::new()));
     let target = recording_origin(seen.clone()).await;
     let oob = Arc::new(FakeOob::default());
-    let poll = poll_api("s3cret", oob.clone()).await;
+    let poll = poll_api(SECRET, oob.clone()).await;
     let id = aegis.create_project("oob-scan").unwrap().id;
     aegis.add_rule(&id, &lab("lab.test")).unwrap();
     let mut settings = aegis.project_detail(&id).unwrap().settings;
@@ -3274,7 +3353,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
                 enabled: true,
                 poll_url: format!("http://callback.test:{poll}"),
                 payload_domain: "cb.example.org".to_owned(),
-                secret: Some("s3cret".to_owned()),
+                secret: Some(SECRET.to_owned()),
             },
         )
         .await

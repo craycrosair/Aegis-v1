@@ -77,14 +77,14 @@ describe("CollaboratorView", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Use a callback server/ }));
     fireEvent.change(screen.getByLabelText(/Poll address/), { target: { value: "http://127.0.0.1:8899" } });
     fireEvent.change(screen.getByLabelText(/Payload domain/), { target: { value: "cb.example.org" } });
-    fireEvent.change(screen.getByLabelText(/Poll secret/), { target: { value: "s3cret" } });
+    fireEvent.change(screen.getByLabelText(/Poll secret/), { target: { value: "s3cret-s3cret-s3cret-s3cret-s3cret" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(oobSettingsSet).toHaveBeenCalledWith("p1", {
         enabled: true,
         poll_url: "http://127.0.0.1:8899",
         payload_domain: "cb.example.org",
-        secret: "s3cret",
+        secret: "s3cret-s3cret-s3cret-s3cret-s3cret",
       }),
     );
     expect(await screen.findByText("Saved. The client is on.")).toBeTruthy();

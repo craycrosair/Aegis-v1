@@ -74,6 +74,9 @@ pub struct WsReplay {
     tally: Arc<Tally>,
     recorder: Arc<dyn Recorder>,
     cancel: CancellationToken,
+    /// Held while a message is sent and recorded, and while a received one is
+    /// recorded, so the record keeps the order they crossed the wire in.
+    order: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for WsReplay {
@@ -143,6 +146,7 @@ impl WsReplay {
             .writer
             .as_ref()
             .ok_or_else(|| "the connection is closed".to_owned())?;
+        let _order = self.order.lock().await;
         write_frame(writer, kind, &data).await?;
         record(
             &*self.recorder,
@@ -160,6 +164,7 @@ impl WsReplay {
     pub async fn close(&self) {
         if self.ended().is_none() {
             if let Some(writer) = &self.writer {
+                let _order = self.order.lock().await;
                 let payload = 1000u16.to_be_bytes().to_vec();
                 if write_frame(writer, WsKind::Close, &payload).await.is_ok() {
                     record(
@@ -282,6 +287,7 @@ pub async fn open(
         tally: tally.clone(),
         recorder: recorder.clone(),
         cancel: cancel.clone(),
+        order: Arc::new(tokio::sync::Mutex::new(())),
     };
     let (head, wire, remote) = match outcome {
         Ok(got) => got,
@@ -345,6 +351,7 @@ pub async fn open(
             tally,
             recorder,
             cancel,
+            order: replay.order.clone(),
         },
     ));
     Ok(replay)
@@ -357,6 +364,7 @@ struct Reading {
     tally: Arc<Tally>,
     recorder: Arc<dyn Recorder>,
     cancel: CancellationToken,
+    order: Arc<tokio::sync::Mutex<()>>,
 }
 
 async fn read_loop(
@@ -383,6 +391,27 @@ async fn read_loop(
         for m in reader.feed(&buf[..n]) {
             let kind = m.kind;
             let data = m.data;
+            // The message is recorded before any answer to it, under the
+            // order lock, so a reply sent meanwhile cannot come first.
+            let _order = shared.order.lock().await;
+            let message = RecordedWsMessage {
+                from_client: false,
+                kind,
+                size: m.size,
+                truncated: m.truncated,
+                compressed: m.compressed,
+                inflate_failed: m.inflate_failed,
+                lost_before: 0,
+                at: now_ms(),
+                data: data.clone(),
+            };
+            admit_and_record(
+                &*shared.recorder,
+                shared.exchange_id,
+                &shared.tally,
+                message,
+            )
+            .await;
             match kind {
                 WsKind::Ping => {
                     // As a browser does: answer with the same payload.
@@ -393,7 +422,7 @@ async fn read_loop(
                             &shared.tally,
                             true,
                             WsKind::Pong,
-                            data.clone(),
+                            data,
                         )
                         .await;
                     }
@@ -419,24 +448,6 @@ async fn read_loop(
                 }
                 WsKind::Text | WsKind::Binary | WsKind::Pong => {}
             }
-            let message = RecordedWsMessage {
-                from_client: false,
-                kind,
-                size: m.size,
-                truncated: m.truncated,
-                compressed: m.compressed,
-                inflate_failed: m.inflate_failed,
-                lost_before: 0,
-                at: now_ms(),
-                data,
-            };
-            admit_and_record(
-                &*shared.recorder,
-                shared.exchange_id,
-                &shared.tally,
-                message,
-            )
-            .await;
         }
         if reader.stopped() {
             shared.tally.unreadable.store(true, Ordering::Relaxed);

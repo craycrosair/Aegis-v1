@@ -47,12 +47,12 @@ EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-browser": "tempfile thiserror tracing",
-    "aegis-oob": "rcgen rustls serde serde_json sha2 thiserror tokio tokio-rustls tracing"
+    "aegis-oob": "hmac rcgen rustls serde serde_json sha2 thiserror tokio tokio-rustls tracing"
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
-    "aegis-core": "base64 quick-xml serde serde_json sha2 tempfile tokio tracing",
+    "aegis-core": "base64 hmac quick-xml serde serde_json sha2 tempfile tokio tracing",
     # rfd: the native GTK save dialog for exports, called from Rust only (no Tauri plugin).
     "aegis-desktop": "rustix serde_json rfd tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",

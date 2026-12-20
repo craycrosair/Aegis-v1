@@ -5,7 +5,7 @@
 
 use aegis_store::{
     MAX_OOB_DETAIL, OobCursor, OobInteraction, OobProtocol, OobSettings, OobStored, PayloadOrigin,
-    Store,
+    Store, StoreError,
 };
 
 fn callback(server_id: i64, token: &str) -> OobInteraction {
@@ -109,4 +109,52 @@ fn only_this_projects_callbacks_are_kept_and_matched() {
     );
     let older = db.oob_interactions(Some(newest[1].id), 10).unwrap();
     assert_eq!(older.len(), 1);
+}
+
+/// Re-review check C-5: a callback is kept only together with the finding it
+/// raises. If raising fails, nothing is kept, so the next poll tries again.
+#[test]
+fn a_callback_and_its_finding_are_kept_together() {
+    use aegis_model::{ScanConfidence, ScanSeverity};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let project = store.create_project("c5").unwrap();
+    let db = store.open_project(&project.id).unwrap();
+    let origin = PayloadOrigin {
+        exchange_id: None,
+        probe: None,
+        point: None,
+        note: None,
+    };
+    db.add_oob_payload("tokc5", "oob.example.net", 1, &origin)
+        .unwrap();
+    let page = [callback(1, "tokc5")];
+
+    let failed: Result<_, StoreError> = db.add_oob_page("http://127.0.0.1:8899", &page, 2, |_| {
+        Err(StoreError::Database)
+    });
+    assert!(failed.is_err());
+    assert!(db.oob_interactions(None, 10).unwrap().is_empty());
+    assert!(db.scan_findings().unwrap().is_empty());
+
+    let finding = aegis_store::NewFinding {
+        kind: "ssrf-oob".to_owned(),
+        severity: ScanSeverity::High,
+        confidence: ScanConfidence::Tentative,
+        title: "t".to_owned(),
+        detail: "d".to_owned(),
+        remediation: "r".to_owned(),
+        host: "lab.test".to_owned(),
+        path: "/".to_owned(),
+        exchange_id: None,
+        evidence: None,
+    };
+    let stored = db
+        .add_oob_page("http://127.0.0.1:8899", &page, 2, |_| {
+            Ok::<_, StoreError>(Some(finding.clone()))
+        })
+        .unwrap();
+    assert!(matches!(stored[0], OobStored::Added(_)));
+    assert_eq!(db.oob_interactions(None, 10).unwrap().len(), 1);
+    assert_eq!(db.scan_findings().unwrap().len(), 1);
 }

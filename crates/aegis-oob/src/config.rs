@@ -37,6 +37,8 @@ pub enum ConfigError {
     MissingValue(&'static str),
     #[error("unknown argument {0}")]
     Unknown(String),
+    #[error("the secret must be at least {0} characters; leave it out and aegis-oob makes one")]
+    ShortSecret(usize),
 }
 
 impl Config {
@@ -88,10 +90,14 @@ impl Config {
             }
         }
 
+        let secret = secret.filter(|s| !s.is_empty()).unwrap_or_default();
+        if !secret.is_empty() && secret.chars().count() < crate::auth::MIN_SECRET {
+            return Err(ConfigError::ShortSecret(crate::auth::MIN_SECRET));
+        }
         Ok(Self {
             domain: domain.ok_or(ConfigError::MissingDomain)?,
             answer_ip: answer_ip.ok_or(ConfigError::MissingAnswerIp)?,
-            secret: secret.filter(|s| !s.is_empty()).unwrap_or_default(),
+            secret,
             dns_port,
             http_port,
             https_port,
@@ -124,14 +130,14 @@ mod tests {
                 "--answer-ip",
                 "203.0.113.5",
                 "--secret",
-                "s3cret",
+                "s3cret-s3cret-s3cret-s3cret-s3cret",
             ]),
             None,
         )
         .unwrap();
         assert_eq!(c.domain, "oob.example");
         assert_eq!(c.answer_ip, Ipv4Addr::new(203, 0, 113, 5));
-        assert_eq!(c.secret, "s3cret");
+        assert_eq!(c.secret, "s3cret-s3cret-s3cret-s3cret-s3cret");
         assert_eq!(c.dns_port, 53);
     }
 
@@ -139,10 +145,33 @@ mod tests {
     fn the_secret_falls_back_to_the_environment() {
         let c = Config::from_args(
             args(&["--domain", "oob.example", "--answer-ip", "1.2.3.4"]),
-            Some("from-env".into()),
+            Some("from-the-environment-from-the-environment".into()),
         )
         .unwrap();
-        assert_eq!(c.secret, "from-env");
+        assert_eq!(c.secret, "from-the-environment-from-the-environment");
+    }
+
+    #[test]
+    fn a_short_secret_is_refused() {
+        let e = Config::from_args(
+            args(&[
+                "--domain",
+                "oob.example",
+                "--answer-ip",
+                "1.2.3.4",
+                "--secret",
+                "short",
+            ]),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(e, ConfigError::ShortSecret(32)));
+        let e = Config::from_args(
+            args(&["--domain", "oob.example", "--answer-ip", "1.2.3.4"]),
+            Some("short-env".into()),
+        )
+        .unwrap_err();
+        assert!(matches!(e, ConfigError::ShortSecret(32)));
     }
 
     #[test]
@@ -178,7 +207,7 @@ mod tests {
                 "--poll-addr",
                 "127.0.0.1:0",
             ]),
-            Some("x".into()),
+            None,
         )
         .unwrap();
         assert_eq!(c.dns_port, 15353);

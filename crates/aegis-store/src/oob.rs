@@ -257,6 +257,21 @@ impl ProjectDb {
         interactions: &[OobInteraction],
         pulled_at: i64,
     ) -> Result<Vec<Stored>, StoreError> {
+        self.add_oob_page(poll_url, interactions, pulled_at, |_| Ok(None))
+    }
+
+    /// Like [`Self::add_oob_interactions`], and `raise` is asked for a finding
+    /// for each callback that is added; the findings are written in the same
+    /// transaction, so a callback is never kept without the finding it raises
+    /// (re-review check C-5). An error from `raise` keeps nothing.
+    pub fn add_oob_page<E: From<StoreError>>(
+        &self,
+        poll_url: &str,
+        interactions: &[OobInteraction],
+        pulled_at: i64,
+        mut raise: impl FnMut(&OobInteraction) -> Result<Option<crate::NewFinding>, E>,
+    ) -> Result<Vec<Stored>, E> {
+        let mut findings = Vec::new();
         let mut writer = self.lock_writer()?;
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -318,15 +333,28 @@ impl ProjectDb {
                 continue;
             }
             kept += 1;
-            outcomes.push(Stored::Added(OobInteraction {
+            let stored = OobInteraction {
                 id: tx.last_insert_rowid(),
                 detail,
                 payload_id,
                 ..interaction.clone()
-            }));
+            };
+            if let Some(finding) = raise(&stored)? {
+                findings.push(finding);
+            }
+            outcomes.push(Stored::Added(stored));
         }
+        crate::scan::upsert_in(&tx, &findings)?;
         tx.commit().map_err(map_sqlite_err)?;
         Ok(outcomes)
+    }
+
+    /// When this project handed out its first payload, if it has any.
+    pub fn oob_first_payload_at(&self) -> Result<Option<i64>, StoreError> {
+        let reader = self.lock_reader()?;
+        reader
+            .query_row("SELECT MIN(created_at) FROM oob_payload", [], |r| r.get(0))
+            .map_err(map_sqlite_err)
     }
 
     /// Removes every stored callback and returns how many there were.

@@ -25,7 +25,8 @@ rcgen.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+hmac = "0.13"
+sha2 = "0.11"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 tokio-rustls.workspace = true

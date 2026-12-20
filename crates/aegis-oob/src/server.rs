@@ -269,8 +269,7 @@ fn poll_reply(
     let Some(client) = challenges.take(&server) else {
         return http::unauthorized_response().to_vec();
     };
-    let expected = auth::client_answer(&config.secret, &client, &server, &head.target);
-    if !auth::same(&answer, &expected) {
+    if !auth::answer_ok(&config.secret, &client, &server, &head.target, &answer) {
         return http::unauthorized_response().to_vec();
     }
 
@@ -345,7 +344,7 @@ mod tests {
         Config {
             domain: "oob.example".into(),
             answer_ip: Ipv4Addr::new(1, 2, 3, 4),
-            secret: "s3cret".into(),
+            secret: "s3cret-s3cret-s3cret-s3cret-s3cret".into(),
             dns_port: 0,
             http_port: 0,
             https_port: 0,
@@ -416,12 +415,20 @@ mod tests {
             &challenges
         )));
         assert!(unauthorised(poll_reply(
-            &head("/interactions", "X-Aegis-Secret: s3cret\r\n"),
+            &head(
+                "/interactions",
+                "X-Aegis-Secret: s3cret-s3cret-s3cret-s3cret-s3cret\r\n"
+            ),
             &config(),
             &log,
             &challenges
         )));
-        let fake = auth::client_answer("s3cret", CLIENT, "ffff", "/interactions");
+        let fake = auth::client_answer(
+            "s3cret-s3cret-s3cret-s3cret-s3cret",
+            CLIENT,
+            "ffff",
+            "/interactions",
+        );
         assert!(unauthorised(poll_reply(
             &head("/interactions", &format!("X-Aegis-Auth: ffff {fake}\r\n")),
             &config(),
@@ -444,12 +451,17 @@ mod tests {
             &challenges,
         );
         let text = String::from_utf8_lossy(&reply).into_owned();
-        assert!(!text.contains("s3cret"));
+        assert!(!text.contains("s3cret-s3cret-s3cret-s3cret-s3cret"));
         let json: serde_json::Value =
             serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         let server = json["server"].as_str().unwrap().to_owned();
         let target = "/interactions?after=0&limit=5";
-        let answer = auth::client_answer("s3cret", CLIENT, &server, target);
+        let answer = auth::client_answer(
+            "s3cret-s3cret-s3cret-s3cret-s3cret",
+            CLIENT,
+            &server,
+            target,
+        );
         // For another target the answer is refused, and the nonce is spent.
         assert!(unauthorised(poll_reply(
             &head(
@@ -471,7 +483,7 @@ mod tests {
         let text = String::from_utf8_lossy(&reply).into_owned();
         assert!(text.contains("\"token\":\"abc\""));
         assert!(text.contains("\"instance\":"));
-        assert!(!text.contains("s3cret"));
+        assert!(!text.contains("s3cret-s3cret-s3cret-s3cret-s3cret"));
     }
 
     #[test]
@@ -494,7 +506,12 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         let server = json["server"].as_str().unwrap().to_owned();
-        let answer = auth::client_answer("s3cret", CLIENT, &server, "/interactions");
+        let answer = auth::client_answer(
+            "s3cret-s3cret-s3cret-s3cret-s3cret",
+            CLIENT,
+            &server,
+            "/interactions",
+        );
         let reply = poll_reply(
             &head(
                 "/interactions",
@@ -507,7 +524,14 @@ mod tests {
         let text = String::from_utf8_lossy(&reply).into_owned();
         let body = text.split("\r\n\r\n").nth(1).unwrap();
         let (mac, page) = body.split_once('\n').unwrap();
-        assert_eq!(mac, auth::page_mac("s3cret", &server, page.as_bytes()));
+        assert_eq!(
+            mac,
+            auth::page_mac(
+                "s3cret-s3cret-s3cret-s3cret-s3cret",
+                &server,
+                page.as_bytes()
+            )
+        );
     }
 
     #[test]

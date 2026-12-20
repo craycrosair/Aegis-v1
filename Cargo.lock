@@ -75,10 +75,11 @@ dependencies = [
  "aegis-scope",
  "aegis-store",
  "base64 0.23.1",
+ "hmac",
  "quick-xml",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tracing",
@@ -180,11 +181,12 @@ dependencies = [
 name = "aegis-oob"
 version = "0.10.0"
 dependencies = [
+ "hmac",
  "rcgen",
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

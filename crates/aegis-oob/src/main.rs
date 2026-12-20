@@ -25,10 +25,12 @@ REQUIRED:
                             are answered with it.
 
 OPTIONS:
-    --secret <SECRET>       Secret the polling API requires. If omitted, the
-                            AEGIS_OOB_SECRET environment variable is used, and
-                            if that is unset a random one is generated and
-                            printed at startup.
+    --secret <SECRET>       Secret the polling API requires, at least 32
+                            characters. If omitted, the AEGIS_OOB_SECRET
+                            environment variable is used, and if that is unset
+                            a random one is made and printed once to standard
+                            output (never to the log). It is never sent over
+                            the connection: clients answer a challenge.
     --dns-port <PORT>       UDP DNS port (default 53).
     --http-port <PORT>      TCP HTTP port (default 80).
     --https-port <PORT>     TCP HTTPS port (default 443).
@@ -64,9 +66,17 @@ async fn main() -> ExitCode {
         }
     };
     if config.secret.is_empty() {
-        let generated = uuid::Uuid::new_v4().simple().to_string();
-        tracing::warn!(secret = %generated, "no secret given; generated one for the polling API");
-        config.secret = generated;
+        // 244 random bits. Shown once on standard output for the operator to
+        // copy into Aegis; it does not go to the log, and nothing keeps it.
+        config.secret = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        println!(
+            "aegis-oob: no secret was given, so this one was made for this run. Enter it in Aegis (Collaborator, Poll secret); it is not shown again:\n{}",
+            config.secret
+        );
     }
 
     let tls = match tls::server_config(&config.domain) {
