@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 craycrosair
 # SPDX-License-Identifier: LicenseRef-Proprietary
-# Reproducible Kali/Debian environment setup for building and checking Aegis.
-# Installs missing system libraries, Rust (pinned by rust-toolchain.toml),
-# Node.js 24, and CI verification binaries without overwriting working tools.
+# Kali/Debian environment setup for building and checking Aegis.
+# Installs missing system libraries, rustup, the Rust toolchain pinned by
+# rust-toolchain.toml, Node.js and the CI verification binaries. Everything it
+# downloads is an exact version checked against a SHA-256 pinned here, and
+# nothing is piped into a shell. Tools that are already installed are kept, so
+# the result is reproducible on a machine that lacks them; the versions in use
+# are printed at the end.
 set -euo pipefail
 
 repo=$(dirname "$(dirname "$(readlink -f "$0")")")
@@ -72,34 +76,47 @@ else
   log "All required apt packages are already installed."
 fi
 
-# Rust toolchain pinned by rust-toolchain.toml
+# rustup, pinned. rustup-init publishes a SHA-256 beside each release; the
+# value below was checked against it on 20 Dec 2026. rustup then verifies the
+# toolchain that rust-toolchain.toml names.
+RUSTUP_VERSION=1.29.4
+RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 if ! need_cmd rustup; then
-  log "Installing rustup..."
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-    sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+  log "Installing rustup $RUSTUP_VERSION..."
+  tmp_rustup=$(mktemp -d)
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp_rustup/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init"
+  printf '%s  %s\n' "$RUSTUP_SHA256" "$tmp_rustup/rustup-init" | sha256sum -c -
+  chmod 0755 "$tmp_rustup/rustup-init"
+  "$tmp_rustup/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+  rm -rf "$tmp_rustup"
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
 
 log "Ensuring pinned Rust toolchain from rust-toolchain.toml is installed..."
 rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
 
-# Node.js >= 24
+# Node.js, pinned. The SHA-256 below is the one in the release's
+# SHASUMS256.txt, whose signature was verified on 20 Dec 2026 against the
+# Node.js release keys (signed by key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356).
+NODE_VERSION=24.24.0
+NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
 node_ok=0
 if need_cmd node; then
   node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
   if ((node_major >= 24)); then
     node_ok=1
-    log "Node.js $(node --version) already installed."
+    log "Node.js $(node --version) already installed (pinned version is v$NODE_VERSION)."
   fi
 fi
 
 if ((node_ok == 0)); then
-  log "Installing Node.js 24 LTS to $HOME/.local/node..."
+  log "Installing Node.js v$NODE_VERSION to $HOME/.local/node..."
   tmp_node=$(mktemp -d)
-  curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt -o "$tmp_node/SHASUMS256.txt"
-  node_tar=$(grep 'linux-x64\.tar\.xz$' "$tmp_node/SHASUMS256.txt" | awk '{print $2}')
-  curl -fsSL "https://nodejs.org/dist/latest-v24.x/$node_tar" -o "$tmp_node/$node_tar"
-  (cd "$tmp_node" && grep " $node_tar\$" SHASUMS256.txt | sha256sum -c -)
+  node_tar="node-v$NODE_VERSION-linux-x64.tar.xz"
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp_node/$node_tar" \
+    "https://nodejs.org/dist/v$NODE_VERSION/$node_tar"
+  printf '%s  %s\n' "$NODE_SHA256" "$tmp_node/$node_tar" | sha256sum -c -
   mkdir -p "$HOME/.local"
   rm -rf "$HOME/.local/node"
   tar -xJf "$tmp_node/$node_tar" -C "$tmp_node"

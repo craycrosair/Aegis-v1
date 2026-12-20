@@ -111,6 +111,9 @@ struct Inner {
     crawl_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running interactive session macro's cancel handle, per project.
     macro_cancels: Mutex<HashMap<ProjectId, (u64, aegis_net::CancellationToken)>>,
+    /// What each session rule's last login refresh left, so concurrent
+    /// requests share one refresh instead of each running the macro.
+    rule_sessions: session::RuleSessions,
 }
 
 impl Inner {
@@ -230,6 +233,7 @@ impl Aegis {
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
                     macro_cancels: Mutex::default(),
+                    rule_sessions: Mutex::default(),
                 })
             })
             .map_err(from_store);

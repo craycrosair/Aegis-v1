@@ -1925,3 +1925,218 @@ async fn session_macro_run_supports_cancellation_and_validity_caps_retries() {
         1
     );
 }
+
+/// A login origin that counts logins. Each login sets a session cookie that
+/// lives for `max_age` seconds; `/secret` answers 200 only with that cookie.
+async fn counting_login_origin(logins: Arc<std::sync::atomic::AtomicUsize>, max_age: u32) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let logins = logins.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let resp = if first.starts_with("POST /login ") {
+                    let n = logins.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    // Slow enough that concurrent requests arrive mid-login.
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nSet-Cookie: sid=s{n}; Path=/; Max-Age={max_age}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    )
+                } else if first.starts_with("GET /secret ") && req.contains("sid=s") {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\ngranted"
+                        .to_owned()
+                } else {
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 7\r\nConnection: close\r\n\r\nexpired"
+                        .to_owned()
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refresh_before_send_logs_in_once_and_again_only_when_the_session_lapses() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let logins = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let port = counting_login_origin(logins.clone(), 2).await;
+    let id = aegis.create_project("refresh-once").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let mut settings = aegis.project_detail(&id).unwrap().settings;
+    settings.rate_per_sec = 100.0;
+    aegis.set_settings(&id, settings).unwrap();
+    let macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Login".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "lab.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: format!(
+                        "POST /login HTTP/1.1\r\nHost: lab.test:{port}\r\nContent-Length: 0\r\n\r\n"
+                    ),
+                    extractors: vec![],
+                }],
+            },
+        )
+        .unwrap();
+    aegis
+        .session_rule_save(
+            &id,
+            SessionRule {
+                id: 0,
+                enabled: true,
+                name: "Login first".to_owned(),
+                position: 0,
+                host_pattern: "lab.test".to_owned(),
+                apply_repeater: true,
+                apply_scanner: false,
+                apply_intruder: false,
+                apply_crawler: false,
+                use_cookie_jar: true,
+                macro_id: Some(macros[0].id),
+                refresh_before_send: true,
+                validity: None,
+            },
+        )
+        .unwrap();
+    let tab = RepeaterTabView {
+        id: 0,
+        position: 0,
+        title: "secret".to_owned(),
+        scheme: Scheme::Http,
+        host: "lab.test".to_owned(),
+        port,
+        version: RepeaterVersion::Http1,
+        request: format!("GET /secret HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+        update_length: true,
+        last_exchange: None,
+    };
+    let send_all = |n: usize| {
+        let tasks: Vec<_> = (0..n)
+            .map(|_| {
+                let (aegis, id, tab) = (aegis.clone(), id.clone(), tab.clone());
+                tokio::spawn(async move { aegis.repeater_send(&id, tab).await.unwrap() })
+            })
+            .collect();
+        async move {
+            for t in tasks {
+                let res = t.await.unwrap();
+                let resp = res.response.expect("a response");
+                assert_eq!(resp.status, 200, "{}", resp.text);
+            }
+        }
+    };
+
+    // Six requests at once: one login, the rest wait for it and reuse it.
+    send_all(6).await;
+    assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // While the cookie lives, no further login.
+    send_all(3).await;
+    assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Once it expires from the jar, the next requests log in once more.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    send_all(4).await;
+    assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_validity_failures_share_one_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let logins = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let port = counting_login_origin(logins.clone(), 2).await;
+    let id = aegis.create_project("validity-once").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let mut settings = aegis.project_detail(&id).unwrap().settings;
+    settings.rate_per_sec = 100.0;
+    aegis.set_settings(&id, settings).unwrap();
+    let macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Login".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "lab.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: format!(
+                        "POST /login HTTP/1.1\r\nHost: lab.test:{port}\r\nContent-Length: 0\r\n\r\n"
+                    ),
+                    extractors: vec![],
+                }],
+            },
+        )
+        .unwrap();
+    aegis
+        .session_rule_save(
+            &id,
+            SessionRule {
+                id: 0,
+                enabled: true,
+                name: "Login first".to_owned(),
+                position: 0,
+                host_pattern: "lab.test".to_owned(),
+                apply_repeater: true,
+                apply_scanner: false,
+                apply_intruder: false,
+                apply_crawler: false,
+                use_cookie_jar: true,
+                macro_id: Some(macros[0].id),
+                refresh_before_send: false,
+                validity: Some(SessionValidityCheck {
+                    status_codes: vec![401],
+                    redirect_contains: None,
+                    body_contains: None,
+                }),
+            },
+        )
+        .unwrap();
+    let tab = RepeaterTabView {
+        id: 0,
+        position: 0,
+        title: "secret".to_owned(),
+        scheme: Scheme::Http,
+        host: "lab.test".to_owned(),
+        port,
+        version: RepeaterVersion::Http1,
+        request: format!("GET /secret HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+        update_length: true,
+        last_exchange: None,
+    };
+    let send_all = |n: usize| {
+        let tasks: Vec<_> = (0..n)
+            .map(|_| {
+                let (aegis, id, tab) = (aegis.clone(), id.clone(), tab.clone());
+                tokio::spawn(async move { aegis.repeater_send(&id, tab).await.unwrap() })
+            })
+            .collect();
+        async move {
+            for t in tasks {
+                let res = t.await.unwrap();
+                let resp = res.response.expect("a response");
+                assert_eq!(resp.status, 200, "{}", resp.text);
+            }
+        }
+    };
+
+    // Six requests at once, none logged in: each is refused, one login runs,
+    // and every request is retried with it.
+    send_all(6).await;
+    assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

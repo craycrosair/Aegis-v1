@@ -8,8 +8,8 @@
 //! hold without exception.
 
 use std::collections::HashMap;
-use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aegis_http::decode_content;
@@ -42,6 +42,25 @@ pub(crate) enum SessionTool {
     Intruder,
     Crawler,
 }
+
+/// What one session rule's last login refresh left, kept in memory while the
+/// engine runs. A refresh runs only when the rule has no valid session, and
+/// one at a time per rule: requests that arrive meanwhile wait on the lock and
+/// reuse the result.
+#[derive(Debug, Default)]
+pub(crate) struct RuleSession {
+    /// Counts successful refreshes, so a request that failed on an older
+    /// session knows another request has already refreshed it.
+    generation: u64,
+    valid: bool,
+    vars: HashMap<String, String>,
+    /// The jar cookies (domain, path, name) the last refresh set. The session
+    /// is treated as gone once any of them is missing or expired.
+    cookies: Vec<(String, String, String)>,
+}
+
+pub(crate) type RuleSessions =
+    Mutex<HashMap<(ProjectId, i64), Arc<tokio::sync::Mutex<RuleSession>>>>;
 
 fn rule_applies_to_tool(rule: &SessionRule, tool: SessionTool) -> bool {
     match tool {
@@ -208,6 +227,9 @@ impl Aegis {
             db.upsert_session_cookie(cookie).map_err(from_store)?;
             db.session_cookies().map_err(from_store)
         })();
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_cookie_save", Some(id), result)
     }
 
@@ -220,6 +242,9 @@ impl Aegis {
             .db(id)
             .and_then(|db| db.delete_session_cookie(cookie_id).map_err(from_store))
             .and_then(|()| self.session_cookies(id));
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_cookie_delete", Some(id), result)
     }
 
@@ -227,6 +252,9 @@ impl Aegis {
         let result = self
             .db(id)
             .and_then(|db| db.clear_session_cookies().map_err(from_store));
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_cookies_clear", Some(id), result)
     }
 
@@ -263,6 +291,9 @@ impl Aegis {
             })?;
             db.session_macros().map_err(from_store)
         })();
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_macro_save", Some(id), result)
     }
 
@@ -271,6 +302,9 @@ impl Aegis {
             .db(id)
             .and_then(|db| db.delete_session_macro(macro_id).map_err(from_store))
             .and_then(|()| self.session_macros(id));
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_macro_delete", Some(id), result)
     }
 
@@ -333,6 +367,9 @@ impl Aegis {
             })?;
             db.session_rules().map_err(from_store)
         })();
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_rule_save", Some(id), result)
     }
 
@@ -341,6 +378,9 @@ impl Aegis {
             .db(id)
             .and_then(|db| db.delete_session_rule(rule_id).map_err(from_store))
             .and_then(|()| self.session_rules(id));
+        // The jar, a macro or a rule changed: the next request decides
+        // afresh whether its session is still good.
+        self.forget_rule_sessions(id);
         self.audited("session_rule_delete", Some(id), result)
     }
 
@@ -520,6 +560,104 @@ impl Aegis {
         ))
     }
 
+    /// Drops every remembered rule session of a project.
+    pub(crate) fn forget_rule_sessions(&self, id: &ProjectId) {
+        if let Ok(inner) = self.inner() {
+            inner
+                .rule_sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(project, _), _| project != id);
+        }
+    }
+
+    fn rule_slot(
+        &self,
+        id: &ProjectId,
+        rule_id: i64,
+    ) -> std::result::Result<Arc<tokio::sync::Mutex<RuleSession>>, RepeaterError> {
+        let inner = self.inner().map_err(|_| RepeaterError::PolicyUnavailable)?;
+        let mut map = inner
+            .rule_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(map.entry((id.clone(), rule_id)).or_default().clone())
+    }
+
+    /// The rule's current session: its generation, and its variables when it
+    /// is valid. Waits while a refresh of this rule is running.
+    async fn rule_session_now(
+        &self,
+        id: &ProjectId,
+        rule_id: i64,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<(u64, Option<HashMap<String, String>>), RepeaterError> {
+        let slot = self.rule_slot(id, rule_id)?;
+        let state = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(RepeaterError::Cancelled),
+            state = slot.lock() => state,
+        };
+        Ok((state.generation, state.valid.then(|| state.vars.clone())))
+    }
+
+    /// Makes sure the rule has a valid session, running its login macro only
+    /// when it has none: never refreshed, its last refresh or validity check
+    /// failed (`failed_on` names the generation a request found invalid), or a
+    /// cookie that refresh set is gone or expired from the jar. Only one
+    /// refresh per rule runs at a time; callers waiting on the lock reuse it.
+    async fn ensure_rule_session(
+        &self,
+        id: &ProjectId,
+        rule: &SessionRule,
+        macro_id: i64,
+        failed_on: Option<u64>,
+        db: &Arc<ProjectDb>,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<(u64, HashMap<String, String>), RepeaterError> {
+        let slot = self.rule_slot(id, rule.id)?;
+        let mut state = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(RepeaterError::Cancelled),
+            state = slot.lock() => state,
+        };
+        let mut stale = !state.valid || failed_on.is_some_and(|g| g >= state.generation);
+        if !stale && rule.use_cookie_jar && !state.cookies.is_empty() {
+            let reader = db.clone();
+            let jar = blocking(move || reader.session_cookies().map_err(from_store))
+                .await
+                .map_err(|_| RepeaterError::PolicyUnavailable)?;
+            stale = state.cookies.iter().any(|(d, p, n)| {
+                !jar.iter()
+                    .any(|c| &c.domain == d && &c.path == p && &c.name == n)
+            });
+        }
+        if stale {
+            state.valid = false;
+            let started = now_ms();
+            let (report, vars) = self
+                .run_macro_inner(id, macro_id, cancel)
+                .await
+                .map_err(|e| map_macro_aegis_err(&e, cancel))?;
+            if !report.succeeded {
+                return Err(map_macro_report_failure(&report, cancel));
+            }
+            let reader = db.clone();
+            let jar = blocking(move || reader.session_cookies().map_err(from_store))
+                .await
+                .map_err(|_| RepeaterError::PolicyUnavailable)?;
+            state.cookies = jar
+                .into_iter()
+                .filter(|c| c.updated_at >= started)
+                .map(|c| (c.domain, c.path, c.name))
+                .collect();
+            state.vars = vars;
+            state.valid = true;
+            state.generation += 1;
+        }
+        Ok((state.generation, state.vars.clone()))
+    }
+
     /// Sends one tool request with active session rules applied: injects matching
     /// cookies, captures `Set-Cookie` headers, and if a response triggers a rule's
     /// validity failure check, runs its login macro and retries at most once.
@@ -554,30 +692,33 @@ impl Aegis {
             return repeater::send_as(origin, egress, &policy, recorder, &request, cancel).await;
         }
 
+        // Each rule's session: refreshed first where the rule asks for that
+        // and has no valid session, otherwise the last good one is reused.
         let mut macro_vars: HashMap<String, String> = HashMap::new();
-        let mut ran_macros: Vec<i64> = Vec::new();
+        let mut used_generation: HashMap<i64, u64> = HashMap::new();
         for rule in &rules {
-            if !rule.refresh_before_send {
-                continue;
-            }
             let Some(mid) = rule.macro_id else {
-                return Err(RepeaterError::Invalid(format!(
-                    "session rule '{}' requires refresh before send, but has no macro assigned",
-                    rule.name
-                )));
-            };
-            if ran_macros.contains(&mid) {
+                if rule.refresh_before_send {
+                    return Err(RepeaterError::Invalid(format!(
+                        "session rule '{}' requires refresh before send, but has no macro assigned",
+                        rule.name
+                    )));
+                }
                 continue;
+            };
+            if rule.refresh_before_send {
+                let (generation, vars) = self
+                    .ensure_rule_session(id, rule, mid, None, &db, cancel)
+                    .await?;
+                used_generation.insert(rule.id, generation);
+                macro_vars.extend(vars);
+            } else {
+                let (generation, vars) = self.rule_session_now(id, rule.id, cancel).await?;
+                used_generation.insert(rule.id, generation);
+                if let Some(vars) = vars {
+                    macro_vars.extend(vars);
+                }
             }
-            ran_macros.push(mid);
-            let (report, vars) = self
-                .run_macro_inner(id, mid, cancel)
-                .await
-                .map_err(|e| map_macro_aegis_err(&e, cancel))?;
-            if !report.succeeded {
-                return Err(map_macro_report_failure(&report, cancel));
-            }
-            macro_vars.extend(vars);
         }
 
         if cancel.is_cancelled() {
@@ -635,38 +776,37 @@ impl Aegis {
             .flatten();
         let body = decoded.as_deref().unwrap_or(raw_body);
 
-        let triggered_macro = rules.iter().find_map(|r| {
+        let triggered = rules.iter().find_map(|r| {
             let mid = r.macro_id?;
             let check = r.validity.as_ref()?;
-            response_triggers_validity(check, resp.status, head, body).then_some(mid)
+            response_triggers_validity(check, resp.status, head, body).then_some((r, mid))
         });
 
-        let Some(macro_id) = triggered_macro else {
+        let Some((rule, macro_id)) = triggered else {
             return Ok(sent);
         };
         if MAX_SESSION_RETRIES == 0 {
             return Ok(sent);
         }
 
-        let (report, retry_vars) = match self.run_macro_inner(id, macro_id, cancel).await {
-            Ok(res) => res,
+        // The session this request used is no longer good. If another request
+        // has refreshed it since, that refresh is reused; otherwise this one
+        // runs it, and the rest wait.
+        let failed_on = used_generation.get(&rule.id).copied().unwrap_or(0);
+        let retry_vars = match self
+            .ensure_rule_session(id, rule, macro_id, Some(failed_on), &db, cancel)
+            .await
+        {
+            Ok((_, vars)) => vars,
             Err(e) => {
-                let mapped = map_macro_aegis_err(&e, cancel);
-                return match mapped {
-                    RepeaterError::Cancelled | RepeaterError::OutOfScope(_) => Err(mapped),
+                return match e {
+                    RepeaterError::Cancelled | RepeaterError::OutOfScope(_) => Err(e),
                     _ => Ok(sent),
                 };
             }
         };
         if cancel.is_cancelled() {
             return Err(RepeaterError::Cancelled);
-        }
-        if !report.succeeded {
-            let mapped = map_macro_report_failure(&report, cancel);
-            return match mapped {
-                RepeaterError::Cancelled | RepeaterError::OutOfScope(_) => Err(mapped),
-                _ => Ok(sent),
-            };
         }
         macro_vars.extend(retry_vars);
 
