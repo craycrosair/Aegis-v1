@@ -19,6 +19,7 @@ import {
   browserOpen,
   browserStatus,
   caCreate,
+  historyExchange,
   historyQuery,
   proxyStart,
   proxyStatus,
@@ -40,6 +41,7 @@ import { keyboardProblems } from "./test/keyboardAudit";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
 
 vi.mock("./api", () => ({
+  DEFAULT_PROXY_PORT: 8080,
   accessRoles: vi.fn(() => Promise.resolve([])),
   sessionCookies: vi.fn(() => Promise.resolve([])),
   sessionMacros: vi.fn(() => Promise.resolve([])),
@@ -75,6 +77,7 @@ vi.mock("./api", () => ({
   repeaterTabs: vi.fn(() => Promise.resolve([])),
   envList: vi.fn(() => Promise.resolve({ active: null, environments: [] })),
   historyQuery: vi.fn(() => Promise.resolve({ rows: [], next: null })),
+  historyExchange: vi.fn(() => new Promise(() => undefined)),
   historyTags: vi.fn(() => Promise.resolve([])),
   siteMap: vi.fn(() => Promise.resolve({ entries: [], truncated: false })),
   matchRules: vi.fn(() => Promise.resolve([])),
@@ -762,6 +765,55 @@ describe("Projects and Scope UI", () => {
     expect(screen.queryByText(/Nothing is in scope yet/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Scope: 1 target\. Open Target, Scope/ }));
     expect(screen.getByRole("heading", { level: 1, name: /Scope/ })).toBeTruthy();
+  });
+
+  it("lists history matches in the palette and opens the picked one in History", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    const hit = {
+      id: 42,
+      source: "proxy" as const,
+      started_at: 1_700_000_000_000,
+      duration_ms: 5,
+      scheme: "https" as const,
+      host: "alpha.example.com",
+      port: 443,
+      remote_ip: null,
+      http_version: "HTTP/1.1",
+      method: "POST",
+      path: "/admin/login",
+      status: 302,
+      mime: null,
+      request_size: 10,
+      response_size: 0,
+      in_scope: true,
+      error: null,
+      note: null,
+      edited: false,
+      comment: null,
+      highlight: null,
+      tags: [],
+    };
+    vi.mocked(historyQuery).mockImplementation((_id, query) =>
+      Promise.resolve({ rows: query.text === "admin" ? [hit] : [], next: null }),
+    );
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByRole("combobox", { name: "Go to" });
+    fireEvent.change(input, { target: { value: "admin" } });
+    const option = await screen.findByRole("option", { name: /POST alpha\.example\.com\/admin\/login/ });
+    expect(within(screen.getByRole("group", { name: "HTTP history" })).getByText("302")).toBeTruthy();
+    expect(historyQuery).toHaveBeenCalledWith(
+      PROJECT_A.id,
+      expect.objectContaining({ text: "admin", source: "proxy" }),
+      null,
+      5,
+    );
+    fireEvent.click(option);
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith(PROJECT_A.id, 42));
+    expect(screen.queryByRole("dialog", { name: "Go to" })).toBeNull();
   });
 
   describe("a project with a target", () => {

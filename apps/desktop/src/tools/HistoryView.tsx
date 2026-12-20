@@ -702,6 +702,8 @@ export function HistoryView(props: {
   logger?: boolean;
   /** A full-text search to start with, such as one typed in the command palette. */
   initialText?: string;
+  /** An exchange to show first, such as a match picked in the command palette. */
+  initialSelected?: number;
   /** What to offer while nothing is recorded, such as opening a browser through the proxy. */
   emptyActions?: ReactNode;
 }) {
@@ -729,7 +731,7 @@ export function HistoryView(props: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(true);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(props.initialSelected ?? null);
   const [loadedDetail, setDetail] = useState<ExchangeView | null>(null);
   const detail =
     loadedDetail !== null && loadedDetail.row.id === selected

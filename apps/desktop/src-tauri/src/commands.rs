@@ -1056,6 +1056,102 @@ pub(crate) async fn project_summary(
     run(aegis, move |a| a.project_detail(&id)).await
 }
 
+/// The colour the window paints behind the page, so a resize or a slow first
+/// paint shows the app's own background and not a flash of another colour.
+/// The page names a theme; it cannot pass a colour of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowTheme {
+    Night,
+    Day,
+}
+
+impl WindowTheme {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "night" => Some(Self::Night),
+            "day" => Some(Self::Day),
+            _ => None,
+        }
+    }
+
+    /// `--bg-app` of each theme in `src/design/tokens.css`.
+    pub(crate) const fn background(self) -> (u8, u8, u8) {
+        match self {
+            Self::Night => (0x0a, 0x0a, 0x0e),
+            Self::Day => (0xf3, 0xf3, 0xf6),
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn window_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), AegisError> {
+    let theme = WindowTheme::parse(&theme).ok_or_else(|| AegisError {
+        code: ErrorCode::InvalidInput,
+        message: "the theme must be night or day".to_owned(),
+    })?;
+    let (r, g, b) = theme.background();
+    let native = match theme {
+        WindowTheme::Night => tauri::Theme::Dark,
+        WindowTheme::Day => tauri::Theme::Light,
+    };
+    window
+        .set_background_color(Some(tauri::window::Color(r, g, b, 255)))
+        .and_then(|()| window.set_theme(Some(native)))
+        .map_err(|_| AegisError {
+            code: ErrorCode::Internal,
+            message: "the window colour could not be changed".to_owned(),
+        })
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::WindowTheme;
+
+    fn hex((r, g, b): (u8, u8, u8)) -> String {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// The first `--bg-app` after `marker` in tokens.css.
+    fn token_after(tokens: &str, marker: &str) -> Option<String> {
+        let rest = &tokens[tokens.find(marker)?..];
+        let value = rest[rest.find("--bg-app:")? + "--bg-app:".len()..]
+            .split(';')
+            .next()?;
+        Some(value.trim().to_ascii_lowercase())
+    }
+
+    #[test]
+    fn window_colours_match_the_design_tokens_and_the_first_paint() {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let tokens = std::fs::read_to_string(format!("{dir}/../src/design/tokens.css")).unwrap();
+        assert_eq!(
+            token_after(&tokens, "---------- Night").as_deref(),
+            Some(hex(WindowTheme::Night.background()).as_str())
+        );
+        assert_eq!(
+            token_after(&tokens, "---------- Day").as_deref(),
+            Some(hex(WindowTheme::Day.background()).as_str())
+        );
+        let conf: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{dir}/tauri.conf.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            conf["app"]["windows"][0]["backgroundColor"].as_str(),
+            Some(hex(WindowTheme::Night.background()).as_str()),
+            "the window opens in the default (Night) colour"
+        );
+    }
+
+    #[test]
+    fn only_the_two_theme_names_are_accepted() {
+        assert_eq!(WindowTheme::parse("day"), Some(WindowTheme::Day));
+        assert_eq!(WindowTheme::parse("night"), Some(WindowTheme::Night));
+        assert_eq!(WindowTheme::parse("#ff0000"), None);
+        assert_eq!(WindowTheme::parse("Day"), None);
+    }
+}
+
 #[cfg(test)]
 mod export_tests {
     use super::*;

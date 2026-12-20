@@ -18,6 +18,9 @@ export interface PaletteItem {
   disabledReason?: string;
 }
 
+/** How long typing must pause before `search` is asked. */
+const SEARCH_PAUSE_MS = 150;
+
 /** Lower is better; null means no match. */
 function rank(item: PaletteItem, words: string[]): number | null {
   if (words.length === 0) return 0;
@@ -43,8 +46,15 @@ export function CommandPalette(props: {
   onClose: () => void;
   /** Items made from the query itself, such as a history search; listed last. */
   extra?: (query: string) => PaletteItem[];
+  /**
+   * Items looked up for the query, such as matching history, listed after
+   * `extra`. Asked once typing pauses; an answer for an older query is dropped.
+   * Keep the function stable (useCallback), or every render asks again.
+   */
+  search?: (query: string) => Promise<PaletteItem[]>;
 }) {
   const [q, setQ] = useState("");
+  const [found, setFound] = useState<{ query: string; items: PaletteItem[] }>({ query: "", items: [] });
   const [i, setI] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -53,7 +63,28 @@ export function CommandPalette(props: {
     .filter((r): r is { item: PaletteItem; order: number; score: number } => r.score !== null);
   // With a query, best match first; without one, in the order given.
   if (words.length > 0) ranked.sort((a, b) => a.score - b.score || a.order - b.order);
-  const shown = [...ranked.map((r) => r.item), ...(props.extra?.(q.trim()) ?? [])];
+  const { search } = props;
+  const query = q.trim();
+  useEffect(() => {
+    if (search === undefined || query.length === 0) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      search(query).then(
+        (items) => {
+          if (live) setFound({ query, items });
+        },
+        () => {
+          if (live) setFound({ query, items: [] });
+        },
+      );
+    }, SEARCH_PAUSE_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [search, query]);
+  const looked = found.query === query && query.length > 0 ? found.items : [];
+  const shown = [...ranked.map((r) => r.item), ...(props.extra?.(query) ?? []), ...looked];
   const selectable = shown.map((it, idx) => (it.disabled === true ? -1 : idx)).filter((x) => x >= 0);
 
   // Remember who had focus so closing the dialog puts it back (WAI-ARIA dialog practice).

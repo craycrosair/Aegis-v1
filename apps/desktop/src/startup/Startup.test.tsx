@@ -6,6 +6,7 @@ import { agentBridgeStatus, appInfo } from "../api";
 import { COMMAND_TIMEOUT_MS, Startup } from "./Startup";
 
 vi.mock("../api", () => ({
+  DEFAULT_PROXY_PORT: 8080,
   proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   appInfo: vi.fn(),

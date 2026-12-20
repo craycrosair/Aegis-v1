@@ -6,6 +6,7 @@ import { Startup } from "./startup/Startup";
 import "./styles.css";
 import "./ui/components.css";
 import { startPreferences } from "./ui/preferences";
+import { followWindowTheme } from "./windowTheme";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
@@ -14,6 +15,7 @@ if (!rootElement) {
 
 // Theme and density go on the root before the first paint.
 startPreferences();
+followWindowTheme();
 
 createRoot(rootElement).render(
   <StrictMode>

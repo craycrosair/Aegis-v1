@@ -113,6 +113,7 @@ fn main() -> ExitCode {
             commands::history_export_save,
             commands::scan_report_save,
             commands::project_summary,
+            commands::window_theme,
             commands::history_import,
             commands::history_export,
             commands::organizer_remove,

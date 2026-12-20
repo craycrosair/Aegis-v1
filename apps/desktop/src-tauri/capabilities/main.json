@@ -39,6 +39,7 @@
     "allow-history-export-save",
     "allow-scan-report-save",
     "allow-project-summary",
+    "allow-window-theme",
     "allow-history-import",
     "allow-history-export",
     "allow-organizer-remove",

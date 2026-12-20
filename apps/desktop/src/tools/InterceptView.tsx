@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
-import { interceptDecide, interceptGet, interceptList, interceptSet, proxyStatus } from "../api";
+import {
+  DEFAULT_PROXY_PORT,
+  interceptDecide,
+  interceptGet,
+  interceptList,
+  interceptSet,
+  proxyStart,
+  proxyStatus,
+} from "../api";
 import type { HeldDecision } from "../bindings/HeldDecision";
 import type { HeldDetail } from "../bindings/HeldDetail";
 import type { HeldItem } from "../bindings/HeldItem";
@@ -23,6 +31,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
   const [text, setText] = useState("");
   const [updateLength, setUpdateLength] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
   const detailSeq = useRef(0);
@@ -78,6 +87,24 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
       },
     );
   }, [projectId, selected]);
+
+  // Start the listener from here, so holding traffic is one click away.
+  const startProxy = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      const s = await proxyStart(projectId, DEFAULT_PROXY_PORT);
+      if (mounted.current) setStatus(s);
+    } catch (err: unknown) {
+      if (mounted.current) {
+        setError(
+          `The proxy could not start on 127.0.0.1:${DEFAULT_PROXY_PORT}: ${formatError(err)}. Choose another port in Proxy settings.`,
+        );
+      }
+    } finally {
+      if (mounted.current) setStarting(false);
+    }
+  };
 
   const toggle = async (requests: boolean, responses: boolean) => {
     setError(null);
@@ -226,12 +253,23 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
             title="The proxy is not running"
             level={2}
             actions={
-              <button type="button" className="btn btn-primary" onClick={props.onOpenProxy}>
-                Open Proxy
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={starting}
+                  onClick={() => void startProxy()}
+                >
+                  {starting ? "Starting…" : "Start proxy"}
+                </button>
+                <button type="button" className="btn" onClick={props.onOpenProxy}>
+                  Proxy settings
+                </button>
+              </>
             }
           >
-            Start this project's proxy to hold and edit traffic.
+            Start this project's proxy on 127.0.0.1:{DEFAULT_PROXY_PORT} to hold and edit
+            traffic, or choose another port in Proxy settings.
           </EmptyState>
         </div>
       ) : (

@@ -20,6 +20,7 @@ import {
   interceptDecide,
   interceptGet,
   interceptList,
+  proxyStart,
   proxyStatus,
   repeaterFromExchange,
   repeaterSave,
@@ -51,6 +52,7 @@ import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchRepla
 
 import { keyboardProblems } from "../test/keyboardAudit";
 vi.mock("../api", () => ({
+  DEFAULT_PROXY_PORT: 8080,
   siteMap: vi.fn(),
   matchRules: vi.fn(),
   matchRulesSet: vi.fn(),
@@ -320,14 +322,35 @@ describe("InterceptView", () => {
     expect(screen.getByText(/can be forwarded or dropped but not\s+edited/)).toBeTruthy();
   });
 
-  it("points to the Proxy screen while the proxy is stopped", async () => {
+  it("points to Proxy settings while the proxy is stopped", async () => {
     vi.mocked(proxyStatus).mockResolvedValue({ ...RUNNING, running: false, address: null });
     const onOpenProxy = vi.fn();
     render(
         <InterceptView projectId="p1" onOpenProxy={onOpenProxy} />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Open Proxy" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Proxy settings" }));
     expect(onOpenProxy).toHaveBeenCalled();
+  });
+
+  it("starts the proxy from its own empty state", async () => {
+    vi.mocked(proxyStatus).mockResolvedValue({ ...RUNNING, running: false, address: null });
+    vi.mocked(proxyStart).mockResolvedValue(RUNNING);
+    vi.mocked(interceptList).mockResolvedValue([]);
+    render(<InterceptView projectId="p1" onOpenProxy={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start proxy" }));
+    await waitFor(() => expect(proxyStart).toHaveBeenCalledWith("p1", 8080));
+    expect(await screen.findByText("0 messages held")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start proxy" })).toBeNull();
+  });
+
+  it("says why the proxy did not start and where to change the port", async () => {
+    vi.mocked(proxyStatus).mockResolvedValue({ ...RUNNING, running: false, address: null });
+    vi.mocked(proxyStart).mockRejectedValue({ code: "conflict", message: "the port is in use" });
+    render(<InterceptView projectId="p1" onOpenProxy={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start proxy" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("127.0.0.1:8080");
+    expect(alert.textContent).toContain("Proxy settings");
   });
 });
 

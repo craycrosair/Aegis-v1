@@ -6,6 +6,7 @@ import {
   aiChatGet,
   appInfo,
   historyExchange,
+  historyQuery,
   organizerAdd,
   projectCreate,
   projectDelete,
@@ -20,8 +21,10 @@ import {
   proxyStop,
   scopeAddRule,
   scopeRemoveRule,
+  DEFAULT_PROXY_PORT,
 } from "./api";
 import type { AegisError } from "./bindings/AegisError";
+import type { HistoryQuery } from "./bindings/HistoryQuery";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { BridgeStatus } from "./bindings/BridgeStatus";
 import type { Project } from "./bindings/Project";
@@ -143,7 +146,6 @@ const TOOL_TABS: ToolTab[] = [
 ];
 
 /** The port the proxy starts on by itself; Proxy settings can use another. */
-const DEFAULT_PROXY_PORT = 8080;
 
 /** Tools that send requests of their own, all through the scope gate. */
 const SENDING_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
@@ -183,6 +185,24 @@ export type CurrentProjectState =
 
 const BRIDGE_POLL_INTERVAL_MS = 5000;
 const PROXY_POLL_INTERVAL_MS = 2000;
+/** History matches listed in the command palette. */
+const PALETTE_HISTORY_MATCHES = 5;
+const NO_HISTORY_FILTERS: HistoryQuery = {
+  host: null,
+  method: null,
+  status: null,
+  status_class: null,
+  mime: null,
+  in_scope: null,
+  from: null,
+  to: null,
+  url_contains: null,
+  text: null,
+  tag: null,
+  highlight: null,
+  annotated: null,
+  source: null,
+};
 
 /** How often the Kiro button checks for actions waiting on approval while the panel is closed. */
 const KIRO_PENDING_POLL_MS = 3000;
@@ -292,7 +312,12 @@ function AppShell({ initial }: AppProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   // A history search typed in the palette; the nonce remounts HTTP history with it.
-  const [historySearch, setHistorySearch] = useState<{ text: string; nonce: number } | null>(null);
+  const [historySearch, setHistorySearch] = useState<{
+    text: string;
+    nonce: number;
+    /** An exchange picked in the palette, selected when History opens. */
+    select?: number;
+  } | null>(null);
   const [kiroOpen, setKiroOpen] = useState(false);
   const [pendingPoll, setPendingPoll] = useState<{
     id: ProjectId;
@@ -1068,6 +1093,29 @@ function AppShell({ initial }: AppProps) {
         ]
       : [];
 
+  // Top history matches for what is typed in the palette. The engine pages and
+  // indexes the search; the palette asks once typing pauses.
+  const historyProjectId = hasOpenProject ? currentProjectId : null;
+  const searchHistoryMatches = useCallback(
+    async (query: string): Promise<PaletteItem[]> => {
+      if (historyProjectId === null || query.length < 3) return [];
+      const page = await historyQuery(
+        historyProjectId,
+        { ...NO_HISTORY_FILTERS, text: query, source: "proxy" },
+        null,
+        PALETTE_HISTORY_MATCHES,
+      );
+      return page.rows.map((row) => ({
+        id: `exchange:${row.id}:${query}`,
+        label: `${row.method} ${row.host}${row.path.length > 80 ? `${row.path.slice(0, 80)}…` : row.path}`,
+        icon: "history" as const,
+        section: "HTTP history",
+        hint: row.status === null ? (row.error === null ? "No response" : "Failed") : String(row.status),
+      }));
+    },
+    [historyProjectId],
+  );
+
   const pickPalette = (id: string) => {
     setPaletteOpen(false);
     const [kind, ...rest] = id.split(":");
@@ -1087,6 +1135,14 @@ function AppShell({ initial }: AppProps) {
         navigate("proxy");
         setPickedTick((n) => n + 1);
         return;
+      case "exchange": {
+        const [exchange, ...text] = rest;
+        setHistorySearch({ text: text.join(":"), select: Number(exchange), nonce: Date.now() });
+        setProxyTab("history");
+        navigate("proxy");
+        setPickedTick((n) => n + 1);
+        return;
+      }
       case "search":
         setHistorySearch({ text: value, nonce: Date.now() });
         setProxyTab("history");
@@ -1213,6 +1269,7 @@ function AppShell({ initial }: AppProps) {
             key={`${projectId}:${historySearch?.nonce ?? "base"}`}
             projectId={projectId}
             initialText={historySearch?.text}
+            initialSelected={historySearch?.select}
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
@@ -1858,6 +1915,7 @@ function AppShell({ initial }: AppProps) {
         <CommandPalette
           items={paletteItems}
           extra={historySearchItem}
+          search={searchHistoryMatches}
           onClose={() => setPaletteOpen(false)}
           onPick={pickPalette}
         />

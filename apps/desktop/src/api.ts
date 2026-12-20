@@ -336,6 +336,14 @@ export function projectSummary(id: ProjectId): Promise<ProjectDetail> {
   return invoke<ProjectDetail>("project_summary", { id });
 }
 
+/** Paints the native window behind the page in the theme's background. */
+export function windowTheme(theme: "night" | "day"): Promise<void> {
+  return invoke<void>("window_theme", { theme });
+}
+
+/** The port the proxy starts on unless the operator chose another. */
+export const DEFAULT_PROXY_PORT = 8080;
+
 /**
  * The WebSocket messages recorded on the connection an exchange upgraded to,
  * oldest first, after the message id `after`.
