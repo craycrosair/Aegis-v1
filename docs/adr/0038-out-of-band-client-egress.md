@@ -172,6 +172,42 @@ zeroed from memory after the call.
 The client stays not-for-release until a fresh independent review of these fixes is
 recorded.
 
+## Second amendment, 20 December 2026: after the re-review
+
+The re-review (`docs/evidence/reviews/ADR-0038-collaborator-rereview.md`, on `18588d2`) found
+one Medium (RR-1) and five Low items. The owner's coordinator asked for all of them to be
+fixed rather than recorded as gaps.
+
+- **Pages are measured as sent** (RR-1). `aegis-oob` counts each callback as its serialised
+  JSON (control characters are six bytes there, quotes two), so a page is under 192 KiB of
+  callbacks and the whole answer stays under the client's 256 KiB whatever the callbacks
+  hold. Tested against the real listeners with escape-heavy request heads.
+- **The secret never crosses the connection** (RR-2). Polling is a challenge-response,
+  replacing the `x-aegis-secret` header: the client sends a fresh 128-bit nonce to
+  `/challenge`; the server answers with its own single-use nonce (30 s) and
+  `HMAC-SHA256(secret, "aegis-oob/1 server" ‖ client ‖ server)`; the client sends nothing
+  more unless that proof is right; the page request carries `x-aegis-auth: <server nonce>
+  <HMAC over both nonces and the exact request target>`; and the server signs each page
+  (`HMAC(secret, "aegis-oob/1 page" ‖ server nonce ‖ body)`, first line of the answer), which
+  the client checks before reading it. A program on the poll port that is not the callback
+  server, such as an in-scope lab application, receives one nonce request and nothing
+  else, and cannot forge callbacks.
+- **Dial-time loopback refusal is tested** (RR-3) with a resolver that answers off this
+  machine.
+- **Findings do not overstate DNS-only evidence** (RR-4). The command-injection payload
+  never writes its host literally (`$(nslookup <half>$(echo <half>).<domain>)`): only a
+  shell makes the name, so its lookup stays Firm. A DNS lookup alone for the SSRF payload,
+  whose host a filter or log pipeline can resolve, is Tentative; an HTTP(S) request to it is
+  Certain. A finding keeps the strongest severity and confidence seen, as `scan_upsert`
+  always documented.
+- **Hidden characters are escaped in findings** (RR-5): the engine stores callback text in
+  a finding's evidence and detail with control, bidi, zero-width, separator, annotation
+  and tag characters as `\u{…}`, and every screen that shows callback text does the same.
+- **A full project is actionable** (RR-6): Collaborator has Clear callbacks, and the poll
+  position does not move past a callback that was not kept, so none is skipped.
+- **Notes** (RR-7): drops before a project's first poll are reported; the cap is counted
+  once per page in one transaction.
+
 ## History
 
 On 14 December 2026 the overnight build left this ADR Proposed, because a change to the

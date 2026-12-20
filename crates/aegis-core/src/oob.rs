@@ -213,6 +213,187 @@ fn refuse_for(scope: &Scope) -> RefuseAddress {
     })
 }
 
+/// HMAC-SHA256 (RFC 2104), for the poll's challenge-response.
+fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.map(|b| b ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+fn mac_hex(secret: &str, message: &str, body: &[u8]) -> String {
+    let mut bytes = message.as_bytes().to_vec();
+    bytes.extend_from_slice(body);
+    hmac(secret.as_bytes(), &bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Equal in time that does not depend on where the values differ.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// The protocol label `aegis-oob` binds into every MAC (ADR-0037 amendment).
+const AUTH_LABEL: &str = "aegis-oob/1";
+
+const NOT_OURS: &str = "the poll address did not prove it knows the secret, so nothing was sent to it: check the secret, and that the address is your aegis-oob server and not another program on that port";
+
+/// One GET through `service_call` under ADR-0038 rules 2 and 3.
+async fn poll_get(
+    egress: &aegis_net::Egress,
+    url: String,
+    headers: Vec<(String, String)>,
+    scope: &Scope,
+) -> Result<aegis_net::ServiceReply> {
+    egress
+        .service_call(ServiceCall {
+            method: ServiceMethod::Get,
+            url,
+            headers,
+            body: Vec::new(),
+            timeout: POLL_TIMEOUT,
+            max_response: POLL_MAX_RESPONSE,
+            refuse: Some(refuse_for(scope)),
+        })
+        .await
+        .map_err(|e| match e {
+            aegis_net::NetError::Endpoint(reason) => error(
+                ErrorCode::OutOfScope,
+                format!("the poll was not sent: {reason}"),
+            ),
+            aegis_net::NetError::ResponseTooLarge => error(
+                ErrorCode::Network,
+                "the callback server's answer was larger than Aegis reads at once; nothing from it was kept",
+            ),
+            other => error(
+                ErrorCode::Network,
+                format!("the callback server could not be reached: {other}"),
+            ),
+        })
+}
+
+/// Reads one page by challenge-response, so the secret never crosses the
+/// connection (re-review RR-2): a client nonce goes out; the answer must
+/// prove the secret before anything else is sent; the request carries a MAC
+/// over both nonces and its exact target; the page must carry a MAC too.
+async fn pull_page(
+    egress: &aegis_net::Egress,
+    poll_url: &str,
+    target: &str,
+    secret: &str,
+    scope: &Scope,
+) -> Result<PulledPage> {
+    let client = random_hex()?;
+    let challenge = poll_get(
+        egress,
+        format!("{poll_url}/challenge?client={client}"),
+        Vec::new(),
+        scope,
+    )
+    .await?;
+    if challenge.status == 401 {
+        return Err(error(ErrorCode::PermissionDenied, NOT_OURS));
+    }
+    #[derive(Deserialize)]
+    struct Challenge {
+        server: String,
+        proof: String,
+    }
+    let challenge: Challenge = (challenge.status == 200)
+        .then(|| serde_json::from_slice(&challenge.body).ok())
+        .flatten()
+        .filter(|c: &Challenge| {
+            c.server.len() <= 64 && c.server.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+        .ok_or_else(|| {
+            error(
+                ErrorCode::Network,
+                "the poll address does not answer like an aegis-oob server of this version",
+            )
+        })?;
+    let expected = mac_hex(
+        secret,
+        &format!("{AUTH_LABEL} server\n{client}\n{}", challenge.server),
+        b"",
+    );
+    if !same(&challenge.proof, &expected) {
+        return Err(error(ErrorCode::PermissionDenied, NOT_OURS));
+    }
+    let answer = mac_hex(
+        secret,
+        &format!(
+            "{AUTH_LABEL} client\n{client}\n{}\n{target}",
+            challenge.server
+        ),
+        b"",
+    );
+    let reply = poll_get(
+        egress,
+        format!("{poll_url}{target}"),
+        vec![(
+            "x-aegis-auth".to_owned(),
+            format!("{} {answer}", challenge.server),
+        )],
+        scope,
+    )
+    .await?;
+    if reply.status == 401 {
+        return Err(error(
+            ErrorCode::PermissionDenied,
+            "the callback server refused the poll; check the secret in Collaborator settings",
+        ));
+    }
+    if reply.status != 200 {
+        return Err(error(
+            ErrorCode::Network,
+            format!("the callback server answered {}", reply.status),
+        ));
+    }
+    let Some(split) = reply.body.iter().position(|&b| b == b'\n') else {
+        return Err(error(
+            ErrorCode::Network,
+            "the callback server's answer is not what Aegis expects",
+        ));
+    };
+    let (mac, page) = (&reply.body[..split], &reply.body[split + 1..]);
+    let expected = mac_hex(
+        secret,
+        &format!("{AUTH_LABEL} page\n{}\n", challenge.server),
+        page,
+    );
+    if !same(std::str::from_utf8(mac).unwrap_or(""), &expected) {
+        return Err(error(
+            ErrorCode::PermissionDenied,
+            "the callback server's answer did not carry a valid signature; nothing from it was kept",
+        ));
+    }
+    serde_json::from_slice(page).map_err(|_| {
+        error(
+            ErrorCode::Network,
+            "the callback server's answer is not what Aegis expects; is this an aegis-oob server of this version?",
+        )
+    })
+}
+
 /// ADR-0038 rule 4: a DNS name the operator controls, not a public suffix,
 /// and neither it nor any name below it named by an include rule, whatever
 /// port, scheme or path the rule is limited to.
@@ -288,6 +469,16 @@ fn checked_secret(secret: &str) -> Result<()> {
     Ok(())
 }
 
+/// 128 random bits as 32 lower-case hex characters.
+fn random_hex() -> Result<String> {
+    use std::io::Read as _;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|_| error(ErrorCode::Internal, "no random nonce could be made"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub(crate) fn new_token() -> Result<String> {
     use std::io::Read as _;
     let mut bytes = [0u8; TOKEN_LEN];
@@ -352,28 +543,33 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
             "Out-of-band interaction: the server requests URLs it is given (blind SSRF)",
             format!("A URL to the payload host {host} was placed in `{point}`"),
             "Fetch only URLs whose host is on an allow list, resolve and check the address before connecting (no loopback, private or metadata addresses), and do not follow redirects to other hosts.",
-            // A lookup alone can come from a filter or proxy that resolves
-            // names it sees; a request to the host shows it was fetched.
+            // A lookup alone can come from a filter, log pipeline or link
+            // scanner that resolves names it sees in the request (re-review
+            // RR-4); a request to the host shows it was fetched.
             if fetched {
                 ScanConfidence::Certain
             } else {
-                ScanConfidence::Firm
+                ScanConfidence::Tentative
             },
         ),
         "command-injection-oob" => (
             "Out-of-band interaction: input reaches a shell (blind command injection)",
             format!(
-                "A shell lookup of the payload host {host}, $(nslookup …), was placed in `{point}`"
+                "A shell lookup of the payload host {host}, written so that only a shell joins its name, $(nslookup …$(echo …)…), was placed in `{point}`"
             ),
             "Do not pass request values to a shell. Call programs with an argument list rather than a command string, and allow only expected characters.",
             ScanConfidence::Firm,
         ),
         _ => return Ok(None),
     };
-    let detail = format!(
+    let mut detail = format!(
         "{what} of exchange #{exchange_id}, and the callback server then saw a {how} for that host from {} at Unix time {} ms. The payload host is unique to this probe, so the target or something acting on its input made the lookup.",
-        callback.source, callback.at
+        visible(&callback.source),
+        callback.at
     );
+    if probe == "ssrf-oob" && !fetched {
+        detail.push_str(" Only a DNS lookup was seen: a filter or log system that resolves names it finds can cause one, so confirm that the target itself fetches the URL.");
+    }
     Ok(Some(NewFinding {
         kind: probe.to_owned(),
         severity: ScanSeverity::High,
@@ -384,8 +580,30 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
         host: entry.host,
         path: entry.path,
         exchange_id: Some(exchange_id),
-        evidence: Some(callback.detail.chars().take(500).collect()),
+        evidence: Some(visible(
+            &callback.detail.chars().take(500).collect::<String>(),
+        )),
     }))
+}
+
+/// Shows characters that change how text reads without being seen as
+/// `\u{…}` escapes (re-review RR-5): callback text is written by whoever
+/// made the callback, and findings reach the screen and reports.
+pub(crate) fn visible(text: &str) -> String {
+    let hidden = |c: char| {
+        let n = u32::from(c);
+        (c.is_control() && c != '\n' && c != '\t' && c != '\r')
+            || matches!(n, 0x061c | 0x180e | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x2069 | 0xfeff | 0xfff9..=0xfffb | 0xe0000..=0xe007f)
+    };
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hidden(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Records a payload host planted by a scanner probe.
@@ -460,34 +678,36 @@ fn store_page(
         None => 0,
     };
     let oldest = i64::try_from(page.oldest).unwrap_or(i64::MAX);
-    if oldest > after.saturating_add(1) && after > 0 {
+    if oldest > after.saturating_add(1) {
+        // Also on the first poll: payloads may have been planted by a scan
+        // while nobody had the Collaborator screen open (re-review RR-7).
         step.warnings.push(format!(
-            "The callback server dropped {} callbacks before they were read (its log is full); some may have been for this project.",
-            oldest - after - 1
+            "The callback server dropped {} callbacks before {} read them (its log is full); some may have been for this project.",
+            oldest - after - 1,
+            if after == 0 { "this project first" } else { "they were" }
         ));
     }
     let pulled_at = now_ms();
-    let mut findings = Vec::new();
+    // Callbacks Aegis can read, in the server's order; the rest are counted.
+    let mut order: Vec<(i64, bool)> = Vec::new();
+    let mut readable = Vec::new();
     for p in page.interactions {
         let server_id = i64::try_from(p.id).unwrap_or(i64::MAX);
-        after = after.max(server_id);
         let protocol = match p.protocol.as_str() {
-            "dns" => StoredProtocol::Dns,
-            "http" => StoredProtocol::Http,
-            "https" => StoredProtocol::Https,
-            _ => {
-                step.ignored += 1;
-                continue;
-            }
+            "dns" => Some(StoredProtocol::Dns),
+            "http" => Some(StoredProtocol::Http),
+            "https" => Some(StoredProtocol::Https),
+            _ => None,
         };
-        let Some(token) = p
+        let token = p
             .token
-            .map(|t| t.chars().take(63).collect::<String>().to_ascii_lowercase())
-        else {
-            step.ignored += 1;
+            .map(|t| t.chars().take(63).collect::<String>().to_ascii_lowercase());
+        let (Some(protocol), Some(token)) = (protocol, token) else {
+            order.push((server_id, false));
             continue;
         };
-        let interaction = OobInteraction {
+        order.push((server_id, true));
+        readable.push(OobInteraction {
             id: 0,
             instance: page.instance.clone(),
             server_id,
@@ -497,28 +717,40 @@ fn store_page(
             token,
             detail: p.detail,
             payload_id: 0,
-        };
-        match db
-            .add_oob_interaction(url, &interaction, pulled_at)
-            .map_err(from_store)?
-        {
-            OobStored::Added(stored) => {
+        });
+    }
+    let mut outcomes = db
+        .add_oob_interactions(url, &readable, pulled_at)
+        .map_err(from_store)?
+        .into_iter();
+    let mut findings = Vec::new();
+    for (server_id, read) in order {
+        if !read {
+            step.ignored += 1;
+            after = after.max(server_id);
+            continue;
+        }
+        match outcomes.next() {
+            Some(OobStored::Added(stored)) => {
                 if let Some(finding) = scanner_finding(db, &stored)? {
                     findings.push(finding);
                 }
                 step.added.push(interaction_view(db, stored)?);
             }
-            OobStored::NotOurs => step.ignored += 1,
-            OobStored::Seen => {}
-            OobStored::Full => {
+            Some(OobStored::NotOurs) => step.ignored += 1,
+            Some(OobStored::Seen) => {}
+            Some(OobStored::Full) | None => {
+                // Not past this one: it is read again once there is room
+                // (re-review RR-6).
                 step.full = true;
                 step.warnings.push(format!(
-                    "This project already keeps {} callbacks, so newer ones are not kept. Clear old ones to keep collecting.",
+                    "This project already keeps {} callbacks, so new ones wait on the callback server. Clear callbacks in Collaborator to keep collecting.",
                     aegis_store::MAX_OOB_INTERACTIONS
                 ));
                 break;
             }
         }
+        after = after.max(server_id);
     }
     if !findings.is_empty() {
         db.scan_upsert(&findings).map_err(from_store)?;
@@ -704,55 +936,10 @@ impl Aegis {
                 let cursor =
                     blocking(move || reader.oob_cursor(&url).map_err(from_store)).await?;
                 let after = cursor.as_ref().map_or(0, |c| c.last_id);
-                let header = std::str::from_utf8(&secret)
-                    .map_err(|_| error(ErrorCode::Internal, "the kept secret is not text"))?
-                    .to_owned();
-                let reply = egress
-                    .service_call(ServiceCall {
-                        method: ServiceMethod::Get,
-                        url: format!(
-                            "{}/interactions?after={after}&limit={POLL_PAGE}",
-                            settings.poll_url
-                        ),
-                        headers: vec![("x-aegis-secret".to_owned(), header)],
-                        body: Vec::new(),
-                        timeout: POLL_TIMEOUT,
-                        max_response: POLL_MAX_RESPONSE,
-                        refuse: Some(refuse_for(&scope)),
-                    })
-                    .await
-                    .map_err(|e| match e {
-                        aegis_net::NetError::Endpoint(reason) => error(
-                            ErrorCode::OutOfScope,
-                            format!("the poll was not sent: {reason}. {NOT_LOCAL}"),
-                        ),
-                        aegis_net::NetError::ResponseTooLarge => error(
-                            ErrorCode::Network,
-                            "the callback server sent more than Aegis reads at once; update aegis-oob to a version that pages its answers",
-                        ),
-                        other => error(
-                            ErrorCode::Network,
-                            format!("the callback server could not be reached: {other}"),
-                        ),
-                    })?;
-                if reply.status == 401 {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        "the callback server refused the secret; check it in Collaborator settings",
-                    ));
-                }
-                if reply.status != 200 {
-                    return Err(error(
-                        ErrorCode::Network,
-                        format!("the callback server answered {}", reply.status),
-                    ));
-                }
-                let page: PulledPage = serde_json::from_slice(&reply.body).map_err(|_| {
-                    error(
-                        ErrorCode::Network,
-                        "the callback server's answer is not what Aegis expects; is this an aegis-oob server of this version?",
-                    )
-                })?;
+                let secret = std::str::from_utf8(&secret)
+                    .map_err(|_| error(ErrorCode::Internal, "the kept secret is not text"))?;
+                let target = format!("/interactions?after={after}&limit={POLL_PAGE}");
+                let page = pull_page(&egress, &settings.poll_url, &target, secret, &scope).await?;
                 let more = page.more;
                 let url = settings.poll_url;
                 let step = blocking(move || store_page(&db, &url, cursor, page)).await?;
@@ -771,6 +958,17 @@ impl Aegis {
         }
         .await;
         self.audited("oob_poll", Some(id), result)
+    }
+
+    /// Removes every callback this project keeps, so collecting can go on
+    /// once the cap is reached. Payloads, findings and the poll position stay.
+    pub async fn oob_clear(&self, id: &ProjectId) -> Result<u64> {
+        let result = async {
+            let db = self.db(id)?;
+            blocking(move || db.clear_oob_interactions().map_err(from_store)).await
+        }
+        .await;
+        self.audited("oob_clear", Some(id), result)
     }
 
     /// Stored callbacks, newest first, before the id `before`.
@@ -795,6 +993,26 @@ impl Aegis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_characters_are_shown_as_escapes() {
+        assert_eq!(visible("a\tb\r\nc"), "a\tb\r\nc");
+        assert_eq!(
+            visible("x\u{202e}y\u{200b}\u{1}\u{2028}\u{e0041}\u{180e}"),
+            "x\\u{202E}y\\u{200B}\\u{0001}\\u{2028}\\u{E0041}\\u{180E}"
+        );
+        assert_eq!(visible("héllo ✓"), "héllo ✓");
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231_case_2() {
+        let mac = hmac(b"Jefe", b"what do ya want for nothing?");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
 
     #[test]
     fn tokens_are_dns_safe_and_differ() {

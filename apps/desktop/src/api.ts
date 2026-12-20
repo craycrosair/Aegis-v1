@@ -414,6 +414,11 @@ export function oobInteractions(
   return invoke<OobInteractionView[]>("oob_interactions", { id, before, limit });
 }
 
+/** Removes every callback the project keeps; resolves to how many there were. */
+export function oobClear(id: ProjectId): Promise<number> {
+  return invoke<number>("oob_clear", { id });
+}
+
 /** Opens a WebSocket replay with a recorded exchange's handshake. */
 export function wsReplayOpen(id: ProjectId, exchangeId: number): Promise<WsReplayView> {
   return invoke<WsReplayView>("ws_replay_open", { id, exchange_id: exchangeId });

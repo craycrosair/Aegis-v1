@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
+import { oobClear, oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
 import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import { keyboardProblems } from "../test/keyboardAudit";
@@ -15,6 +15,7 @@ vi.mock("../api", () => ({
   oobPayloadNew: vi.fn(),
   oobPoll: vi.fn(),
   oobInteractions: vi.fn(),
+  oobClear: vi.fn(),
 }));
 
 const OFF: OobSettingsView = {
@@ -243,5 +244,21 @@ describe("CollaboratorView", () => {
     );
     const heading = screen.getByRole("heading", { level: 3, name: /DNS from/ });
     expect(heading.textContent).toContain("198.51.100.7\\u{202E}");
+  });
+
+  it("asks before clearing kept callbacks, then clears them", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([callback({ id: 5 })]);
+    vi.mocked(oobClear).mockResolvedValue(1);
+    render(<CollaboratorView projectId="p1" />);
+    await screen.findByRole("region", { name: "Callbacks received" });
+    fireEvent.click(screen.getByRole("button", { name: "Clear callbacks" }));
+    const confirm = screen.getByRole("group", { name: "Confirm clearing callbacks" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Keep them" }));
+    expect(oobClear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear callbacks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear them" }));
+    await waitFor(() => expect(oobClear).toHaveBeenCalledWith("p1"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Callbacks received" })).toBeNull());
   });
 });

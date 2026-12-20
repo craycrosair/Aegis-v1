@@ -122,6 +122,7 @@ fn main() -> ExitCode {
             commands::oob_payload_new,
             commands::oob_poll,
             commands::oob_interactions,
+            commands::oob_clear,
             commands::ws_replay_open,
             commands::ws_replay_send,
             commands::ws_replay_status,

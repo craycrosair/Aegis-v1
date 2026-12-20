@@ -140,4 +140,27 @@ describe("ScannerView", () => {
       (await screen.findByText("Saved the report to /home/tester/aegis-report-lab.html")).textContent,
     ).toBeTruthy();
   });
+
+  it("shows hidden characters in a finding's evidence as escapes", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      {
+        id: 3,
+        kind: "ssrf-oob",
+        severity: "high",
+        confidence: "certain",
+        title: "Out-of-band interaction",
+        detail: "d",
+        remediation: "r",
+        host: "lab.test",
+        path: "/fetch",
+        exchange_id: null,
+        evidence: "GET /\u202egnp.exe HTTP/1.1",
+        created_at: 0,
+      },
+    ]);
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(await screen.findByText("GET /\\u{202E}gnp.exe HTTP/1.1")).toBeTruthy();
+  });
 });

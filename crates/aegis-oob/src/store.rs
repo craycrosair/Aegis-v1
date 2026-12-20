@@ -127,7 +127,9 @@ impl Interactions {
                 }
                 entry.detail.truncate(cut);
             }
-            let size = entry.detail.len() + entry.source.len() + 128;
+            // Measured as it is sent: JSON writes a control character as six
+            // bytes and a quote as two (re-review RR-1). The comma counts too.
+            let size = serde_json::to_string(&entry).map_or(usize::MAX, |e| e.len() + 1);
             if interactions.len() >= limit || (!interactions.is_empty() && bytes + size > max_bytes)
             {
                 more = true;

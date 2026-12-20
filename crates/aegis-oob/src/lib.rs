@@ -11,6 +11,7 @@
 //! HTTP(S) so a client is not left waiting, and does nothing else with a
 //! request. It keeps its log in memory only and never reaches out anywhere.
 
+pub mod auth;
 pub mod config;
 pub mod dns;
 pub mod http;

@@ -156,6 +156,7 @@ describe("text helpers", () => {
       "\\u{0000}\\u{001B}[31m\\u{007F}\\u{0085}\\u{200B}\\u{2066}\\u{FEFF}",
     );
     expect(visibleText("héllo ✓")).toBe("héllo ✓");
+    expect(visibleText("a\u2028b\u180e\ufff9\u{e0041}")).toBe("a\\u{2028}b\\u{180E}\\u{FFF9}\\u{E0041}");
   });
 
   it("restores CRLF in a body that had it and leaves other bodies alone", () => {

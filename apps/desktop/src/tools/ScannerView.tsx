@@ -21,6 +21,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
+import { visibleText } from "./text";
 import "./workbench.css";
 
 const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
@@ -395,7 +396,7 @@ export function ScannerView(props: {
                 {open.evidence !== null && (
                   <>
                     <dt>Evidence</dt>
-                    <dd className="mono wrap">{open.evidence}</dd>
+                    <dd className="mono wrap">{visibleText(open.evidence)}</dd>
                   </>
                 )}
                 <dt>What to do</dt>

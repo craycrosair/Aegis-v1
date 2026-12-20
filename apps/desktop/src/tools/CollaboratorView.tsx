@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
-import { oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
+import { oobClear, oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
 import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobPayloadView } from "../bindings/OobPayloadView";
 import type { OobProtocol } from "../bindings/OobProtocol";
@@ -78,6 +78,8 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [pollProblem, setPollProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -191,6 +193,29 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
       },
       (err: unknown) => {
         if (mounted.current) setProblem(formatError(err));
+      },
+    );
+  };
+
+  // Removes the kept callbacks so collecting goes on when the project is
+  // full; payloads and findings stay.
+  const clear = () => {
+    setClearing(true);
+    oobClear(projectId).then(
+      (removed) => {
+        if (!mounted.current) return;
+        setCallbacks([]);
+        setSelected(null);
+        setWarnings([]);
+        setConfirmClear(false);
+        setClearing(false);
+        notify("ok", `Cleared ${removed} callback${removed === 1 ? "" : "s"}.`);
+      },
+      (err: unknown) => {
+        if (!mounted.current) return;
+        setPollProblem(formatError(err));
+        setConfirmClear(false);
+        setClearing(false);
       },
     );
   };
@@ -340,7 +365,26 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
             <button type="button" className="btn btn-sm" disabled={!on || polling} onClick={() => void poll()}>
               {polling ? "Polling…" : "Poll now"}
             </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={clearing || (callbacks.length === 0 && warnings.length === 0)}
+              onClick={() => setConfirmClear(true)}
+            >
+              Clear callbacks
+            </button>
           </div>
+          {confirmClear && (
+            <div className="notice notice-caution" role="group" aria-label="Confirm clearing callbacks">
+              <span>Remove every callback this project keeps? Payloads and Scanner findings stay.</span>{" "}
+              <button type="button" className="btn btn-sm btn-danger" disabled={clearing} onClick={clear}>
+                {clearing ? "Clearing…" : "Clear them"}
+              </button>{" "}
+              <button type="button" className="btn btn-sm" disabled={clearing} onClick={() => setConfirmClear(false)}>
+                Keep them
+              </button>
+            </div>
+          )}
           {pollProblem !== null && (
             <div className="notice notice-error" role="alert">
               {pollProblem}

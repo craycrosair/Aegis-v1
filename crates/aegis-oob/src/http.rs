@@ -60,6 +60,16 @@ pub fn not_found_response() -> &'static [u8] {
     b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 }
 
+/// A 200 reply carrying a page: its MAC on the first line, the JSON after.
+pub fn page_response(body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
 /// A 200 reply carrying a JSON body, for the polling API.
 pub fn json_response(body: &str) -> Vec<u8> {
     format!(

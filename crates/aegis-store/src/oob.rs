@@ -4,7 +4,7 @@
 //! ADR-0038): its settings, the tokens it handed out and the callbacks it
 //! pulled. The poll secret is kept in the OS keyring, never here.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, TransactionBehavior};
 
 use crate::{
     ProjectDb,
@@ -243,53 +243,99 @@ impl ProjectDb {
         interaction: &OobInteraction,
         pulled_at: i64,
     ) -> Result<Stored, StoreError> {
-        let Some(payload) = self.oob_payload_by_token(&interaction.token)? else {
-            return Ok(Stored::NotOurs);
-        };
-        let mut detail = interaction.detail.clone();
-        if detail.len() > MAX_OOB_DETAIL {
-            let mut cut = MAX_OOB_DETAIL;
-            while !detail.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            detail.truncate(cut);
-        }
-        let writer = self.lock_writer()?;
-        let count: i64 = writer
+        self.add_oob_interactions(poll_url, std::slice::from_ref(interaction), pulled_at)?
+            .pop()
+            .ok_or(StoreError::Database)
+    }
+
+    /// Stores a page of pulled callbacks in one transaction, with one outcome
+    /// for each, in order. Once the project is full, every later one is
+    /// [`Stored::Full`].
+    pub fn add_oob_interactions(
+        &self,
+        poll_url: &str,
+        interactions: &[OobInteraction],
+        pulled_at: i64,
+    ) -> Result<Vec<Stored>, StoreError> {
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+        // Counted once per page, not per callback (re-review RR-7).
+        let mut kept: i64 = tx
             .query_row("SELECT COUNT(*) FROM oob_interaction", [], |r| r.get(0))
             .map_err(map_sqlite_err)?;
-        if count >= MAX_OOB_INTERACTIONS {
-            return Ok(Stored::Full);
+        let mut outcomes = Vec::with_capacity(interactions.len());
+        for interaction in interactions {
+            let payload: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM oob_payload WHERE token = ?1",
+                    [&interaction.token],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(map_sqlite_err)?;
+            let Some(payload_id) = payload else {
+                outcomes.push(Stored::NotOurs);
+                continue;
+            };
+            if kept >= MAX_OOB_INTERACTIONS {
+                outcomes.push(Stored::Full);
+                continue;
+            }
+            let mut detail = interaction.detail.clone();
+            if detail.len() > MAX_OOB_DETAIL {
+                let mut cut = MAX_OOB_DETAIL;
+                while !detail.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                detail.truncate(cut);
+            }
+            let added = tx
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO oob_interaction
+                       (poll_url, instance, server_id, protocol, at, source, token, detail,
+                        payload_id, pulled_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                )
+                .and_then(|mut insert| {
+                    insert.execute(rusqlite::params![
+                        poll_url,
+                        interaction.instance,
+                        interaction.server_id,
+                        interaction.protocol.as_str(),
+                        interaction.at,
+                        interaction.source,
+                        interaction.token,
+                        detail,
+                        payload_id,
+                        pulled_at,
+                    ])
+                })
+                .map_err(map_sqlite_err)?;
+            if added == 0 {
+                outcomes.push(Stored::Seen);
+                continue;
+            }
+            kept += 1;
+            outcomes.push(Stored::Added(OobInteraction {
+                id: tx.last_insert_rowid(),
+                detail,
+                payload_id,
+                ..interaction.clone()
+            }));
         }
-        let added = writer
-            .execute(
-                "INSERT OR IGNORE INTO oob_interaction
-                   (poll_url, instance, server_id, protocol, at, source, token, detail,
-                    payload_id, pulled_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                rusqlite::params![
-                    poll_url,
-                    interaction.instance,
-                    interaction.server_id,
-                    interaction.protocol.as_str(),
-                    interaction.at,
-                    interaction.source,
-                    interaction.token,
-                    detail,
-                    payload.id,
-                    pulled_at,
-                ],
-            )
+        tx.commit().map_err(map_sqlite_err)?;
+        Ok(outcomes)
+    }
+
+    /// Removes every stored callback and returns how many there were.
+    pub fn clear_oob_interactions(&self) -> Result<u64, StoreError> {
+        let writer = self.lock_writer()?;
+        let removed = writer
+            .execute("DELETE FROM oob_interaction", [])
             .map_err(map_sqlite_err)?;
-        if added == 0 {
-            return Ok(Stored::Seen);
-        }
-        Ok(Stored::Added(OobInteraction {
-            id: writer.last_insert_rowid(),
-            detail,
-            payload_id: payload.id,
-            ..interaction.clone()
-        }))
+        Ok(u64::try_from(removed).unwrap_or(u64::MAX))
     }
 
     /// Stored callbacks, newest first, before the id `before` (exclusive).

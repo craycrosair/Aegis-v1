@@ -22,6 +22,7 @@ use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
+use crate::auth::{self, Challenges};
 use crate::http;
 use crate::store::{Interactions, Protocol, token_of};
 use crate::{Config, dns};
@@ -201,16 +202,18 @@ async fn serve_poll(
     config: Arc<Config>,
     interactions: Arc<Interactions>,
 ) -> io::Result<()> {
+    let challenges = Arc::new(Challenges::default());
     loop {
         let (mut stream, _) = listener.accept().await?;
         let config = config.clone();
         let interactions = interactions.clone();
+        let challenges = challenges.clone();
         tokio::spawn(async move {
             let reply = match read_head(&mut stream)
                 .await
                 .and_then(|b| http::parse_head(&b))
             {
-                Some(head) => poll_reply(&head, &config, &interactions),
+                Some(head) => poll_reply(&head, &config, &interactions, &challenges),
                 None => http::not_found_response().to_vec(),
             };
             let _ = stream.write_all(&reply).await;
@@ -220,7 +223,18 @@ async fn serve_poll(
 }
 
 /// Builds the polling API's reply for one request.
-fn poll_reply(head: &http::RequestHead, config: &Config, interactions: &Interactions) -> Vec<u8> {
+///
+/// `GET /challenge?client=<nonce>` answers `{"server": <nonce>, "proof":
+/// <mac>}`. `GET /interactions?after=<id>&limit=<n>` must carry
+/// `x-aegis-auth: <server nonce> <mac>` over both nonces and the exact
+/// target; it answers the page's MAC on the first line and the page JSON
+/// after it. The secret itself is never sent (ADR-0037 amendment).
+fn poll_reply(
+    head: &http::RequestHead,
+    config: &Config,
+    interactions: &Interactions,
+    challenges: &Challenges,
+) -> Vec<u8> {
     let (path, query) = head
         .target
         .split_once('?')
@@ -229,14 +243,34 @@ fn poll_reply(head: &http::RequestHead, config: &Config, interactions: &Interact
     if path == "/health" {
         return http::json_response("{\"status\":\"ok\"}");
     }
+    // An empty secret rejects every read, so the log is never open by accident.
+    if config.secret.is_empty() {
+        return http::unauthorized_response().to_vec();
+    }
+    if path == "/challenge" {
+        let Some(client) = query_param(query, "client").filter(|c| auth::nonce_ok(c)) else {
+            return http::unauthorized_response().to_vec();
+        };
+        let server = challenges.issue(&client);
+        let proof = auth::server_proof(&config.secret, &client, &server);
+        return http::json_response(&format!(
+            "{{\"server\":\"{server}\",\"proof\":\"{proof}\"}}"
+        ));
+    }
     if path != "/interactions" {
         return http::not_found_response().to_vec();
     }
 
-    // The secret travels in a header only, so it stays out of proxy logs and
-    // shell history.
-    let supplied = header(&head.raw, "x-aegis-secret");
-    if !secret_matches(supplied.as_deref(), &config.secret) {
+    let Some((server, answer)) = header(&head.raw, "x-aegis-auth")
+        .and_then(|v| v.split_once(' ').map(|(s, a)| (s.to_owned(), a.to_owned())))
+    else {
+        return http::unauthorized_response().to_vec();
+    };
+    let Some(client) = challenges.take(&server) else {
+        return http::unauthorized_response().to_vec();
+    };
+    let expected = auth::client_answer(&config.secret, &client, &server, &head.target);
+    if !auth::same(&answer, &expected) {
         return http::unauthorized_response().to_vec();
     }
 
@@ -249,32 +283,19 @@ fn poll_reply(head: &http::RequestHead, config: &Config, interactions: &Interact
         .clamp(1, POLL_PAGE);
     let page = interactions.page(after, limit, POLL_PAGE_BYTES);
     match serde_json::to_string(&page) {
-        Ok(body) => http::json_response(&body),
+        Ok(body) => {
+            let mac = auth::page_mac(&config.secret, &server, body.as_bytes());
+            http::page_response(&format!("{mac}\n{body}"))
+        }
         Err(_) => http::not_found_response().to_vec(),
     }
 }
 
 /// Most callbacks in one poll answer.
 const POLL_PAGE: usize = 200;
-/// About the most detail bytes in one poll answer, under a client's 256 KiB.
+/// The most bytes of callbacks in one poll answer, measured as sent, under a
+/// client's 256 KiB.
 const POLL_PAGE_BYTES: usize = 192 * 1024;
-
-/// Whether the supplied secret equals the configured one, compared in time
-/// that does not depend on where they differ. An empty configured secret
-/// rejects every request, so the log is never open by accident.
-fn secret_matches(supplied: Option<&str>, configured: &str) -> bool {
-    let Some(supplied) = supplied else {
-        return false;
-    };
-    if configured.is_empty() || supplied.len() != configured.len() {
-        return false;
-    }
-    supplied
-        .bytes()
-        .zip(configured.bytes())
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
-}
 
 /// Reads an HTTP request head from `stream`, stopping at the blank line, a
 /// closed connection, the size cap or the timeout. Returns `None` on no bytes.
@@ -295,8 +316,8 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<Vec<u8>> {
     (!buf.is_empty()).then_some(buf)
 }
 
-/// The value of a query parameter, read without percent-decoding (the secret
-/// and the cursor are both URL-safe).
+/// The value of a query parameter, read without percent-decoding (the client
+/// nonce and the cursor are both URL-safe).
 fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
@@ -337,8 +358,46 @@ mod tests {
         http::parse_head(format!("GET {target} HTTP/1.1\r\n{extra}\r\n").as_bytes()).unwrap()
     }
 
+    const CLIENT: &str = "0123456789abcdef0123456789abcdef";
+
+    /// Runs the challenge and one authenticated request; returns the reply.
+    fn authed(target: &str, config: &Config, log: &Interactions) -> Vec<u8> {
+        let challenges = Challenges::default();
+        let reply = poll_reply(
+            &head(&format!("/challenge?client={CLIENT}"), ""),
+            config,
+            log,
+            &challenges,
+        );
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        let json: serde_json::Value =
+            serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let server = json["server"].as_str().unwrap().to_owned();
+        assert_eq!(
+            json["proof"].as_str().unwrap(),
+            auth::server_proof(&config.secret, CLIENT, &server)
+        );
+        let answer = auth::client_answer(&config.secret, CLIENT, &server, target);
+        poll_reply(
+            &head(target, &format!("X-Aegis-Auth: {server} {answer}\r\n")),
+            config,
+            log,
+            &challenges,
+        )
+    }
+
+    /// The page JSON of a reply, after checking its MAC.
+    fn page_of(reply: &[u8]) -> serde_json::Value {
+        let text = String::from_utf8_lossy(reply).into_owned();
+        assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
+        let (mac, json) = body.split_once('\n').unwrap();
+        assert_eq!(mac.len(), 64);
+        serde_json::from_str(json).unwrap()
+    }
+
     #[test]
-    fn poll_needs_the_secret() {
+    fn the_secret_is_never_sent_and_every_answer_is_checked() {
         let log = Interactions::new(10);
         log.record(
             Protocol::Dns,
@@ -346,21 +405,77 @@ mod tests {
             Some("abc".into()),
             "abc.oob.example".into(),
         );
-        let no_secret = poll_reply(&head("/interactions", ""), &config(), &log);
-        assert!(String::from_utf8_lossy(&no_secret).starts_with("HTTP/1.1 401"));
-        let wrong = poll_reply(
-            &head("/interactions", "X-Aegis-Secret: nope"),
+        let challenges = Challenges::default();
+        let unauthorised =
+            |reply: Vec<u8>| String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 401");
+        // No answer, the old secret header, a made-up nonce: all refused.
+        assert!(unauthorised(poll_reply(
+            &head("/interactions", ""),
             &config(),
             &log,
+            &challenges
+        )));
+        assert!(unauthorised(poll_reply(
+            &head("/interactions", "X-Aegis-Secret: s3cret\r\n"),
+            &config(),
+            &log,
+            &challenges
+        )));
+        let fake = auth::client_answer("s3cret", CLIENT, "ffff", "/interactions");
+        assert!(unauthorised(poll_reply(
+            &head("/interactions", &format!("X-Aegis-Auth: ffff {fake}\r\n")),
+            &config(),
+            &log,
+            &challenges
+        )));
+        // A bad client nonce gets no challenge.
+        assert!(unauthorised(poll_reply(
+            &head("/challenge?client=xyz", ""),
+            &config(),
+            &log,
+            &challenges
+        )));
+
+        // A real exchange works once, for the target it was made for.
+        let reply = poll_reply(
+            &head(&format!("/challenge?client={CLIENT}"), ""),
+            &config(),
+            &log,
+            &challenges,
         );
-        assert!(String::from_utf8_lossy(&wrong).starts_with("HTTP/1.1 401"));
-        // The secret in the query is not accepted.
-        let wrong = poll_reply(&head("/interactions?secret=s3cret", ""), &config(), &log);
-        assert!(String::from_utf8_lossy(&wrong).starts_with("HTTP/1.1 401"));
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        assert!(!text.contains("s3cret"));
+        let json: serde_json::Value =
+            serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let server = json["server"].as_str().unwrap().to_owned();
+        let target = "/interactions?after=0&limit=5";
+        let answer = auth::client_answer("s3cret", CLIENT, &server, target);
+        // For another target the answer is refused, and the nonce is spent.
+        assert!(unauthorised(poll_reply(
+            &head(
+                "/interactions?after=0&limit=200",
+                &format!("X-Aegis-Auth: {server} {answer}\r\n")
+            ),
+            &config(),
+            &log,
+            &challenges
+        )));
+        assert!(unauthorised(poll_reply(
+            &head(target, &format!("X-Aegis-Auth: {server} {answer}\r\n")),
+            &config(),
+            &log,
+            &challenges
+        )));
+        // A fresh one succeeds, with a page MAC the client can check.
+        let reply = authed(target, &config(), &log);
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        assert!(text.contains("\"token\":\"abc\""));
+        assert!(text.contains("\"instance\":"));
+        assert!(!text.contains("s3cret"));
     }
 
     #[test]
-    fn poll_returns_interactions_with_the_right_secret() {
+    fn pages_carry_a_mac_over_their_body() {
         let log = Interactions::new(10);
         log.record(
             Protocol::Http,
@@ -368,32 +483,42 @@ mod tests {
             Some("tok".into()),
             "GET /".into(),
         );
+        let challenges = Challenges::default();
         let reply = poll_reply(
-            &head("/interactions", "X-Aegis-Secret: s3cret"),
+            &head(&format!("/challenge?client={CLIENT}"), ""),
             &config(),
             &log,
+            &challenges,
         );
-        let text = String::from_utf8_lossy(&reply);
-        assert!(text.starts_with("HTTP/1.1 200"));
-        assert!(text.contains("\"token\":\"tok\""));
-        assert!(text.contains("\"instance\":"));
-    }
-
-    #[test]
-    fn poll_accepts_the_secret_in_a_header() {
-        let log = Interactions::new(10);
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        let json: serde_json::Value =
+            serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let server = json["server"].as_str().unwrap().to_owned();
+        let answer = auth::client_answer("s3cret", CLIENT, &server, "/interactions");
         let reply = poll_reply(
-            &head("/interactions", "X-Aegis-Secret: s3cret"),
+            &head(
+                "/interactions",
+                &format!("X-Aegis-Auth: {server} {answer}\r\n"),
+            ),
             &config(),
             &log,
+            &challenges,
         );
-        assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 200"));
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
+        let (mac, page) = body.split_once('\n').unwrap();
+        assert_eq!(mac, auth::page_mac("s3cret", &server, page.as_bytes()));
     }
 
     #[test]
     fn health_needs_no_secret() {
         let log = Interactions::new(10);
-        let reply = poll_reply(&head("/health", ""), &config(), &log);
+        let reply = poll_reply(
+            &head("/health", ""),
+            &config(),
+            &log,
+            &Challenges::default(),
+        );
         assert!(String::from_utf8_lossy(&reply).contains("\"status\":\"ok\""));
     }
 
@@ -402,7 +527,12 @@ mod tests {
         let mut c = config();
         c.secret = String::new();
         let log = Interactions::new(10);
-        let reply = poll_reply(&head("/interactions", "X-Aegis-Secret: "), &c, &log);
+        let reply = poll_reply(
+            &head(&format!("/challenge?client={CLIENT}"), ""),
+            &c,
+            &log,
+            &Challenges::default(),
+        );
         assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 401"));
     }
 
@@ -411,12 +541,8 @@ mod tests {
         let log = Interactions::new(10);
         log.record(Protocol::Dns, "a".into(), None, "one".into());
         log.record(Protocol::Dns, "b".into(), None, "two".into());
-        let reply = poll_reply(
-            &head("/interactions?after=1", "X-Aegis-Secret: s3cret"),
-            &config(),
-            &log,
-        );
-        let text = String::from_utf8_lossy(&reply);
+        let page = page_of(&authed("/interactions?after=1", &config(), &log));
+        let text = page.to_string();
         assert!(text.contains("two"));
         assert!(!text.contains("one"));
     }
@@ -435,15 +561,9 @@ mod tests {
                 .iter()
                 .all(|i| i.detail.len() <= crate::store::PAGE_DETAIL)
         );
-        let reply = poll_reply(
-            &head("/interactions?after=0&limit=2", "X-Aegis-Secret: s3cret"),
-            &config(),
-            &log,
-        );
+        let reply = authed("/interactions?after=0&limit=2", &config(), &log);
         assert!(reply.len() < 256 * 1024);
-        let body = String::from_utf8_lossy(&reply);
-        let json = body.split("\r\n\r\n").nth(1).unwrap();
-        let page: serde_json::Value = serde_json::from_str(json).unwrap();
+        let page = page_of(&reply);
         assert_eq!(page["interactions"].as_array().unwrap().len(), 2);
         assert_eq!(page["more"], true);
         // A flood of large callbacks still pages under the cap.
@@ -451,11 +571,27 @@ mod tests {
         for _ in 0..60 {
             big.record(Protocol::Http, "a".into(), None, "B".repeat(8 * 1024));
         }
-        let reply = poll_reply(
-            &head("/interactions", "X-Aegis-Secret: s3cret"),
-            &config(),
-            &big,
-        );
+        let reply = authed("/interactions", &config(), &big);
         assert!(reply.len() < 256 * 1024, "{}", reply.len());
+    }
+
+    /// Re-review RR-1: JSON writes a control character as six bytes and a
+    /// quote or backslash as two, so a page must be measured as it is sent.
+    #[test]
+    fn pages_measured_as_json_stay_under_the_cap_with_escape_heavy_callbacks() {
+        let log = Interactions::new(200);
+        for n in 0..40 {
+            let detail = match n % 3 {
+                0 => "\u{1}".repeat(8 * 1024),
+                1 => "\"".repeat(8 * 1024),
+                _ => "\\\u{7f}\u{202e}".repeat(2 * 1024),
+            };
+            log.record(Protocol::Http, "203.0.113.9".into(), None, detail);
+        }
+        let reply = authed("/interactions?after=0&limit=200", &config(), &log);
+        assert!(reply.len() < 256 * 1024, "{}", reply.len());
+        let page = page_of(&reply);
+        assert_eq!(page["more"], true);
+        assert!(!page["interactions"].as_array().unwrap().is_empty());
     }
 }

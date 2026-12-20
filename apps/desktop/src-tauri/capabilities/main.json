@@ -48,6 +48,7 @@
     "allow-oob-payload-new",
     "allow-oob-poll",
     "allow-oob-interactions",
+    "allow-oob-clear",
     "allow-ws-replay-open",
     "allow-ws-replay-send",
     "allow-ws-replay-status",

@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "oob_payload_new",
         "oob_poll",
         "oob_interactions",
+        "oob_clear",
         "ws_replay_open",
         "ws_replay_send",
         "ws_replay_status",

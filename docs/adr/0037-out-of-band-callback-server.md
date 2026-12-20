@@ -53,9 +53,10 @@ network path.
 
 ## Amendment, 20 December 2026
 
-After the ADR-0038 review the polling API takes the secret only from the `x-aegis-secret`
-header (never the query string, which ends up in logs) and compares it in constant time. It
-answers in pages: `GET /interactions?after=<id>&limit=<n>` returns
+After the ADR-0038 reviews the secret is never sent: the polling API authenticates by
+challenge-response (`/challenge`, then `x-aegis-auth` over both nonces and the request
+target, HMAC-SHA256, single-use server nonces) and signs every page; the details are in
+ADR-0038's second amendment. It answers in pages: `GET /interactions?after=<id>&limit=<n>` returns
 `{instance, oldest, more, interactions}`, where `instance` is random for each start of the
-server, `oldest` is the lowest id still held, and a page stays under 192 KiB with each
-detail cut at 16 KiB. A client of the earlier, unpaged API is told to update.
+server, `oldest` is the lowest id still held, and a page holds at most 192 KiB of
+callbacks measured as the JSON it sends, each detail cut at 16 KiB. A client of the earlier, unpaged API is told to update.

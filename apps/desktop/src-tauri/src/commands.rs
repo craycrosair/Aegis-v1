@@ -837,6 +837,12 @@ pub(crate) async fn oob_interactions(
     aegis.oob_interactions(&id, before, limit).await
 }
 
+/// Removes every callback the project keeps; returns how many there were.
+#[tauri::command]
+pub(crate) async fn oob_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result<u64, AegisError> {
+    aegis.oob_clear(&id).await
+}
+
 /// Opens a WebSocket replay with a recorded exchange's handshake.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ws_replay_open(

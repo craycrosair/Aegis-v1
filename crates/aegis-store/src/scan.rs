@@ -90,7 +90,9 @@ impl ProjectDb {
                         remediation = excluded.remediation,
                         exchange_id = excluded.exchange_id,
                         evidence = excluded.evidence,
-                        created_at = excluded.created_at",
+                        created_at = excluded.created_at
+                     WHERE (CASE excluded.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE excluded.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)
+                        >= (CASE scan_finding.severity WHEN 'high' THEN 12 WHEN 'medium' THEN 8 WHEN 'low' THEN 4 ELSE 0 END + CASE scan_finding.confidence WHEN 'certain' THEN 2 WHEN 'firm' THEN 1 ELSE 0 END)",
                 )
                 .map_err(map_sqlite_err)?;
             for f in findings {

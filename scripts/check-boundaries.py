@@ -47,7 +47,7 @@ EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-browser": "tempfile thiserror tracing",
-    "aegis-oob": "rcgen rustls serde serde_json thiserror tokio tokio-rustls tracing"
+    "aegis-oob": "rcgen rustls serde serde_json sha2 thiserror tokio tokio-rustls tracing"
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a

@@ -2366,15 +2366,36 @@ async fn holding_websocket_messages_is_saved_with_the_project_apart_from_http() 
     assert!(!status.intercept_websockets && status.intercept_requests);
 }
 
-/// A stand-in for an aegis-oob poll API (ADR-0037): answers
-/// `GET /interactions?after=&limit=` with one page of the callbacks after
-/// `after`, if the secret header matches. Counts connections; the instance
-/// and the held callbacks can be changed to act out a restart or a rollover.
+/// HMAC-SHA256, as `aegis-oob` computes it.
+fn hmac_hex(key: &str, message: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    block[..key.len()].copy_from_slice(key.as_bytes());
+    let inner = Sha256::new()
+        .chain_update(block.map(|b| b ^ 0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(block.map(|b| b ^ 0x5c))
+        .chain_update(inner)
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A stand-in for an aegis-oob poll API (ADR-0037): the challenge-response
+/// (`/challenge`, then `/interactions` with `x-aegis-auth`), one page of the
+/// callbacks after `after` with the page's MAC on the first line. Counts
+/// connections and keeps every request head it saw; the instance and the
+/// held callbacks can be changed to act out a restart or a rollover.
 #[derive(Default)]
 struct FakeOob {
     instance: Mutex<String>,
     callbacks: Mutex<Vec<serde_json::Value>>,
     connections: std::sync::atomic::AtomicUsize,
+    challenges: Mutex<Vec<(String, String)>>,
+    heads: Mutex<Vec<String>>,
 }
 
 impl FakeOob {
@@ -2404,13 +2425,14 @@ impl FakeOob {
             .filter(|c| c["id"].as_u64().unwrap() > after)
             .cloned()
             .collect();
-        // Like aegis-oob, a page also stops before 192 KiB of callbacks.
+        // Like aegis-oob, a page also stops before 192 KiB of callbacks,
+        // measured as sent.
         let mut bytes = 0;
         let page: Vec<_> = newer
             .iter()
             .take(limit as usize)
             .take_while(|c| {
-                bytes += c.to_string().len();
+                bytes += c.to_string().len() + 1;
                 bytes <= 192 * 1024
             })
             .cloned()
@@ -2422,6 +2444,55 @@ impl FakeOob {
             "interactions": page,
         })
         .to_string()
+    }
+
+    fn reply(&self, secret: &str, head: &str) -> (&'static str, String) {
+        let target = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+        if let Some(client) = target.strip_prefix("/challenge?client=") {
+            let server = format!("{:032x}", self.challenges.lock().unwrap().len() + 1);
+            self.challenges
+                .lock()
+                .unwrap()
+                .push((server.clone(), client.to_owned()));
+            let proof = hmac_hex(
+                secret,
+                format!("aegis-oob/1 server\n{client}\n{server}").as_bytes(),
+            );
+            return (
+                "200 OK",
+                serde_json::json!({"server": server, "proof": proof}).to_string(),
+            );
+        }
+        let Some(query) = target.strip_prefix("/interactions?") else {
+            return ("404 Not Found", String::new());
+        };
+        let auth = head.lines().find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("x-aegis-auth: ")
+                .map(str::to_owned)
+        });
+        let Some((server, answer)) = auth.as_deref().and_then(|a| a.split_once(' ')) else {
+            return ("401 Unauthorized", String::new());
+        };
+        let mut open = self.challenges.lock().unwrap();
+        let Some(at) = open.iter().position(|(s, _)| s == server) else {
+            return ("401 Unauthorized", String::new());
+        };
+        let (server, client) = open.remove(at);
+        drop(open);
+        let expected = hmac_hex(
+            secret,
+            format!("aegis-oob/1 client\n{client}\n{server}\n{target}").as_bytes(),
+        );
+        if answer != expected {
+            return ("401 Unauthorized", String::new());
+        }
+        let body = self.page(query);
+        let mac = hmac_hex(
+            secret,
+            format!("aegis-oob/1 page\n{server}\n{body}").as_bytes(),
+        );
+        ("200 OK", format!("{mac}\n{body}"))
     }
 }
 
@@ -2441,19 +2512,10 @@ async fn poll_api(secret: &'static str, oob: Arc<FakeOob>) -> u16 {
                 let mut buf = vec![0u8; 8192];
                 let n = stream.read(&mut buf).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let target = head.split_whitespace().nth(1).unwrap_or("").to_owned();
-                let authorised = head
-                    .lines()
-                    .any(|l| l.to_ascii_lowercase() == format!("x-aegis-secret: {secret}"));
-                let (status, body) = if !authorised {
-                    ("401 Unauthorized", "{}".to_owned())
-                } else if let Some(query) = target.strip_prefix("/interactions?") {
-                    ("200 OK", oob.page(query))
-                } else {
-                    ("404 Not Found", "{}".to_owned())
-                };
+                oob.heads.lock().unwrap().push(head.clone());
+                let (status, body) = oob.reply(secret, &head);
                 let reply = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes()).await;
@@ -2665,6 +2727,221 @@ async fn deleting_a_project_removes_its_callback_secret_from_the_keyring() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the secret stayed in the keyring");
+}
+
+/// Re-review RR-2: the secret never crosses the connection. A program on
+/// the poll port that is not the callback server (here an in-scope lab app
+/// on this machine) gets one nonce request and nothing else, and the real
+/// server never sees the secret either.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let lab_app = recording_origin(seen.clone()).await;
+    let id = aegis.create_project("rr2").unwrap().id;
+    aegis.add_rule(&id, &lab("juice.test")).unwrap();
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://127.0.0.1:{lab_app}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(aegis.oob_poll(&id).await.is_err());
+    let lines = seen.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("GET /challenge?client="), "{lines:?}");
+
+    // Against the real server: the secret is in no request either.
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let ok = aegis.create_project("rr2-ok").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &ok,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    aegis.oob_poll(&ok).await.unwrap();
+    let heads = oob.heads.lock().unwrap().clone();
+    assert_eq!(heads.len(), 2);
+    assert!(heads.iter().all(|h| !h.contains("s3cret")), "{heads:?}");
+}
+
+/// A resolver that answers one name with an address off this machine.
+#[derive(Debug)]
+struct OffMachine;
+
+impl Resolver for OffMachine {
+    fn resolve<'a>(
+        &'a self,
+        host: &'a str,
+        _port: u16,
+    ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(vec![if host == "remote.test" {
+                IpAddr::from([10, 1, 2, 3])
+            } else {
+                IpAddr::from([127, 0, 0, 1])
+            }])
+        })
+    }
+}
+
+/// Re-review RR-3: a poll name that resolves off this machine (a rebinding
+/// answer, say) is refused on the address that would be dialled.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_name_resolving_off_this_machine_is_refused_before_it_is_dialled() {
+    let dir = tempfile::tempdir().unwrap();
+    let egress = Egress::new(Arc::new(OffMachine), RootCertStore::empty(), Vec::new()).unwrap();
+    let aegis = Aegis::open_with(
+        dir.path(),
+        Arc::new(MemoryKeyring::default()),
+        Ok(Arc::new(egress)),
+    );
+    let id = aegis.create_project("rr3").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                "http://remote.test:8899",
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert!(
+        refused.message.contains("not on this machine"),
+        "{}",
+        refused.message
+    );
+}
+
+/// Re-review RR-6: when the project keeps as many callbacks as it may, new
+/// ones wait on the server (the poll position does not move past them), and
+/// Clear callbacks makes room so they are read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_project_skips_no_callbacks_and_clearing_makes_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(MemoryKeyring::default());
+    let open = |keyring: Arc<MemoryKeyring>| {
+        let egress = Egress::new(Arc::new(Loopback), RootCertStore::empty(), Vec::new()).unwrap();
+        Aegis::open_with(dir.path(), keyring, Ok(Arc::new(egress)))
+    };
+    let aegis = open(keyring.clone());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("full").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let payload = aegis.oob_payload_new(&id, None).await.unwrap();
+    // Fill the project to its cap through the store, while the engine is
+    // closed (one process per data folder).
+    drop(aegis);
+    {
+        let store = aegis_store::Store::open(dir.path()).unwrap();
+        let db = store.open_project(&id).unwrap();
+        let batch: Vec<aegis_store::OobInteraction> = (0..10_000)
+            .map(|n| aegis_store::OobInteraction {
+                id: 0,
+                instance: "elsewhere".to_owned(),
+                server_id: n,
+                protocol: aegis_store::OobProtocol::Dns,
+                at: 0,
+                source: "s".to_owned(),
+                token: payload.token.clone(),
+                detail: String::new(),
+                payload_id: 0,
+            })
+            .collect();
+        for round in 0..10 {
+            let shifted: Vec<_> = batch
+                .iter()
+                .map(|i| aegis_store::OobInteraction {
+                    server_id: i.server_id + round * 10_000,
+                    ..i.clone()
+                })
+                .collect();
+            db.add_oob_interactions("elsewhere", &shifted, 0).unwrap();
+        }
+    }
+    let aegis = open(keyring);
+    oob.push(1, &payload.token, "dns", &payload.host);
+    oob.push(2, &payload.token, "http", "GET / HTTP/1.1");
+    for _ in 0..2 {
+        let full = aegis.oob_poll(&id).await.unwrap();
+        assert!(full.added.is_empty());
+        assert!(
+            full.warnings.iter().any(|w| w.contains("Clear callbacks")),
+            "{:?}",
+            full.warnings
+        );
+    }
+    assert_eq!(aegis.oob_clear(&id).await.unwrap(), 100_000);
+    // Both are still read: none was skipped while the project was full.
+    let after = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(after.added.len(), 2, "{:?}", after.warnings);
+}
+
+/// Re-review RR-7: callbacks the server dropped before this project first
+/// polled are reported too.
+#[tokio::test(flavor = "multi_thread")]
+async fn callbacks_dropped_before_the_first_poll_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("first").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let payload = aegis.oob_payload_new(&id, None).await.unwrap();
+    oob.push(6, &payload.token, "dns", &payload.host);
+    let first = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(first.added.len(), 1);
+    assert!(
+        first
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped 5") && w.contains("first")),
+        "{:?}",
+        first.warnings
+    );
 }
 
 /// Review R1: a rule limited to another port, scheme or path still makes the
@@ -3010,28 +3287,67 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
     // One parameter, two out-of-band checks.
     assert_eq!(on.oob_planted, 2);
     let lines = seen.lock().unwrap().clone();
-    let token_in = |needle: &str| -> String {
-        let line = lines
+    let line_with = |needle: &str| -> String {
+        lines
             .iter()
             .find(|l| l.contains(needle))
-            .unwrap_or_else(|| panic!("{lines:?}"));
-        let end = line.find(".cb.example.org").unwrap();
-        line[end - 20..end].to_owned()
+            .unwrap_or_else(|| panic!("{lines:?}"))
+            .clone()
     };
-    let ssrf = token_in("url=http%3A%2F%2F");
-    let cmdi = token_in("url=%24%28nslookup");
+    let ssrf_line = line_with("url=http%3A%2F%2F");
+    let end = ssrf_line.find(".cb.example.org").unwrap();
+    let ssrf = ssrf_line[end - 20..end].to_owned();
+    // The command payload never carries its host literally: a shell joins
+    // the token's two halves (re-review RR-4).
+    let cmdi_line = line_with("url=%24%28nslookup%20");
+    let rest = cmdi_line.split("nslookup%20").nth(1).unwrap();
+    let (front, rest) = rest.split_once("%24%28echo%20").unwrap();
+    let back = rest.split("%29").next().unwrap();
+    let cmdi = format!("{front}{back}");
+    assert_eq!(cmdi.len(), 20);
+    assert!(!cmdi_line.contains(&cmdi));
     assert_ne!(ssrf, cmdi);
 
-    oob.push(1, &ssrf, "http", "GET / HTTP/1.1");
+    // A DNS lookup alone for the SSRF host is only Tentative: a filter that
+    // resolves names it sees can make one.
+    oob.push(1, &ssrf, "dns", "lookup");
+    aegis.oob_poll(&id).await.unwrap();
+    let findings = aegis.scan_findings(&id).await.unwrap();
+    let finding = findings.iter().find(|f| f.kind == "ssrf-oob").unwrap();
+    assert_eq!(finding.confidence, ScanConfidence::Tentative);
+    assert!(
+        finding.detail.contains("Only a DNS lookup"),
+        "{}",
+        finding.detail
+    );
+
+    // A request to the host is Certain, and a later lookup does not lower it.
+    oob.push(2, &ssrf, "http", "GET / HTTP/1.1\r\nX: \u{202e}gnp.exe");
+    oob.push(3, &ssrf, "dns", "lookup");
     let pulled = aegis.oob_poll(&id).await.unwrap();
-    assert_eq!(pulled.added.len(), 1);
+    assert_eq!(pulled.added.len(), 2);
     let findings = aegis.scan_findings(&id).await.unwrap();
     let finding = findings.iter().find(|f| f.kind == "ssrf-oob").unwrap();
     assert_eq!(finding.confidence, ScanConfidence::Certain);
+    // Hidden characters in what the callback carried are shown as escapes
+    // (re-review RR-5).
+    let evidence = finding.evidence.as_deref().unwrap();
+    assert!(evidence.contains("\\u{202E}gnp.exe"), "{evidence}");
+    assert!(!evidence.contains('\u{202e}'));
     assert_eq!(finding.host, "lab.test");
     assert_eq!(finding.exchange_id, Some(base.exchange_id));
     assert!(finding.detail.contains("`url`"), "{}", finding.detail);
     assert!(!findings.iter().any(|f| f.kind == "command-injection-oob"));
+
+    // The joined name, which only a shell makes, is Firm command injection.
+    oob.push(4, &cmdi, "dns", "lookup");
+    aegis.oob_poll(&id).await.unwrap();
+    let findings = aegis.scan_findings(&id).await.unwrap();
+    let cmd = findings
+        .iter()
+        .find(|f| f.kind == "command-injection-oob")
+        .unwrap();
+    assert_eq!(cmd.confidence, ScanConfidence::Firm);
 }
 
 /// ADR-0041: a project exported to an encrypted archive comes back as a new
