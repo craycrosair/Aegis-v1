@@ -261,4 +261,41 @@ describe("CollaboratorView", () => {
     await waitFor(() => expect(oobClear).toHaveBeenCalledWith("p1"));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Callbacks received" })).toBeNull());
   });
+
+  it("moves focus into the clear confirmation and back, and Esc keeps the callbacks", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([callback({ id: 5 })]);
+    vi.mocked(oobClear).mockResolvedValue(1);
+    render(<CollaboratorView projectId="p1" />);
+    await screen.findByRole("region", { name: "Callbacks received" });
+    const clearButton = screen.getByRole("button", { name: "Clear callbacks" });
+    fireEvent.click(clearButton);
+    expect(clearButton.getAttribute("aria-expanded")).toBe("true");
+    const confirm = screen.getByRole("group", { name: "Confirm clearing callbacks" });
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Clear them" }));
+    expect(keyboardProblems(document.body)).toEqual([]);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Confirm clearing callbacks" })).toBeNull();
+    expect(document.activeElement).toBe(clearButton);
+    expect(oobClear).not.toHaveBeenCalled();
+
+    // After clearing, focus goes on to Poll now rather than to the page.
+    fireEvent.click(clearButton);
+    fireEvent.click(screen.getByRole("button", { name: "Clear them" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Poll now" })));
+  });
+
+  it("collects server warnings in one list that can be dismissed", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPoll).mockResolvedValue({ added: [], ignored: 0, warnings: ["The callback server started again."] });
+    render(<CollaboratorView projectId="p1" />);
+    const pollNow = await screen.findByRole("button", { name: "Poll now" });
+    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(pollNow);
+    const list = await screen.findByRole("list", { name: "Warnings from the callback server" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss warnings" }));
+    expect(screen.queryByRole("list", { name: "Warnings from the callback server" })).toBeNull();
+  });
 });

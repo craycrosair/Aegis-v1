@@ -36,7 +36,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Shortcut sheet | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (Ctrl+/ opens, Esc closes) | pass (registry) | open |
 | Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
 | Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
-| Start screen | pass | pass | pass | not yet (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
+| Start screen | pass | pass | pass (and the archive import panel, `views/StartView.test.tsx`) | not yet for the whole screen; the archive import opens with focus on the passphrase and returns it there after a refusal (`views/StartView.test.tsx`) (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
 | Set up | pass | pass | pass (each step audited in `Projects.test.tsx`) | not yet (behaviour: `Projects.test.tsx`) | pass: done marks from scope rules, proxy status and certificate status | open |
 | Dashboard | pass | pass | pass | not yet (live panels: `Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
 | Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
@@ -50,7 +50,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Session | pass | pass | pass | not yet (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
 | Sequencer | pass | pass | pass | pass: Ctrl+Enter starts a collection once the form is complete (`tools/primaryAction.test.tsx`) | pass (code read) | open |
 | Scanner | pass | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
-| Collaborator | pass | pass | pass (`tools/CollaboratorView.test.tsx`) | pass: callbacks picked with the arrow keys; Copy says whether it worked | pass: settings, payloads and callbacks from engine commands; no example values in the form | open |
+| Collaborator | pass | pass | pass (`tools/CollaboratorView.test.tsx`) | pass: callbacks picked with the arrow keys; Copy says whether it worked; Clear callbacks moves focus into its confirmation, Esc keeps them, and focus goes on to Poll now after clearing | pass: settings, payloads and callbacks from engine commands; no example values in the form | open |
 | Logger | pass | pass | pass | pass for row actions (same table and menu as HTTP history) | pass (code read) | open |
 | Organizer | pass | pass | pass (`tools/OrganizerView.test.tsx`) | pass: entries picked with the arrow keys, state set from a labelled group, Ctrl+Enter saves the note | pass (code read) | open |
 | Decoder | pass | pass | pass | not yet (behaviour: `tools/workbench.test.tsx`, `App.test.tsx`) | pass | open |

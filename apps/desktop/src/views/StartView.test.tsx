@@ -3,6 +3,8 @@
 import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../bindings/Project";
+import { keyboardProblems } from "../test/keyboardAudit";
+import { ToastRegion, clearToasts } from "../ui/toast";
 import { StartView } from "./StartView";
 
 
@@ -18,6 +20,7 @@ function setup(projects: Project[], lastOpened: string | null = null) {
     onOpen: vi.fn(() => Promise.resolve()),
     onCreate: vi.fn(() => Promise.resolve(A.id)),
     onAddRule: vi.fn(() => Promise.resolve()),
+    onImportArchive: vi.fn((): Promise<Project | null> => Promise.resolve(null)),
     onStarted: vi.fn(),
     onSkip: vi.fn(),
     version: "0.3.0",
@@ -26,7 +29,10 @@ function setup(projects: Project[], lastOpened: string | null = null) {
   return props;
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearToasts();
+});
 
 describe("StartView", () => {
   it("offers the last project and lists the others, newest first, without archived ones", async () => {
@@ -121,5 +127,84 @@ describe("StartView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue without a project" }));
     expect(props.onSkip).toHaveBeenCalledTimes(1);
     expect(screen.getByText("v0.3.0")).toBeTruthy();
+  });
+
+  describe("importing a project archive", () => {
+    const IMPORTED: Project = { id: "00000000-0000-4000-8000-00000000000d", name: "Lab copy", created_at: 4, archived: false };
+
+    it("asks for the passphrase first, then opens the imported project", async () => {
+      const props = setup([A]);
+      render(<ToastRegion />);
+      fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
+      expect(screen.getByRole("heading", { name: "Import project archive" })).toBeTruthy();
+      const pass = screen.getByLabelText("Archive passphrase") as HTMLInputElement;
+      expect(pass.type).toBe("password");
+      expect(pass.value).toBe("");
+      expect(document.activeElement).toBe(pass);
+      expect(keyboardProblems(document.body)).toEqual([]);
+
+      // No passphrase: the dialog is not opened.
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      expect(screen.getByRole("alert").textContent).toContain("Enter the passphrase");
+      expect(props.onImportArchive).not.toHaveBeenCalled();
+
+      // Cancelling the file dialog says nothing and stays put.
+      fireEvent.change(pass, { target: { value: "correct horse battery" } });
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      await waitFor(() => expect(props.onImportArchive).toHaveBeenCalledWith("correct horse battery"));
+      await waitFor(() => expect((screen.getByRole("button", { name: "Choose archive…" }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(props.onStarted).not.toHaveBeenCalled();
+
+      props.onImportArchive.mockResolvedValueOnce(IMPORTED);
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      await waitFor(() => expect(props.onStarted).toHaveBeenCalledWith("traffic"));
+      expect(props.onOpen).toHaveBeenCalledWith(IMPORTED.id);
+      expect(await screen.findByText(/Imported Lab copy\. Secrets kept in the keyring/)).toBeTruthy();
+    });
+
+    it("says plainly why a damaged or wrong-passphrase archive was refused, and keeps the field", async () => {
+      const props = setup([A]);
+      fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
+      const pass = screen.getByLabelText("Archive passphrase") as HTMLInputElement;
+      fireEvent.change(pass, { target: { value: "not the right one" } });
+      props.onImportArchive.mockRejectedValueOnce({
+        code: "invalid_input",
+        message: "the passphrase is wrong, or this is not an Aegis archive",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Nothing was imported: the passphrase is wrong, or this is not an Aegis archive");
+      expect(document.activeElement).toBe(pass);
+      expect(pass.value).toBe("not the right one");
+
+      props.onImportArchive.mockRejectedValueOnce({ code: "invalid_input", message: "the archive is damaged or incomplete" });
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("damaged or incomplete"));
+      expect(props.onStarted).not.toHaveBeenCalled();
+
+      // Back returns to the project list and forgets the passphrase.
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
+      expect((screen.getByLabelText("Archive passphrase") as HTMLInputElement).value).toBe("");
+    });
+
+    it("is offered on the first run, beside the first engagement", () => {
+      setup([]);
+      fireEvent.click(screen.getByRole("button", { name: "Import a project archive" }));
+      expect(screen.getByRole("heading", { name: "Import project archive" })).toBeTruthy();
+    });
+
+    it("keeps an imported project when it cannot be opened, and says so", async () => {
+      const props = setup([A]);
+      fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
+      fireEvent.change(screen.getByLabelText("Archive passphrase"), { target: { value: "correct horse battery" } });
+      props.onImportArchive.mockResolvedValueOnce(IMPORTED);
+      props.onOpen.mockRejectedValueOnce({ code: "io", message: "database is locked" });
+      fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Imported Lab copy, but it could not be opened: database is locked");
+      expect(props.onStarted).not.toHaveBeenCalled();
+    });
   });
 });

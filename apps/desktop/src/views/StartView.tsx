@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
@@ -8,6 +8,7 @@ import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
 import { KiroMascot } from "../kiro/KiroMascot";
 import { Icon } from "../ui/Icon";
 import { parseTarget } from "../ui/target";
+import { notify } from "../ui/toast";
 
 /** Where the workspace opens after the start screen. */
 export type Landing = "traffic" | "scope" | "setup";
@@ -21,6 +22,12 @@ interface StartViewProps {
   onOpen: (id: ProjectId) => Promise<void>;
   onCreate: (name: string) => Promise<ProjectId>;
   onAddRule: (projectId: ProjectId, rule: ScopeRuleInput) => Promise<void>;
+  /**
+   * Asks for an archive file in the system dialog and adds the project in it
+   * (ADR-0041). Resolves to the new project, or null when the dialog is
+   * cancelled.
+   */
+  onImportArchive: (passphrase: string) => Promise<Project | null>;
   /**
    * Leaves the start screen once a project is open. A new project with a target
    * lands on its live traffic; one without lands on its scope. An opened project
@@ -45,6 +52,7 @@ export function StartView({
   onOpen,
   onCreate,
   onAddRule,
+  onImportArchive,
   onStarted,
   onSkip,
   version,
@@ -56,6 +64,11 @@ export function StartView({
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [archivePass, setArchivePass] = useState("");
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveProblem, setArchiveProblem] = useState<string | null>(null);
+  const archivePassRef = useRef<HTMLInputElement>(null);
 
   const last = projects.find((p) => p.id === lastOpened) ?? null;
   const recent = [...projects].sort((a, b) => b.created_at - a.created_at);
@@ -70,7 +83,60 @@ export function StartView({
     }
   };
 
-  const showForm = creating || noProjects;
+  const showForm = !importing && (creating || noProjects);
+
+  const startImport = () => {
+    setError(null);
+    setArchiveProblem(null);
+    setImporting(true);
+  };
+
+  const leaveImport = () => {
+    setImporting(false);
+    setArchivePass("");
+    setArchiveProblem(null);
+  };
+
+  const importArchive = async (e: FormEvent) => {
+    e.preventDefault();
+    if (archiveBusy) return;
+    if (archivePass === "") {
+      setArchiveProblem("Enter the passphrase the archive was saved with, then choose the file.");
+      archivePassRef.current?.focus();
+      return;
+    }
+    setArchiveBusy(true);
+    setArchiveProblem(null);
+    let project: Project | null;
+    try {
+      project = await onImportArchive(archivePass);
+    } catch (err: unknown) {
+      setArchiveProblem(`Nothing was imported: ${formatError(err)}`);
+      setArchiveBusy(false);
+      archivePassRef.current?.focus();
+      archivePassRef.current?.select();
+      return;
+    }
+    if (project === null) {
+      // The file dialog was closed: nothing to report.
+      setArchiveBusy(false);
+      return;
+    }
+    setArchivePass("");
+    notify(
+      "info",
+      `Imported ${project.name}. Secrets kept in the keyring, such as model keys and a callback server secret, are not in archives; enter them again in this project.`,
+    );
+    try {
+      await onOpen(project.id);
+      onStarted("traffic");
+    } catch (err: unknown) {
+      // The project is added; it is listed and can be opened from the list.
+      setImporting(false);
+      setArchiveBusy(false);
+      setError(`Imported ${project.name}, but it could not be opened: ${formatError(err)}`);
+    }
+  };
 
   const create = async (e: FormEvent, setup = false) => {
     e.preventDefault();
@@ -142,7 +208,49 @@ export function StartView({
           </div>
         )}
 
-        {showForm ? (
+        {importing ? (
+          <form className="start-create" onSubmit={(e) => void importArchive(e)} aria-labelledby="start-import-title" noValidate>
+            <h2 id="start-import-title">Import project archive</h2>
+            <p className="muted start-import-lead">
+              An archive is one encrypted file holding a whole project: scope, history, findings and notes. It is
+              added here as a new project, and the file is left as it is.
+            </p>
+            {archiveProblem !== null && (
+              <div className="notice notice-error" role="alert">
+                <span className="status-mark status-mark-error" aria-hidden="true" />
+                <span>{archiveProblem}</span>
+              </div>
+            )}
+            <div className="form-field">
+              <label className="form-label" htmlFor="start-archive-pass">
+                Archive passphrase
+              </label>
+              <input
+                id="start-archive-pass"
+                ref={archivePassRef}
+                className="text-input"
+                type="password"
+                autoComplete="off"
+                autoFocus
+                value={archivePass}
+                aria-describedby="start-archive-hint"
+                onChange={(e) => setArchivePass(e.target.value)}
+              />
+              <span id="start-archive-hint" className="field-hint">
+                The passphrase it was saved with. Secrets kept in the keyring are not in archives, so model keys
+                and a callback server secret are entered again after the import.
+              </span>
+            </div>
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={archiveBusy}>
+                {archiveBusy ? "Importing…" : "Choose archive…"}
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={archiveBusy} onClick={leaveImport}>
+                Back
+              </button>
+            </div>
+          </form>
+        ) : showForm ? (
           <form className="start-create" onSubmit={(e) => void create(e)} aria-labelledby="start-create-title">
             <h2 id="start-create-title">{noProjects ? "Start your first engagement" : "New engagement"}</h2>
             <div className="form-field">
@@ -194,6 +302,14 @@ export function StartView({
                 </button>
               )}
             </div>
+            {noProjects && (
+              <p className="field-hint start-import-offer">
+                Have a project from another machine?{" "}
+                <button type="button" className="btn-link" onClick={startImport}>
+                  Import a project archive
+                </button>
+              </p>
+            )}
           </form>
         ) : (
           projectsState.status === "ready" && (
@@ -212,9 +328,14 @@ export function StartView({
               <section aria-labelledby="start-recent">
                 <div className="start-section-head">
                   <h2 id="start-recent">Projects</h2>
-                  <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
-                    <Icon name="plus" size={13} /> New project
-                  </button>
+                  <div className="start-section-actions">
+                    <button type="button" className="btn btn-sm" onClick={startImport}>
+                      Import archive
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
+                      <Icon name="plus" size={13} /> New project
+                    </button>
+                  </div>
                 </div>
                 <ul className="start-list">
                   {recent.map((p) => (

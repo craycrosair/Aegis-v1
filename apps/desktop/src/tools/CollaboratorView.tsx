@@ -11,6 +11,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/primitives";
 import { notify } from "../ui/toast";
+import { useFocusNext } from "../ui/useFocusNext";
 import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
@@ -80,6 +81,8 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  // The confirmation takes focus when it opens and gives it back when it closes.
+  const { root: callbacksRef, focusNext } = useFocusNext<HTMLElement>();
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -209,15 +212,27 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         setWarnings([]);
         setConfirmClear(false);
         setClearing(false);
+        focusNext("[data-collab-poll]", "#collab-callbacks");
         notify("ok", `Cleared ${removed} callback${removed === 1 ? "" : "s"}.`);
       },
       (err: unknown) => {
         if (!mounted.current) return;
-        setPollProblem(formatError(err));
+        setPollProblem(`Callbacks were not cleared: ${formatError(err)}`);
         setConfirmClear(false);
         setClearing(false);
+        focusNext("[data-collab-clear]");
       },
     );
+  };
+
+  const askClear = () => {
+    focusNext("[data-collab-confirm]");
+    setConfirmClear(true);
+  };
+
+  const keepCallbacks = () => {
+    focusNext("[data-collab-clear]");
+    setConfirmClear(false);
   };
 
   const shown = callbacks.find((c) => c.id === selected) ?? null;
@@ -347,9 +362,15 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
           </section>
         </div>
 
-        <section className="engagement-card collab-card collab-callbacks" aria-labelledby="collab-callbacks">
+        <section
+          ref={callbacksRef}
+          className="engagement-card collab-card collab-callbacks"
+          aria-labelledby="collab-callbacks"
+        >
           <div className="collab-bar">
-            <h2 id="collab-callbacks">Callbacks</h2>
+            <h2 id="collab-callbacks" tabIndex={-1}>
+              Callbacks
+            </h2>
             <span className="grow" />
             <span className="muted" role="status">
               {lastPoll === null
@@ -362,25 +383,51 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                       : ""
                   }`}
             </span>
-            <button type="button" className="btn btn-sm" disabled={!on || polling} onClick={() => void poll()}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-collab-poll=""
+              disabled={!on || polling}
+              onClick={() => void poll()}
+            >
               {polling ? "Polling…" : "Poll now"}
             </button>
             <button
               type="button"
               className="btn btn-sm"
+              data-collab-clear=""
+              aria-expanded={confirmClear}
               disabled={clearing || (callbacks.length === 0 && warnings.length === 0)}
-              onClick={() => setConfirmClear(true)}
+              onClick={askClear}
             >
               Clear callbacks
             </button>
           </div>
           {confirmClear && (
-            <div className="notice notice-caution" role="group" aria-label="Confirm clearing callbacks">
-              <span>Remove every callback this project keeps? Payloads and Scanner findings stay.</span>{" "}
-              <button type="button" className="btn btn-sm btn-danger" disabled={clearing} onClick={clear}>
+            <div
+              className="notice notice-caution collab-confirm"
+              role="group"
+              aria-label="Confirm clearing callbacks"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  keepCallbacks();
+                }
+              }}
+            >
+              <span className="grow">
+                Remove every callback this project keeps? Payloads and Scanner findings stay.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                data-collab-confirm=""
+                disabled={clearing}
+                onClick={clear}
+              >
                 {clearing ? "Clearing…" : "Clear them"}
-              </button>{" "}
-              <button type="button" className="btn btn-sm" disabled={clearing} onClick={() => setConfirmClear(false)}>
+              </button>
+              <button type="button" className="btn btn-sm" disabled={clearing} onClick={keepCallbacks}>
                 Keep them
               </button>
             </div>
@@ -390,11 +437,18 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               {pollProblem}
             </div>
           )}
-          {warnings.map((w, i) => (
-            <div key={`${i}-${w}`} className="notice notice-caution" role="alert">
-              {w}
+          {warnings.length > 0 && (
+            <div className="notice notice-caution collab-warnings" role="alert">
+              <ul aria-label="Warnings from the callback server">
+                {warnings.map((w, i) => (
+                  <li key={`${i}-${w}`}>{w}</li>
+                ))}
+              </ul>
+              <button type="button" className="btn btn-sm" aria-label="Dismiss warnings" onClick={() => setWarnings([])}>
+                Dismiss
+              </button>
             </div>
-          ))}
+          )}
           {loadProblem !== null && (
             <div className="notice notice-error" role="alert">
               {loadProblem}

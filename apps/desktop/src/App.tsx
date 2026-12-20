@@ -9,6 +9,7 @@ import {
   historyQuery,
   organizerAdd,
   projectCreate,
+  projectImportArchive,
   projectDelete,
   projectLastOpened,
   projectList,
@@ -1500,6 +1501,14 @@ function AppShell({ initial }: AppProps) {
           return handleOnboardingCreate(name);
         }}
         onAddRule={handleAddRule}
+        onImportArchive={async (passphrase) => {
+          const imported = await projectImportArchive(passphrase);
+          if (imported !== null) {
+            handleImportedProject(imported);
+            pendingNav.current = null;
+          }
+          return imported;
+        }}
         onStarted={(landing) => {
           if (landing === "setup") {
             setActiveView("setup");
