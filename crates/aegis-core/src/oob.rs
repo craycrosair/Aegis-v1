@@ -26,10 +26,12 @@ use aegis_model::{
     ErrorCode, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
     OobSettingsView, ProjectId,
 };
+use aegis_model::{ScanConfidence, ScanSeverity};
 use aegis_net::{ServiceCall, ServiceMethod};
 use aegis_scope::{Destination, Scope, is_public_suffix};
 use aegis_store::{
-    OobInteraction, OobPayload, OobProtocol as StoredProtocol, OobSettings, ProjectDb,
+    NewFinding, OobInteraction, OobPayload, OobProtocol as StoredProtocol, OobSettings,
+    PayloadOrigin, ProjectDb,
 };
 use serde::Deserialize;
 
@@ -205,7 +207,7 @@ fn checked_domain(scope: &Scope, raw: &str) -> Result<String> {
     Ok(domain)
 }
 
-fn new_token() -> Result<String> {
+pub(crate) fn new_token() -> Result<String> {
     use std::io::Read as _;
     let mut bytes = [0u8; TOKEN_LEN];
     std::fs::File::open("/dev/urandom")
@@ -247,7 +249,101 @@ fn interaction_view(db: &ProjectDb, i: OobInteraction) -> Result<OobInteractionV
     })
 }
 
+/// A scanner payload's callback as a finding on the exchange that carried it.
+fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<NewFinding>> {
+    let Some(payload) = callback
+        .payload_id
+        .map(|id| db.oob_payload(id))
+        .transpose()
+        .map_err(from_store)?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let (Some(probe), Some(exchange_id)) = (payload.probe.as_deref(), payload.exchange_id) else {
+        return Ok(None);
+    };
+    let entry = db.exchange_entry(exchange_id).map_err(from_store)?;
+    let point = payload.point.as_deref().unwrap_or("a parameter");
+    let how = match callback.protocol {
+        StoredProtocol::Dns => "DNS lookup",
+        StoredProtocol::Http => "HTTP request",
+        StoredProtocol::Https => "HTTPS request",
+    };
+    let fetched = callback.protocol != StoredProtocol::Dns;
+    let host = format!("{}.{}", payload.token, payload.domain);
+    let (title, what, remediation, confidence) = match probe {
+        "ssrf-oob" => (
+            "Out-of-band interaction: the server requests URLs it is given (blind SSRF)",
+            format!("A URL to the payload host {host} was placed in `{point}`"),
+            "Fetch only URLs whose host is on an allow list, resolve and check the address before connecting (no loopback, private or metadata addresses), and do not follow redirects to other hosts.",
+            // A lookup alone can come from a filter or proxy that resolves
+            // names it sees; a request to the host shows it was fetched.
+            if fetched {
+                ScanConfidence::Certain
+            } else {
+                ScanConfidence::Firm
+            },
+        ),
+        "command-injection-oob" => (
+            "Out-of-band interaction: input reaches a shell (blind command injection)",
+            format!(
+                "A shell lookup of the payload host {host}, $(nslookup …), was placed in `{point}`"
+            ),
+            "Do not pass request values to a shell. Call programs with an argument list rather than a command string, and allow only expected characters.",
+            ScanConfidence::Firm,
+        ),
+        _ => return Ok(None),
+    };
+    let detail = format!(
+        "{what} of exchange #{exchange_id}, and the callback server then saw a {how} for that host from {} at Unix time {} ms. The payload host is unique to this probe, so the target or something acting on its input made the lookup.",
+        callback.source, callback.at
+    );
+    Ok(Some(NewFinding {
+        kind: probe.to_owned(),
+        severity: ScanSeverity::High,
+        confidence,
+        title: title.to_owned(),
+        detail,
+        remediation: remediation.to_owned(),
+        host: entry.host,
+        path: entry.path,
+        exchange_id: Some(exchange_id),
+        evidence: Some(callback.detail.chars().take(500).collect()),
+    }))
+}
+
+/// Records a payload host planted by a scanner probe.
+pub(crate) fn plant(
+    db: &ProjectDb,
+    domain: &str,
+    exchange_id: i64,
+    probe: &str,
+    point: &str,
+) -> Result<String> {
+    let token = new_token()?;
+    db.add_oob_payload(
+        &token,
+        domain,
+        now_ms(),
+        &PayloadOrigin {
+            exchange_id: Some(exchange_id),
+            probe: Some(probe),
+            point: Some(point),
+            note: None,
+        },
+    )
+    .map_err(from_store)?;
+    Ok(format!("{token}.{domain}"))
+}
+
 impl Aegis {
+    /// The payload domain when the project's out-of-band client is on and
+    /// passes its checks; scans then plant payloads under it.
+    pub(crate) fn oob_scan_domain(&self, id: &ProjectId) -> Option<String> {
+        self.oob_ready(id).ok().map(|(_, s)| s.payload_domain)
+    }
+
     /// The project's out-of-band client settings.
     pub async fn oob_settings(&self, id: &ProjectId) -> Result<OobSettingsView> {
         let inner = self.inner()?.clone();
@@ -359,8 +455,10 @@ impl Aegis {
                 &token,
                 &settings.payload_domain,
                 now_ms(),
-                None,
-                note.as_deref(),
+                &PayloadOrigin {
+                    note: note.as_deref(),
+                    ..PayloadOrigin::default()
+                },
             )
             .map_err(from_store)
         })
@@ -428,6 +526,7 @@ impl Aegis {
             blocking(move || {
                 let pulled_at = now_ms();
                 let mut added = Vec::new();
+                let mut findings = Vec::new();
                 for p in pulled {
                     let protocol = match p.protocol.as_str() {
                         "dns" => StoredProtocol::Dns,
@@ -449,8 +548,14 @@ impl Aegis {
                         .add_oob_interaction(&url, &interaction, pulled_at)
                         .map_err(from_store)?
                     {
+                        if let Some(finding) = scanner_finding(&db, &stored)? {
+                            findings.push(finding);
+                        }
                         added.push(interaction_view(&db, stored)?);
                     }
+                }
+                if !findings.is_empty() {
+                    db.scan_upsert(&findings).map_err(from_store)?;
                 }
                 added.reverse();
                 Ok(OobPollReport { added })

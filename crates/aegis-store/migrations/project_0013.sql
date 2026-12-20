@@ -15,6 +15,11 @@ CREATE TABLE oob_payload (
     domain      TEXT NOT NULL,
     created_at  INTEGER NOT NULL,
     exchange_id INTEGER REFERENCES exchange (id) ON DELETE SET NULL,
+    -- The scanner check that planted it (its finding kind), or NULL when the
+    -- operator asked for it on the Collaborator screen.
+    probe       TEXT,
+    -- The parameter it was placed in, for a scanner payload.
+    point       TEXT,
     note        TEXT
 );
 

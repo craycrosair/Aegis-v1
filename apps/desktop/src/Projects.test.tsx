@@ -59,6 +59,7 @@ vi.mock("./api", () => ({
       cancelled: false,
       errors: [],
       findings: [],
+    oob_planted: 0,
     }),
   ),
   scanCancel: vi.fn(() => Promise.resolve()),

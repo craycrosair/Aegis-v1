@@ -44,6 +44,10 @@ export function activeSummary(r: ActiveScanReport): string {
   let line = `Active scan of ${what}: ${parts.join(", ")}.`;
   if (r.cancelled) line += " Stopped before it finished.";
   else if (r.truncated) line += " Stopped at the probe limit.";
+  if (r.oob_planted > 0) {
+    const n = r.oob_planted === 1 ? "1 Collaborator payload" : `${r.oob_planted} Collaborator payloads`;
+    line += ` ${n} planted. Callbacks to them become findings while the Collaborator tab is open and polling.`;
+  }
   if (r.exchanges === 0) line = "Active scan found no recorded request to probe.";
   return line;
 }

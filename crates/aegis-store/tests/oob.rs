@@ -3,7 +3,7 @@
 //! The out-of-band client's records (C4, ADR-0038).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use aegis_store::{MAX_OOB_DETAIL, OobInteraction, OobProtocol, OobSettings, Store};
+use aegis_store::{MAX_OOB_DETAIL, OobInteraction, OobProtocol, OobSettings, PayloadOrigin, Store};
 
 fn callback(server_id: i64, token: Option<&str>) -> OobInteraction {
     OobInteraction {
@@ -35,7 +35,15 @@ fn settings_payloads_and_callbacks_are_kept_and_matched() {
     assert_eq!(db.oob_settings().unwrap(), settings);
 
     let payload = db
-        .add_oob_payload("k3j2h1", "oob.example.net", 5, None, Some("login form"))
+        .add_oob_payload(
+            "k3j2h1",
+            "oob.example.net",
+            5,
+            &PayloadOrigin {
+                note: Some("login form"),
+                ..PayloadOrigin::default()
+            },
+        )
         .unwrap();
     assert_eq!(
         db.oob_payload_by_token("k3j2h1").unwrap(),
@@ -43,7 +51,7 @@ fn settings_payloads_and_callbacks_are_kept_and_matched() {
     );
     assert_eq!(db.oob_payload(payload.id).unwrap(), Some(payload.clone()));
     assert!(
-        db.add_oob_payload("k3j2h1", "oob.example.net", 6, None, None)
+        db.add_oob_payload("k3j2h1", "oob.example.net", 6, &PayloadOrigin::default())
             .is_err()
     );
 

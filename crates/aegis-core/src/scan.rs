@@ -10,7 +10,10 @@ use aegis_http::decode_content;
 use aegis_model::{ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, Scheme};
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
-use aegis_proxy::{Origin, PassiveObserved, active_detect, active_probes, passive_scan};
+use aegis_proxy::{
+    ActiveProbe, Origin, PassiveObserved, active_detect, active_probes, insertion_points,
+    oob_values, passive_scan, with_value,
+};
 use aegis_store::{HistoryFilter, NewFinding};
 
 use crate::capture::{StoreRecorder, header};
@@ -286,8 +289,44 @@ impl Aegis {
         let mut seq: u64 = 0;
         let mut sent = 0usize;
         let mut tally = Tally::default();
+        // With the Collaborator client on, each parameter also gets payload
+        // hosts; a callback to one later becomes a finding (ADR-0038).
+        let oob_domain = self.oob_scan_domain(id);
+        let mut planted: u32 = 0;
         'outer: for base in &bases {
-            let probes = active_probes(&base.request, &mut seq);
+            let mut probes = active_probes(&base.request, &mut seq);
+            if let Some(domain) = &oob_domain {
+                for point in insertion_points(&base.request) {
+                    for (check, _) in oob_values("") {
+                        if sent + probes.len() >= MAX_ACTIVE_REQUESTS {
+                            break;
+                        }
+                        let (db, domain, exchange_id, kind, name) = (
+                            db.clone(),
+                            domain.clone(),
+                            base.exchange_id,
+                            check.kind(),
+                            point.name.clone(),
+                        );
+                        let host = blocking(move || {
+                            crate::oob::plant(&db, &domain, exchange_id, kind, &name)
+                        })
+                        .await?;
+                        let value = oob_values(&host)
+                            .into_iter()
+                            .find(|(c, _)| *c == check)
+                            .map(|(_, v)| v)
+                            .unwrap_or_default();
+                        planted += 1;
+                        probes.push(ActiveProbe {
+                            check,
+                            point: point.name.clone(),
+                            request: with_value(&base.request, &point, &value),
+                            marker: String::new(),
+                        });
+                    }
+                }
+            }
             for probe in probes {
                 if cancel.is_cancelled() {
                     tally.cancelled = true;
@@ -378,7 +417,9 @@ impl Aegis {
             db.scan_findings().map_err(from_store)
         })
         .await?;
-        Ok(tally.into_report(exchanges, findings))
+        let mut report = tally.into_report(exchanges, findings);
+        report.oob_planted = planted;
+        Ok(report)
     }
 
     /// Every finding the project holds, worst first.
@@ -433,6 +474,7 @@ impl Tally {
             cancelled: self.cancelled,
             errors: self.errors,
             findings,
+            oob_planted: 0,
         }
     }
 }

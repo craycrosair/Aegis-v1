@@ -32,7 +32,20 @@ pub struct OobPayload {
     pub domain: String,
     pub created_at: i64,
     pub exchange_id: Option<i64>,
+    /// The scanner check that planted it, as a finding kind.
+    pub probe: Option<String>,
+    /// The parameter a scanner payload was placed in.
+    pub point: Option<String>,
     pub note: Option<String>,
+}
+
+/// Who a payload is for: the operator, or a scanner probe of one exchange.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PayloadOrigin<'a> {
+    pub exchange_id: Option<i64>,
+    pub probe: Option<&'a str>,
+    pub point: Option<&'a str>,
+    pub note: Option<&'a str>,
 }
 
 /// How a callback arrived.
@@ -125,15 +138,22 @@ impl ProjectDb {
         token: &str,
         domain: &str,
         created_at: i64,
-        exchange_id: Option<i64>,
-        note: Option<&str>,
+        origin: &PayloadOrigin<'_>,
     ) -> Result<OobPayload, StoreError> {
         let writer = self.lock_writer()?;
         writer
             .execute(
-                "INSERT INTO oob_payload (token, domain, created_at, exchange_id, note)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![token, domain, created_at, exchange_id, note],
+                "INSERT INTO oob_payload (token, domain, created_at, exchange_id, probe, point, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    token,
+                    domain,
+                    created_at,
+                    origin.exchange_id,
+                    origin.probe,
+                    origin.point,
+                    origin.note
+                ],
             )
             .map_err(map_sqlite_err)?;
         Ok(OobPayload {
@@ -141,8 +161,10 @@ impl ProjectDb {
             token: token.to_owned(),
             domain: domain.to_owned(),
             created_at,
-            exchange_id,
-            note: note.map(str::to_owned),
+            exchange_id: origin.exchange_id,
+            probe: origin.probe.map(str::to_owned),
+            point: origin.point.map(str::to_owned),
+            note: origin.note.map(str::to_owned),
         })
     }
 
@@ -150,7 +172,7 @@ impl ProjectDb {
         let reader = self.lock_reader()?;
         reader
             .query_row(
-                "SELECT id, token, domain, created_at, exchange_id, note
+                "SELECT id, token, domain, created_at, exchange_id, probe, point, note
                    FROM oob_payload WHERE token = ?1",
                 [token],
                 |r| {
@@ -160,7 +182,9 @@ impl ProjectDb {
                         domain: r.get(2)?,
                         created_at: r.get(3)?,
                         exchange_id: r.get(4)?,
-                        note: r.get(5)?,
+                        probe: r.get(5)?,
+                        point: r.get(6)?,
+                        note: r.get(7)?,
                     })
                 },
             )
@@ -287,7 +311,7 @@ impl ProjectDb {
         let reader = self.lock_reader()?;
         reader
             .query_row(
-                "SELECT id, token, domain, created_at, exchange_id, note
+                "SELECT id, token, domain, created_at, exchange_id, probe, point, note
                    FROM oob_payload WHERE id = ?1",
                 [id],
                 |r| {
@@ -297,7 +321,9 @@ impl ProjectDb {
                         domain: r.get(2)?,
                         created_at: r.get(3)?,
                         exchange_id: r.get(4)?,
-                        note: r.get(5)?,
+                        probe: r.get(5)?,
+                        point: r.get(6)?,
+                        note: r.get(7)?,
                     })
                 },
             )

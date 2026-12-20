@@ -2545,3 +2545,120 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
         before
     );
 }
+
+/// A target that answers 200 and keeps each request line it saw.
+async fn recording_origin(seen: Arc<Mutex<Vec<String>>>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                seen.lock()
+                    .unwrap()
+                    .push(head.lines().next().unwrap_or("").to_owned());
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_finding() {
+    use aegis_model::{OobSettingsInput, ScanConfidence};
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let target = recording_origin(seen.clone()).await;
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let poll = poll_api("s3cret", callbacks.clone(), connections).await;
+    let id = aegis.create_project("oob-scan").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let mut settings = aegis.project_detail(&id).unwrap().settings;
+    settings.rate_per_sec = 100.0;
+    aegis.set_settings(&id, settings).unwrap();
+
+    let base = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "fetch".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port: target,
+                version: RepeaterVersion::Http1,
+                request: format!("GET /fetch?url=x HTTP/1.1\r\nHost: lab.test:{target}\r\n\r\n"),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Off: a scan plants nothing.
+    let off = aegis
+        .scan_active(&id, Some(vec![base.exchange_id]))
+        .await
+        .unwrap();
+    assert_eq!(off.oob_planted, 0);
+
+    aegis
+        .oob_settings_set(
+            &id,
+            OobSettingsInput {
+                enabled: true,
+                poll_url: format!("http://callback.test:{poll}"),
+                payload_domain: "cb.example.org".to_owned(),
+                secret: Some("s3cret".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+    seen.lock().unwrap().clear();
+    let on = aegis
+        .scan_active(&id, Some(vec![base.exchange_id]))
+        .await
+        .unwrap();
+    // One parameter, two out-of-band checks.
+    assert_eq!(on.oob_planted, 2);
+    let lines = seen.lock().unwrap().clone();
+    let token_in = |needle: &str| -> String {
+        let line = lines
+            .iter()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{lines:?}"));
+        let end = line.find(".cb.example.org").unwrap();
+        line[end - 20..end].to_owned()
+    };
+    let ssrf = token_in("url=http%3A%2F%2F");
+    let cmdi = token_in("url=%24%28nslookup");
+    assert_ne!(ssrf, cmdi);
+
+    callbacks.lock().unwrap().push(serde_json::json!({
+        "id": 1, "protocol": "http", "at_unix_ms": 1_700_000_000_000u64,
+        "source": "198.51.100.7", "token": ssrf, "detail": "GET / HTTP/1.1"
+    }));
+    let pulled = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(pulled.added.len(), 1);
+    let findings = aegis.scan_findings(&id).await.unwrap();
+    let finding = findings.iter().find(|f| f.kind == "ssrf-oob").unwrap();
+    assert_eq!(finding.confidence, ScanConfidence::Certain);
+    assert_eq!(finding.host, "lab.test");
+    assert_eq!(finding.exchange_id, Some(base.exchange_id));
+    assert!(finding.detail.contains("`url`"), "{}", finding.detail);
+    assert!(!findings.iter().any(|f| f.kind == "command-injection-oob"));
+}

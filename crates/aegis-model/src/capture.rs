@@ -984,6 +984,9 @@ pub struct ActiveScanReport {
     pub errors: Vec<ScanError>,
     /// Every finding the project now holds, worst first.
     pub findings: Vec<ScanIssue>,
+    /// Collaborator payload hosts planted; callbacks to them become findings
+    /// when Collaborator polls.
+    pub oob_planted: u32,
 }
 
 /// One reason probes failed, and how many failed for it.

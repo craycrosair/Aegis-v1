@@ -83,6 +83,12 @@ pub enum Check {
     PathTraversal,
     CommandInjection,
     HeaderInjection,
+    /// A URL to a Collaborator payload host: a callback means the server
+    /// fetched or looked up a URL it was given (blind SSRF).
+    OobSsrf,
+    /// A shell lookup of a Collaborator payload host: a callback means the
+    /// value reached a shell (blind command injection).
+    OobCommand,
 }
 
 impl Check {
@@ -95,6 +101,8 @@ impl Check {
             Check::PathTraversal => "path-traversal",
             Check::CommandInjection => "command-injection",
             Check::HeaderInjection => "header-injection",
+            Check::OobSsrf => "ssrf-oob",
+            Check::OobCommand => "command-injection-oob",
         }
     }
 }
@@ -242,6 +250,24 @@ fn place(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
     out.extend_from_slice(percent_encode(raw).as_bytes());
     out.extend_from_slice(&request[point.value_end..]);
     out
+}
+
+/// The out-of-band checks, and the value each places for a payload host.
+/// Nothing in the response decides these; a callback to the host does.
+#[must_use]
+pub fn oob_values(host: &str) -> [(Check, String); 2] {
+    [
+        (Check::OobSsrf, format!("http://{host}/")),
+        // Inside $( ) the lookup runs wherever the value is substituted into
+        // an unquoted shell command, and its output is discarded.
+        (Check::OobCommand, format!("$(nslookup {host})")),
+    ]
+}
+
+/// A copy of `request` with `point`'s value replaced by `raw`, percent-encoded.
+#[must_use]
+pub fn with_value(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
+    place(request, point, raw)
 }
 
 /// Builds the probes for one request. `seq` makes each reflection marker unique
@@ -552,6 +578,8 @@ pub fn detect(
                 evidence: Some(format!("{needle}: 1")),
             })
         }
+        // Decided by callbacks, not by the response.
+        Check::OobSsrf | Check::OobCommand => None,
     }
 }
 
@@ -805,5 +833,23 @@ mod tests {
         // The climbing path is percent-encoded into the value.
         assert!(sent.contains("file=..%2F..%2F"), "{sent}");
         assert!(sent.contains("etc%2Fpasswd"), "{sent}");
+    }
+
+    #[test]
+    fn out_of_band_values_carry_the_payload_host_and_are_percent_encoded() {
+        let request = b"GET /fetch?url=x&q=1 HTTP/1.1\r\nHost: a.test\r\n\r\n";
+        let points = insertion_points(request);
+        let values = oob_values("tok.cb.example.org");
+        assert_eq!(
+            values[0],
+            (Check::OobSsrf, "http://tok.cb.example.org/".to_owned())
+        );
+        let sent = with_value(request, &points[0], &values[1].1);
+        let text = String::from_utf8(sent).unwrap();
+        assert!(
+            text.starts_with("GET /fetch?url=%24%28nslookup%20tok.cb.example.org%29&q=1 "),
+            "{text}"
+        );
+        assert_eq!(Check::OobCommand.kind(), "command-injection-oob");
     }
 }

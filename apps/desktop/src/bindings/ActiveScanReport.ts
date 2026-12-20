@@ -39,4 +39,9 @@ errors: Array<ScanError>,
 /**
  * Every finding the project now holds, worst first.
  */
-findings: Array<ScanIssue>, };
+findings: Array<ScanIssue>, 
+/**
+ * Collaborator payload hosts planted; callbacks to them become findings
+ * when Collaborator polls.
+ */
+oob_planted: number, };

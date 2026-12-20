@@ -51,6 +51,7 @@ function report(over: Partial<ActiveScanReport>): ActiveScanReport {
     cancelled: false,
     errors: [],
     findings: [],
+    oob_planted: 0,
     ...over,
   };
 }
@@ -74,6 +75,11 @@ describe("activeSummary", () => {
   it("says when the scan stopped early", () => {
     expect(activeSummary(report({ exchanges: 3, answered: 9, truncated: true }))).toBe(
       "Active scan of 3 requests: 9 answered. Stopped at the probe limit.",
+    );
+  });
+  it("says Collaborator payloads were planted and where their findings come from", () => {
+    expect(activeSummary(report({ answered: 4, oob_planted: 2 }))).toBe(
+      "Active scan of 1 request: 4 answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
     );
   });
 });
