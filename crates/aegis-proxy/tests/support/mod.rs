@@ -521,3 +521,11 @@ pub async fn raw_origin(expect: usize, answer: Vec<u8>) -> Origin {
     });
     Origin { port, seen }
 }
+
+/// A listener on 127.0.0.1 with a free port, for tests that write their own
+/// loopback server.
+pub async fn loopback_listener() -> (TcpListener, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}

@@ -24,11 +24,11 @@ use crate::record::{RecordedWsMessage, Recorder, WsSummary, now_ms};
 /// Most bytes one recorded message keeps; the rest is counted.
 pub const WS_KEEP: usize = 1024 * 1024;
 /// Most bytes of a compressed message held to inflate it.
-const WS_MAX_COMPRESSED: usize = 4 * 1024 * 1024;
+pub(crate) const WS_MAX_COMPRESSED: usize = 4 * 1024 * 1024;
 /// Messages waiting for history before new ones are counted and skipped.
 const QUEUE: usize = 4096;
 /// Bytes read from one side at a time.
-const CHUNK: usize = 16 * 1024;
+pub(crate) const CHUNK: usize = 16 * 1024;
 /// Most messages one connection records; later ones are counted.
 const MAX_MESSAGES: u64 = 50_000;
 /// Most payload bytes one connection records; later messages are counted.
@@ -36,16 +36,16 @@ const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Shared by both directions of one connection.
 #[derive(Debug, Default)]
-struct Tally {
-    recorded: AtomicU64,
-    bytes: AtomicU64,
-    not_recorded: AtomicU64,
-    unreadable: AtomicBool,
+pub(crate) struct Tally {
+    pub(crate) recorded: AtomicU64,
+    pub(crate) bytes: AtomicU64,
+    pub(crate) not_recorded: AtomicU64,
+    pub(crate) unreadable: AtomicBool,
 }
 
 impl Tally {
     /// Reserves room for one message of `len` bytes, or says there is none.
-    fn admit(&self, len: u64) -> bool {
+    pub(crate) fn admit(&self, len: u64) -> bool {
         let n = self.recorded.fetch_add(1, Ordering::Relaxed);
         let b = self.bytes.fetch_add(len, Ordering::Relaxed);
         if n >= MAX_MESSAGES || b.saturating_add(len) > MAX_BYTES {
@@ -76,14 +76,18 @@ impl WsRecording {
         {
             return None;
         }
-        let deflate = header_value(headers, "sec-websocket-extensions")
-            .map(Deflate::from_extensions)
-            .unwrap_or_default();
         Some(Self {
             exchange_id,
-            deflate,
+            deflate: deflate_of(headers),
         })
     }
+}
+
+/// The `permessage-deflate` settings a server's `101` accepted.
+pub(crate) fn deflate_of(headers: &[aegis_http::Header]) -> Deflate {
+    header_value(headers, "sec-websocket-extensions")
+        .map(Deflate::from_extensions)
+        .unwrap_or_default()
 }
 
 /// Copies both ways until both sides close or `cancel` fires, recording the

@@ -909,6 +909,37 @@ pub struct WsMessagePage {
     pub total: i64,
 }
 
+/// A WebSocket replay (work package B1b): a new connection opened with a
+/// recorded handshake, on which the operator sends messages. Its messages,
+/// both directions, are read with `ws_messages` for `exchange_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct WsReplayView {
+    #[ts(type = "number")]
+    pub replay: u64,
+    /// The recorded exchange whose handshake was replayed.
+    #[ts(type = "number")]
+    pub source_exchange: i64,
+    /// The replay's own history entry.
+    #[ts(type = "number")]
+    pub exchange_id: i64,
+    /// The status the server answered the handshake with; absent when it
+    /// did not answer.
+    pub status: Option<u16>,
+    pub open: bool,
+    /// Why the connection is no longer open.
+    pub ended: Option<String>,
+}
+
+/// A message to send on a replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct WsReplayMessage {
+    pub binary: bool,
+    /// The text, or for a binary message its bytes in Base64.
+    pub data: String,
+}
+
 /// What a traffic import (HAR or Burp saved items) recorded. Imported
 /// exchanges are history only: nothing was sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

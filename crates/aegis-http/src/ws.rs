@@ -468,6 +468,41 @@ fn inflate(z: &mut Decompress, payload: &[u8], keep: usize) -> Result<(Vec<u8>, 
     Ok((kept, size, truncated))
 }
 
+/// One whole, unfragmented frame carrying `payload` uncompressed: FIN set,
+/// no reserved bits. A client's frame must be masked (RFC 6455 section
+/// 5.3), a server's must not; `mask` decides which.
+pub fn encode_frame(kind: WsKind, payload: &[u8], mask: Option<[u8; 4]>) -> Vec<u8> {
+    let opcode = match kind {
+        WsKind::Text => 0x1,
+        WsKind::Binary => 0x2,
+        WsKind::Close => 0x8,
+        WsKind::Ping => 0x9,
+        WsKind::Pong => 0xa,
+    };
+    let mut out = Vec::with_capacity(payload.len() + 14);
+    out.push(0x80 | opcode);
+    let m = if mask.is_some() { 0x80 } else { 0 };
+    match payload.len() {
+        n if n < 126 => out.push(m | n as u8),
+        n if n <= 0xffff => {
+            out.push(m | 126);
+            out.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            out.push(m | 127);
+            out.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    match mask {
+        Some(key) => {
+            out.extend_from_slice(&key);
+            out.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i % 4]));
+        }
+        None => out.extend_from_slice(payload),
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,5 +681,27 @@ mod tests {
     fn extensions_without_deflate_leave_it_off() {
         assert!(!Deflate::from_extensions(b"").enabled);
         assert!(!Deflate::from_extensions(b"x-webkit-deflate-frame").enabled);
+    }
+
+    #[test]
+    fn encoded_frames_read_back_the_same_message() {
+        for (kind, payload) in [
+            (WsKind::Text, b"hello".to_vec()),
+            (WsKind::Binary, vec![7u8; 300]),
+            (WsKind::Binary, vec![1u8; 70_000]),
+            (WsKind::Close, vec![0x03, 0xe8]),
+        ] {
+            let mut client = WsReader::new(WsSide::Client, Deflate::default(), 1 << 20, 1 << 20);
+            let wire = encode_frame(kind, &payload, Some([1, 2, 3, 4]));
+            assert_eq!(wire[1] & 0x80, 0x80, "client frames are masked");
+            let got = client.feed(&wire);
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0].kind, kind);
+            assert_eq!(got[0].data, payload);
+
+            let mut server = WsReader::new(WsSide::Server, Deflate::default(), 1 << 20, 1 << 20);
+            let got = server.feed(&encode_frame(kind, &payload, None));
+            assert_eq!(got[0].data, payload);
+        }
     }
 }

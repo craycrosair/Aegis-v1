@@ -110,13 +110,13 @@ pub enum RepeaterError {
 }
 
 /// The request as it goes on the wire, and what history needs from it.
-struct Prepared {
-    destination: Destination,
-    wire: Vec<u8>,
-    head: Vec<u8>,
-    body: Vec<u8>,
-    method: String,
-    path: String,
+pub(crate) struct Prepared {
+    pub(crate) destination: Destination,
+    pub(crate) wire: Vec<u8>,
+    pub(crate) head: Vec<u8>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) method: String,
+    pub(crate) path: String,
     h2: Option<http::Request<()>>,
 }
 
@@ -216,7 +216,7 @@ pub(crate) fn raw_h1(text: &[u8], update_length: bool) -> Result<(Vec<u8>, usize
     Ok((wire, head_len))
 }
 
-fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterError> {
+pub(crate) fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterError> {
     let invalid = RepeaterError::Invalid;
     if request.host.is_empty() || request.port == 0 {
         return Err(invalid("a host and a port are needed".to_owned()));
@@ -293,7 +293,7 @@ fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterError> {
     }
 }
 
-fn kept(bytes: &[u8]) -> Option<Body> {
+pub(crate) fn kept(bytes: &[u8]) -> Option<Body> {
     (!bytes.is_empty()).then(|| Body {
         data: bytes[..bytes.len().min(BODY_KEEP)].to_vec(),
         size: bytes.len() as u64,

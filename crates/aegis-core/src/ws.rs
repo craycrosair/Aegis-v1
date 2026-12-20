@@ -3,13 +3,72 @@
 //! WebSocket messages recorded on upgraded connections (work package B1),
 //! read back for the UI.
 
-use aegis_model::{ProjectId, WsMessageKind, WsMessagePage, WsMessageView};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use aegis_model::{
+    ErrorCode, ProjectId, WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage,
+    WsReplayView,
+};
+use aegis_net::CancellationToken;
+use aegis_proxy::repeater::RepeaterError;
+use aegis_proxy::{WsReplay, WsReplayRequest, WsSendKind, ws_replay_open};
 use aegis_store::{StoredWsMessage, WsMessageKind as StoredKind};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 
-use crate::live::blocking;
-use crate::{Aegis, Result, from_store};
+use crate::capture::StoreRecorder;
+use crate::live::{blocking, replay_text};
+use crate::{Aegis, Result, error, from_store};
+
+/// Replays one project may have open at once.
+pub(crate) const MAX_OPEN_REPLAYS: usize = 4;
+
+struct Slot {
+    project: ProjectId,
+    source: i64,
+    replay: Arc<WsReplay>,
+}
+
+/// The engine's open WebSocket replays.
+#[derive(Default)]
+pub(crate) struct WsReplays {
+    next: AtomicU64,
+    slots: Mutex<HashMap<u64, Slot>>,
+}
+
+impl std::fmt::Debug for WsReplays {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsReplays")
+            .field("open", &self.lock().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl WsReplays {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Slot>> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Closes every replay of a project that is archived or deleted.
+    /// Dropping a replay cancels its connection.
+    pub(crate) fn forget(&self, id: &ProjectId) {
+        self.lock().retain(|_, s| s.project != *id);
+    }
+}
+
+fn replay_view(replay: u64, source: i64, r: &WsReplay) -> WsReplayView {
+    let ended = r.ended();
+    WsReplayView {
+        replay,
+        source_exchange: source,
+        exchange_id: r.exchange_id(),
+        status: (r.status() != 0).then_some(r.status()),
+        open: ended.is_none(),
+        ended,
+    }
+}
 
 /// Messages returned by one call when the caller asks for more.
 const MAX_PAGE: u32 = 500;
@@ -59,6 +118,122 @@ fn view(m: StoredWsMessage) -> WsMessageView {
 }
 
 impl Aegis {
+    /// Opens a WebSocket replay with the handshake of a recorded exchange,
+    /// sent as recorded, after the scope admits its destination. A server
+    /// that does not switch protocols is recorded and reported in `ended`.
+    pub async fn ws_replay_open(&self, id: &ProjectId, exchange_id: i64) -> Result<WsReplayView> {
+        let inner = self.inner()?.clone();
+        let egress = inner
+            .egress
+            .clone()
+            .map_err(|reason| error(ErrorCode::Network, reason))?;
+        {
+            // Ended replays of this project make room for new ones.
+            let mut slots = inner.ws_replays.lock();
+            slots.retain(|_, s| s.project != *id || s.replay.ended().is_none());
+            if slots.values().filter(|s| s.project == *id).count() >= MAX_OPEN_REPLAYS {
+                return Err(error(
+                    ErrorCode::LimitExceeded,
+                    format!(
+                        "at most {MAX_OPEN_REPLAYS} WebSocket replays can be open at once; close one first"
+                    ),
+                ));
+            }
+        }
+        let db = self.db(id)?;
+        let reader = db.clone();
+        let detail =
+            blocking(move || reader.exchange_detail(exchange_id).map_err(from_store)).await?;
+        let (text, _) = replay_text(&detail)?;
+        let request = WsReplayRequest {
+            scheme: detail.entry.scheme,
+            host: detail.entry.host.clone(),
+            port: detail.entry.port,
+            handshake: text.into_bytes(),
+            note: Some(format!("WebSocket replay of #{exchange_id}")),
+        };
+        let policy = self.policy(id)?;
+        let recorder = Arc::new(StoreRecorder::new(db, inner.record_slots.clone()));
+        let replay = ws_replay_open(
+            &egress,
+            &policy,
+            recorder,
+            &request,
+            CancellationToken::new(),
+        )
+        .await
+        .map_err(|e| match e {
+            RepeaterError::OutOfScope(_) => error(ErrorCode::OutOfScope, e.to_string()),
+            RepeaterError::Invalid(_) => error(ErrorCode::InvalidInput, e.to_string()),
+            RepeaterError::Cancelled => error(ErrorCode::Cancelled, e.to_string()),
+            RepeaterError::PolicyUnavailable | RepeaterError::Record(_) => {
+                error(ErrorCode::Internal, e.to_string())
+            }
+        })?;
+        let number = inner.ws_replays.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let view = replay_view(number, exchange_id, &replay);
+        if view.open {
+            inner.ws_replays.lock().insert(
+                number,
+                Slot {
+                    project: id.clone(),
+                    source: exchange_id,
+                    replay: Arc::new(replay),
+                },
+            );
+        }
+        Ok(view)
+    }
+
+    fn replay_slot(&self, id: &ProjectId, replay: u64) -> Result<(i64, Arc<WsReplay>)> {
+        let inner = self.inner()?;
+        let slots = inner.ws_replays.lock();
+        slots
+            .get(&replay)
+            .filter(|s| s.project == *id)
+            .map(|s| (s.source, s.replay.clone()))
+            .ok_or_else(|| error(ErrorCode::NotFound, "that WebSocket replay is closed"))
+    }
+
+    /// Sends one message on an open replay and records it.
+    pub async fn ws_replay_send(
+        &self,
+        id: &ProjectId,
+        replay: u64,
+        message: WsReplayMessage,
+    ) -> Result<WsReplayView> {
+        let (source, open) = self.replay_slot(id, replay)?;
+        let (kind, data) = if message.binary {
+            let bytes = B64.decode(message.data.trim()).map_err(|_| {
+                error(
+                    ErrorCode::InvalidInput,
+                    "a binary message is given in Base64",
+                )
+            })?;
+            (WsSendKind::Binary, bytes)
+        } else {
+            (WsSendKind::Text, message.data.into_bytes())
+        };
+        open.send(kind, data)
+            .await
+            .map_err(|reason| error(ErrorCode::InvalidInput, reason))?;
+        Ok(replay_view(replay, source, &open))
+    }
+
+    /// Where an open replay stands.
+    pub fn ws_replay_status(&self, id: &ProjectId, replay: u64) -> Result<WsReplayView> {
+        let (source, open) = self.replay_slot(id, replay)?;
+        Ok(replay_view(replay, source, &open))
+    }
+
+    /// Closes a replay (a close frame with code 1000) and forgets it.
+    pub async fn ws_replay_close(&self, id: &ProjectId, replay: u64) -> Result<WsReplayView> {
+        let (source, open) = self.replay_slot(id, replay)?;
+        open.close().await;
+        self.inner()?.ws_replays.lock().remove(&replay);
+        Ok(replay_view(replay, source, &open))
+    }
+
     /// The WebSocket messages recorded for an exchange, oldest first, after
     /// the message id `after`.
     pub async fn ws_messages(

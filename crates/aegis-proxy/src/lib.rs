@@ -33,6 +33,7 @@ mod sequencer;
 pub mod session;
 mod tunnel;
 mod ws;
+mod ws_replay;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -78,6 +79,7 @@ pub use sequencer::{
     Analysis as TokenAnalysisRaw, Extractor as TokenExtractor, analyze as analyze_tokens,
 };
 pub use ws::WS_KEEP;
+pub use ws_replay::{WS_MAX_SEND, WsReplay, WsReplayRequest, WsSendKind, open as ws_replay_open};
 
 /// True when a failure only means the scope changed since the connection was
 /// decided: the browser is then closed on quietly and its retry is decided

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import { wsMessages } from "../api";
 import type { ProjectId } from "../bindings/ProjectId";
@@ -10,6 +10,8 @@ import { formatBytes, formatTime } from "./text";
 
 /** Messages fetched per page. */
 const PAGE = 500;
+/** How often a live list asks for new messages. */
+const LIVE_POLL_MS = 1000;
 
 const KIND_WORDS: Record<WsMessageKind, string> = {
   text: "Text",
@@ -43,8 +45,24 @@ export function preview(m: WsMessageView): string {
  * The WebSocket messages recorded on the connection an exchange upgraded to,
  * oldest first, with the selected message shown in full.
  */
-export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) {
-  const { projectId, exchangeId } = props;
+export function WsMessages(props: {
+  projectId: ProjectId;
+  exchangeId: number;
+  /** Keep asking for new messages, as while a replay is open. */
+  live?: boolean;
+  /** How the two directions are named; browser and server by default. */
+  directions?: { toServer: string; toClient: string };
+  /** Buttons for the bar, such as Replay. */
+  actions?: ReactNode;
+  /** Offered on the selected message, such as putting it in a replay. */
+  onUse?: { label: string; use: (m: WsMessageView) => void };
+  /** Shown under the list, such as an open replay. */
+  children?: ReactNode;
+  /** Said when nothing is recorded yet. */
+  emptyText?: string;
+}) {
+  const { projectId, exchangeId, live = false } = props;
+  const words = props.directions ?? { toServer: "To server", toClient: "To browser" };
   const [messages, setMessages] = useState<WsMessageView[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [total, setTotal] = useState(0);
@@ -52,6 +70,7 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const seq = useRef(0);
+  const lastId = useRef<number | null>(null);
 
   // Fetches a page and applies it, unless a newer fetch started since.
   const fetchPage = useCallback(
@@ -60,6 +79,9 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
       return wsMessages(projectId, exchangeId, after, PAGE).then(
         (page) => {
           if (mine !== seq.current) return;
+          const tail = page.messages[page.messages.length - 1];
+          if (tail !== undefined) lastId.current = tail.id;
+          else if (after === null) lastId.current = null;
           setMessages((m) => (after === null ? page.messages : [...m, ...page.messages]));
           setNext(page.next);
           setTotal(page.total);
@@ -85,6 +107,13 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
     void fetchPage(null);
   }, [fetchPage]);
 
+  // While live, new messages are added after the last one shown.
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => void fetchPage(lastId.current), LIVE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [live, fetchPage]);
+
   const shown = messages.find((m) => m.id === selected) ?? null;
 
   return (
@@ -96,9 +125,12 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
             : `${total} message${total === 1 ? "" : "s"} recorded`}
         </span>
         <span className="grow" />
-        <button type="button" className="btn btn-sm" onClick={() => load(null)}>
-          Refresh
-        </button>
+        {props.actions}
+        {!live && (
+          <button type="button" className="btn btn-sm" onClick={() => load(null)}>
+            Refresh
+          </button>
+        )}
       </div>
       {problem !== null && (
         <div className="notice notice-error" role="status">
@@ -107,8 +139,8 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
       )}
       {!loading && messages.length === 0 && problem === null && (
         <p className="muted">
-          No messages were recorded on this connection. Messages appear here as the browser and
-          the server send them.
+          {props.emptyText ??
+            "No messages were recorded on this connection. Messages appear here as the browser and the server send them."}
         </p>
       )}
       {messages.length > 0 && (
@@ -132,7 +164,7 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
                   className={m.id === selected ? "selected" : undefined}
                 >
                   <td className="mono">{i + 1}</td>
-                  <td>{m.from_client ? "To server" : "To browser"}</td>
+                  <td>{m.from_client ? words.toServer : words.toClient}</td>
                   <td>{KIND_WORDS[m.kind]}</td>
                   <td className="mono">{formatBytes(m.size)}</td>
                   <td className="mono">{formatTime(m.at).slice(11)}</td>
@@ -165,6 +197,11 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
             {messageFlags(shown).length > 0 && ` (${messageFlags(shown).join("; ")})`}
           </p>
           {shown.close_code !== null && <p>Close code {shown.close_code}</p>}
+          {props.onUse !== undefined && (shown.kind === "text" || shown.kind === "binary") && (
+            <button type="button" className="btn btn-sm" onClick={() => props.onUse?.use(shown)}>
+              {props.onUse.label}
+            </button>
+          )}
           {shown.text !== null ? (
             <pre className="code-block">
               <code>{shown.text}</code>
@@ -179,6 +216,7 @@ export function WsMessages(props: { projectId: ProjectId; exchangeId: number }) 
           )}
         </section>
       )}
+      {props.children}
     </div>
   );
 }

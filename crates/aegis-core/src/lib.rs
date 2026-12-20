@@ -115,6 +115,8 @@ struct Inner {
     /// What each session rule's last login refresh left, so concurrent
     /// requests share one refresh instead of each running the macro.
     rule_sessions: session::RuleSessions,
+    /// Open WebSocket replays, by replay id.
+    ws_replays: ws::WsReplays,
 }
 
 impl Inner {
@@ -160,6 +162,7 @@ impl Inner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
+        self.ws_replays.forget(id);
     }
 
     /// A scope that cannot be read in full authorises nothing.
@@ -235,6 +238,7 @@ impl Aegis {
                     crawl_cancels: Mutex::default(),
                     macro_cancels: Mutex::default(),
                     rule_sessions: Mutex::default(),
+                    ws_replays: ws::WsReplays::default(),
                 })
             })
             .map_err(from_store);

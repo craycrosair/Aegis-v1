@@ -26,6 +26,7 @@ use aegis_model::{
     IntruderAttack, IntruderConfig, IntruderGrep, MacroExtractSource, MacroExtractor, MatchRule,
     MatchTarget, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme, ScopeRuleInput,
     SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, TagCount,
+    WsReplayMessage,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2139,4 +2140,208 @@ async fn concurrent_validity_failures_share_one_login() {
     // and every request is retried with it.
     send_all(6).await;
     assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// A WebSocket server: answers every handshake with 101, then echoes each
+/// text message as "echo:<text>" and answers a close with a close.
+async fn ws_echo_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let _ = stream
+                    .write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                    .await;
+                let mut reader = aegis_http::WsReader::new(
+                    aegis_http::WsSide::Client,
+                    aegis_http::Deflate::default(),
+                    1 << 20,
+                    1 << 20,
+                );
+                let mut buf = vec![0u8; 4096];
+                loop {
+                    let n = match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => n,
+                    };
+                    for m in reader.feed(&buf[..n]) {
+                        let (kind, payload) = match m.kind {
+                            aegis_http::WsKind::Text => {
+                                let mut p = b"echo:".to_vec();
+                                p.extend_from_slice(&m.data);
+                                (aegis_http::WsKind::Text, p)
+                            }
+                            aegis_http::WsKind::Close => (aegis_http::WsKind::Close, m.data),
+                            _ => continue,
+                        };
+                        let _ = stream
+                            .write_all(&aegis_http::encode_frame(kind, &payload, None))
+                            .await;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_websocket_handshake_is_replayed_and_its_messages_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = ws_echo_origin().await;
+    let id = aegis.create_project("ws-replay").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    // The handshake reaches history the way any request does; Repeater is
+    // the shortest way to put one there.
+    let handshake = format!(
+        "GET /socket HTTP/1.1\r\nHost: lab.test:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    let sent = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "ws".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port,
+                version: RepeaterVersion::Http1,
+                request: handshake,
+                update_length: false,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.response.unwrap().status, 101);
+
+    let replay = aegis.ws_replay_open(&id, sent.exchange_id).await.unwrap();
+    assert!(replay.open, "{replay:?}");
+    assert_eq!(replay.status, Some(101));
+    assert_eq!(replay.source_exchange, sent.exchange_id);
+    assert_ne!(replay.exchange_id, sent.exchange_id);
+
+    aegis
+        .ws_replay_send(
+            &id,
+            replay.replay,
+            WsReplayMessage {
+                binary: false,
+                data: "ping?".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let bad = aegis
+        .ws_replay_send(
+            &id,
+            replay.replay,
+            WsReplayMessage {
+                binary: true,
+                data: "not base64!".to_owned(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad.code, aegis_model::ErrorCode::InvalidInput);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let page = loop {
+        let page = aegis
+            .ws_messages(&id, replay.exchange_id, None, 50)
+            .await
+            .unwrap();
+        if page
+            .messages
+            .iter()
+            .any(|m| m.text.as_deref() == Some("echo:ping?"))
+        {
+            break page;
+        }
+        assert!(std::time::Instant::now() < deadline, "{page:?}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert!(page.messages[0].from_client);
+    assert_eq!(page.messages[0].text.as_deref(), Some("ping?"));
+
+    let closed = aegis.ws_replay_close(&id, replay.replay).await.unwrap();
+    assert!(!closed.open);
+    assert_eq!(closed.ended.as_deref(), Some("closed by you"));
+    let gone = aegis.ws_replay_status(&id, replay.replay).unwrap_err();
+    assert_eq!(gone.code, aegis_model::ErrorCode::NotFound);
+
+    // A replay belongs to its project.
+    let other = aegis.create_project("other").unwrap().id;
+    let again = aegis.ws_replay_open(&id, sent.exchange_id).await.unwrap();
+    assert_eq!(
+        aegis
+            .ws_replay_status(&other, again.replay)
+            .unwrap_err()
+            .code,
+        aegis_model::ErrorCode::NotFound
+    );
+    // At most four open at once per project.
+    for _ in 0..3 {
+        aegis.ws_replay_open(&id, sent.exchange_id).await.unwrap();
+    }
+    assert_eq!(
+        aegis
+            .ws_replay_open(&id, sent.exchange_id)
+            .await
+            .unwrap_err()
+            .code,
+        aegis_model::ErrorCode::LimitExceeded
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_websocket_replay_outside_scope_sends_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = ws_echo_origin().await;
+    let id = aegis.create_project("ws-scope").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let sent = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "ws".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port,
+                version: RepeaterVersion::Http1,
+                request: format!(
+                    "GET /socket HTTP/1.1\r\nHost: lab.test:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+                ),
+                update_length: false,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+    let rules = aegis.project_detail(&id).unwrap().rules;
+    aegis.remove_rule(&id, rules[0].id).unwrap();
+    let before = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    let refused = aegis
+        .ws_replay_open(&id, sent.exchange_id)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, aegis_model::ErrorCode::OutOfScope);
+    assert_eq!(rows_len(&aegis, &id, HistoryQuery::default()).await, before);
 }

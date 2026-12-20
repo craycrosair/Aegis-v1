@@ -6,6 +6,8 @@ import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { HistoryImportReport } from "./bindings/HistoryImportReport";
 import type { WsMessagePage } from "./bindings/WsMessagePage";
+import type { WsReplayMessage } from "./bindings/WsReplayMessage";
+import type { WsReplayView } from "./bindings/WsReplayView";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
@@ -355,6 +357,30 @@ export function wsMessages(
   limit: number,
 ): Promise<WsMessagePage> {
   return invoke<WsMessagePage>("ws_messages", { id, exchange_id: exchangeId, after, limit });
+}
+
+/** Opens a WebSocket replay with a recorded exchange's handshake. */
+export function wsReplayOpen(id: ProjectId, exchangeId: number): Promise<WsReplayView> {
+  return invoke<WsReplayView>("ws_replay_open", { id, exchange_id: exchangeId });
+}
+
+/** Sends one message on an open WebSocket replay. */
+export function wsReplaySend(
+  id: ProjectId,
+  replay: number,
+  message: WsReplayMessage,
+): Promise<WsReplayView> {
+  return invoke<WsReplayView>("ws_replay_send", { id, replay, message });
+}
+
+/** Where an open WebSocket replay stands. */
+export function wsReplayStatus(id: ProjectId, replay: number): Promise<WsReplayView> {
+  return invoke<WsReplayView>("ws_replay_status", { id, replay });
+}
+
+/** Closes a WebSocket replay. */
+export function wsReplayClose(id: ProjectId, replay: number): Promise<WsReplayView> {
+  return invoke<WsReplayView>("ws_replay_close", { id, replay });
 }
 
 /** Traffic formats history reads and writes. */

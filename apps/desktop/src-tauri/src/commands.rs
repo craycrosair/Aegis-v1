@@ -17,6 +17,7 @@ use aegis_model::{
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
     SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage,
+    WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -774,6 +775,47 @@ pub(crate) async fn ws_messages(
     limit: u32,
 ) -> Result<WsMessagePage, AegisError> {
     aegis.ws_messages(&id, exchange_id, after, limit).await
+}
+
+/// Opens a WebSocket replay with a recorded exchange's handshake.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ws_replay_open(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+) -> Result<WsReplayView, AegisError> {
+    aegis.ws_replay_open(&id, exchange_id).await
+}
+
+/// Sends one message on an open WebSocket replay.
+#[tauri::command]
+pub(crate) async fn ws_replay_send(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    replay: u64,
+    message: WsReplayMessage,
+) -> Result<WsReplayView, AegisError> {
+    aegis.ws_replay_send(&id, replay, message).await
+}
+
+/// Where an open WebSocket replay stands.
+#[tauri::command]
+pub(crate) async fn ws_replay_status(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    replay: u64,
+) -> Result<WsReplayView, AegisError> {
+    aegis.ws_replay_status(&id, replay)
+}
+
+/// Closes a WebSocket replay.
+#[tauri::command]
+pub(crate) async fn ws_replay_close(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    replay: u64,
+) -> Result<WsReplayView, AegisError> {
+    aegis.ws_replay_close(&id, replay).await
 }
 
 /// Builds a scan report (the findings and a host summary) as HTML or XML text,

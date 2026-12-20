@@ -35,7 +35,7 @@ import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
 import { TrafficTransfer } from "./TrafficTransfer";
-import { WsMessages } from "./WsMessages";
+import { WsTab } from "./WsReplay";
 
 const PAGE_SIZE = 200;
 const LIVE_POLL_MS = 2000;
@@ -676,7 +676,7 @@ export function ExchangeDetail(props: {
         </div>
       )}
       {active === "websocket" && (
-        <WsMessages key={`w${view.row.id}`} projectId={props.projectId} exchangeId={view.row.id} />
+        <WsTab key={`w${view.row.id}`} projectId={props.projectId} exchangeId={view.row.id} />
       )}
       {active === "notes" && (
         <AnnotationPanel
