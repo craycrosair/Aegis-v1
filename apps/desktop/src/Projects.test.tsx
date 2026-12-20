@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import {
+  caStatus,
   projectSummary,
   agentBridgeStatus,
   appInfo,
@@ -899,6 +900,67 @@ describe("Projects and Scope UI", () => {
       expect(within(latest).getByText("/login")).toBeTruthy();
       expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");
       expect(within(screen.getByRole("list", { name: "Findings by severity" })).getAllByRole("listitem")).toHaveLength(4);
+    });
+
+    it("offers an optional setup that resumes from real state and can be left at any step", async () => {
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+      mockScopeAddRule.mockResolvedValue(withTarget());
+      vi.mocked(proxyStatus).mockResolvedValue(proxy({}));
+      vi.mocked(caCreate).mockResolvedValue({
+        state: "unlocked",
+        protection: "passphrase",
+        fingerprint: null,
+        subject: null,
+        not_before: null,
+        not_after: null,
+        root_pem: null,
+      });
+      render(<App />);
+      await continueWith("Alpha");
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+      expect(screen.getByRole("heading", { level: 1, name: "Set up Alpha" })).toBeTruthy();
+      const steps = screen.getByRole("navigation", { name: "Setup steps" });
+      expect(within(steps).getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "1Scope",
+        "2Proxy listener",
+        "3Certificate",
+        "4Browser",
+        "5Project options",
+      ]);
+      // No field is pre-filled with sample data.
+      for (const field of screen.getAllByRole("textbox")) {
+        expect((field as HTMLInputElement).placeholder).toBe("");
+      }
+      expect(keyboardProblems(document.body)).toEqual([]);
+
+      fireEvent.change(screen.getByLabelText("Target to add"), { target: { value: "*.alpha.example.com" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add target" }));
+      await waitFor(() =>
+        expect(mockScopeAddRule).toHaveBeenCalledWith(PROJECT_A.id, expect.objectContaining({ host_kind: "subdomains", host: "alpha.example.com" })),
+      );
+      // The scope step now reads as done, from the project's own rules.
+      await screen.findByText(/, done/);
+
+      fireEvent.click(within(steps).getByRole("button", { name: /Certificate/ }));
+      fireEvent.click(await screen.findByRole("radio", { name: /A passphrase/ }));
+      fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "correct horse" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create certificate" }));
+      await waitFor(() => expect(caCreate).toHaveBeenCalledWith("correct horse"));
+      expect(await screen.findByText(/Ready, kept in a passphrase-sealed file/)).toBeTruthy();
+      expect(keyboardProblems(document.body)).toEqual([]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Skip the rest" }));
+      expect(screen.getByRole("tab", { name: "HTTP history" }).getAttribute("aria-selected")).toBe("true");
+
+      // Settings reopens it.
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("button", { name: "Project" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open setup" }));
+      expect(screen.getByRole("heading", { level: 1, name: "Set up Alpha" })).toBeTruthy();
+      expect(vi.mocked(caStatus)).toHaveBeenCalled();
     });
   });
 });

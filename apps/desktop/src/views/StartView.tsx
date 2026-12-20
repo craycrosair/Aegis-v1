@@ -10,7 +10,7 @@ import { Icon } from "../ui/Icon";
 import { parseTarget } from "../ui/target";
 
 /** Where the workspace opens after the start screen. */
-export type Landing = "traffic" | "scope";
+export type Landing = "traffic" | "scope" | "setup";
 
 interface StartViewProps {
   projectsState: LoadState<Project[]>;
@@ -72,7 +72,7 @@ export function StartView({
 
   const showForm = creating || noProjects;
 
-  const create = async (e: FormEvent) => {
+  const create = async (e: FormEvent, setup = false) => {
     e.preventDefault();
     if (name.trim() === "" || busy) return;
     const parsed = target.trim() === "" ? null : parseTarget(target);
@@ -85,7 +85,7 @@ export function StartView({
     try {
       const id = await onCreate(name.trim());
       if (parsed !== null) await onAddRule(id, parsed.rule);
-      onStarted(parsed !== null ? "traffic" : "scope");
+      onStarted(setup ? "setup" : parsed !== null ? "traffic" : "scope");
     } catch (err: unknown) {
       setError(formatError(err));
       setBusy(false);
@@ -179,6 +179,14 @@ export function StartView({
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ""}>
                 {busy ? "Starting…" : "Start"} <Icon name="chevron" size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || name.trim() === ""}
+                onClick={(e) => void create(e, true)}
+              >
+                Set up step by step
               </button>
               {!noProjects && (
                 <button type="button" className="btn btn-ghost" onClick={() => setCreating(false)}>

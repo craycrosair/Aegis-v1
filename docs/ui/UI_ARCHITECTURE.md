@@ -30,7 +30,9 @@ guards).
 After the launch screen, `StartView` offers: continue with the last project, open
 any other project, create a new one (one form: a name and the first target), or
 continue without a project. A new project with a target lands on HTTP history and
-its proxy starts by itself; one without a target lands on its scope. An opened
+its proxy starts by itself; one without a target lands on its scope. **Set up step by
+step** on the same form opens the optional setup (scope, proxy listener, certificate,
+browser, project options), which the Dashboard, Settings and Ctrl+K also reopen. An opened
 project goes where it was left, or to its traffic. Nothing opens a project without the operator choosing it. Decoder,
 Comparer and Agents work without a project; the other tool tabs are disabled
 until one is open.

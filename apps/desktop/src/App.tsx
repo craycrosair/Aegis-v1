@@ -76,6 +76,7 @@ import { KiroMascot } from "./kiro/KiroMascot";
 import { KiroPanel } from "./kiro/KiroPanel";
 import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
+import { SetupView } from "./views/SetupView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ScopeView } from "./views/ScopeView";
 import { MatchReplaceView } from "./tools/MatchReplaceView";
@@ -100,7 +101,8 @@ export type ViewId =
   | "organizer"
   | "projects"
   | "agents"
-  | "settings";
+  | "settings"
+  | "setup";
 
 type ProxyTab = "intercept" | "history" | "match" | "settings";
 type TargetTab = "sitemap" | "scope";
@@ -198,6 +200,7 @@ const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "sequencer",
   "logger",
   "organizer",
+  "setup",
 ]);
 
 function isAegisError(value: unknown): value is AegisError {
@@ -1010,6 +1013,15 @@ function AppShell({ initial }: AppProps) {
       disabledReason: noProjectReason,
     })),
     { id: "action:kiro", label: kiroOpen ? "Close Kiro" : "Open Kiro", icon: "agent", section: "Actions", hint: shortcutKeys("kiro"), keywords: "assistant ai chat" },
+    {
+      id: "view:setup",
+      label: "Set up this project",
+      icon: "settings",
+      section: "Actions",
+      keywords: "setup configure scope proxy certificate browser limits wizard",
+      disabled: !hasOpenProject,
+      disabledReason: "Open a project first",
+    },
     { id: "action:sheet", label: "Show keyboard shortcuts", icon: "keyboard", section: "Actions", hint: "Ctrl /", keywords: "keys help" },
     { id: "action:back", label: "Go back", icon: "back", section: "Actions", hint: "Alt ←", disabled: viewTrail.trail.length === 0, disabledReason: "Nothing to go back to" },
     ...(["night", "day", "system"] as const).map((theme) => ({
@@ -1331,6 +1343,25 @@ function AppShell({ initial }: AppProps) {
       case "session":
         // Rendered below and kept mounted, so an unsaved rule or macro stays while other tools are open.
         return null;
+      case "setup":
+        return (
+          <SetupView
+            key={projectId}
+            detail={detail}
+            proxy={proxyState}
+            onProxyChanged={(status) => setProxyPoll({ id: projectId, status })}
+            onAddRule={(rule) => handleAddRule(projectId, rule)}
+            onSaveSettings={handleSaveSettings}
+            onOpenScope={() => {
+              setTargetTab("scope");
+              setActiveView("target");
+            }}
+            onDone={() => {
+              setProxyTab("history");
+              setActiveView("proxy");
+            }}
+          />
+        );
       case "repeater":
         return (
           <RepeaterView
@@ -1396,7 +1427,9 @@ function AppShell({ initial }: AppProps) {
         }}
         onAddRule={handleAddRule}
         onStarted={(landing) => {
-          if (landing === "traffic") {
+          if (landing === "setup") {
+            setActiveView("setup");
+          } else if (landing === "traffic") {
             setProxyTab("history");
             setActiveView("proxy");
           } else if (landing === "scope") {

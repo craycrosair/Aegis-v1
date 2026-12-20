@@ -113,7 +113,7 @@ export function SettingsView({
       case "kiro":
         return <AiModelsManager />;
       case "project":
-        return <ProjectSection detail={detail} onRename={onRename} />;
+        return <ProjectSection detail={detail} onRename={onRename} onNavigate={onNavigate} />;
       case "limits":
         return (
           <LimitsSection detail={detail} onSaveSettings={onSaveSettings} />

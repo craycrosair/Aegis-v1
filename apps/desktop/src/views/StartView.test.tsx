@@ -80,6 +80,13 @@ describe("StartView", () => {
     });
   });
 
+  it("offers the optional setup from the same form", async () => {
+    const props = setup([]);
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Gamma" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set up step by step" }));
+    await waitFor(() => expect(props.onStarted).toHaveBeenCalledWith("setup"));
+  });
+
   it("creates a project without a target and lands on its scope", async () => {
     const props = setup([]);
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Gamma" } });

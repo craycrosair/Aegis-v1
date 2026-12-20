@@ -130,8 +130,8 @@ Claude, Apple and Google products as the bar. These decisions follow from that.
    for data that is already there. A placeholder may only instruct ("Search URLs, headers and
    bodies"), and any format help goes under the field as a hint. Sequencer no longer starts
    with a request; it says it needs one.
-2. **No setup steps.** The three-step wizard and the first-engagement checklist are gone. The
-   start screen is one form: a project name and the first target in one field, which takes a
+2. **No forced setup steps.** The three-step wizard and the first-engagement checklist are
+   gone. The start screen is one form: a project name and the first target in one field, which takes a
    host, an address or a URL, with `*.` for subdomains (`ui/target.ts`). Start creates both and
    lands on HTTP history. A project with no target lands on its scope. An opened project goes
    where it was left, or to its traffic.
@@ -152,3 +152,13 @@ Claude, Apple and Google products as the bar. These decisions follow from that.
    tool as it is shown, the Kiro panel, first results and notices enter over 160 ms with a 4 px
    rise. Motion tokens go to zero under reduced motion, and every entrance is switched off there
    as well.
+8. **Setup is optional, never in the way** (the user's correction the same day: "setup steps
+   are optional, but it is needed"). One form and **Start** stay the fast path. **Set up step by
+   step** on that form, **Set up** on the Dashboard, **Open setup** in Settings, Project, and "Set
+   up this project" in Ctrl+K all open the same screen (`views/SetupView.tsx`). It has five
+   steps: scope, the proxy listener and its port, the certificate (keyring or passphrase), a
+   browser through the proxy, and request limits. The steps can be taken in any order, and any of
+   them skipped or left. Each step's mark comes from the engine's own state, so reopening setup
+   shows where things stand, and nothing is stored about the setup itself. The proxy still
+   starts by itself and the certificate is still offered when HTTPS needs it, so skipping setup
+   costs nothing. No field in it is pre-filled or shows sample data.

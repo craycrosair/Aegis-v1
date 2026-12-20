@@ -37,6 +37,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
 | Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
 | Start screen | pass | pass | pass | not yet (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
+| Set up | pass | pass | pass (each step audited in `Projects.test.tsx`) | not yet (behaviour: `Projects.test.tsx`) | pass: done marks from scope rules, proxy status and certificate status | open |
 | Dashboard | pass | pass | pass | not yet (live panels: `Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
 | Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
 | Target: scope | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |

@@ -111,9 +111,10 @@ export function GeneralSection() {
 interface ProjectSectionProps {
   detail: ProjectDetail;
   onRename: (projectId: ProjectId, name: string) => Promise<void>;
+  onNavigate: (view: ViewId) => void;
 }
 
-export function ProjectSection({ detail, onRename }: ProjectSectionProps) {
+export function ProjectSection({ detail, onRename, onNavigate }: ProjectSectionProps) {
   const projectId = detail.project.id;
   const mountedRef = useRef(true);
 
@@ -193,6 +194,16 @@ export function ProjectSection({ detail, onRename }: ProjectSectionProps) {
           </p>
         )}
       </form>
+
+      <div className="notice notice-inline">
+        <span>
+          Set up walks through scope, the proxy listener, the certificate, a browser and request limits. It is
+          optional and picks up where things stand.
+        </span>
+        <button type="button" className="btn btn-sm" onClick={() => onNavigate("setup")}>
+          Open setup
+        </button>
+      </div>
 
       <div>
         <h3 className="settings-subsection-title">Details</h3>

@@ -48,6 +48,11 @@ export function OverviewView({
             {detail ? detail.project.name : "No project open"}
           </p>
         </div>
+        {detail !== null && (
+          <button type="button" className="btn" onClick={() => onNavigate("setup")}>
+            <Icon name="settings" size={14} /> Set up
+          </button>
+        )}
       </header>
 
       {detail !== null && <EngagementPanels detail={detail} proxy={proxy} actions={actions} />}

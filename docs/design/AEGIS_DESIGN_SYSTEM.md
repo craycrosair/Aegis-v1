@@ -110,6 +110,7 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Severity chip | `ui/SeverityChip.tsx` | A dot plus the word (High, Medium, Low, Information), so colour is never the only signal. |
 | Target field | `ui/target.ts` | Reads a host, address or URL (and `*.` for subdomains) into one include rule. Private and loopback addresses are marked as allowed, because the operator typed them. The engine validates the rule again. |
 | Certificate notice | `ui/CertificateNotice.tsx` | Shown while the proxy runs without a usable certificate: Create certificate (keyring), Unlock, or the passphrase route in Proxy settings. |
+| Set up | `views/SetupView.tsx` | The optional setup: five steps (scope, proxy listener, certificate, browser, project options) in a side list that goes in any order. Each step is marked done from engine state, with Next, Skip the rest and Close setup. |
 | Browser launcher | `ui/BrowserLauncher.tsx` | Opens an installed Chromium or Firefox ESR through the proxy on the first target, from empty history. |
 | Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
