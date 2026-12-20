@@ -136,6 +136,8 @@ pub struct ExchangeDetail {
 pub struct InterceptSettings {
     pub requests: bool,
     pub responses: bool,
+    /// WebSocket messages, both directions.
+    pub websockets: bool,
 }
 
 /// HTTP version a Repeater tab sends with.
@@ -473,16 +475,17 @@ impl ProjectDb {
 
     pub fn intercept_settings(&self) -> Result<InterceptSettings, StoreError> {
         let reader = self.lock_reader()?;
-        let (requests, responses): (i64, i64) = reader
+        let (requests, responses, websockets): (i64, i64, i64) = reader
             .query_row(
-                "SELECT requests, responses FROM intercept_settings WHERE id = 1",
+                "SELECT requests, responses, websockets FROM intercept_settings WHERE id = 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(map_sqlite_err)?;
         Ok(InterceptSettings {
             requests: parse_db_bool(requests)?,
             responses: parse_db_bool(responses)?,
+            websockets: parse_db_bool(websockets)?,
         })
     }
 
@@ -490,8 +493,13 @@ impl ProjectDb {
         let writer = self.lock_writer()?;
         writer
             .execute(
-                "UPDATE intercept_settings SET requests = ?1, responses = ?2 WHERE id = 1",
-                rusqlite::params![i64::from(settings.requests), i64::from(settings.responses)],
+                "UPDATE intercept_settings SET requests = ?1, responses = ?2, websockets = ?3 \
+                 WHERE id = 1",
+                rusqlite::params![
+                    i64::from(settings.requests),
+                    i64::from(settings.responses),
+                    i64::from(settings.websockets)
+                ],
             )
             .map_err(map_sqlite_err)?;
         Ok(())

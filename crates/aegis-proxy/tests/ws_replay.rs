@@ -267,3 +267,160 @@ async fn a_scope_change_ends_an_open_replay() {
     }
     assert!(replay.send(WsSendKind::Text, b"x".to_vec()).await.is_err());
 }
+
+/// Reads one short unmasked frame, as the proxy passes the server's on.
+async fn read_frame(stream: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
+    let mut h = [0u8; 2];
+    stream.read_exact(&mut h).await.unwrap();
+    assert_eq!(h[1] & 0x80, 0, "server frames are not masked");
+    let mut payload = vec![0u8; usize::from(h[1] & 0x7f)];
+    stream.read_exact(&mut payload).await.unwrap();
+    (h[0] & 0x0f, payload)
+}
+
+/// Waits for one held message of `direction` and returns its id and text.
+async fn held(
+    intercept: &aegis_proxy::Intercept,
+    direction: aegis_proxy::Direction,
+) -> (u64, Vec<u8>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(item) = intercept
+            .list()
+            .into_iter()
+            .find(|h| h.direction == direction)
+        {
+            let message = intercept.get(item.id).unwrap();
+            assert_eq!(item.method, "WS");
+            return (item.id, message.text);
+        }
+        assert!(Instant::now() < deadline, "nothing was held");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn websocket_messages_are_held_edited_and_dropped_in_intercept() {
+    use aegis_proxy::{Decision, Direction};
+    let origins = Origins::new();
+    let running = start(&origins, &["a.test"], true).await;
+    running.intercept.set_websockets(true);
+    let (port, saw) = ws_server("101 Switching Protocols").await;
+    let mut browser = dial(running.proxy.address()).await;
+    browser
+        .write_all(
+            format!(
+                "GET http://a.test:{port}/ws HTTP/1.1\r\nHost: a.test:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        browser.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101"));
+    // The compression offer was taken out so messages can be held.
+    let sent = String::from_utf8(saw.handshake.lock().unwrap().clone()).unwrap();
+    assert!(
+        !sent
+            .to_ascii_lowercase()
+            .contains("sec-websocket-extensions"),
+        "{sent}"
+    );
+    // A control frame is never held.
+    assert_eq!(
+        read_frame(&mut browser).await,
+        (0x9, b"are you there".to_vec())
+    );
+
+    let send = |text: &'static [u8]| encode_frame(WsKind::Text, text, Some([7, 7, 7, 7]));
+
+    // Edited on the way to the server, passed unchanged on the way back.
+    browser.write_all(&send(b"one")).await.unwrap();
+    let (id, text) = held(&running.intercept, Direction::WsToServer).await;
+    assert_eq!(text, b"one");
+    running
+        .intercept
+        .decide(
+            id,
+            Decision::Edited {
+                text: b"uno".to_vec(),
+                update_length: false,
+            },
+        )
+        .unwrap();
+    let (id, text) = held(&running.intercept, Direction::WsToClient).await;
+    assert_eq!(text, b"echo:uno");
+    running.intercept.decide(id, Decision::Forward).unwrap();
+    assert_eq!(read_frame(&mut browser).await, (0x1, b"echo:uno".to_vec()));
+
+    // A text message must stay UTF-8.
+    browser.write_all(&send(b"two")).await.unwrap();
+    let (id, _) = held(&running.intercept, Direction::WsToServer).await;
+    assert!(
+        running
+            .intercept
+            .decide(
+                id,
+                Decision::Edited {
+                    text: vec![0xff],
+                    update_length: false
+                }
+            )
+            .is_err()
+    );
+    // Dropped: the server never sees it.
+    running.intercept.decide(id, Decision::Drop).unwrap();
+
+    // Switching holding off passes the held message on unchanged.
+    browser.write_all(&send(b"three")).await.unwrap();
+    held(&running.intercept, Direction::WsToServer).await;
+    running.intercept.set_websockets(false);
+    assert_eq!(
+        read_frame(&mut browser).await,
+        (0x1, b"echo:three".to_vec())
+    );
+    drop(browser);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running.history.ws_done.lock().unwrap().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the connection's summary never came"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let ws = running.history.ws.lock().unwrap().clone();
+    let texts: Vec<(bool, Vec<u8>)> = ws
+        .iter()
+        .filter(|(_, m)| m.kind == WsKind::Text)
+        .map(|(_, m)| (m.from_client, m.data.clone()))
+        .collect();
+    // History shows what was sent: the edit, not the dropped message.
+    assert_eq!(
+        texts,
+        vec![
+            (true, b"uno".to_vec()),
+            (false, b"echo:uno".to_vec()),
+            (true, b"three".to_vec()),
+            (false, b"echo:three".to_vec()),
+        ]
+    );
+    let summary = running.history.ws_done.lock().unwrap()[0].1;
+    assert_eq!((summary.edited, summary.dropped), (1, 1));
+    let done = running.history.completed(1).await;
+    assert!(
+        done[0]
+            .0
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("compression offer removed"),
+        "{:?}",
+        done[0].0.note
+    );
+}

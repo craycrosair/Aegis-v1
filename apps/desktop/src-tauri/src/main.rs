@@ -102,6 +102,7 @@ fn main() -> ExitCode {
             commands::proxy_start,
             commands::proxy_stop,
             commands::intercept_set,
+            commands::intercept_set_websockets,
             commands::intercept_list,
             commands::intercept_get,
             commands::intercept_decide,

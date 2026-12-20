@@ -83,7 +83,7 @@ fn a_version_5_project_is_upgraded_in_place() {
     drop(store.open_project(&project.id).unwrap());
     {
         let raw = Connection::open(&path).unwrap();
-        raw.execute_batch("DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; PRAGMA user_version = 5;")
+        raw.execute_batch("ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; PRAGMA user_version = 5;")
             .unwrap();
     }
     let db = store.open_project(&project.id).unwrap();
@@ -94,5 +94,5 @@ fn a_version_5_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 }

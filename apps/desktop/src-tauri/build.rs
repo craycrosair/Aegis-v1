@@ -26,6 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "proxy_start",
         "proxy_stop",
         "intercept_set",
+        "intercept_set_websockets",
         "intercept_list",
         "intercept_get",
         "intercept_decide",

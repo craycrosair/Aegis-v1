@@ -134,6 +134,7 @@ pub(crate) async fn serve(
                             up.into_stream(),
                             r,
                             shared.recorder.clone(),
+                            shared.intercept.clone(),
                             &cancel,
                         )
                         .await;

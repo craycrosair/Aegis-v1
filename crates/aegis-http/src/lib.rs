@@ -24,4 +24,6 @@ pub use head::{
     is_token, parse_request_head, parse_response_head,
 };
 pub use text::{TextMessage, TextParseError, escape_for_display, parse_text_message};
-pub use ws::{Deflate, WsKind, WsMessage, WsReader, WsSide, encode_frame};
+pub use ws::{
+    Deflate, FrameSplitter, RawFrame, Split, WsKind, WsMessage, WsReader, WsSide, encode_frame,
+};

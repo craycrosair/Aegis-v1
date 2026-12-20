@@ -57,6 +57,8 @@ pub struct ProxyStatus {
     pub problem: Option<String>,
     pub intercept_requests: bool,
     pub intercept_responses: bool,
+    /// WebSocket messages are held, both directions.
+    pub intercept_websockets: bool,
     pub held: u32,
     /// True when HTTPS cannot be intercepted because the CA is missing or locked.
     pub ca_needed: bool,
@@ -229,6 +231,10 @@ pub struct ExchangeView {
 pub enum HeldDirection {
     Request,
     Response,
+    /// A WebSocket message from the browser.
+    WsToServer,
+    /// A WebSocket message from the server.
+    WsToClient,
 }
 
 /// A message held by Intercept, as listed.

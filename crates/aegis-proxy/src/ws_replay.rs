@@ -25,11 +25,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::io::Prefixed;
 use crate::record::{
-    Origin, RecordedRequest, RecordedResponse, RecordedWsMessage, Recorder, WsSummary, elapsed_ms,
-    now_ms,
+    Origin, RecordedRequest, RecordedResponse, RecordedWsMessage, Recorder, elapsed_ms, now_ms,
 };
 use crate::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest, kept, prepare};
-use crate::ws::{CHUNK, Tally, WS_KEEP, WS_MAX_COMPRESSED, deflate_of};
+use crate::ws::{CHUNK, Tally, WS_KEEP, WS_MAX_COMPRESSED, deflate_of, mask_key};
 
 /// The longest message the operator may send in one go.
 pub const WS_MAX_SEND: usize = 4 * 1024 * 1024;
@@ -450,14 +449,9 @@ async fn read_loop(
         end(&shared.state, &reason);
     }
     let _ = writer.lock().await.shutdown().await;
-    let summary = WsSummary {
-        recorded: shared.tally.recorded.load(Ordering::Relaxed),
-        not_recorded: shared.tally.not_recorded.load(Ordering::Relaxed),
-        unreadable: shared.tally.unreadable.load(Ordering::Relaxed),
-    };
     if let Err(e) = shared
         .recorder
-        .ws_finished(shared.exchange_id, summary)
+        .ws_finished(shared.exchange_id, shared.tally.summary())
         .await
     {
         tracing::warn!(error = %e, "a WebSocket replay summary was not recorded");
@@ -482,17 +476,6 @@ fn names_websocket(headers: &[aegis_http::Header]) -> bool {
         v.split(|&b| b == b',')
             .any(|t| t.trim_ascii().eq_ignore_ascii_case(b"websocket"))
     })
-}
-
-/// A masking key from the system's secure random source (RFC 6455 section
-/// 5.3 asks for one that cannot be predicted).
-fn mask_key() -> Result<[u8; 4], String> {
-    let mut key = [0u8; 4];
-    rustls::crypto::aws_lc_rs::default_provider()
-        .secure_random
-        .fill(&mut key)
-        .map_err(|_| "no random masking key could be made".to_owned())?;
-    Ok(key)
 }
 
 async fn write_frame(

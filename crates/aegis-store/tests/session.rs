@@ -146,7 +146,7 @@ fn a_version_9_project_is_upgraded_in_place() {
     {
         let raw = Connection::open(&p_db).unwrap();
         raw.execute_batch(
-            "DROP TABLE ws_message; DROP TABLE session_rule;
+            "ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule;
              DROP TABLE session_macro_extractor;
              DROP TABLE session_macro_step;
              DROP TABLE session_macro;

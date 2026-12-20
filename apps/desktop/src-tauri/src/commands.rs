@@ -213,6 +213,16 @@ pub(crate) async fn intercept_set(
     run(aegis, move |a| a.intercept_set(&id, requests, responses)).await
 }
 
+/// Holds WebSocket messages, both directions, or stops.
+#[tauri::command]
+pub(crate) async fn intercept_set_websockets(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    on: bool,
+) -> Result<ProxyStatus, AegisError> {
+    run(aegis, move |a| a.intercept_set_websockets(&id, on)).await
+}
+
 #[tauri::command]
 pub(crate) async fn intercept_list(
     aegis: State<'_, Aegis>,

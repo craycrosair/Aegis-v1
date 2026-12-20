@@ -237,6 +237,7 @@ fn intercept_settings_and_repeater_tabs_persist() {
         db.set_intercept_settings(InterceptSettings {
             requests: true,
             responses: false,
+            websockets: true,
         })
         .unwrap();
         let mut tab = RepeaterTab {
@@ -271,7 +272,8 @@ fn intercept_settings_and_repeater_tabs_persist() {
         db.intercept_settings().unwrap(),
         InterceptSettings {
             requests: true,
-            responses: false
+            responses: false,
+            websockets: true,
         }
     );
     let tabs = db.repeater_tabs().unwrap();
@@ -295,7 +297,7 @@ fn a_version_1_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
              ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;
@@ -320,7 +322,7 @@ fn a_version_1_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 }
 
 #[test]

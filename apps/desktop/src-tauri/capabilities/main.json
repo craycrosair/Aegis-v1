@@ -28,6 +28,7 @@
     "allow-proxy-start",
     "allow-proxy-stop",
     "allow-intercept-set",
+    "allow-intercept-set-websockets",
     "allow-intercept-list",
     "allow-intercept-get",
     "allow-intercept-decide",

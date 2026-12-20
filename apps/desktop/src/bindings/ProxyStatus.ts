@@ -12,7 +12,11 @@ address: string | null,
  * The latest problem the operator must see, such as history that could
  * not be written.
  */
-problem: string | null, intercept_requests: boolean, intercept_responses: boolean, held: number, 
+problem: string | null, intercept_requests: boolean, intercept_responses: boolean, 
+/**
+ * WebSocket messages are held, both directions.
+ */
+intercept_websockets: boolean, held: number, 
 /**
  * True when HTTPS cannot be intercepted because the CA is missing or locked.
  */

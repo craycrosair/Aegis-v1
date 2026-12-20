@@ -20,6 +20,7 @@ import {
   interceptDecide,
   interceptGet,
   interceptList,
+  interceptSetWebsockets,
   proxyStart,
   proxyStatus,
   repeaterFromExchange,
@@ -70,6 +71,7 @@ vi.mock("../api", () => ({
   proxyStart: vi.fn(),
   proxyStop: vi.fn(),
   interceptSet: vi.fn(),
+  interceptSetWebsockets: vi.fn(),
   interceptList: vi.fn(),
   interceptGet: vi.fn(),
   interceptDecide: vi.fn(),
@@ -98,6 +100,7 @@ const RUNNING: ProxyStatus = {
   problem: null,
   intercept_requests: true,
   intercept_responses: false,
+  intercept_websockets: false,
   held: 1,
   ca_needed: false,
 };
@@ -327,6 +330,45 @@ describe("InterceptView", () => {
     const editor = await screen.findByRole("textbox", { name: "Held message" });
     expect(editor.hasAttribute("readonly")).toBe(true);
     expect(screen.getByText(/can be forwarded or dropped but not\s+edited/)).toBeTruthy();
+  });
+
+  it("holds a WebSocket message and edits it without a Content-Length", async () => {
+    const message: HeldItem = {
+      ...ITEM,
+      id: 9,
+      direction: "ws_to_server",
+      exchange_id: 4,
+      method: "WS",
+      url: "https://chat.example.test/socket",
+      http_version: "WebSocket",
+    };
+    vi.mocked(interceptList).mockResolvedValue([message]);
+    vi.mocked(interceptGet).mockResolvedValue({ item: message, text: '{"op":"say","text":"hi"}' });
+    vi.mocked(interceptDecide).mockResolvedValue();
+    render(<InterceptView projectId="p1" onOpenProxy={vi.fn()} />);
+    const editor = await screen.findByRole("textbox", { name: "Held message" });
+    expect(screen.getByText("WS to server")).toBeTruthy();
+    expect(screen.getByText(/WebSocket message to/)).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Update Content-Length" })).toBeNull();
+    fireEvent.change(editor, { target: { value: '{"op":"say","text":"bye"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
+    await waitFor(() =>
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 9, {
+        kind: "edit",
+        text: '{"op":"say","text":"bye"}',
+        update_length: true,
+      }),
+    );
+  });
+
+  it("switches holding of WebSocket messages on its own", async () => {
+    vi.mocked(interceptList).mockResolvedValue([]);
+    vi.mocked(interceptSetWebsockets).mockResolvedValue({ ...RUNNING, intercept_websockets: true });
+    render(<InterceptView projectId="p1" onOpenProxy={vi.fn()} />);
+    const toggle = await screen.findByRole("button", { name: "WebSocket: pass" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(interceptSetWebsockets).toHaveBeenCalledWith("p1", true));
+    expect((await screen.findByRole("button", { name: "WebSocket: held" })).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("points to Proxy settings while the proxy is stopped", async () => {

@@ -128,6 +128,8 @@ fn held_item(s: HeldSummary) -> HeldItem {
         direction: match s.direction {
             Direction::Request => HeldDirection::Request,
             Direction::Response => HeldDirection::Response,
+            Direction::WsToServer => HeldDirection::WsToServer,
+            Direction::WsToClient => HeldDirection::WsToClient,
         },
         exchange_id: s.exchange_id,
         method: s.method,
@@ -346,11 +348,14 @@ impl Aegis {
         let inner = self.inner()?;
         let db = self.db(id)?;
         let running = inner.running_for(id);
-        let (requests, responses) = match &running {
-            Some(r) => r.intercept.settings(),
+        let (requests, responses, websockets) = match &running {
+            Some(r) => {
+                let (requests, responses) = r.intercept.settings();
+                (requests, responses, r.intercept.websockets())
+            }
             None => {
                 let s = db.intercept_settings().map_err(from_store)?;
-                (s.requests, s.responses)
+                (s.requests, s.responses, s.websockets)
             }
         };
         let held = running.as_ref().map_or(0, |r| {
@@ -364,6 +369,7 @@ impl Aegis {
                 .and_then(|r| r.proxy.problems().borrow().clone()),
             intercept_requests: requests,
             intercept_responses: responses,
+            intercept_websockets: websockets,
             held,
             ca_needed: inner.key().is_none(),
         })
@@ -396,6 +402,7 @@ impl Aegis {
             .await?;
             let intercept = Arc::new(Intercept::new(HOLD_TIMEOUT));
             intercept.set(settings.requests, settings.responses);
+            intercept.set_websockets(settings.websockets);
             intercept
                 .set_rules(&rewrite_rules(&rules))
                 .map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))?;
@@ -458,9 +465,11 @@ impl Aegis {
     ) -> Result<ProxyStatus> {
         let result = (|| {
             let db = self.db(id)?;
+            let websockets = db.intercept_settings().map_err(from_store)?.websockets;
             db.set_intercept_settings(InterceptSettings {
                 requests,
                 responses,
+                websockets,
             })
             .map_err(from_store)?;
             if let Some(running) = self.inner()?.running_for(id) {
@@ -469,6 +478,24 @@ impl Aegis {
             self.proxy_status(id)
         })();
         self.audited("intercept_set", Some(id), result)
+    }
+
+    /// Holds WebSocket messages, both directions, or stops. Saved with the
+    /// project and applied at once if its proxy runs. Turning it off forwards
+    /// what is held, unchanged. A connection opened while it is on is offered
+    /// no compression, so its messages can be held and edited.
+    pub fn intercept_set_websockets(&self, id: &ProjectId, on: bool) -> Result<ProxyStatus> {
+        let result = (|| {
+            let db = self.db(id)?;
+            let mut settings = db.intercept_settings().map_err(from_store)?;
+            settings.websockets = on;
+            db.set_intercept_settings(settings).map_err(from_store)?;
+            if let Some(running) = self.inner()?.running_for(id) {
+                running.intercept.set_websockets(on);
+            }
+            self.proxy_status(id)
+        })();
+        self.audited("intercept_set_websockets", Some(id), result)
     }
 
     // ---- Match and replace -------------------------------------------------
@@ -508,6 +535,8 @@ impl Aegis {
         let direction = match direction {
             HeldDirection::Request => Direction::Request,
             HeldDirection::Response => Direction::Response,
+            HeldDirection::WsToServer => Direction::WsToServer,
+            HeldDirection::WsToClient => Direction::WsToClient,
         };
         let changed = engine
             .apply(direction, sample.as_bytes())

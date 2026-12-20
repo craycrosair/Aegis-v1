@@ -26,6 +26,16 @@ pub const HOLD_TIMEOUT: Duration = Duration::from_secs(300);
 pub enum Direction {
     Request,
     Response,
+    /// A WebSocket message from the browser.
+    WsToServer,
+    /// A WebSocket message from the server.
+    WsToClient,
+}
+
+impl Direction {
+    fn is_websocket(self) -> bool {
+        matches!(self, Self::WsToServer | Self::WsToClient)
+    }
 }
 
 /// What the list shows for one held message.
@@ -126,6 +136,7 @@ struct Entry {
 struct State {
     requests: bool,
     responses: bool,
+    websockets: bool,
     next: u64,
     held: BTreeMap<u64, Entry>,
 }
@@ -145,6 +156,7 @@ impl fmt::Debug for Intercept {
         f.debug_struct("Intercept")
             .field("requests", &state.requests)
             .field("responses", &state.responses)
+            .field("websockets", &state.websockets)
             .field("held", &state.held.len())
             .finish()
     }
@@ -240,6 +252,7 @@ impl Intercept {
             .filter(|(_, e)| match e.message.summary.direction {
                 Direction::Request => !requests,
                 Direction::Response => !responses,
+                Direction::WsToServer | Direction::WsToClient => false,
             })
             .map(|(id, _)| *id)
             .collect();
@@ -252,9 +265,38 @@ impl Intercept {
         self.bump();
     }
 
+    /// Whether WebSocket messages are held.
+    #[must_use]
+    pub fn websockets(&self) -> bool {
+        self.lock().websockets
+    }
+
+    /// Switches holding of WebSocket messages, both directions. Held
+    /// messages are forwarded unchanged when it is switched off.
+    pub fn set_websockets(&self, on: bool) {
+        let mut state = self.lock();
+        state.websockets = on;
+        if !on {
+            let release: Vec<u64> = state
+                .held
+                .iter()
+                .filter(|(_, e)| e.message.summary.direction.is_websocket())
+                .map(|(id, _)| *id)
+                .collect();
+            for id in release {
+                if let Some(entry) = state.held.remove(&id) {
+                    let _ = entry.answer.send(Outcome::Forward);
+                }
+            }
+        }
+        drop(state);
+        self.bump();
+    }
+
     /// Forwards everything held, unchanged, and switches interception off.
     /// Used when the proxy stops or the project closes.
     pub fn release_all(&self) {
+        self.set_websockets(false);
         self.set(false, false);
     }
 
@@ -299,6 +341,7 @@ impl Intercept {
         match direction {
             Direction::Request => state.requests,
             Direction::Response => state.responses,
+            Direction::WsToServer | Direction::WsToClient => state.websockets,
         }
     }
 
@@ -341,6 +384,7 @@ impl Intercept {
             let on = match summary.direction {
                 Direction::Request => state.requests,
                 Direction::Response => state.responses,
+                Direction::WsToServer | Direction::WsToClient => state.websockets,
             };
             if !on {
                 return unchanged(rewritten);

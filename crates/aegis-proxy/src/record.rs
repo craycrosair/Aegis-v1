@@ -151,6 +151,10 @@ pub struct WsSummary {
     /// One direction stopped parsing as WebSocket, so its later messages
     /// were forwarded but not read.
     pub unreadable: bool,
+    /// Held in Intercept and replaced with an edited message.
+    pub edited: u64,
+    /// Held in Intercept and not passed on.
+    pub dropped: u64,
 }
 
 /// One WebSocket message seen on an upgraded connection.

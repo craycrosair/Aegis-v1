@@ -122,6 +122,12 @@ impl Recorder for StoreRecorder {
             if summary.unreadable {
                 line.push_str(", part of the stream could not be read as WebSocket");
             }
+            if summary.edited > 0 || summary.dropped > 0 {
+                line.push_str(&format!(
+                    "; in Intercept {} edited, {} dropped",
+                    summary.edited, summary.dropped
+                ));
+            }
             db.append_exchange_note(exchange_id, &line)
         })
     }

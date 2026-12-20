@@ -291,6 +291,27 @@ impl Exchange<'_> {
             }
         }
 
+        // Holding WebSocket messages needs an uncompressed connection, so the
+        // compression offer is taken out of the handshake (history keeps the
+        // request as the browser sent it).
+        if !streamed
+            && decoded.is_empty()
+            && self.shared.intercept.websockets()
+            && asks_for_websocket(&head)
+            && header_value(&head.headers, "sec-websocket-extensions").is_some()
+        {
+            let stripped = without_header(&wire, "sec-websocket-extensions");
+            if original.is_none() {
+                original = Some(std::mem::replace(&mut wire, stripped));
+            } else {
+                wire = stripped;
+            }
+            note = Some(
+                note.map_or_else(String::new, |n| format!("{n}; "))
+                    + "WebSocket compression offer removed so messages can be held in Intercept",
+            );
+        }
+
         // What is sent, parsed again so history shows exactly that.
         let (sent, used) = match parse_request_head(&wire, &Limits::default()) {
             Ok(Some(parsed)) => parsed,
@@ -411,11 +432,16 @@ impl Exchange<'_> {
             let forwarded =
                 out.write_all(&response_head.raw).await.is_ok() && out.flush().await.is_ok();
             response.duration_ms = Some(elapsed_ms(started));
-            let recording = crate::ws::WsRecording::for_response(id, &response_head.headers);
+            let recording = crate::ws::WsRecording::for_response(
+                id,
+                &response_head.headers,
+                format!("{}{}", self.origin.origin(), sent.target),
+            );
             response.note = Some(
                 if recording.is_some() {
-                    "switched protocols (WebSocket): carried through untouched; \
-                     its messages are recorded with this exchange"
+                    "switched protocols (WebSocket): passed on as received unless a \
+                     message is edited or dropped in Intercept; its messages are recorded \
+                     with this exchange"
                 } else {
                     "switched protocols: carried through untouched; not recorded"
                 }
@@ -749,6 +775,7 @@ pub(crate) async fn serve<S>(
                             upstream.into_stream(),
                             r,
                             shared.recorder.clone(),
+                            shared.intercept.clone(),
                             cancel,
                         )
                         .await;
@@ -761,4 +788,12 @@ pub(crate) async fn serve<S>(
             }
         }
     }
+}
+
+/// `Upgrade: websocket` on a request.
+fn asks_for_websocket(head: &RequestHead) -> bool {
+    header_value(&head.headers, "upgrade").is_some_and(|v| {
+        v.split(|&b| b == b',')
+            .any(|t| t.trim_ascii().eq_ignore_ascii_case(b"websocket"))
+    })
 }

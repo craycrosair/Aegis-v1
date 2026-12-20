@@ -2345,3 +2345,23 @@ async fn a_websocket_replay_outside_scope_sends_nothing() {
     assert_eq!(refused.code, aegis_model::ErrorCode::OutOfScope);
     assert_eq!(rows_len(&aegis, &id, HistoryQuery::default()).await, before);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn holding_websocket_messages_is_saved_with_the_project_apart_from_http() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("ws-hold").unwrap().id;
+    assert!(!aegis.proxy_status(&id).unwrap().intercept_websockets);
+    let status = aegis.intercept_set_websockets(&id, true).unwrap();
+    assert!(status.intercept_websockets);
+    assert!(!status.intercept_requests);
+    // Changing HTTP interception keeps the WebSocket setting, and back.
+    let status = aegis.intercept_set(&id, true, false).unwrap();
+    assert!(status.intercept_websockets && status.intercept_requests);
+    let status = aegis.intercept_set_websockets(&id, false).unwrap();
+    assert!(!status.intercept_websockets && status.intercept_requests);
+    drop(aegis);
+    let reopened = engine(dir.path());
+    let status = reopened.proxy_status(&id).unwrap();
+    assert!(!status.intercept_websockets && status.intercept_requests);
+}

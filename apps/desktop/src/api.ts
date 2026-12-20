@@ -160,6 +160,11 @@ export function interceptSet(
   return invoke<ProxyStatus>("intercept_set", { id, requests, responses });
 }
 
+/** Holds WebSocket messages, both directions, or stops. */
+export function interceptSetWebsockets(id: ProjectId, on: boolean): Promise<ProxyStatus> {
+  return invoke<ProxyStatus>("intercept_set_websockets", { id, on });
+}
+
 export function interceptList(id: ProjectId): Promise<HeldItem[]> {
   return invoke<HeldItem[]>("intercept_list", { id });
 }

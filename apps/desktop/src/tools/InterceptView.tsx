@@ -8,10 +8,12 @@ import {
   interceptGet,
   interceptList,
   interceptSet,
+  interceptSetWebsockets,
   proxyStart,
   proxyStatus,
 } from "../api";
 import type { HeldDecision } from "../bindings/HeldDecision";
+import type { HeldDirection } from "../bindings/HeldDirection";
 import type { HeldDetail } from "../bindings/HeldDetail";
 import type { HeldItem } from "../bindings/HeldItem";
 import type { ProjectId } from "../bindings/ProjectId";
@@ -21,6 +23,26 @@ import { EmptyState, Hint, SplitPane } from "../ui/primitives";
 import { formatTime, restoreLineEndings } from "./text";
 
 const QUEUE_POLL_MS = 500;
+
+/** The Kind column's words for each direction. */
+const KIND_WORDS: Record<HeldDirection, string> = {
+  request: "Request",
+  response: "Response",
+  ws_to_server: "WS to server",
+  ws_to_client: "WS to browser",
+};
+
+/** The editor's heading before the URL. */
+const HEAD_WORDS: Record<HeldDirection, string> = {
+  request: "Request to",
+  response: "Response to",
+  ws_to_server: "WebSocket message to",
+  ws_to_client: "WebSocket message from",
+};
+
+function isWebSocket(direction: HeldDirection): boolean {
+  return direction === "ws_to_server" || direction === "ws_to_client";
+}
 
 export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => void }) {
   const { projectId } = props;
@@ -106,6 +128,15 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
     }
   };
 
+  const toggleWebsockets = async (on: boolean) => {
+    setError(null);
+    try {
+      setStatus(await interceptSetWebsockets(projectId, on));
+    } catch (err: unknown) {
+      setError(formatError(err));
+    }
+  };
+
   const toggle = async (requests: boolean, responses: boolean) => {
     setError(null);
     try {
@@ -147,27 +178,29 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
 
   const requests = status?.intercept_requests ?? false;
   const responses = status?.intercept_responses ?? false;
+  const websockets = status?.intercept_websockets ?? false;
 
   const editor =
     detail === null ? (
       <div className="panel">
         <div className="panel-head">Message</div>
         <EmptyState icon="proxy" title="Nothing held">
-          {requests || responses
+          {requests || responses || websockets
             ? "Messages that match appear here and wait for your decision."
-            : "Turn on intercept for requests or responses to hold them here."}
+            : "Turn on intercept for requests, responses or WebSocket messages to hold them here."}
         </EmptyState>
       </div>
     ) : (
       <div className="panel">
         <div className="panel-head">
-          {detail.item.direction === "request" ? "Request" : "Response"} to{" "}
+          {HEAD_WORDS[detail.item.direction]}{" "}
           <span className="mono head-url">{detail.item.url}</span>
         </div>
         {detail.item.binary_body && (
           <div className="notice section-alert" role="status">
-            The body is not text, so this message can be forwarded or dropped but not
-            edited.
+            {isWebSocket(detail.item.direction)
+              ? "This WebSocket message is binary, so it can be forwarded or dropped but not edited."
+              : "The body is not text, so this message can be forwarded or dropped but not edited."}
           </div>
         )}
         <label className="sr-only" htmlFor="intercept-text">
@@ -188,15 +221,17 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
           }}
         />
         <div className="editor-actions">
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={updateLength}
-              disabled={detail.item.binary_body}
-              onChange={(e) => setUpdateLength(e.target.checked)}
-            />
-            Update Content-Length
-          </label>
+          {!isWebSocket(detail.item.direction) && (
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={updateLength}
+                disabled={detail.item.binary_body}
+                onChange={(e) => setUpdateLength(e.target.checked)}
+              />
+              Update Content-Length
+            </label>
+          )}
           <span className="grow" />
           {edited && (
             <button type="button" className="btn" disabled={busy} onClick={() => setText(detail.text)}>
@@ -234,6 +269,16 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
           onClick={() => void toggle(requests, !responses)}
         >
           Responses: {responses ? "held" : "pass"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-pressed={websockets}
+          disabled={status?.running !== true}
+          title="Holds WebSocket messages sent after this is on. A connection opened while it is on is offered no compression, so its messages can be edited."
+          onClick={() => void toggleWebsockets(!websockets)}
+        >
+          WebSocket: {websockets ? "held" : "pass"}
         </button>
         <span className="grow" />
         <span className="muted" role="status">
@@ -292,7 +337,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
                   selectedId={selected === null ? null : String(selected)}
                   onSelect={(id) => setSelected(Number(id))}
                   columns={[
-                    { key: "dir", header: "Kind", width: "84px", render: (h) => (h.direction === "request" ? "Request" : "Response") },
+                    { key: "dir", header: "Kind", width: "108px", render: (h) => KIND_WORDS[h.direction] },
                     { key: "method", header: "Method", width: "70px", mono: true, render: (h) => h.method },
                     { key: "url", header: "URL", clip: true, mono: true, render: (h) => h.url },
                     { key: "status", header: "Status", width: "60px", numeric: true, render: (h) => h.status ?? "" },

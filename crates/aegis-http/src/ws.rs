@@ -468,6 +468,159 @@ fn inflate(z: &mut Decompress, payload: &[u8], keep: usize) -> Result<(Vec<u8>, 
     Ok((kept, size, truncated))
 }
 
+/// One frame exactly as it arrived, for a relay that holds whole frames.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RawFrame {
+    /// The frame's bytes, header and (still masked) payload.
+    pub bytes: Vec<u8>,
+    pub fin: bool,
+    /// RSV1: the message is compressed (`permessage-deflate`).
+    pub rsv1: bool,
+    pub opcode: u8,
+    header_len: usize,
+    mask: Option<[u8; 4]>,
+}
+
+impl std::fmt::Debug for RawFrame {
+    // Payloads can carry session tokens; keep them out of logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawFrame")
+            .field("opcode", &self.opcode)
+            .field("fin", &self.fin)
+            .field("len", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RawFrame {
+    /// The payload, unmasked.
+    #[must_use]
+    pub fn payload(&self) -> Vec<u8> {
+        let body = &self.bytes[self.header_len..];
+        match self.mask {
+            Some(key) => body
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ key[i % 4])
+                .collect(),
+            None => body.to_vec(),
+        }
+    }
+
+    /// Whether the sender masked it, as a client must.
+    #[must_use]
+    pub fn masked(&self) -> bool {
+        self.mask.is_some()
+    }
+
+    /// A whole text or binary message in this one frame, uncompressed: the
+    /// kind of frame a relay can hold and replace.
+    #[must_use]
+    pub fn whole_message(&self) -> Option<WsKind> {
+        if !self.fin || self.rsv1 {
+            return None;
+        }
+        match self.opcode {
+            0x1 => Some(WsKind::Text),
+            0x2 => Some(WsKind::Binary),
+            _ => None,
+        }
+    }
+}
+
+/// Cuts a byte stream into whole frames without changing a byte. A frame
+/// longer than `max_payload`, or bytes that are not a valid frame for this
+/// side (a reserved opcode or bit, a missing or unexpected mask, a long or
+/// fragmented control frame), end splitting: what is left is handed back to
+/// be passed on as bytes, so nothing ever waits on a frame that will not
+/// come.
+#[derive(Debug)]
+pub struct FrameSplitter {
+    pending: Vec<u8>,
+    max_payload: u64,
+    side: WsSide,
+}
+
+/// What [`FrameSplitter::feed`] found.
+#[derive(Debug, Default)]
+pub struct Split {
+    pub frames: Vec<RawFrame>,
+    /// Set once a frame was too long to hold: these bytes, and everything
+    /// after them, are to be passed on unsplit.
+    pub rest: Option<Vec<u8>>,
+}
+
+impl FrameSplitter {
+    /// Frames from `side`: a client's are masked, a server's are not.
+    #[must_use]
+    pub fn new(side: WsSide, max_payload: usize) -> Self {
+        Self {
+            pending: Vec::new(),
+            max_payload: max_payload as u64,
+            side,
+        }
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Split {
+        self.pending.extend_from_slice(bytes);
+        let mut split = Split::default();
+        loop {
+            let h = &self.pending;
+            if h.is_empty() {
+                break;
+            }
+            let opcode = h[0] & 0x0f;
+            let control = opcode >= 0x8;
+            let valid_first = h[0] & 0x30 == 0
+                && matches!(opcode, 0x0 | 0x1 | 0x2 | 0x8 | 0x9 | 0xa)
+                && !(control && h[0] & 0xc0 != 0x80);
+            if !valid_first {
+                split.rest = Some(std::mem::take(&mut self.pending));
+                break;
+            }
+            if h.len() < 2 {
+                break;
+            }
+            let masked = h[1] & 0x80 != 0;
+            if masked != matches!(self.side, WsSide::Client) || (control && h[1] & 0x7f > 125) {
+                split.rest = Some(std::mem::take(&mut self.pending));
+                break;
+            }
+            let (len, at) = match h[1] & 0x7f {
+                126 if h.len() >= 4 => (u64::from(u16::from_be_bytes([h[2], h[3]])), 4),
+                127 if h.len() >= 10 => {
+                    let mut n = [0u8; 8];
+                    n.copy_from_slice(&h[2..10]);
+                    (u64::from_be_bytes(n), 10)
+                }
+                126 | 127 => break,
+                n => (u64::from(n), 2),
+            };
+            if len > self.max_payload {
+                split.rest = Some(std::mem::take(&mut self.pending));
+                break;
+            }
+            let header_len = at + if masked { 4 } else { 0 };
+            // `len` is at most `max_payload`, a usize.
+            let total = header_len + usize::try_from(len).unwrap_or(usize::MAX);
+            if h.len() < total {
+                break;
+            }
+            let mask = masked.then(|| [h[at], h[at + 1], h[at + 2], h[at + 3]]);
+            let bytes: Vec<u8> = self.pending.drain(..total).collect();
+            split.frames.push(RawFrame {
+                fin: bytes[0] & 0x80 != 0,
+                rsv1: bytes[0] & 0x40 != 0,
+                opcode: bytes[0] & 0x0f,
+                header_len,
+                mask,
+                bytes,
+            });
+        }
+        split
+    }
+}
+
 /// One whole, unfragmented frame carrying `payload` uncompressed: FIN set,
 /// no reserved bits. A client's frame must be masked (RFC 6455 section
 /// 5.3), a server's must not; `mask` decides which.
@@ -703,5 +856,87 @@ mod tests {
             let got = server.feed(&encode_frame(kind, &payload, None));
             assert_eq!(got[0].data, payload);
         }
+    }
+
+    #[test]
+    fn splitting_keeps_every_byte_and_finds_frame_edges_across_chunks() {
+        let a = encode_frame(WsKind::Text, b"first", Some([9, 8, 7, 6]));
+        let b = encode_frame(WsKind::Ping, b"", Some([0, 0, 0, 0]));
+        let c = encode_frame(WsKind::Binary, &[5u8; 300], Some([1, 1, 1, 1]));
+        let wire: Vec<u8> = [a.clone(), b.clone(), c.clone()].concat();
+        // Byte by byte, the hardest cut.
+        let mut splitter = FrameSplitter::new(WsSide::Client, 1024);
+        let mut frames = Vec::new();
+        for byte in &wire {
+            let split = splitter.feed(std::slice::from_ref(byte));
+            assert!(split.rest.is_none());
+            frames.extend(split.frames);
+        }
+        let bytes: Vec<Vec<u8>> = frames.iter().map(|f| f.bytes.clone()).collect();
+        assert_eq!(bytes, vec![a, b, c]);
+        assert_eq!(frames[0].payload(), b"first");
+        assert_eq!(frames[0].whole_message(), Some(WsKind::Text));
+        assert!(frames[0].masked());
+        assert_eq!(frames[1].whole_message(), None);
+        assert_eq!(frames[2].payload(), vec![5u8; 300]);
+    }
+
+    #[test]
+    fn bytes_that_are_not_frames_for_this_side_are_handed_back_at_once() {
+        // Plain text after an upgrade: a reserved opcode, nothing waits.
+        let split = FrameSplitter::new(WsSide::Client, 1024).feed(b"frame bytes");
+        assert!(split.frames.is_empty());
+        assert_eq!(split.rest.as_deref(), Some(&b"frame bytes"[..]));
+        // A server frame that is masked, or a client frame that is not.
+        let masked = encode_frame(WsKind::Text, b"x", Some([1, 2, 3, 4]));
+        assert!(
+            FrameSplitter::new(WsSide::Server, 64)
+                .feed(&masked)
+                .rest
+                .is_some()
+        );
+        let bare = encode_frame(WsKind::Text, b"x", None);
+        assert!(
+            FrameSplitter::new(WsSide::Client, 64)
+                .feed(&bare)
+                .rest
+                .is_some()
+        );
+        // A fragmented ping.
+        let mut ping = encode_frame(WsKind::Ping, b"", None);
+        ping[0] &= 0x7f;
+        assert!(
+            FrameSplitter::new(WsSide::Server, 64)
+                .feed(&ping)
+                .rest
+                .is_some()
+        );
+        // Whole frames before the bad bytes are still split off.
+        let good = encode_frame(WsKind::Text, b"ok", None);
+        let split = FrameSplitter::new(WsSide::Server, 64).feed(&[&good[..], b"\x03junk"].concat());
+        assert_eq!(split.frames.len(), 1);
+        assert_eq!(split.rest.as_deref(), Some(&b"\x03junk"[..]));
+    }
+
+    #[test]
+    fn a_frame_too_long_to_hold_hands_the_rest_back() {
+        let small = encode_frame(WsKind::Text, b"ok", None);
+        let big = encode_frame(WsKind::Binary, &[0u8; 2000], None);
+        let mut splitter = FrameSplitter::new(WsSide::Server, 1024);
+        let split = splitter.feed(&[small.clone(), big.clone()].concat());
+        assert_eq!(split.frames.len(), 1);
+        assert_eq!(split.frames[0].bytes, small);
+        assert_eq!(split.rest, Some(big));
+    }
+
+    #[test]
+    fn fragments_and_compressed_frames_are_not_whole_messages() {
+        let mut first = encode_frame(WsKind::Text, b"part", None);
+        first[0] &= 0x7f; // FIN off
+        let mut squeezed = encode_frame(WsKind::Text, b"zz", None);
+        squeezed[0] |= 0x40; // RSV1 on
+        let split = FrameSplitter::new(WsSide::Server, 64).feed(&[first, squeezed].concat());
+        assert_eq!(split.frames[0].whole_message(), None);
+        assert_eq!(split.frames[1].whole_message(), None);
     }
 }
