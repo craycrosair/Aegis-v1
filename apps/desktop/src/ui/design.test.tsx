@@ -421,7 +421,7 @@ describe("shell", () => {
     await enter();
     const checklist = screen.getByRole("heading", { name: "First engagement" }).closest("section");
     expect(checklist).not.toBeNull();
-    expect(within(checklist as HTMLElement).getByText("0 of 3 done")).toBeTruthy();
+    expect(within(checklist as HTMLElement).getByText("0 of 4 done")).toBeTruthy();
     fireEvent.click(within(checklist as HTMLElement).getByRole("button", { name: "Hide checklist" }));
     expect(screen.queryByRole("heading", { name: "First engagement" })).toBeNull();
   });

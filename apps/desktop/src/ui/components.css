@@ -275,3 +275,12 @@
   grid-area: kiro;
   min-height: 0;
 }
+
+/* ---------- Scope gate notice ---------- */
+.scope-gate-notice {
+  background: var(--caution-bg);
+  border-color: var(--caution-border);
+  color: var(--caution-text);
+}
+
+.scope-gate-notice strong { font-weight: 600; }

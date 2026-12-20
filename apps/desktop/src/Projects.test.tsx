@@ -676,6 +676,8 @@ describe("Projects and Scope UI", () => {
         fireEvent.click(bar.querySelector(`[data-tool="${id}"]`) as HTMLButtonElement);
       });
       audit(id);
+      // With a project open, no tool asks for one.
+      expect(screen.queryByText(/Open a project in the Projects tab/), id).toBeNull();
       const main = document.querySelector("main") as HTMLElement;
       for (const list of within(main).queryAllByRole("tablist")) {
         for (const tab of within(list).queryAllByRole("tab")) {
@@ -695,5 +697,50 @@ describe("Projects and Scope UI", () => {
     expect([...new Set(problems)]).toEqual([]);
     // The walk reached the sub-tabs, not only the tools.
     expect(visited).toEqual(expect.arrayContaining(["target / Scope", "proxy / HTTP history", "proxy / Proxy settings"]));
+  });
+
+  it("says above the tools when nothing is in scope, and offers the fix", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Crawl" }));
+    expect(screen.getByRole("status").textContent).toContain("Aegis refuses every request Crawl would send");
+    fireEvent.click(screen.getByRole("button", { name: "Proxy" }));
+    expect(screen.getByText(/passes every site through without recording it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Decoder" }));
+    expect(screen.queryByText(/Nothing is in scope yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Repeater" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add targets" }));
+    expect(screen.getByRole("heading", { level: 1, name: /Scope/ })).toBeTruthy();
+    // The scope screen explains itself, so it carries no notice.
+    expect(screen.queryByRole("button", { name: "Add targets" })).toBeNull();
+  });
+
+  it("shows no scope notice once a host is included", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(
+      makeDetail(PROJECT_A, [
+        {
+          id: 1,
+          rule: {
+            action: "include",
+            scheme: "https",
+            host_kind: "exact",
+            host: "alpha.example.com",
+            port: null,
+            path_prefix: null,
+            allow_private: false,
+            note: null,
+          },
+        },
+      ]),
+    );
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Crawl" }));
+    expect(screen.queryByText(/Nothing is in scope yet/)).toBeNull();
   });
 });

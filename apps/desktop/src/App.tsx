@@ -35,6 +35,7 @@ import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
 import { FirstEngagementChecklist } from "./ui/Checklist";
 import { KiroResize } from "./ui/KiroResize";
+import { ScopeGateNotice, type ScopeGateKind } from "./ui/ScopeGateNotice";
 import {
   projectNav,
   rememberProjectNav,
@@ -135,6 +136,17 @@ const TOOL_TABS: ToolTab[] = [
   { view: "agents", label: "Agents", icon: "agent" },
   { view: "settings", label: "Settings", icon: "settings" },
 ];
+
+/** Tools that send requests of their own, all through the scope gate. */
+const SENDING_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
+  "repeater",
+  "intruder",
+  "access",
+  "session",
+  "sequencer",
+  "scanner",
+  "crawl",
+]);
 
 const VIEW_IDS: ReadonlySet<string> = new Set(TOOL_TABS.map((t) => t.view));
 
@@ -1243,6 +1255,21 @@ function AppShell({ initial }: AppProps) {
                       : undefined,
                   },
                   {
+                    id: "ca",
+                    label: "Create or unlock the interception certificate",
+                    why: "Without it the proxy cannot read HTTPS, so secure sites are passed through unrecorded.",
+                    done: proxyState !== null && !proxyState.ca_needed,
+                    action: hasOpenProject
+                      ? {
+                          label: "Certificate",
+                          onClick: () => {
+                            setProxyTab("settings");
+                            setActiveView("proxy");
+                          },
+                        }
+                      : undefined,
+                  },
+                  {
                     id: "proxy",
                     label: "Start the proxy",
                     why: "Your browser's traffic then appears in HTTP history.",
@@ -1306,6 +1333,9 @@ function AppShell({ initial }: AppProps) {
       case "organizer":
         // Rendered below and kept mounted, so the worklist and any open note stay while other tools are open.
         return null;
+      case "session":
+        // Rendered below and kept mounted, so an unsaved rule or macro stays while other tools are open.
+        return null;
       case "repeater":
         return (
           <RepeaterView
@@ -1340,6 +1370,17 @@ function AppShell({ initial }: AppProps) {
       (activeView === "proxy" &&
         proxyTab !== "settings" &&
         proxyTab !== "match"));
+  // Without an include rule the engine refuses every request and the proxy
+  // records nothing; say so above the tools that would look broken.
+  const scopeGate: ScopeGateKind | null = (() => {
+    if (currentProjectState.status !== "ready") return null;
+    if (currentProjectState.data.rules.some((r) => r.rule.action === "include")) return null;
+    if (activeView === "proxy" || activeView === "logger") return "records";
+    if (activeView === "target") return targetTab === "sitemap" ? "records" : null;
+    if (SENDING_VIEWS.has(activeView)) return "sends";
+    return null;
+  })();
+
   const proxyLayout =
     hasOpenProject && (activeView === "proxy" || activeView === "target");
 
@@ -1524,6 +1565,17 @@ function AppShell({ initial }: AppProps) {
             />
             <span>{startupError}</span>
           </div>
+        )}
+        {scopeGate !== null && (
+          <ScopeGateNotice
+            kind={scopeGate}
+            tool={TOOL_TABS.find((t) => t.view === activeView)?.label ?? "this tool"}
+            workspace={workspace || proxyLayout}
+            onAddTargets={() => {
+              setTargetTab("scope");
+              setActiveView("target");
+            }}
+          />
         )}
         {renderMainView()}
         <div hidden={activeView !== "decoder"}>
