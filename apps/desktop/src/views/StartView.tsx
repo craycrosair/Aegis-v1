@@ -9,6 +9,7 @@ import { KiroMascot } from "../kiro/KiroMascot";
 import { Icon } from "../ui/Icon";
 import { parseTarget } from "../ui/target";
 import { notify } from "../ui/toast";
+import { useFocusNext } from "../ui/useFocusNext";
 
 /** Where the workspace opens after the start screen. */
 export type Landing = "traffic" | "scope" | "setup";
@@ -69,6 +70,8 @@ export function StartView({
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveProblem, setArchiveProblem] = useState<string | null>(null);
   const archivePassRef = useRef<HTMLInputElement>(null);
+  // Back returns the keyboard to the button that opened the form.
+  const { root: cardRef, focusNext } = useFocusNext<HTMLDivElement>();
 
   const last = projects.find((p) => p.id === lastOpened) ?? null;
   const recent = [...projects].sort((a, b) => b.created_at - a.created_at);
@@ -92,6 +95,7 @@ export function StartView({
   };
 
   const leaveImport = () => {
+    focusNext("[data-start-import]", "#start-name");
     setImporting(false);
     setArchivePass("");
     setArchiveProblem(null);
@@ -160,7 +164,7 @@ export function StartView({
 
   return (
     <main className="start-screen">
-      <div className="start-card">
+      <div className="start-card" ref={cardRef}>
         <div className="start-hero">
           <KiroMascot mood={showForm ? "curious" : "content"} size={88} />
           <div>
@@ -297,7 +301,14 @@ export function StartView({
                 Set up step by step
               </button>
               {!noProjects && (
-                <button type="button" className="btn btn-ghost" onClick={() => setCreating(false)}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    focusNext("[data-start-new]");
+                    setCreating(false);
+                  }}
+                >
                   Back
                 </button>
               )}
@@ -329,10 +340,10 @@ export function StartView({
                 <div className="start-section-head">
                   <h2 id="start-recent">Projects</h2>
                   <div className="start-section-actions">
-                    <button type="button" className="btn btn-sm" onClick={startImport}>
+                    <button type="button" className="btn btn-sm" data-start-import="" onClick={startImport}>
                       Import archive
                     </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
+                    <button type="button" className="btn btn-sm" data-start-new="" onClick={() => setCreating(true)}>
                       <Icon name="plus" size={13} /> New project
                     </button>
                   </div>

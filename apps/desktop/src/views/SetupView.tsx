@@ -17,6 +17,7 @@ import type { ProxyStatus } from "../bindings/ProxyStatus";
 import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
 import { BrowserLauncher } from "../ui/BrowserLauncher";
 import { Icon } from "../ui/Icon";
+import { useFocusNext } from "../ui/useFocusNext";
 import { parseTarget, ruleUrl } from "../ui/target";
 import { LimitsSection } from "./settings/LimitsSection";
 
@@ -45,6 +46,7 @@ export function SetupView(props: {
   const { detail, proxy } = props;
   const projectId = detail.project.id;
   const [step, setStep] = useState<SetupStepId>("scope");
+  const { root: panelRef, focusNext } = useFocusNext<HTMLElement>();
   const [ca, setCa] = useState<CaStatus | null>(null);
   const [caError, setCaError] = useState<string | null>(null);
 
@@ -114,8 +116,10 @@ export function SetupView(props: {
           </ol>
         </nav>
 
-        <section className="setup-panel" aria-labelledby="setup-step-title">
-          <h2 id="setup-step-title">{STEP_TITLES[step]}</h2>
+        <section ref={panelRef} className="setup-panel" aria-labelledby="setup-step-title">
+          <h2 id="setup-step-title" tabIndex={-1}>
+            {STEP_TITLES[step]}
+          </h2>
           {step === "scope" && (
             <ScopeStep detail={detail} onAddRule={props.onAddRule} onOpenScope={props.onOpenScope} />
           )}
@@ -160,7 +164,15 @@ export function SetupView(props: {
           <div className="setup-nav">
             {next !== undefined ? (
               <>
-                <button type="button" className="btn btn-primary" onClick={() => setStep(next)}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    // The panel's content is replaced; the reader starts at its heading.
+                    focusNext("#setup-step-title");
+                    setStep(next);
+                  }}
+                >
                   Next: {STEP_TITLES[next]}
                 </button>
                 <button type="button" className="btn btn-ghost" onClick={props.onDone}>

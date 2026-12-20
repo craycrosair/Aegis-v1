@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
+import { useFocusNext } from "../ui/useFocusNext";
 import { ProjectArchive } from "./ProjectArchive";
 
 interface ProjectsViewProps {
@@ -46,6 +47,7 @@ export function ProjectsView({
   const [deleteTargetId, setDeleteTargetId] = useState<ProjectId | null>(null);
   const [deleteTypedName, setDeleteTypedName] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const { root: viewRef, focusNext } = useFocusNext<HTMLDivElement>();
 
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -95,12 +97,20 @@ export function ProjectsView({
     }
   };
 
+  const cancelDelete = (id: ProjectId) => {
+    focusNext(`[data-delete-project="${id}"]`);
+    setDeleteTargetId(null);
+    setDeleteTypedName("");
+  };
+
   const handleConfirmDelete = async (id: ProjectId) => {
     setActionError(null);
     setDeleting(true);
     try {
       await onDelete(id, deleteTypedName);
       if (!mountedRef.current) return;
+      // The row is gone; the list's heading keeps the keyboard's place.
+      focusNext("#section-all-projects");
       setDeleteTargetId(null);
       setDeleteTypedName("");
     } catch (err: unknown) {
@@ -114,7 +124,7 @@ export function ProjectsView({
   };
 
   return (
-    <div className="view-container view-container-wide">
+    <div className="view-container view-container-wide" ref={viewRef}>
       <header className="view-header">
         <h1>Projects</h1>
       </header>
@@ -157,7 +167,9 @@ export function ProjectsView({
       </section>
 
       <section className="section" aria-labelledby="section-all-projects">
-        <h2 id="section-all-projects">All projects</h2>
+        <h2 id="section-all-projects" tabIndex={-1}>
+          All projects
+        </h2>
         {actionError !== null && (
           <div className="notice notice-error section-alert" role="alert">
             <span className="status-mark status-mark-error" aria-hidden="true" />
@@ -219,6 +231,7 @@ export function ProjectsView({
                                 <button
                                   type="button"
                                   className="btn btn-primary"
+                                  aria-label={`Open ${project.name}`}
                                   disabled={isCurrent || busy}
                                   onClick={() => void handleOpen(project.id)}
                                 >
@@ -231,6 +244,7 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn"
+                                    aria-label={`Restore ${project.name}`}
                                     disabled={busy}
                                     onClick={() =>
                                       void handleRestore(project.id)
@@ -243,9 +257,12 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn btn-danger"
+                                    aria-label={`Delete ${project.name}`}
+                                    data-delete-project={project.id}
                                     disabled={busy}
                                     onClick={() => {
                                       setActionError(null);
+                                      focusNext(`#delete-confirm-${project.id}`);
                                       setDeleteTargetId(project.id);
                                       setDeleteTypedName("");
                                     }}
@@ -260,7 +277,17 @@ export function ProjectsView({
                         {project.archived && isDeleteOpen && (
                           <tr>
                             <td colSpan={4}>
-                              <div className="confirm-box">
+                              <div
+                                className="confirm-box"
+                                role="group"
+                                aria-label={`Delete ${project.name} permanently`}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape" && !deleting) {
+                                    e.preventDefault();
+                                    cancelDelete(project.id);
+                                  }
+                                }}
+                              >
                                 <p>
                                   Permanent deletion: deleting &ldquo;
                                   {project.name}&rdquo; cannot be undone and
@@ -283,6 +310,16 @@ export function ProjectsView({
                                       onChange={(e) =>
                                         setDeleteTypedName(e.target.value)
                                       }
+                                      onKeyDown={(e) => {
+                                        if (
+                                          e.key === "Enter" &&
+                                          deleteTypedName === project.name &&
+                                          !deleting
+                                        ) {
+                                          e.preventDefault();
+                                          void handleConfirmDelete(project.id);
+                                        }
+                                      }}
                                     />
                                   </div>
                                   <button
@@ -304,10 +341,7 @@ export function ProjectsView({
                                     type="button"
                                     className="btn"
                                     disabled={deleting}
-                                    onClick={() => {
-                                      setDeleteTargetId(null);
-                                      setDeleteTypedName("");
-                                    }}
+                                    onClick={() => cancelDelete(project.id)}
                                   >
                                     Cancel
                                   </button>

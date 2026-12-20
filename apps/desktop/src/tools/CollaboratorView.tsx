@@ -10,6 +10,7 @@ import type { OobSettingsView } from "../bindings/OobSettingsView";
 import type { ProjectId } from "../bindings/ProjectId";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/primitives";
+import { copyToClipboard } from "../ui/clipboard";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
 import { formatTime, visibleText } from "./text";
@@ -48,22 +49,6 @@ const COLUMNS: Column<OobInteractionView>[] = [
   { key: "payload", header: "Payload", clip: true, render: callbackSummary },
 ];
 
-/** Puts text on the clipboard and says whether it worked. */
-export function copyToClipboard(text: string): Promise<void> {
-  const clipboard = navigator.clipboard as Clipboard | undefined;
-  if (clipboard === undefined) {
-    notify("error", "The clipboard is not available here. Select the text and copy it.");
-    return Promise.resolve();
-  }
-  return clipboard.writeText(text).then(
-    () => {
-      notify("ok", `Copied ${text}`);
-    },
-    (err: unknown) => {
-      notify("error", `Could not copy: ${formatError(err)}`);
-    },
-  );
-}
 
 /**
  * Collaborator: the out-of-band client (ADR-0038). The operator points the

@@ -51,8 +51,8 @@ Built on `claude/project-thread-rweytu`, which is based on `claude/project-threa
 | C1–C8 | Met. C2's history search opens History with the words typed, and lists up to 5 matches inline (E3). |
 | D1, D2, D3, D4 | Met. D3 is checked by walking every tool in `Projects.test.tsx`. |
 | E1–E3 | Done by the feature thread on 20 December (`5a42adc`): Intercept's empty state starts the proxy and the oldest held message is shown first; the native window opens in the Night background and follows the theme; Ctrl+K lists up to 5 HTTP history matches. |
-| E4 | Not started (customisable tool order and hidden tools) |
-| New tools, 20 December | Collaborator and the WebSocket tab, replay and Hold group (feature thread, B1b and C4) brought onto the design system: shared table, empty states, copy feedback, no example values, keyboard audit and keyboard-use tests. Organizer rebuilt on the shared table with a state group. Keyboard use now passes for Proxy settings, Match and replace and Organizer. |
+| E4 | Done on 20 December: Settings, Tool bar reorders tools within their stage and hides tools; pinned Dashboard, Projects and Settings; hidden tools stay in Ctrl+K; Ctrl+1 to Ctrl+9 follow the tools shown (`toolbar.ts`, `toolbar.test.ts`). |
+| New tools, 20 December | Collaborator and the WebSocket tab, replay and Hold group (feature thread, B1b and C4) brought onto the design system: shared table, empty states, copy feedback, no example values, keyboard audit and keyboard-use tests. Organizer rebuilt on the shared table with a state group. Keyboard use now passes for Proxy settings, Match and replace and Organizer, and then for every remaining screen: start, Set up, Dashboard, Scope, Access, Session, Decoder, Comparer, Projects and Agents. |
 
 ## Acceptance criteria
 

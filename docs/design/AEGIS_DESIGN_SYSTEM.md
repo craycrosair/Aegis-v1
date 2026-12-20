@@ -114,6 +114,8 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Set up | `views/SetupView.tsx` | The optional setup: five steps (scope, proxy listener, certificate, browser, project options) in a side list that goes in any order. Each step is marked done from engine state, with Next, Skip the rest and Close setup. |
 | Browser launcher | `ui/BrowserLauncher.tsx` | Opens an installed Chromium or Firefox ESR through the proxy on the first target, from empty history. |
 | Focus after a swap | `ui/useFocusNext.ts` | When a keyboard action replaces the control that had focus, the screen names the control that takes it after the next render: Start proxy and Stop proxy, Lock and Unlock, the certificate delete confirmation (Esc backs out to its button), Collaborator's Clear callbacks confirmation, and moved, added or removed match and replace rules. |
+| Tool bar order | `toolbar.ts`, `views/settings/ToolbarSection.tsx` | Settings, Tool bar: each tool has Show and Up and Down. Tools move only within their stage, so the bar still reads from discovery to reporting. Dashboard, Projects and Settings cannot be hidden. A hidden tool stays in Ctrl+K; Ctrl+1 to Ctrl+9 follow the tools shown. A tool added in a later version keeps its default place in a saved order. Stored as `toolOrder` and `hiddenTools` in the preferences key. |
+| Clipboard | `ui/clipboard.ts` | `copyToClipboard(text, label?)` says in a toast whether the copy worked; a label names long text instead of repeating it. Used by Collaborator payloads and the Agents snippets. |
 | Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 | Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
@@ -133,13 +135,16 @@ sub-tab and the open Kiro panel.
 - **Tool bar order by stage** (D19 kept: each tool is still its own top-level tab):
   Dashboard | Target, Proxy, Crawl | Repeater, Intruder, Access, Session, Sequencer | Scanner,
   Collaborator, Logger, Organizer | Decoder, Comparer | Projects, Agents, Settings. Dividers
-  mark the stages. Collaborator has its own callback icon.
+  mark the stages. Collaborator has its own callback icon. The operator may reorder tools within
+  a stage and hide tools (Settings, Tool bar).
 - The tool bar is one tab stop. The arrow keys, Home and End move along it, skipping
   disabled tools.
 - Ctrl+Enter runs the open tool's main action from the field being edited: Send in Repeater,
   Forward in Intercept, Start attack, Start crawl and Start collection (`ui/primaryAction.ts`),
   Send in a WebSocket replay, Save rules or Try rules in Match and replace (by the section the
-  focus is in), and Save note in Organizer.
+  focus is in), Save note in Organizer, Apply in Decoder, Run access test in Access, and Save in
+  Session's rule, macro and cookie editors.
+- N and P (or J and K) step through the changes in Comparer while the differences have focus.
   It does nothing while that action is already running or the form is incomplete.
 - Ctrl+1 to Ctrl+9 open the first nine tools. Ctrl+, opens Settings. Alt+Left returns to the
   previous tool.

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Comparer: two items, compared by lines or by words. Items come from HTTP
 // history ("Send to Comparer") or are pasted.
-import { useId, useMemo, useState } from "react";
-import { diff, TooLargeError, type DiffResult, type DiffUnit } from "./diff";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { diff, TooLargeError, type DiffPart, type DiffResult, type DiffUnit } from "./diff";
 import type { ComparerItem } from "./HistoryView";
 import "./workbench.css";
 
@@ -46,6 +46,26 @@ export function takeIntoComparer(items: ComparerItems, item: ComparerItem): Comp
   return items.a.text === "" ? { ...items, a: item } : { ...items, b: item };
 }
 
+/**
+ * Numbers each run of changed parts (a removal and the addition that replaces
+ * it count as one change), so N and P step from change to change.
+ */
+export function changeRuns(parts: DiffPart[]): Array<number | null> {
+  let run = -1;
+  let inRun = false;
+  return parts.map((p) => {
+    if (p.kind === "same") {
+      inRun = false;
+      return null;
+    }
+    if (!inRun) {
+      run += 1;
+      inRun = true;
+    }
+    return run;
+  });
+}
+
 /** The items live with the app, so they stay while other tools are open. */
 export function ComparerView(props: { items: ComparerItems; onChange: (items: ComparerItems) => void }) {
   const { a, b } = props.items;
@@ -53,6 +73,8 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
   const setB = (item: ComparerItem) => props.onChange({ a, b: item });
   const [unit, setUnit] = useState<DiffUnit>("lines");
   const [onlyChanges, setOnlyChanges] = useState(false);
+  const [current, setCurrent] = useState<number | null>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
 
   const result = useMemo<{ ok: DiffResult } | { error: string } | null>(() => {
     if (a.text === "" && b.text === "") return null;
@@ -63,6 +85,39 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
       throw err;
     }
   }, [a.text, b.text, unit]);
+
+  const runs = useMemo(() => (result !== null && "ok" in result ? changeRuns(result.ok.parts) : []), [result]);
+  const changes = runs.reduce<number>((n, r) => (r === null ? n : Math.max(n, r + 1)), 0);
+  // A change picked before the text changed may no longer exist.
+  const at = current !== null && current < changes ? current : null;
+
+  const go = (by: 1 | -1) => {
+    if (changes === 0) return;
+    const next = at === null ? (by === 1 ? 0 : changes - 1) : (at + by + changes) % changes;
+    setCurrent(next);
+    viewRef.current
+      ?.querySelector(`[data-change="${next}"]`)
+      ?.scrollIntoView?.({ block: "center" });
+  };
+
+  const onDiffKey = (event: KeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "n" || event.key === "j") go(1);
+    else if (event.key === "p" || event.key === "k") go(-1);
+    else return;
+    event.preventDefault();
+  };
+
+  // Only the first part of a run is a stop, so a scroll lands on its start.
+  const changeAttrs = (i: number, kind: string): { "data-change"?: number; className: string } => {
+    const run = runs[i];
+    if (run === null || run === undefined) return { className: kind };
+    const first = i === 0 || runs[i - 1] !== run;
+    return {
+      ...(first ? { "data-change": run } : {}),
+      className: run === at ? `${kind} is-current` : kind,
+    };
+  };
 
   return (
     <div className="view-container view-container-wide workbench">
@@ -109,6 +164,19 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
         >
           Clear both
         </button>
+        {changes > 0 && (
+          <div className="comparer-nav" role="group" aria-label="Go to a change">
+            <button type="button" className="btn btn-sm" aria-keyshortcuts="P" onClick={() => go(-1)}>
+              Previous change
+            </button>
+            <button type="button" className="btn btn-sm" aria-keyshortcuts="N" onClick={() => go(1)}>
+              Next change
+            </button>
+            <span className="muted comparer-at" aria-live="polite">
+              {at === null ? `${changes} change${changes === 1 ? "" : "s"}` : `Change ${at + 1} of ${changes}`}
+            </span>
+          </div>
+        )}
         <span className="grow" />
         {result !== null && "ok" in result && (
           <span className="comparer-summary" role="status">
@@ -133,13 +201,21 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
       )}
 
       {result !== null && "ok" in result && (
-        <div className={`diff-view mono diff-${unit}`} aria-label="Differences" role="region" tabIndex={0}>
+        <div
+          ref={viewRef}
+          className={`diff-view mono diff-${unit}`}
+          aria-label="Differences"
+          aria-keyshortcuts="N P"
+          role="region"
+          tabIndex={0}
+          onKeyDown={onDiffKey}
+        >
           {unit === "lines" ? (
             <table className="diff-table">
               <tbody>
                 {result.ok.parts.map((p, i) =>
                   onlyChanges && p.kind === "same" ? null : (
-                    <tr key={i} className={`diff-${p.kind}`}>
+                    <tr key={i} {...changeAttrs(i, `diff-${p.kind}`)}>
                       <td className="diff-mark" aria-hidden="true">
                         {p.kind === "added" ? "+" : p.kind === "removed" ? "−" : ""}
                       </td>
@@ -158,11 +234,11 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
                 p.kind === "same" ? (
                   onlyChanges ? null : <span key={i}>{p.text}</span>
                 ) : p.kind === "added" ? (
-                  <ins key={i} className="diff-added">
+                  <ins key={i} {...changeAttrs(i, "diff-added")}>
                     {p.text}
                   </ins>
                 ) : (
-                  <del key={i} className="diff-removed">
+                  <del key={i} {...changeAttrs(i, "diff-removed")}>
                     {p.text}
                   </del>
                 ),

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { keyboardProblems } from "./test/keyboardAudit";
 import App from "./App";
 import { agentBridgeStatus, appInfo } from "./api";
 
@@ -105,6 +106,40 @@ describe("App", () => {
     expect(
       screen.getByText("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp").textContent,
     ).toBe("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp");
+
+    // Each snippet has its own Copy, which says whether it worked.
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(screen.getByRole("button", { name: "Copy the Claude Code command" }));
+    expect(writeText).toHaveBeenCalledWith("claude mcp add --scope user aegis -- /usr/bin/aegis-mcp");
+    expect(await screen.findByText("Copied the Claude Code command.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy the MCP server entry" })).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("leaves hidden tools off the bar, keeps them in Ctrl+K, and numbers Ctrl+1–9 by what is shown", async () => {
+    window.localStorage.setItem(
+      "aegis.ui.v1",
+      JSON.stringify({ toolOrder: ["comparer", "decoder"], hiddenTools: ["target", "proxy", "crawl", "dashboard"] }),
+    );
+    try {
+      render(<App />);
+      await enterWorkspace();
+      const bar = screen.getByRole("navigation", { name: "Tools" });
+      const shown = Array.from(bar.querySelectorAll("[data-tool]")).map((b) => b.getAttribute("data-tool"));
+      expect(shown).not.toContain("target");
+      // Pinned: the stored list cannot hide the Dashboard.
+      expect(shown[0]).toBe("dashboard");
+      expect(shown.indexOf("comparer")).toBeLessThan(shown.indexOf("decoder"));
+      // Ctrl+2 is now the second tool shown.
+      expect(bar.querySelector(`[data-tool="${shown[1] ?? ""}"]`)?.getAttribute("aria-keyshortcuts")).toBe("Control+2");
+      // Hidden, not gone: the palette still offers Target.
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      fireEvent.change(screen.getByRole("combobox", { name: "Go to" }), { target: { value: "Target" } });
+      expect(screen.getAllByRole("option").some((o) => o.textContent?.startsWith("Target"))).toBe(true);
+    } finally {
+      window.localStorage.clear();
+    }
   });
 
   it("starts on the start screen with no tool tabs", async () => {

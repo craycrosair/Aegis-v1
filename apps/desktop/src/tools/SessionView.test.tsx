@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { keyboardProblems } from "../test/keyboardAudit";
 import { SessionView } from "./SessionView";
 import * as api from "../api";
 
@@ -172,5 +173,36 @@ describe("SessionView", () => {
     expect(document.activeElement).toBe(cancelBtn);
     fireEvent.keyDown(cancelBtn, { key: "Escape" });
     expect(screen.queryByRole("button", { name: "Confirm clear jar" })).toBeNull();
+  });
+
+  it("saves the rule being edited with Ctrl+Enter from any of its fields", async () => {
+    render(<SessionView projectId="p1" />);
+    await screen.findByText("No session rules");
+    expect(keyboardProblems(document.body)).toEqual([]);
+    const name = screen.getByLabelText("Rule name");
+    fireEvent.change(name, { target: { value: "Keep alive" } });
+    fireEvent.keyDown(name, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(api.sessionRuleSave).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.sessionRuleSave).mock.calls[0]?.[1]).toMatchObject({ name: "Keep alive" });
+    // Outside an editor, Ctrl+Enter does nothing.
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Session rules" }), { key: "Enter", ctrlKey: true });
+    expect(api.sessionRuleSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds an extractor with empty fields and explains the pattern without an example", async () => {
+    render(<SessionView projectId="p1" />);
+    await screen.findByText("No session rules");
+    fireEvent.click(screen.getByRole("tab", { name: "Login macros" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add extractor" }));
+    expect((screen.getByLabelText("Step 1 extractor 1 name") as HTMLInputElement).value).toBe("");
+    const pattern = screen.getByLabelText("Step 1 extractor 1 pattern") as HTMLInputElement;
+    expect(pattern.value).toBe("");
+    expect(pattern.placeholder).toBe("");
+    expect(screen.getByText(/regular expression whose first group is the value/)).toBeTruthy();
+    for (const field of screen.getAllByRole("textbox")) {
+      const placeholder = (field as HTMLInputElement).placeholder;
+      // Hints say what to type; none is a sample value.
+      expect(placeholder === "" || /^Blank:|^Filter by/.test(placeholder)).toBe(true);
+    }
   });
 });

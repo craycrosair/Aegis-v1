@@ -1004,7 +1004,8 @@ describe("Access testing", () => {
     );
     expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: /Unauthenticated/ })).checked).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Run access test" }));
+    // Ctrl+Enter runs the test from anywhere outside a form.
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: /Alice/ }), { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(accessRun).toHaveBeenCalledWith("p1", [7, 8], [1, 2]));
     const results = await screen.findByRole("table");
     expect(within(results).getByRole("columnheader", { name: "Alice" })).toBeTruthy();

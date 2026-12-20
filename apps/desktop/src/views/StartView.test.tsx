@@ -207,4 +207,26 @@ describe("StartView", () => {
       expect(props.onStarted).not.toHaveBeenCalled();
     });
   });
+
+  it("is used from the keyboard: Enter starts, Back returns focus to what opened the form", async () => {
+    const props = setup([A]);
+    const newProject = screen.getByRole("button", { name: "New project" });
+    newProject.focus();
+    fireEvent.click(newProject);
+    const name = screen.getByLabelText("Project name");
+    expect(document.activeElement).toBe(name);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New project" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Import archive" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Gamma" } });
+    fireEvent.submit(screen.getByLabelText("Project name").closest("form") as HTMLFormElement);
+    await waitFor(() => expect(props.onCreate).toHaveBeenCalledWith("Gamma"));
+    await waitFor(() => expect(props.onStarted).toHaveBeenCalledWith("scope"));
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
 });

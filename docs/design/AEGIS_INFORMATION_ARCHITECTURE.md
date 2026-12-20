@@ -85,6 +85,11 @@ of the upgrading exchange in HTTP history and Logger, and holding WebSocket mess
 the three choices in Intercept's Hold group. Both places keep a message beside the handshake it
 belongs to.
 
+The order above is the default. Since 20 December the operator can reorder tools within their
+stage and hide tools in Settings, Tool bar (E4). Stages stay in this order and keep their
+dividers, so a customised bar still reads from discovery to reporting. Dashboard, Projects and
+Settings cannot be hidden, and every hidden tool stays in Ctrl+K.
+
 ## Getting anywhere
 
 ### Keyboard map

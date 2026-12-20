@@ -9,6 +9,8 @@ import { agentShare, agentShared } from "../api";
 import type { BridgeStatus } from "../bindings/BridgeStatus";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
+import { copyToClipboard } from "../ui/clipboard";
+import { useFocusNext } from "../ui/useFocusNext";
 
 const TOOLS: Array<{ name: string; text: string }> = [
   { name: "aegis_status", text: "App version, contract version and the shared project's name." },
@@ -36,6 +38,7 @@ export function AgentsView(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
+  const { root: viewRef, focusNext } = useFocusNext<HTMLDivElement>();
 
   useEffect(() => {
     mounted.current = true;
@@ -53,6 +56,8 @@ export function AgentsView(props: {
     setError(null);
     try {
       const now = await agentShare(id);
+      // The button pressed is replaced by its opposite; focus follows.
+      focusNext(id === null ? "[data-agents-share]" : "[data-agents-stop]", "#section-shared");
       if (mounted.current) setShared(now);
     } catch (err: unknown) {
       if (mounted.current) setError(formatError(err));
@@ -68,7 +73,7 @@ export function AgentsView(props: {
   const listening = props.bridgeState.status === "ready" && props.bridgeState.data.state === "listening";
 
   return (
-    <div className="view-container">
+    <div className="view-container" ref={viewRef}>
       <header className="view-header">
         <div>
           <h1>Agents</h1>
@@ -84,7 +89,9 @@ export function AgentsView(props: {
       )}
 
       <section className="section" aria-labelledby="section-shared">
-        <h2 id="section-shared">Shared project</h2>
+        <h2 id="section-shared" tabIndex={-1}>
+          Shared project
+        </h2>
         <p>
           {shared === undefined
             ? "Checking…"
@@ -97,6 +104,7 @@ export function AgentsView(props: {
             <button
               type="button"
               className="btn btn-primary"
+              data-agents-share=""
               disabled={busy || shared === undefined}
               onClick={() => props.currentProject !== null && void share(props.currentProject.id)}
             >
@@ -104,7 +112,7 @@ export function AgentsView(props: {
             </button>
           )}
           {shared !== null && shared !== undefined && (
-            <button type="button" className="btn" disabled={busy} onClick={() => void share(null)}>
+            <button type="button" className="btn" data-agents-stop="" disabled={busy} onClick={() => void share(null)}>
               Stop sharing
             </button>
           )}
@@ -120,12 +128,32 @@ export function AgentsView(props: {
 
       <section className="section" aria-labelledby="section-connect">
         <h2 id="section-connect">Connect</h2>
-        <p>Claude Code, while this window is running:</p>
-        <pre className="code-block">
+        <div className="agents-snippet-head">
+          <p>Claude Code, while this window is running:</p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Copy the Claude Code command"
+            onClick={() => void copyToClipboard(CLAUDE_COMMAND, "the Claude Code command")}
+          >
+            Copy
+          </button>
+        </div>
+        <pre className="code-block" tabIndex={0} aria-label="Claude Code command">
           <code>{CLAUDE_COMMAND}</code>
         </pre>
-        <p>Antigravity and other MCP clients take the usual server entry:</p>
-        <pre className="code-block">
+        <div className="agents-snippet-head">
+          <p>Antigravity and other MCP clients take the usual server entry:</p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Copy the MCP server entry"
+            onClick={() => void copyToClipboard(MCP_JSON, "the MCP server entry")}
+          >
+            Copy
+          </button>
+        </div>
+        <pre className="code-block" tabIndex={0} aria-label="MCP server entry">
           <code>{MCP_JSON}</code>
         </pre>
       </section>

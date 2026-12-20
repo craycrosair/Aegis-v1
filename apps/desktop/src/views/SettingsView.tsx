@@ -30,6 +30,7 @@ import {
 import { SettingsNav } from "./settings/SettingsNav";
 import { AiModelsManager } from "../kiro/AiModelsManager";
 import "./settings/settings.css";
+import { ToolbarSection } from "./settings/ToolbarSection";
 
 /** Sections that belong to the open project; the rest are app-wide. */
 const PROJECT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
@@ -95,6 +96,8 @@ export function SettingsView({
       switch (id) {
         case "general":
           return <GeneralSection />;
+        case "toolbar":
+          return <ToolbarSection />;
         case "kiro":
           return <AiModelsManager />;
         case "security":
@@ -110,6 +113,8 @@ export function SettingsView({
     switch (id) {
       case "general":
         return <GeneralSection />;
+      case "toolbar":
+        return <ToolbarSection />;
       case "kiro":
         return <AiModelsManager />;
       case "project":

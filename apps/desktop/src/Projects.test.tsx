@@ -247,7 +247,7 @@ describe("Projects and Scope UI", () => {
       expect(mockProjectCreate).toHaveBeenCalledWith("Alpha");
     });
 
-    const openButton = await screen.findByRole("button", { name: "Open" });
+    const openButton = await screen.findByRole("button", { name: "Open Alpha" });
     fireEvent.click(openButton);
 
     await waitFor(() => {
@@ -581,8 +581,15 @@ describe("Projects and Scope UI", () => {
     await startWithoutProject();
 
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    const deleteButton = await screen.findByRole("button", { name: "Delete Old Target" });
     fireEvent.click(deleteButton);
+    // The confirmation takes focus; Esc backs out to Delete; Enter confirms once the name matches.
+    expect(document.activeElement).toBe(screen.getByLabelText(/Type “Old Target” to confirm/));
+    expect(keyboardProblems(document.body)).toEqual([]);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByText(/Permanent deletion:/i)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete Old Target" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Old Target" }));
 
     expect(screen.getByText(/Permanent deletion:/i)).toBeTruthy();
     const confirmDeleteButton = screen.getByRole("button", {
@@ -597,7 +604,7 @@ describe("Projects and Scope UI", () => {
     fireEvent.change(confirmInput, { target: { value: "Old Target" } });
     expect(confirmDeleteButton.disabled).toBe(false);
 
-    fireEvent.click(confirmDeleteButton);
+    fireEvent.keyDown(confirmInput, { key: "Enter" });
 
     await waitFor(() => {
       expect(mockProjectDelete).toHaveBeenCalledWith(
@@ -959,6 +966,14 @@ describe("Projects and Scope UI", () => {
       expect(within(latest).getByText("/login")).toBeTruthy();
       expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");
       expect(within(screen.getByRole("list", { name: "Findings by severity" })).getAllByRole("listitem")).toHaveLength(4);
+      // With live data in place, every control is still named and reachable, and
+      // each card's link opens its tool.
+      expect(keyboardProblems(document.body)).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "HTTP history" }));
+      expect(screen.getByRole("tab", { name: "HTTP history" }).getAttribute("aria-selected")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit scope" }));
+      expect(screen.getByRole("tab", { name: "Scope" }).getAttribute("aria-selected")).toBe("true");
     });
 
     it("offers an optional setup that resumes from real state and can be left at any step", async () => {
@@ -1002,6 +1017,12 @@ describe("Projects and Scope UI", () => {
       );
       // The scope step now reads as done, from the project's own rules.
       await screen.findByText(/, done/);
+
+      // Next lands the keyboard on the new step's heading, not on the changed button.
+      fireEvent.click(screen.getByRole("button", { name: "Next: Proxy listener" }));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Proxy listener" })),
+      );
 
       fireEvent.click(within(steps).getByRole("button", { name: /Certificate/ }));
       fireEvent.click(await screen.findByRole("radio", { name: /A passphrase/ }));

@@ -4,6 +4,8 @@
 // hashed into the pane below it. Everything runs in this window.
 import { useId, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
+import { primaryActionKey } from "../ui/primaryAction";
+import { useFocusNext } from "../ui/useFocusNext";
 import { apply, DecodeError, smartDecode, TRANSFORMS, type Transform } from "./codec";
 import "./workbench.css";
 
@@ -38,7 +40,11 @@ function StepPane(props: {
   const { step } = props;
   const bytes = new TextEncoder().encode(step.text).length;
   return (
-    <section className="decoder-step" aria-label={`Pane ${props.index + 1}`}>
+    <section
+      className="decoder-step"
+      aria-label={`Pane ${props.index + 1}`}
+      onKeyDown={primaryActionKey(() => props.onApply(choice), step.text !== "")}
+    >
       <div className="decoder-step-head">
         <span className="decoder-step-num">{props.index + 1}</span>
         <span className="muted">{step.made ?? "Input"}</span>
@@ -52,6 +58,7 @@ function StepPane(props: {
       </label>
       <textarea
         id={`${ids}-text`}
+        data-pane-text={props.index}
         className="text-input mono decoder-text"
         spellCheck={false}
         value={step.text}
@@ -99,7 +106,12 @@ function StepPane(props: {
           Smart decode
         </button>
         {props.index > 0 && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onClear}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label={`Remove pane ${props.index + 1}`}
+            onClick={props.onClear}
+          >
             Remove pane
           </button>
         )}
@@ -117,6 +129,8 @@ export function DecoderView() {
   const chain = useRef<Array<Transform | null>>([null]);
 
   const seq = useRef(0);
+  // A new pane takes focus, so the next transform is one Tab away.
+  const { root: chainRef, focusNext } = useFocusNext<HTMLDivElement>();
 
   const rebuild = async (from: number, base: Step[]) => {
     const mine = ++seq.current;
@@ -147,6 +161,7 @@ export function DecoderView() {
       const text = await apply(transform, source.text);
       const kept = steps.slice(0, index + 1).map((s, i) => (i === index ? { ...s, error: null } : s));
       chain.current = [...chain.current.slice(0, index + 1), transform];
+      focusNext(`[data-pane-text="${index + 1}"]`);
       setSteps([...kept, { key: nextKey.current++, text, made: describe(transform), error: null }]);
       setStatus(`${describe(transform)} in pane ${index + 2}.`);
     } catch (err: unknown) {
@@ -174,13 +189,16 @@ export function DecoderView() {
       <header className="view-header">
         <div>
           <h1>Decoder</h1>
-          <p className="view-sub">Encode, decode and hash text. Nothing leaves this window.</p>
+          <p className="view-sub">
+            Encode, decode and hash text. Nothing leaves this window. Ctrl+Enter applies a pane's
+            transform, and the result opens in a new pane below.
+          </p>
         </div>
       </header>
       <p className="sr-only" role="status">
         {status}
       </p>
-      <div className="decoder-chain">
+      <div className="decoder-chain" ref={chainRef}>
         {steps.map((step, i) => (
           <StepPane
             key={step.key}
@@ -194,6 +212,7 @@ export function DecoderView() {
             onApply={(t) => void applyAt(i, t)}
             onSmart={() => void smartAt(i)}
             onClear={() => {
+              focusNext(`[data-pane-text="${i - 1}"]`);
               chain.current = chain.current.slice(0, i);
               setSteps(steps.slice(0, i));
             }}

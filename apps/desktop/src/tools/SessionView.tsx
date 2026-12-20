@@ -25,6 +25,7 @@ import type { SessionCookie } from "../bindings/SessionCookie";
 import type { SessionMacro } from "../bindings/SessionMacro";
 import type { SessionMacroStep } from "../bindings/SessionMacroStep";
 import type { SessionRule } from "../bindings/SessionRule";
+import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState, Hint, Tabs } from "../ui/primitives";
 import "./workbench.css";
 
@@ -36,11 +37,6 @@ const SESSION_TABS: Array<{ id: SessionTab; label: string }> = [
   { id: "cookies", label: "Cookie jar" },
 ];
 
-const EXTRACTOR_HINTS: Record<MacroExtractSource, string> = {
-  input_field: "csrf_token",
-  header: "X-CSRF-Token",
-  body_regex: 'name="csrf"\\s+value="([^"]+)"',
-};
 
 function blankCookie(): SessionCookie {
   return {
@@ -57,7 +53,7 @@ function blankCookie(): SessionCookie {
 }
 
 function blankExtractor(): MacroExtractor {
-  return { name: "csrf", source: "input_field", pattern: "csrf_token" };
+  return { name: "", source: "input_field", pattern: "" };
 }
 
 function blankStep(): SessionMacroStep {
@@ -430,7 +426,8 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
         <h1>Session</h1>
         <p className="view-sub">
           Keep authenticated sessions alive across Repeater, Scanner, Intruder, and Crawl.
-          Every macro step and retry is checked by project scope.
+          Every macro step and retry is checked by project scope. Ctrl+Enter saves the rule,
+          macro or cookie being edited.
         </p>
       </header>
 
@@ -469,7 +466,11 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
         >
           {tab === "rules" ? (
             <>
-              <section className="panel session-panel">
+              <section
+                className="panel session-panel"
+                aria-label="Rule editor"
+                onKeyDown={(e) => primaryActionKey(() => void handleSaveRule(), !busy)(e)}
+              >
                 <div className="panel-head">
                   <span>
                     {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${ruleDraft.name}`}
@@ -521,7 +522,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={statusText}
-                        placeholder="401, 403"
                         onChange={(e) => setStatusText(e.target.value)}
                       />
                     </label>
@@ -780,7 +780,11 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
             </>
           ) : tab === "macros" ? (
             <>
-              <section className="panel session-panel">
+              <section
+                className="panel session-panel"
+                aria-label="Macro editor"
+                onKeyDown={(e) => primaryActionKey(() => void handleSaveMacro(), !busy)(e)}
+              >
                 <div className="panel-head">
                   <span>
                     {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${macroDraft.name}`}
@@ -987,7 +991,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                             className="text-input mono"
                             aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} pattern`}
                             value={ex.pattern}
-                            placeholder={EXTRACTOR_HINTS[ex.source]}
                             spellCheck={false}
                             onChange={(e) => {
                               const steps = [...macroDraft.steps];
@@ -1013,6 +1016,13 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                           </button>
                         </div>
                       ))}
+                      {step.extractors.length > 0 && (
+                        <p className="field-hint">
+                          The pattern is the field&apos;s name for an HTML input field, the
+                          header&apos;s name for a response header, or a regular expression whose
+                          first group is the value for a body regex.
+                        </p>
+                      )}
                     </div>
                   ))}
 
@@ -1193,7 +1203,11 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
             </>
           ) : (
             <>
-              <section className="panel session-panel">
+              <section
+                className="panel session-panel"
+                aria-label="Cookie editor"
+                onKeyDown={(e) => primaryActionKey(() => void handleSaveCookie(), !busy)(e)}
+              >
                 <div className="panel-head">
                   <span>{cookieDraft.id === 0 ? "Add or update cookie" : "Edit cookie"}</span>
                 </div>

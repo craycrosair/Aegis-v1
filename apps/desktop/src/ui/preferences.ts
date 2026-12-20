@@ -24,6 +24,10 @@ export interface Preferences {
   /** The Guidance layer: hints and concept notes beside the tools. */
   guidance: boolean;
   kiroWidth: number;
+  /** The tool bar's order, as tool ids; tools it does not name keep their default place. */
+  toolOrder: string[];
+  /** Tools left off the tool bar; still reachable from Ctrl+K. */
+  hiddenTools: string[];
   projects: Record<string, ProjectNav>;
 }
 
@@ -38,8 +42,24 @@ export const DEFAULT_PREFERENCES: Preferences = {
   density: "compact",
   guidance: true,
   kiroWidth: 400,
+  toolOrder: [],
+  hiddenTools: [],
   projects: {},
 };
+
+/** At most this many tool ids are kept in either list. */
+const MAX_TOOL_IDS = 64;
+
+/** A list of distinct short strings, or an empty list. */
+function idList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value.slice(0, MAX_TOOL_IDS)) {
+    const id = shortString(item);
+    if (id !== undefined && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
 
 /** Row height in pixels for each density. Must match --row-height in tokens.css. */
 export function rowHeightFor(density: Density): number {
@@ -60,14 +80,15 @@ function shortString(value: unknown): string | undefined {
 
 /** Reads stored preferences, keeping each valid field and dropping the rest. */
 export function parsePreferences(raw: string | null): Preferences {
-  if (raw === null) return { ...DEFAULT_PREFERENCES, projects: {} };
+  const fresh = (): Preferences => ({ ...DEFAULT_PREFERENCES, toolOrder: [], hiddenTools: [], projects: {} });
+  if (raw === null) return fresh();
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return { ...DEFAULT_PREFERENCES, projects: {} };
+    return fresh();
   }
-  if (!isRecord(data)) return { ...DEFAULT_PREFERENCES, projects: {} };
+  if (!isRecord(data)) return fresh();
   const projects: Record<string, ProjectNav> = {};
   if (isRecord(data.projects)) {
     for (const [id, nav] of Object.entries(data.projects).slice(-MAX_PROJECTS)) {
@@ -90,6 +111,8 @@ export function parsePreferences(raw: string | null): Preferences {
       typeof data.kiroWidth === "number" && Number.isFinite(data.kiroWidth)
         ? clampWidth(data.kiroWidth)
         : DEFAULT_PREFERENCES.kiroWidth,
+    toolOrder: idList(data.toolOrder),
+    hiddenTools: idList(data.hiddenTools),
     projects,
   };
 }
@@ -202,10 +225,15 @@ export function projectNav(projectId: string): ProjectNav {
   return current.projects[projectId] ?? {};
 }
 
-/** Back to defaults. Remembered places in projects are kept. */
+/** Back to defaults. Remembered places in projects and the tool bar are kept. */
 export function resetPreferences(): void {
   sync();
-  save({ ...DEFAULT_PREFERENCES, projects: current.projects });
+  save({
+    ...DEFAULT_PREFERENCES,
+    toolOrder: current.toolOrder,
+    hiddenTools: current.hiddenTools,
+    projects: current.projects,
+  });
 }
 
 function subscribe(listener: () => void): () => void {

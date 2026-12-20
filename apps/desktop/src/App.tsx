@@ -87,67 +87,15 @@ import { ScopeView } from "./views/ScopeView";
 import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
+import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
 import { StartView } from "./views/StartView";
 
-export type ViewId =
-  | "dashboard"
-  | "target"
-  | "proxy"
-  | "repeater"
-  | "access"
-  | "session"
-  | "intruder"
-  | "scanner"
-  | "crawl"
-  | "sequencer"
-  | "collaborator"
-  | "decoder"
-  | "comparer"
-  | "logger"
-  | "organizer"
-  | "projects"
-  | "agents"
-  | "settings"
-  | "setup";
+export type ViewId = ToolView | "setup";
 
 type ProxyTab = "intercept" | "history" | "match" | "settings";
 type TargetTab = "sitemap" | "scope";
 
-interface ToolTab {
-  view: ViewId;
-  label: string;
-  icon: IconName;
-  needsProject?: boolean;
-  /** Starts a new group in the tab bar. */
-  group?: boolean;
-}
 
-/**
- * The tool tabs: every tool is a top-level tab (D19), in the order of an
- * engagement (docs/design/AEGIS_INFORMATION_ARCHITECTURE.md): overview,
- * discover, test, analyse, utilities, workspace. Ctrl+1 to Ctrl+9 reach the
- * first nine.
- */
-const TOOL_TABS: ToolTab[] = [
-  { view: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { view: "target", label: "Target", icon: "target", needsProject: true, group: true },
-  { view: "proxy", label: "Proxy", icon: "proxy", needsProject: true },
-  { view: "crawl", label: "Crawl", icon: "globe", needsProject: true },
-  { view: "repeater", label: "Repeater", icon: "repeater", needsProject: true, group: true },
-  { view: "intruder", label: "Intruder", icon: "intruder", needsProject: true },
-  { view: "access", label: "Access", icon: "lock", needsProject: true },
-  { view: "session", label: "Session", icon: "session", needsProject: true },
-  { view: "sequencer", label: "Sequencer", icon: "sequencer", needsProject: true },
-  { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true, group: true },
-  { view: "collaborator", label: "Collaborator", icon: "callback", needsProject: true },
-  { view: "logger", label: "Logger", icon: "history", needsProject: true },
-  { view: "organizer", label: "Organizer", icon: "organizer", needsProject: true },
-  { view: "decoder", label: "Decoder", icon: "decoder", group: true },
-  { view: "comparer", label: "Comparer", icon: "comparer" },
-  { view: "projects", label: "Projects", icon: "projects", group: true },
-  { view: "agents", label: "Agents", icon: "agent" },
-  { view: "settings", label: "Settings", icon: "settings" },
-];
 
 /** The port the proxy starts on by itself; Proxy settings can use another. */
 
@@ -942,7 +890,13 @@ function AppShell({ initial }: AppProps) {
     [openProjectById, applyNav],
   );
 
-  const tools = TOOL_TABS.map((t) => ({
+  // The tool bar in the operator's order, without the tools they hid (E4).
+  const tools = arrangeTools(TOOL_TABS, prefs.toolOrder, prefs.hiddenTools).map((t) => ({
+    ...t,
+    disabled: t.needsProject === true && !hasOpenProject,
+  }));
+  // Every tool, hidden ones too, for the command palette.
+  const allTools = arrangeTools(TOOL_TABS, prefs.toolOrder, []).map((t) => ({
     ...t,
     disabled: t.needsProject === true && !hasOpenProject,
   }));
@@ -1024,15 +978,18 @@ function AppShell({ initial }: AppProps) {
 
   const noProjectReason = "Open a project first";
   const paletteItems: PaletteItem[] = [
-    ...tools.map((t, i) => ({
-      id: `view:${t.view}`,
-      label: t.label,
-      icon: t.icon,
-      section: "Tools",
-      hint: i < 9 ? `Ctrl ${i + 1}` : t.view === "settings" ? "Ctrl ," : undefined,
-      disabled: t.disabled,
-      disabledReason: noProjectReason,
-    })),
+    ...allTools.map((t) => {
+      const i = tools.findIndex((shown) => shown.view === t.view);
+      return {
+        id: `view:${t.view}`,
+        label: t.label,
+        icon: t.icon,
+        section: "Tools",
+        hint: i >= 0 && i < 9 ? `Ctrl ${i + 1}` : t.view === "settings" ? "Ctrl ," : undefined,
+        disabled: t.disabled,
+        disabledReason: noProjectReason,
+      };
+    }),
     ...TARGET_TABS.map((t) => ({
       id: `target:${t.id}`,
       label: `Target: ${t.label}`,

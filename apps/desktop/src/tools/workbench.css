@@ -145,6 +145,28 @@ tr.diff-removed .diff-mark {
   color: var(--status-error);
 }
 
+/* The change N and P stepped to: a bar beside the line, never colour alone. */
+tr.is-current .diff-mark {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+ins.is-current,
+del.is-current {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.comparer-nav {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.comparer-at {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 .diff-words {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -171,6 +193,15 @@ del.diff-removed {
 
   ins.diff-added {
     text-decoration: underline;
+  }
+
+  tr.is-current .diff-mark {
+    box-shadow: inset 3px 0 0 Highlight;
+  }
+
+  ins.is-current,
+  del.is-current {
+    outline-color: Highlight;
   }
 }
 

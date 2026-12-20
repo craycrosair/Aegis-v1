@@ -4,6 +4,7 @@ import type { IconName } from "../../ui/Icon";
 
 export type SettingsSectionId =
   | "general"
+  | "toolbar"
   | "kiro"
   | "project"
   | "limits"
@@ -27,6 +28,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     title: "General",
     icon: "settings",
     keywords: "appearance dark light day night theme density compact comfortable guidance hints kiro startup shortcuts panel width",
+  },
+  {
+    id: "toolbar",
+    title: "Tool bar",
+    icon: "sidebar",
+    keywords: "tools tool bar toolbar tabs order reorder move hide show customise customize",
   },
   {
     id: "kiro",

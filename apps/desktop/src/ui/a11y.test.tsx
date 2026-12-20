@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectDetail } from "../bindings/ProjectDetail";
 import { SettingsView } from "../views/SettingsView";
 import { ScopeView } from "../views/ScopeView";
+import { keyboardProblems } from "../test/keyboardAudit";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState, Hint, Tabs } from "./primitives";
 
@@ -97,6 +98,19 @@ describe("Scope accessibility", () => {
     fireEvent.keyDown(cancel, { key: "Escape" });
     expect(screen.queryByRole("button", { name: "Confirm remove" })).toBeNull();
     expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Remove" })[0]);
+  });
+
+  it("adds a rule with Enter and puts focus back on Host for the next one", async () => {
+    const onAddRule = vi.fn(() => Promise.resolve());
+    render(<ScopeView detail={DETAIL} onAddRule={onAddRule} onRemoveRule={vi.fn(() => Promise.resolve())} />);
+    const host = screen.getByLabelText("Host") as HTMLInputElement;
+    fireEvent.change(host, { target: { value: "c.example.test" } });
+    fireEvent.submit(host.closest("form") as HTMLFormElement);
+    await waitFor(() => expect(onAddRule).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(host.value).toBe(""));
+    expect(document.activeElement).toBe(host);
+    expect(screen.getByText("Included c.example.test.")).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 });
 

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectSettings } from "../../bindings/ProjectSettings";
+import { keyboardProblems } from "../../test/keyboardAudit";
 import { SettingsView } from "../SettingsView";
 
 vi.mock("../../api", () => ({ projectVerify: vi.fn(() => Promise.resolve()) }));
@@ -44,10 +45,10 @@ afterEach(() => {
 });
 
 describe("Settings structure", () => {
-  it("lists ten sections, marks the current one and shows its heading", () => {
+  it("lists eleven sections, marks the current one and shows its heading", () => {
     setup();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(nav.querySelectorAll("li").length).toBe(10);
+    expect(nav.querySelectorAll("li").length).toBe(11);
     expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("page");
     open("Scope");
     expect(screen.getByRole("heading", { level: 2, name: "Scope" })).toBeTruthy();
@@ -63,7 +64,7 @@ describe("Settings structure", () => {
     fireEvent.change(search, { target: { value: "zzzz" } });
     expect(screen.getByText("No settings match")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(10);
+    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(11);
   });
 
   it("moves between sections with arrow keys", () => {
@@ -71,9 +72,51 @@ describe("Settings structure", () => {
     const general = screen.getByRole("button", { name: "General" });
     general.focus();
     fireEvent.keyDown(general, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Kiro models" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tool bar" }));
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "About" }));
+  });
+});
+
+describe("Tool bar", () => {
+  it("reorders and hides tools by keyboard, keeps the pinned ones, and restores the default", () => {
+    setup();
+    open("Tool bar");
+    expect(screen.getByRole("heading", { level: 2, name: "Tool bar" })).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
+
+    // Move Intruder up: it leads its stage, and focus stays with it.
+    fireEvent.click(screen.getByRole("button", { name: "Move Intruder up" }));
+    const test = screen.getByRole("region", { name: "Test" });
+    expect(within(test).getAllByRole("checkbox").map((c) => c.closest("label")?.textContent)).toEqual([
+      "Show Intruder",
+      "Show Repeater",
+      "Show Access",
+      "Show Session",
+      "Show Sequencer",
+    ]);
+    // At the top Up is off, so focus lands on Down.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Intruder down" }));
+
+    // Hide Logger; Dashboard, Projects and Settings cannot be hidden.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show Logger" }));
+    expect((screen.getByRole("checkbox", { name: "Show Logger" }) as HTMLInputElement).checked).toBe(false);
+    for (const name of ["Show Dashboard", "Show Projects", "Show Settings"]) {
+      const box = screen.getByRole("checkbox", { name }) as HTMLInputElement;
+      expect(box.disabled).toBe(true);
+      expect(box.checked).toBe(true);
+    }
+    const stored = JSON.parse(window.localStorage.getItem("aegis.ui.v1") ?? "{}") as {
+      toolOrder: string[];
+      hiddenTools: string[];
+    };
+    expect(stored.hiddenTools).toEqual(["logger"]);
+    expect(stored.toolOrder.indexOf("intruder")).toBeLessThan(stored.toolOrder.indexOf("repeater"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore the default tool bar" }));
+    expect((screen.getByRole("checkbox", { name: "Show Logger" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("button", { name: "Restore the default tool bar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Show Target" }));
   });
 });
 

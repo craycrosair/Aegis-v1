@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { apply, DecodeError, smartDecode, TRANSFORMS } from "./codec";
-import { ComparerView, EMPTY_COMPARER, takeIntoComparer, type ComparerItems } from "./ComparerView";
+import { keyboardProblems } from "../test/keyboardAudit";
+import { ComparerView, EMPTY_COMPARER, changeRuns, takeIntoComparer, type ComparerItems } from "./ComparerView";
 import { DecoderView } from "./DecoderView";
 import { diff, MAX_CELLS, tokenize, TooLargeError } from "./diff";
 
@@ -112,6 +113,20 @@ describe("DecoderView", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("not valid hex");
     expect(screen.queryByLabelText("Text of pane 2")).toBeNull();
   });
+
+  it("applies with Ctrl+Enter and hands focus to each new pane, and back on removal", async () => {
+    render(<DecoderView />);
+    const first = screen.getByLabelText("Text of pane 1");
+    fireEvent.change(first, { target: { value: "hi" } });
+    fireEvent.change(screen.getByLabelText("Transform for pane 1"), { target: { value: "base64-encode" } });
+    fireEvent.keyDown(first, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Text of pane 2")));
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe("aGk=");
+    expect(keyboardProblems(document.body)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove pane 2" }));
+    expect(screen.queryByLabelText("Text of pane 2")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Text of pane 1"));
+  });
 });
 
 function ComparerHarness(props: { initial: ComparerItems }) {
@@ -139,5 +154,36 @@ describe("Comparer", () => {
     expect((screen.getByLabelText("Item 1") as HTMLTextAreaElement).value).toBe("a\nc");
     fireEvent.click(screen.getByRole("button", { name: "Clear both" }));
     expect((screen.getByLabelText("Item 1") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("groups a removal and its replacement into one change", () => {
+    const parts = diff("a\nb\nc\nd", "a\nB\nc\nD", "lines").parts;
+    expect(changeRuns(parts).filter((r) => r !== null)).toEqual([0, 0, 1, 1]);
+  });
+
+  it("steps through the changes with N and P, and with the buttons", () => {
+    render(
+      <ComparerHarness initial={{ a: { label: "", text: "a\nb\nc\nd" }, b: { label: "", text: "a\nB\nc\nD" } }} />,
+    );
+    const view = screen.getByRole("region", { name: "Differences" });
+    expect(screen.getByText("2 changes")).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
+    fireEvent.keyDown(view, { key: "n" });
+    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+    // Both halves of the first change are marked, and nothing else.
+    const marked = [...view.querySelectorAll(".is-current")].map((el) => el.textContent ?? "").join("|");
+    expect(marked).toContain("Only in item 1: b");
+    expect(marked).toContain("Only in item 2: B");
+    expect(marked).not.toContain("D");
+    fireEvent.keyDown(view, { key: "n" });
+    expect(screen.getByText("Change 2 of 2")).toBeTruthy();
+    // It wraps round.
+    fireEvent.keyDown(view, { key: "n" });
+    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Previous change" }));
+    expect(screen.getByText("Change 2 of 2")).toBeTruthy();
+    // Plain letters in the items still type; only the differences pane listens.
+    fireEvent.keyDown(screen.getByLabelText("Item 1"), { key: "n" });
+    expect(screen.getByText("Change 2 of 2")).toBeTruthy();
   });
 });

@@ -36,29 +36,29 @@ a row menu open (`tools/tools.test.tsx`).
 | Shortcut sheet | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (Ctrl+/ opens, Esc closes) | pass (registry) | open |
 | Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
 | Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
-| Start screen | pass | pass | pass (and the archive import panel, `views/StartView.test.tsx`) | not yet for the whole screen; the archive import opens with focus on the passphrase and returns it there after a refusal (`views/StartView.test.tsx`) (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
-| Set up | pass | pass | pass (each step audited in `Projects.test.tsx`) | not yet (behaviour: `Projects.test.tsx`) | pass: done marks from scope rules, proxy status and certificate status | open |
-| Dashboard | pass | pass | pass | not yet (live panels: `Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
+| Start screen | pass | pass | pass (and the archive import panel, `views/StartView.test.tsx`) | pass: Enter starts, Back returns focus to New project or Import archive, and the archive import opens on its passphrase and returns there after a refusal (`views/StartView.test.tsx`) | pass (code read) | open |
+| Set up | pass | pass | pass (each step audited in `Projects.test.tsx`) | pass: Next lands on the new step's heading (`Projects.test.tsx`) | pass: done marks from scope rules, proxy status and certificate status | open |
+| Dashboard | pass | pass | pass | pass: audited with live traffic, findings and scope in place; each card's link opens its tool (`Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
 | Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Target: scope | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |
+| Target: scope | pass | pass | pass | pass: Enter adds a rule and returns focus to Host with a spoken confirmation; Remove asks with focus on Cancel and Esc backs out (`ui/a11y.test.tsx`) | pass | open |
 | Proxy: intercept, history, match and replace, settings | pass | pass | pass | pass: Intercept forwards with Ctrl+Enter and its Hold group toggles WebSocket holding; HTTP history rows are sent from the row menu by Shift+F10 and the Menu key; match and replace keeps focus on moved, added and removed rules and saves or tries with Ctrl+Enter; settings keep focus across Start and Stop, Lock and Unlock, and delete the certificate with Enter or back out with Esc (`tools/tools.test.tsx`) | pass (code read) | open |
 | Proxy history and Logger: WebSocket tab and replay | pass | n/a (tab) | pass (`tools/WsMessages.test.tsx`, `tools/WsReplay.test.tsx`) | pass: messages picked with the arrow keys, Ctrl+Enter sends on the replay | pass: messages from the engine's record; nothing pre-filled | open |
 | Crawl | pass | pass | pass | pass: Ctrl+Enter starts a crawl from the seed field, once (`tools/primaryAction.test.tsx`) | pass (code read) | open |
 | Repeater | pass | pass | pass | pass: Ctrl+Enter sends from the editor (`tools/tools.test.tsx`) | pass (code read) | open |
 | Intruder | pass | pass | pass | pass: Ctrl+Enter starts the attack or says what is missing (`tools/primaryAction.test.tsx`) | pass (code read) | open |
-| Access | pass | pass | pass | not yet (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Session | pass | pass | pass | not yet (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
+| Access | pass | pass | pass | pass: Ctrl+Enter runs the test from outside its forms (`tools/tools.test.tsx`) | pass (code read) | open |
+| Session | pass | pass | pass | pass: Ctrl+Enter saves the rule, macro or cookie being edited (`tools/SessionView.test.tsx`) | pass: read on 20 December; the sample extractor (name and pattern) and the example placeholders were removed, a hint says what each pattern is, and the status-code list starts at 401 and 403, a working value the rule saves as is, not a sample (`tools/SessionView.test.tsx`) | open |
 | Sequencer | pass | pass | pass | pass: Ctrl+Enter starts a collection once the form is complete (`tools/primaryAction.test.tsx`) | pass (code read) | open |
 | Scanner | pass | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
 | Collaborator | pass | pass | pass (`tools/CollaboratorView.test.tsx`) | pass: callbacks picked with the arrow keys; Copy says whether it worked; Clear callbacks moves focus into its confirmation, Esc keeps them, and focus goes on to Poll now after clearing; the poll secret's rule is under the field and a secret the engine would refuse is named on leaving it, and Save puts focus back on it | pass: settings, payloads and callbacks from engine commands; no example values in the form | open |
 | Logger | pass | pass | pass | pass for row actions (same table and menu as HTTP history) | pass (code read) | open |
 | Organizer | pass | pass | pass (`tools/OrganizerView.test.tsx`) | pass: entries picked with the arrow keys, state set from a labelled group, Ctrl+Enter saves the note | pass (code read) | open |
-| Decoder | pass | pass | pass | not yet (behaviour: `tools/workbench.test.tsx`, `App.test.tsx`) | pass | open |
-| Comparer | pass | pass | pass | not yet (behaviour: `tools/workbench.test.tsx`) | pass | open |
-| Projects | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`) | pass | open |
-| Agents | pass | pass | pass | not yet (behaviour: `App.test.tsx`) | pass | open |
+| Decoder | pass | pass | pass | pass: Ctrl+Enter applies the pane's transform and focus moves to the new pane; removing a pane returns focus to the one above (`tools/workbench.test.tsx`) | pass | open |
+| Comparer | pass | pass | pass | pass: N and P (or J and K) step through changes in the focused differences, with Previous and Next buttons and "Change 1 of 2" (`tools/workbench.test.tsx`) | pass | open |
+| Projects | pass | pass | pass | pass: each row's Open, Restore and Delete is named by its project; the delete confirmation takes focus, Enter deletes once the name matches, Esc backs out (`Projects.test.tsx`) | pass | open |
+| Agents | pass | pass | pass | pass: a Copy for each snippet that says whether it worked; Share and Stop sharing hand focus to each other (`App.test.tsx`) | pass | open |
 | Kiro panel | pass | n/a (panel) | pass (opened with Ctrl+L in the walk) | Ctrl+L opens and closes it (`App.test.tsx`); edge resize (`ui/design.test.tsx`) | pass (code read) | open |
-| Settings | pass | pass | pass | pass: General controls (`ui/design.test.tsx`), sections without a project (`Projects.test.tsx`) | pass | open |
+| Settings | pass | pass | pass | pass: General controls (`ui/design.test.tsx`), sections without a project (`Projects.test.tsx`), Tool bar reorder, hide and restore with focus kept (`views/settings/Settings.test.tsx`) | pass | open |
 
 "Not yet" in Keyboard use means the screen's behaviour has tests that click, and the audit shows
 every control can be reached, but no test drives its main actions from the keyboard yet.

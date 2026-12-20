@@ -48,6 +48,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   const [allowPrivate, setAllowPrivate] = useState(false);
   const [note, setNote] = useState("");
   const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
 
   // Check-URL form state
@@ -95,6 +96,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   const handleAddSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setAddError(null);
+    setAdded(null);
 
     const trimmedPort = portText.trim();
     let parsedPort: number | null = null;
@@ -134,6 +136,9 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
       setPathPrefix("");
       setAllowPrivate(false);
       setNote("");
+      // Ready for the next rule: the form stays, focus goes back to its host.
+      setAdded(`${rule.action === "include" ? "Included" : "Excluded"} ${rule.host}.`);
+      document.getElementById("scope-host")?.focus();
     } catch (err: unknown) {
       if (!mountedRef.current) return;
       setAddError(formatError(err));
@@ -275,6 +280,9 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
             onSubmit={(e) => void handleAddSubmit(e)}
             noValidate
           >
+            <p className="sr-only" role="status">
+              {added ?? ""}
+            </p>
             {addError !== null && (
               <div className="notice notice-error section-alert" role="alert">
                 <span

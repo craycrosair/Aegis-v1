@@ -15,7 +15,8 @@ export type ShortcutId =
   | "sheet"
   | "close"
   | "rowmenu"
-  | "run";
+  | "run"
+  | "change";
 
 export interface Shortcut {
   id: ShortcutId;
@@ -33,7 +34,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "back", keys: ["Alt ←"], label: "Go back to the previous tool", group: "Navigation" },
   { id: "kiro", keys: ["Ctrl L"], label: "Open or close Kiro", group: "Panels", inFields: true },
   { id: "close", keys: ["Esc"], label: "Close the open dialog, menu or panel", group: "Panels", inFields: true },
-  { id: "run", keys: ["Ctrl Enter"], label: "Send or start: the open tool's main action (Repeater, Intercept, Intruder, Crawl, Sequencer)", group: "Tools", inFields: true },
+  { id: "run", keys: ["Ctrl Enter"], label: "Run the open tool's main action: send, forward, start, save or apply (Repeater, Intercept, Intruder, Crawl, Sequencer, WebSocket replay, Match and replace, Organizer, Decoder)", group: "Tools", inFields: true },
+  { id: "change", keys: ["N", "P"], label: "Next or previous change, with the Comparer differences focused", group: "Tools" },
   { id: "rowmenu", keys: ["Shift F10", "Menu"], label: "Actions for the selected row (HTTP history, Logger)", group: "Tables" },
   { id: "sheet", keys: ["Ctrl /", "F1"], label: "Show keyboard shortcuts", group: "Help", inFields: true },
 ];

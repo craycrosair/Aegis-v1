@@ -15,6 +15,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState } from "../ui/primitives";
 import { messageText } from "./HistoryView";
 import { formatBytes } from "./text";
+import { primaryActionKey } from "../ui/primaryAction";
 import "./workbench.css";
 
 /** The engine's limits, so the form can say so before it asks. */
@@ -552,7 +553,14 @@ export function AccessView(props: {
   const flagged = report?.report.rows.reduce((n, r) => n + r.cells.filter((c) => needsCheck(c.verdict)).length, 0) ?? 0;
 
   return (
-    <div className="view-container view-container-wide workbench access-view">
+    <div
+      className="view-container view-container-wide workbench access-view"
+      onKeyDown={(e) => {
+        // Inside a role or request form, Enter belongs to that form.
+        if ((e.target as HTMLElement).closest("form") !== null) return;
+        primaryActionKey(() => void run(), !running && runProblem === null)(e);
+      }}
+    >
       <header className="view-header">
         <div>
           <h1>Access</h1>
