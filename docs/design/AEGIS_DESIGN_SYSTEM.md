@@ -132,6 +132,9 @@ sub-tab and the open Kiro panel.
   Organizer | Decoder, Comparer | Projects, Agents, Settings. Dividers mark the stages.
 - The tool bar is one tab stop. The arrow keys, Home and End move along it, skipping
   disabled tools.
+- Ctrl+Enter runs the open tool's main action from the field being edited: Send in Repeater,
+  Forward in Intercept, Start attack, Start crawl and Start collection (`ui/primaryAction.ts`).
+  It does nothing while that action is already running or the form is incomplete.
 - Ctrl+1 to Ctrl+9 open the first nine tools. Ctrl+, opens Settings. Alt+Left returns to the
   previous tool.
 - Every tool view has exactly one `h1`. The Target site map has a visually hidden one. A unit

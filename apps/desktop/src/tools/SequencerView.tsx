@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
+import { primaryActionKey } from "../ui/primaryAction";
 import { useCallback, useMemo, useState } from "react";
 import { formatError } from "../App";
 import { sequencerCancel, sequencerRun } from "../api";
@@ -108,7 +109,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
   }, [report]);
 
   return (
-    <div className="sequencer-view">
+    <div className="sequencer-view" onKeyDown={primaryActionKey(() => void run(), !busy && problem === null)}>
       <header className="view-header">
         <h1>Sequencer</h1>
         <p className="view-sub">

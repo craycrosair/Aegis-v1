@@ -41,13 +41,13 @@ a row menu open (`tools/tools.test.tsx`).
 | Dashboard | pass | pass | pass | not yet (live panels: `Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
 | Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
 | Target: scope | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |
-| Proxy: intercept, history, match and replace, settings | pass | pass | pass | HTTP history rows: pass, sent from the row menu by Shift+F10 and the Menu key (`tools/tools.test.tsx`); other sub-tabs not yet | pass (code read) | open |
-| Crawl | pass | pass | pass | not yet | pass (code read) | open |
-| Repeater | pass | pass | pass | not yet (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Intruder | pass | pass | pass | not yet (behaviour: `IntruderView.test.tsx`) | pass (code read) | open |
+| Proxy: intercept, history, match and replace, settings | pass | pass | pass | Intercept: Ctrl+Enter forwards from the editor; HTTP history rows: sent from the row menu by Shift+F10 and the Menu key (`tools/tools.test.tsx`); match and replace and settings not yet | pass (code read) | open |
+| Crawl | pass | pass | pass | pass: Ctrl+Enter starts a crawl from the seed field, once (`tools/primaryAction.test.tsx`) | pass (code read) | open |
+| Repeater | pass | pass | pass | pass: Ctrl+Enter sends from the editor (`tools/tools.test.tsx`) | pass (code read) | open |
+| Intruder | pass | pass | pass | pass: Ctrl+Enter starts the attack or says what is missing (`tools/primaryAction.test.tsx`) | pass (code read) | open |
 | Access | pass | pass | pass | not yet (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
 | Session | pass | pass | pass | not yet (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
-| Sequencer | pass | pass | pass | not yet | pass (code read) | open |
+| Sequencer | pass | pass | pass | pass: Ctrl+Enter starts a collection once the form is complete (`tools/primaryAction.test.tsx`) | pass (code read) | open |
 | Scanner | pass | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
 | Logger | pass | pass | pass | pass for row actions (same table and menu as HTTP history) | pass (code read) | open |
 | Organizer | pass | pass | pass | not yet | pass (code read) | open |

@@ -297,6 +297,13 @@ describe("InterceptView", () => {
     await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
   });
 
+  it("forwards with Ctrl+Enter from the editor", async () => {
+    setup();
+    const editor = await screen.findByRole("textbox", { name: "Held message" });
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+  });
+
   it("sends an edited message with the length updated", async () => {
     setup();
     const editor = await screen.findByRole("textbox", { name: "Held message" });
@@ -514,6 +521,10 @@ describe("RepeaterView", () => {
     );
     expect((await screen.findByRole("status")).textContent).toContain("HTTP/1.1 404");
     expect(screen.getByLabelText("Response").textContent).toContain("nope");
+
+    // Ctrl+Enter in the editor sends again without reaching for the button.
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(repeaterSend).toHaveBeenCalledTimes(2));
   });
 });
 

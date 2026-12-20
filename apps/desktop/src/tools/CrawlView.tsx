@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
+import { primaryActionKey } from "../ui/primaryAction";
 import { useCallback, useMemo, useState } from "react";
 import { formatError } from "../App";
 import { crawlCancel, crawlRun } from "../api";
@@ -68,7 +69,7 @@ export function CrawlView(props: { projectId: ProjectId }) {
   }, [report]);
 
   return (
-    <div className="crawl-view">
+    <div className="crawl-view" onKeyDown={primaryActionKey(() => void run(), !busy)}>
       <header className="view-header">
         <h1>Crawl</h1>
         <p className="view-sub">

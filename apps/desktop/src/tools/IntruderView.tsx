@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
+import { primaryActionKey } from "../ui/primaryAction";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { formatError } from "../App";
 import { intruderCancel, intruderPreview, intruderRun } from "../api";
@@ -224,7 +225,7 @@ export function IntruderView(props: {
   }, [props.projectId]);
 
   return (
-    <div className="view-container view-container-wide">
+    <div className="view-container view-container-wide" onKeyDown={primaryActionKey(() => void onRun(), !running)}>
       <header className="view-header">
         <h1>Intruder</h1>
         <p className="view-sub">

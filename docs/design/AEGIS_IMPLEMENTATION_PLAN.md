@@ -48,9 +48,10 @@ Built on `claude/project-thread-rweytu`, which is based on `claude/project-threa
 | A1–A4 | Met |
 | B1, B2, B4, B5 | Met |
 | B3 | Met. Shift+F10, the Menu key and right-click open a row's menu in HTTP history and Logger. |
-| C1–C8 | Met. C2's history search opens History with the words typed; inline matches wait on E3. |
+| C1–C8 | Met. C2's history search opens History with the words typed, and lists up to 5 matches inline (E3). |
 | D1, D2, D3, D4 | Met. D3 is checked by walking every tool in `Projects.test.tsx`. |
-| E1–E4 | Proposed only (the feature thread owns E1–E3) |
+| E1–E3 | Done by the feature thread on 20 December (`5a42adc`): Intercept's empty state starts the proxy and the oldest held message is shown first; the native window opens in the Night background and follows the theme; Ctrl+K lists up to 5 HTTP history matches. |
+| E4 | Not started (customisable tool order and hidden tools) |
 
 ## Acceptance criteria
 
