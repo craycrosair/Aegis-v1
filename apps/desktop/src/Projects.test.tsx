@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import {
+  projectSummary,
   agentBridgeStatus,
   appInfo,
   browserOpen,
@@ -81,6 +82,7 @@ vi.mock("./api", () => ({
     Promise.resolve({ state: "unlocked", protection: "keyring", fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
   ),
   browserOpen: vi.fn(() => Promise.resolve([])),
+  projectSummary: vi.fn(() => Promise.reject({ code: "internal", message: "not mocked" })),
   caStatus: vi.fn(() =>
     Promise.resolve({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
   ),
@@ -888,8 +890,11 @@ describe("Projects and Scope UI", () => {
       mockProjectOpen.mockResolvedValue(withTarget());
       render(<App />);
       await continueWith("Alpha");
+      vi.mocked(projectSummary).mockResolvedValue({ ...withTarget(), history_count: 1204 });
       fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
       const latest = await screen.findByRole("list", { name: "Newest exchanges first" });
+      // The count comes from the read-only summary, not the figure read at open time.
+      expect(await screen.findByText(`${(1204).toLocaleString()} recorded`)).toBeTruthy();
       expect(within(latest).getByText("POST")).toBeTruthy();
       expect(within(latest).getByText("/login")).toBeTruthy();
       expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");

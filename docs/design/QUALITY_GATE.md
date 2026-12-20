@@ -37,7 +37,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
 | Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
 | Start screen | pass | pass | pass | not yet (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
-| Dashboard and checklist | pass | pass | pass | pass: checklist hide and tick from state (`ui/design.test.tsx`) | pass: steps tick from project state | open |
+| Dashboard | pass | pass | pass | not yet (live panels: `Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
 | Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
 | Target: scope | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |
 | Proxy: intercept, history, match and replace, settings | pass | pass | pass | HTTP history rows: pass, sent from the row menu by Shift+F10 and the Menu key (`tools/tools.test.tsx`); other sub-tabs not yet | pass (code read) | open |

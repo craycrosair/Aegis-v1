@@ -3,10 +3,10 @@
 //
 // The Dashboard's live view of one engagement: the newest traffic, the
 // findings and the scope. Everything shown comes from the engine
-// (history_query, scan_findings and the project's own rules) and refreshes
+// (history_query, project_summary, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
 import { useEffect, useRef, useState } from "react";
-import { historyQuery, scanFindings } from "../api";
+import { historyQuery, projectSummary, scanFindings } from "../api";
 import { formatError } from "../App";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { ProjectDetail } from "../bindings/ProjectDetail";
@@ -83,6 +83,9 @@ export function EngagementPanels(props: {
   const id = detail.project.id;
   const traffic = usePoll(() => historyQuery(id, EVERYTHING, null, LATEST_ROWS).then((p) => p.rows), TRAFFIC_POLL_MS, id);
   const findings = usePoll(() => scanFindings(id), FINDINGS_POLL_MS, id);
+  // The recorded count, read without reopening the project.
+  const summary = usePoll(() => projectSummary(id), TRAFFIC_POLL_MS, id);
+  const recorded = summary.status === "ready" ? summary.data.history_count : detail.history_count;
   const rows = traffic.status === "ready" ? traffic.data : null;
   const issues = findings.status === "ready" ? findings.data : null;
   const includes = detail.rules.filter((r) => r.rule.action === "include");
@@ -94,6 +97,9 @@ export function EngagementPanels(props: {
         <section className="engagement-card" aria-labelledby="eng-traffic">
           <header>
             <h2 id="eng-traffic">Latest traffic</h2>
+            <span className="eng-count muted">
+              {recorded.toLocaleString()} recorded
+            </span>
             <button type="button" className="btn-link" onClick={actions.openHistory}>
               HTTP history
             </button>

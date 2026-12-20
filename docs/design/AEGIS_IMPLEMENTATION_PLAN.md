@@ -27,7 +27,7 @@ use tokens.
 | | C5 Status bar: scope summary and Kiro approvals | — | design |
 | | C6 "Send to" failures shown as toasts | B2 | design |
 | | C7 Settings reachable without a project; General section with real controls | B1 | design |
-| | C8 Guidance layer: `Hint` follows the setting; Dashboard "First engagement" checklist | B1 | design |
+| | C8 Guidance layer: `Hint` follows the setting (the checklist was removed on 20 December; see the design philosophy) | B1 | design |
 | D. Screens | D1 Scanner: keyboard table, severity chips, exchange evidence inline, confirm before clearing | B3, B5 | design, small change in a feature panel |
 | | D2 History and site map: Send to menu | B3 | design, small change in a feature panel |
 | | D3 One `h1` per tool | — | design |
@@ -74,7 +74,7 @@ Kali checks are deferred by the user (15 December) until the app is useful to pe
 | C5 | The status bar names the include-rule and exclude-rule counts, or says "no targets yet" when there is no include rule | U |
 | C6 | A failed Send to shows an error toast and stays on the current tool | U |
 | C7 | Settings opens with no project and shows only the app-wide sections (General, Kiro, Security, Integrations, About); the project sections appear once a project is open | U |
-| C8 | With guidance off no `Hint` renders and every control is still present; the checklist ticks from real state | U |
+| C8 | With guidance off no `Hint` renders and every control is still present; no setup checklist or wizard exists | U |
 | D1 | Scanner rows are reachable and selectable by keyboard; the detail pane shows the finding's exchange when it has one; Clear asks first | U |
 | D2 | History and site map show Send to Repeater plus one Send to menu; every action still reachable by keyboard | U |
 | D3 | Each tool's first heading is a single `h1` | U |

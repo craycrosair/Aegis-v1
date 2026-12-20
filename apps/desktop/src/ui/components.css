@@ -420,3 +420,105 @@
     animation: none;
   }
 }
+
+/* ---------- Dashboard: live engagement panels ---------- */
+.engagement-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  margin-bottom: var(--space-6);
+}
+
+.engagement-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.engagement-card > header {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.engagement-card > header h2 {
+  font-size: var(--text-md);
+  margin: 0;
+}
+
+.engagement-card > header .btn-link { margin-left: auto; }
+.eng-count { font-size: var(--text-xs); }
+
+.engagement-card > p { font-size: var(--text-sm); margin: 0; }
+
+.eng-list {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eng-list li {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  font-size: var(--text-sm);
+  gap: var(--space-2);
+  min-height: var(--row-height);
+  min-width: 0;
+}
+
+.eng-list li:first-child { border-top: 0; }
+
+.eng-method {
+  color: var(--syn-method);
+  flex: 0 0 52px;
+  font-size: var(--text-xs);
+}
+
+.eng-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eng-status { font-size: var(--text-xs); }
+.eng-status.is-warn { color: var(--caution-text); }
+.eng-status.is-error { color: var(--text-error); }
+
+.eng-severity {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(4, 1fr);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eng-severity li {
+  background: var(--bg-raised);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-xs);
+  padding: var(--space-2);
+}
+
+.eng-severity-count {
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.eng-severity li.sev-high .eng-severity-count { color: var(--sev-high); }
+.eng-severity li.sev-medium .eng-severity-count { color: var(--sev-medium); }
+.eng-severity li.sev-low .eng-severity-count { color: var(--sev-low); }
+.eng-severity li.sev-info .eng-severity-count { color: var(--sev-info); }

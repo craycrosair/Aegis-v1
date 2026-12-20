@@ -7,7 +7,7 @@ Comparer). Shared components live in `apps/desktop/src/ui/`.
 
 The Day theme, density, the severity, diff and highlight tokens, contrast for both themes, and
 the shell components added in December 2026 (preferences, toasts, menu, shortcut sheet,
-grouped palette, checklist, Kiro panel edge) are documented in
+grouped palette, Kiro panel edge) are documented in
 [`docs/design/AEGIS_DESIGN_SYSTEM.md`](../design/AEGIS_DESIGN_SYSTEM.md). Everything below
 still holds; the contrast table below is for Night.
 

@@ -79,8 +79,6 @@ change to D19:
   There is no separate professional UI.
 - **Guided** is the *Guidance* layer over the same screens, on by default for a new install
   and switched in Settings, General or from the palette. It adds and never removes:
-  - a "First engagement" checklist on the Dashboard whose steps tick themselves from real
-    project state (scope set, proxy running, traffic recorded, findings reviewed);
   - the `Hint` explanations beside controls;
   - concept notes in empty states and in Kiro's suggestions;
   - helpful error explanations, which are shown whatever the setting.
@@ -120,3 +118,37 @@ From the mandate, made testable:
 - Errors: what failed, where, and what to do ("The proxy could not start: port 8080 is in use.
   Try 8081.").
 - Numbers carry units and are honest about estimates.
+
+## Decisions of 20 December 2026: a flow that just happens
+
+The user tried 0.10.0 and asked for three things: remove the fake examples, remove the setup
+steps, and make the transitions smoother. They also gave the design full creative freedom, with
+Claude, Apple and Google products as the bar. These decisions follow from that.
+
+1. **No sample data anywhere.** A field is empty until the operator fills it. No placeholder
+   shows a host, a URL, a request, a token, a cookie or a name, because a reader can mistake one
+   for data that is already there. A placeholder may only instruct ("Search URLs, headers and
+   bodies"), and any format help goes under the field as a hint. Sequencer no longer starts
+   with a request; it says it needs one.
+2. **No setup steps.** The three-step wizard and the first-engagement checklist are gone. The
+   start screen is one form: a project name and the first target in one field, which takes a
+   host, an address or a URL, with `*.` for subdomains (`ui/target.ts`). Start creates both and
+   lands on HTTP history. A project with no target lands on its scope. An opened project goes
+   where it was left, or to its traffic.
+3. **The proxy starts itself.** Once a project has a target, the proxy starts on 127.0.0.1:8080.
+   It does this once per project per session, so a proxy stopped by hand stays stopped. If it
+   can't start, a notice says why and where to change the port.
+4. **The certificate is offered when it matters.** While the proxy runs without a usable
+   certificate, the traffic screens and the Dashboard offer **Create certificate**, kept in the
+   desktop keyring, or **Unlock**. The passphrase route stays in Proxy settings. Nothing asks
+   for it before then.
+5. **Land on live traffic.** Empty history offers **Open Chromium** or **Open Firefox** through
+   the proxy, on the first target, so the next thing the operator sees is their own requests
+   arriving.
+6. **The Dashboard is live, not a guide.** It shows the newest traffic, the recorded count
+   (`project_summary`), findings by severity and the scope, read from the engine while it is
+   open. It holds no "next step" and no ticks.
+7. **Motion explains a change and nothing else.** The workspace after the start screen, each
+   tool as it is shown, the Kiro panel, first results and notices enter over 160 ms with a 4 px
+   rise. Motion tokens go to zero under reduced motion, and every entrance is switched off there
+   as well.

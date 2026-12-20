@@ -12,7 +12,7 @@ ui/                      Icon, primitives (Hint, EmptyState, Tabs, SplitPane),
                          DataTable, HttpView, CommandPalette
 kiro/                    mascot.ts (paths), KiroMascot, KiroPanel, AiModelsManager,
                          context.tsx (what is open, for Kiro), kiro.css
-views/                   StartView, OnboardingView (project wizard), Overview
+views/                   StartView (one form: name and first target), Overview
                          (Dashboard), Scope (Target), Settings, Projects, Agents
 tools/                   Proxy, Intercept, History, Repeater, Access, Intruder, Scanner, Crawl, Sequencer, Decoder, Comparer, Organizer,
                          codec.ts and diff.ts (pure, unit-tested)
@@ -28,9 +28,10 @@ guards).
 ### Start-up (D20)
 
 After the launch screen, `StartView` offers: continue with the last project, open
-any other project, create a new one (the three-step wizard: name, first target,
-check a URL), or continue without a project. Starting a project lands on the
-Target tab. Nothing opens a project without the operator choosing it. Decoder,
+any other project, create a new one (one form: a name and the first target), or
+continue without a project. A new project with a target lands on HTTP history and
+its proxy starts by itself; one without a target lands on its scope. An opened
+project goes where it was left, or to its traffic. Nothing opens a project without the operator choosing it. Decoder,
 Comparer and Agents work without a project; the other tool tabs are disabled
 until one is open.
 
