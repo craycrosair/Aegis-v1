@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState } from "react";
 import { formatError } from "../App";
-import { historyExport, historyImport, type TrafficFormat } from "../api";
+import { historyExportSave, historyImport, type TrafficFormat } from "../api";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
 import type { ProjectId } from "../bindings/ProjectId";
 
@@ -18,23 +18,6 @@ export function importSummary(r: HistoryImportReport): string {
   let line = `Imported ${r.imported} ${noun} from ${r.format}, ${r.in_scope} in scope.`;
   if (r.skipped > 0) line += ` ${r.skipped} left out.`;
   return line;
-}
-
-/** The file an export is saved as. */
-export function exportFileName(format: TrafficFormat, count: number): string {
-  const ext = format === "har" ? "har" : "xml";
-  return `aegis-traffic-${count}.${ext}`;
-}
-
-function download(text: string, name: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }
 
 /**
@@ -86,11 +69,11 @@ export function TrafficTransfer(props: {
     }
     setBusy(true);
     try {
-      const text = await historyExport(props.projectId, format, props.shownIds);
-      const type = format === "har" ? "application/json" : "application/xml";
-      download(text, exportFileName(format, props.shownIds.length), type);
-      const noun = props.shownIds.length === 1 ? "exchange" : "exchanges";
-      setMessage(`Exported ${props.shownIds.length} ${noun} as ${format === "har" ? "HAR" : "Burp XML"}.`);
+      const path = await historyExportSave(props.projectId, format, props.shownIds);
+      if (path !== null) {
+        const noun = props.shownIds.length === 1 ? "exchange" : "exchanges";
+        setMessage(`Saved ${props.shownIds.length} ${noun} as ${format === "har" ? "HAR" : "Burp XML"} to ${path}`);
+      }
     } catch (err: unknown) {
       setProblem(formatError(err));
     } finally {

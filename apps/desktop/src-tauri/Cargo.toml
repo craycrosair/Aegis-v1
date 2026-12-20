@@ -19,6 +19,9 @@ aegis-ipc.workspace = true
 aegis-model.workspace = true
 rustix.workspace = true
 tauri = { version = "2", features = [] }
+# The native GTK save dialog for exports, called from Rust only. Not a Tauri
+# plugin, so it adds no command the window can call.
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

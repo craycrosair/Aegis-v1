@@ -53,7 +53,8 @@ EXTERNAL = {
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
     "aegis-core": "base64 quick-xml serde serde_json sha2 tempfile tokio tracing",
-    "aegis-desktop": "rustix serde_json tauri tauri-build tempfile thiserror tokio"
+    # rfd: the native GTK save dialog for exports, called from Rust only (no Tauri plugin).
+    "aegis-desktop": "rustix serde_json rfd tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
     "aegis-http": "brotli-decompressor flate2 proptest thiserror tokio",
     "aegis-ipc": "serde serde_json thiserror tokio",

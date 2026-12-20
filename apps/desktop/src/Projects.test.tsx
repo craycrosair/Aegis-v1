@@ -52,7 +52,7 @@ vi.mock("./api", () => ({
     }),
   ),
   scanCancel: vi.fn(() => Promise.resolve()),
-  scanReport: vi.fn(() => Promise.resolve("<!doctype html>")),
+  scanReportSave: vi.fn(() => Promise.resolve("/tmp/aegis-report.html")),
   sequencerRun: vi.fn(() =>
     Promise.resolve({ collected: 0, errors: 0, sample: [], analysis: null, verdict: "", truncated: false }),
   ),

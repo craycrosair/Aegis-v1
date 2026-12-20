@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scanActive, scanFindings, scanPassive } from "../api";
+import { scanActive, scanFindings, scanPassive, scanReportSave } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import { ScannerView, activeSummary } from "./ScannerView";
@@ -13,7 +13,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
-  scanReport: vi.fn(),
+  scanReportSave: vi.fn(),
 }));
 
 const row: HistoryRow = {
@@ -107,5 +107,31 @@ describe("ScannerView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
     await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined));
     await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
+  });
+
+  it("saves a report where the operator chooses and says where it went", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      {
+        id: 1,
+        kind: "reflected-input",
+        severity: "high",
+        confidence: "firm",
+        title: "Input reflected",
+        detail: "d",
+        remediation: "r",
+        host: "lab.test",
+        path: "/s",
+        exchange_id: 42,
+        evidence: null,
+        created_at: 0,
+      },
+    ]);
+    vi.mocked(scanReportSave).mockResolvedValue("/home/tester/aegis-report-lab.html");
+    render(<ScannerView projectId="p1" projectName="Lab" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Export HTML" }));
+    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "Lab", "html"));
+    expect(
+      (await screen.findByText("Saved the report to /home/tester/aegis-report-lab.html")).textContent,
+    ).toBeTruthy();
   });
 });
