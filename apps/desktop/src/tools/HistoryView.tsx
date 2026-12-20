@@ -35,6 +35,7 @@ import { useReportFocus } from "../kiro/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
 import { TrafficTransfer } from "./TrafficTransfer";
+import { WsMessages } from "./WsMessages";
 
 const PAGE_SIZE = 200;
 const LIVE_POLL_MS = 2000;
@@ -620,6 +621,8 @@ export function ExchangeDetail(props: {
     tabs.push({ id: "original-request", label: "Request as received" });
   if (view.original_response !== null)
     tabs.push({ id: "original-response", label: "Response as received" });
+  // A request that switched to WebSocket has its messages recorded with it.
+  if (view.row.status === 101) tabs.push({ id: "websocket", label: "WebSocket" });
   tabs.push({ id: "notes", label: "Notes" });
   const [tab, setTab] = useState("request");
   const active = tabs.some((t) => t.id === tab) ? tab : "request";
@@ -671,6 +674,9 @@ export function ExchangeDetail(props: {
         <div className="panel-body">
           <HttpView raw={view.original_response} label="Response as received" />
         </div>
+      )}
+      {active === "websocket" && (
+        <WsMessages key={`w${view.row.id}`} projectId={props.projectId} exchangeId={view.row.id} />
       )}
       {active === "notes" && (
         <AnnotationPanel

@@ -841,6 +841,74 @@ pub struct CrawlReport {
     pub findings: Vec<ScanIssue>,
 }
 
+/// A WebSocket message's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WsMessageKind {
+    Text,
+    Binary,
+    Close,
+    Ping,
+    Pong,
+}
+
+/// One WebSocket message recorded on an upgraded connection.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct WsMessageView {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// Browser to server when true, server to browser when false.
+    pub from_client: bool,
+    pub kind: WsMessageKind,
+    /// The payload as text, when it is valid UTF-8 (Close frames: the reason).
+    pub text: Option<String>,
+    /// The payload as Base64, when it is not valid UTF-8.
+    pub base64: Option<String>,
+    /// A Close frame's status code.
+    pub close_code: Option<u16>,
+    /// The payload's full size in bytes.
+    #[ts(type = "number")]
+    pub size: u64,
+    /// Bytes kept; less than `size` when the message was cut.
+    #[ts(type = "number")]
+    pub kept: u64,
+    pub truncated: bool,
+    /// Sent compressed (permessage-deflate).
+    pub compressed: bool,
+    /// Compressed, and could not be inflated: the bytes are the compressed ones.
+    pub inflate_failed: bool,
+    /// Messages in this direction seen just before this one but not recorded.
+    pub lost_before: u32,
+    #[ts(type = "number")]
+    pub at: i64,
+}
+
+impl std::fmt::Debug for WsMessageView {
+    // Payloads can carry session tokens; keep them out of logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsMessageView")
+            .field("id", &self.id)
+            .field("from_client", &self.from_client)
+            .field("kind", &self.kind)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A page of one exchange's WebSocket messages, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct WsMessagePage {
+    pub messages: Vec<WsMessageView>,
+    /// Pass back as `after` for the next page; absent on the last page.
+    #[ts(type = "number | null")]
+    pub next: Option<i64>,
+    /// Messages recorded for the exchange in all.
+    #[ts(type = "number")]
+    pub total: i64,
+}
+
 /// What a traffic import (HAR or Burp saved items) recorded. Imported
 /// exchanges are history only: nothing was sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

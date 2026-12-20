@@ -16,7 +16,7 @@ use aegis_model::{
     ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage,
 };
 use tauri::State;
 
@@ -761,6 +761,19 @@ pub(crate) async fn history_export(
     format: String,
 ) -> Result<String, AegisError> {
     aegis.history_export(&id, exchange_ids, format).await
+}
+
+/// The WebSocket messages recorded on the connection an exchange upgraded
+/// to, oldest first, after the message id `after`.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ws_messages(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+    after: Option<i64>,
+    limit: u32,
+) -> Result<WsMessagePage, AegisError> {
+    aegis.ws_messages(&id, exchange_id, after, limit).await
 }
 
 /// Builds a scan report (the findings and a host summary) as HTML or XML text,

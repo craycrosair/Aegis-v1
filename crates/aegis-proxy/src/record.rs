@@ -129,6 +129,56 @@ pub trait Recorder: Send + Sync {
     fn begin(&self, request: RecordedRequest) -> RecordFuture<'_, i64>;
     /// Adds the response, or the reason there is none.
     fn complete(&self, id: i64, response: RecordedResponse) -> RecordFuture<'_, ()>;
+    /// Adds one WebSocket message to the exchange that upgraded to it. A
+    /// recorder that keeps no WebSocket messages accepts and drops them.
+    fn ws_message(&self, _exchange_id: i64, _message: RecordedWsMessage) -> RecordFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    /// The WebSocket connection ended: how many messages were recorded and
+    /// how many were seen but not recorded.
+    fn ws_finished(&self, _exchange_id: i64, _summary: WsSummary) -> RecordFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// What one WebSocket connection's recording came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WsSummary {
+    pub recorded: u64,
+    /// Seen but not recorded: history fell behind, or the connection passed
+    /// its recording limits.
+    pub not_recorded: u64,
+    /// One direction stopped parsing as WebSocket, so its later messages
+    /// were forwarded but not read.
+    pub unreadable: bool,
+}
+
+/// One WebSocket message seen on an upgraded connection.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecordedWsMessage {
+    /// Browser to server when true, server to browser when false.
+    pub from_client: bool,
+    pub kind: aegis_http::WsKind,
+    pub data: Vec<u8>,
+    pub size: u64,
+    pub truncated: bool,
+    pub compressed: bool,
+    pub inflate_failed: bool,
+    /// Messages in this direction that were seen but not recorded just
+    /// before this one, because history fell behind.
+    pub lost_before: u32,
+    pub at: i64,
+}
+
+impl fmt::Debug for RecordedWsMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordedWsMessage")
+            .field("from_client", &self.from_client)
+            .field("kind", &self.kind)
+            .field("size", &self.size)
+            .field("kept", &self.data.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The media type of a `Content-Type` value, lower-cased, without parameters.

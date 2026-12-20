@@ -109,6 +109,7 @@ fn main() -> ExitCode {
             commands::history_exchange,
             commands::history_annotate,
             commands::history_tags,
+            commands::ws_messages,
             commands::history_export_save,
             commands::scan_report_save,
             commands::project_summary,

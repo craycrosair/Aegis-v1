@@ -66,8 +66,9 @@ impl Upstream {
 pub(crate) enum After {
     KeepAlive,
     Close,
-    /// The server switched protocols (WebSocket); carry bytes untouched.
-    Upgrade(Upstream),
+    /// The server switched protocols; carry bytes untouched, recording the
+    /// messages when it switched to WebSocket.
+    Upgrade(Upstream, Option<crate::ws::WsRecording>),
 }
 
 pub(crate) struct Exchange<'a> {
@@ -410,14 +411,19 @@ impl Exchange<'_> {
             let forwarded =
                 out.write_all(&response_head.raw).await.is_ok() && out.flush().await.is_ok();
             response.duration_ms = Some(elapsed_ms(started));
+            let recording = crate::ws::WsRecording::for_response(id, &response_head.headers);
             response.note = Some(
-                "switched protocols (WebSocket): carried through untouched; \
-                 its messages are not recorded"
-                    .to_owned(),
+                if recording.is_some() {
+                    "switched protocols (WebSocket): carried through untouched; \
+                     its messages are recorded with this exchange"
+                } else {
+                    "switched protocols: carried through untouched; not recorded"
+                }
+                .to_owned(),
             );
             self.finish(id, response).await;
             return match (forwarded, upstream.take()) {
-                (true, Some(up)) => After::Upgrade(up),
+                (true, Some(up)) => After::Upgrade(up, recording),
                 _ => After::Close,
             };
         }
@@ -733,10 +739,24 @@ pub(crate) async fn serve<S>(
         match exchange.run(&mut client, &mut write, head, &mut up).await {
             After::KeepAlive => {}
             After::Close => return,
-            After::Upgrade(upstream) => {
+            After::Upgrade(upstream, recording) => {
                 let (read, leftover) = client.into_parts();
                 let browser = Prefixed::new(leftover, read.unsplit(write));
-                crate::tunnel::bridge(browser, upstream.into_stream(), cancel).await;
+                match recording {
+                    Some(r) => {
+                        crate::ws::relay(
+                            browser,
+                            upstream.into_stream(),
+                            r,
+                            shared.recorder.clone(),
+                            cancel,
+                        )
+                        .await;
+                    }
+                    None => {
+                        crate::tunnel::bridge(browser, upstream.into_stream(), cancel).await;
+                    }
+                }
                 return;
             }
         }

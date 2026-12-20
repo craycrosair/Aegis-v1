@@ -21,7 +21,7 @@ Status words:
 | # | Research claim | Verdict | Evidence in the repository | Correction to the research |
 |---|---|---|---|---|
 | 1 | HTTPS interception over HTTP/1.1 and HTTP/2 | Implemented | `crates/aegis-proxy/src/h1.rs`, `h2.rs`, `certs.rs`, `tunnel.rs`; tests `crates/aegis-proxy/tests/proxy.rs` | none |
-| 2 | WebSockets "not described" | **Partial** | `h1.rs` `After::Upgrade` and the 101 branch: the upgrade is forwarded and bridged byte for byte, the handshake is recorded, frames are **not** parsed, recorded, intercepted or replayable (note text "its messages are not recorded") | Not missing: pass-through works; history, intercept and replay of messages are missing |
+| 2 | WebSockets "not described" | **Partial** | Recording built in B1 (20 Dec 2026): the relay forwards byte for byte and records every message in both directions, unmasked and inflated (`permessage-deflate`), under the upgrading exchange (`aegis-http/src/ws.rs`, `aegis-proxy/src/ws.rs`, History, WebSocket tab). Interception and replay of messages are not built | `crates/aegis-proxy/tests/proxy.rs` `websocket_messages_are_recorded_in_both_directions` |
 | 3 | Intercept, match and replace | Implemented | `aegis-proxy/src/intercept.rs`, `rewrite.rs`, `store/src/match_rule.rs`, `tools/InterceptView.tsx`, `MatchReplaceView.tsx` | none |
 | 4 | Repeater with variables | Implemented | `aegis-proxy/src/repeater.rs`, `core/src/environment.rs`, `store/src/environment.rs`, `tools/EnvironmentsPanel.tsx` | none |
 | 5 | Request groups and race sending | **Blocked** (B3) | Nothing in the tree; the single-packet HTTP/2 work was stopped by a platform safety check on 14 Dec 2026 | The research asks to "resolve the earlier safety stop". A safety stop is final and is not retried or worked around; B3 stays blocked (see §4) |
@@ -73,7 +73,7 @@ there. Order is by dependency, then by how often an ordinary engagement needs it
 | 2 | A2 | Wire the scanner UI (active on selection, Send to Scanner active, errors shown) | — | Built (cloud checks); Kali NOT RUN |
 | 3 | B5 | HAR and Burp saved-items XML import/export; Burp issues XML export | — | Built (cloud checks); Kali NOT RUN |
 | 4 | B2 | Session handling: cookie jar, session rules, login macros, validity checks | — | Implemented (unit, integration & frontend tests pass); Kali operator acceptance (R-04) pending |
-| 5 | B1 | WebSocket message recording, history and replay | — | Planned |
+| 5 | B1 | WebSocket message recording, history and replay | — | Recording and history built (cloud checks; Kali NOT RUN). Interception and replay next as B1b |
 | 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Planned |
 | 7 | B6 | Temporary project, project bundle export/import, start-up config | — | Planned |
 | 8 | B4 | Upstream proxy (HTTP/SOCKS5) through `aegis-net` | — | Planned; needs an ADR (new dial path) |
@@ -101,7 +101,7 @@ tester uses every day. C1 moves the same `Engine` behind a socket later.
 
 | Question | Answer |
 |---|---|
-| WebSockets in the code? | Pass-through only (row 2). |
+| WebSockets in the code? | Recorded since B1; interception and replay not yet (row 2). |
 | ADR-0038 | Accepted: option A, realised through the existing `Egress::service_call` path. |
 | ADR-0039 | Accepted: Wasmtime components, deny-by-default capabilities, no sockets. |
 | The single-packet safety stop | It was a platform safety check, not a design finding. It is not retried and no other route to the same code is attempted. B3 stays blocked; the research's "resolve the earlier safety stop" is declined. |

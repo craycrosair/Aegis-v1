@@ -295,7 +295,7 @@ fn a_version_1_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
              ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;
@@ -320,7 +320,7 @@ fn a_version_1_project_is_upgraded_in_place() {
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
 }
 
 #[test]
@@ -348,4 +348,56 @@ fn history_cursors_survive_a_round_trip_through_the_ui() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn websocket_messages_page_in_order_and_go_with_their_exchange() {
+    use aegis_store::{MAX_WS_PAYLOAD, StoredWsMessage, WsMessageKind};
+    let (_dir, _store, db) = open();
+    let id = db
+        .begin_exchange(&request("a.test", "/ws", None, "ws"))
+        .unwrap();
+    let message = |n: u8, from_client: bool| StoredWsMessage {
+        id: 0,
+        from_client,
+        kind: WsMessageKind::Text,
+        payload: vec![b'0' + n],
+        size: 1,
+        truncated: false,
+        compressed: n == 2,
+        inflate_failed: false,
+        lost_before: u32::from(n == 3),
+        at: i64::from(n),
+    };
+    for n in 0..5u8 {
+        db.add_ws_message(id, &message(n, n % 2 == 0)).unwrap();
+    }
+    let first = db.ws_messages(id, None, 3).unwrap();
+    assert_eq!(
+        first.iter().map(|m| m.payload.clone()).collect::<Vec<_>>(),
+        [b"0".to_vec(), b"1".to_vec(), b"2".to_vec()]
+    );
+    assert!(first[0].from_client && !first[1].from_client && first[2].compressed);
+    let rest = db.ws_messages(id, Some(first[2].id), 3).unwrap();
+    assert_eq!(rest.len(), 2);
+    assert_eq!(rest[0].lost_before, 1);
+    assert_eq!(db.ws_message_count(id).unwrap(), 5);
+
+    // A payload over the keep limit is cut and marked.
+    let mut big = message(9, true);
+    big.payload = vec![b'x'; MAX_WS_PAYLOAD + 10];
+    db.add_ws_message(id, &big).unwrap();
+    let last = db.ws_messages(id, Some(rest[1].id), 10).unwrap();
+    assert_eq!(last[0].payload.len(), MAX_WS_PAYLOAD);
+    assert!(last[0].truncated);
+
+    db.append_exchange_note(id, "WebSocket closed: 6 messages recorded")
+        .unwrap();
+    assert_eq!(
+        db.exchange_entry(id).unwrap().note.as_deref(),
+        Some("WebSocket closed: 6 messages recorded")
+    );
+
+    db.delete_exchange(id).unwrap();
+    assert_eq!(db.ws_message_count(id).unwrap(), 0);
 }

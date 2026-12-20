@@ -121,12 +121,27 @@ pub(crate) async fn serve(
         {
             After::KeepAlive => {}
             After::Close => return,
-            After::Upgrade(up) => {
+            After::Upgrade(up, recording) => {
                 let (read, leftover) = browser.into_parts();
                 let Ok(stream) = read.reunite(out) else {
                     return;
                 };
-                tunnel::bridge(Prefixed::new(leftover, stream), up.into_stream(), &cancel).await;
+                let browser = Prefixed::new(leftover, stream);
+                match recording {
+                    Some(r) => {
+                        crate::ws::relay(
+                            browser,
+                            up.into_stream(),
+                            r,
+                            shared.recorder.clone(),
+                            &cancel,
+                        )
+                        .await;
+                    }
+                    None => {
+                        tunnel::bridge(browser, up.into_stream(), &cancel).await;
+                    }
+                }
                 return;
             }
         }

@@ -5,6 +5,7 @@ import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
 import type { HistoryImportReport } from "./bindings/HistoryImportReport";
+import type { WsMessagePage } from "./bindings/WsMessagePage";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
@@ -333,6 +334,19 @@ export function scanReportSave(
  */
 export function projectSummary(id: ProjectId): Promise<ProjectDetail> {
   return invoke<ProjectDetail>("project_summary", { id });
+}
+
+/**
+ * The WebSocket messages recorded on the connection an exchange upgraded to,
+ * oldest first, after the message id `after`.
+ */
+export function wsMessages(
+  id: ProjectId,
+  exchangeId: number,
+  after: number | null,
+  limit: number,
+): Promise<WsMessagePage> {
+  return invoke<WsMessagePage>("ws_messages", { id, exchange_id: exchangeId, after, limit });
 }
 
 /** Traffic formats history reads and writes. */

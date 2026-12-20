@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "history_exchange",
         "history_annotate",
         "history_tags",
+        "ws_messages",
         "history_export_save",
         "scan_report_save",
         "project_summary",

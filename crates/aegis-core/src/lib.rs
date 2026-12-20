@@ -21,6 +21,7 @@ mod report;
 mod scan;
 mod sequencer;
 mod session;
+mod ws;
 
 use std::{
     collections::HashMap,

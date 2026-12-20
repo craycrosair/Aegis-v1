@@ -32,6 +32,7 @@ mod rewrite;
 mod sequencer;
 pub mod session;
 mod tunnel;
+mod ws;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -66,7 +67,8 @@ pub use passive::{
     Finding as PassiveFinding, MAX_PASSIVE_BODY, Observed as PassiveObserved, scan as passive_scan,
 };
 pub use record::{
-    BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder,
+    BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse,
+    RecordedWsMessage, Recorder, WsSummary,
 };
 pub use rewrite::{
     MAX_PATTERN_BYTES, MAX_REPLACEMENT_BYTES, MAX_RULES, RewriteRule, RewriteTarget, Rewriter,
@@ -75,6 +77,7 @@ pub use rewrite::{
 pub use sequencer::{
     Analysis as TokenAnalysisRaw, Extractor as TokenExtractor, analyze as analyze_tokens,
 };
+pub use ws::WS_KEEP;
 
 /// True when a failure only means the scope changed since the connection was
 /// decided: the browser is then closed on quietly and its retry is decided

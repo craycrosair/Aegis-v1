@@ -16,6 +16,7 @@ mod scan;
 mod session;
 mod sitemap;
 mod store;
+mod ws;
 
 pub use access::{
     AccessRole, MAX_HEADER_NAME_BYTES, MAX_HEADER_VALUE_BYTES, MAX_ROLE_HEADERS,
@@ -48,6 +49,7 @@ pub use session::{
 };
 pub use sitemap::MAX_SITE_MAP_ENTRIES;
 pub use store::{AuditActor, AuditEntry, AuditEvent, AuditOutcome, Store};
+pub use ws::{MAX_WS_PAGE, MAX_WS_PAYLOAD, StoredWsMessage, WsMessageKind};
 
 #[cfg(test)]
 mod tests {

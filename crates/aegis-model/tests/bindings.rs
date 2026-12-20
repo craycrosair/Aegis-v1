@@ -24,12 +24,13 @@ use aegis_model::{
     ScanError, ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
     SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
     SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    WsMessageKind, WsMessagePage, WsMessageView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 97], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 100], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -177,6 +178,9 @@ fn generate_bindings() -> Result<[(&'static str, String); 97], ts_rs::ExportErro
             MacroStepOutcome::export_to_string(&cfg)?,
         ),
         ("MacroRunReport.ts", MacroRunReport::export_to_string(&cfg)?),
+        ("WsMessageKind.ts", WsMessageKind::export_to_string(&cfg)?),
+        ("WsMessagePage.ts", WsMessagePage::export_to_string(&cfg)?),
+        ("WsMessageView.ts", WsMessageView::export_to_string(&cfg)?),
     ])
 }
 

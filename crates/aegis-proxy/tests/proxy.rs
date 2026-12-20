@@ -324,6 +324,79 @@ async fn websocket_upgrades_are_carried_through() {
 }
 
 #[tokio::test]
+async fn websocket_messages_are_recorded_in_both_directions() {
+    let origins = Origins::new();
+    // The origin echoes what it receives after the upgrade.
+    let origin = h1_origin(None, |_| {
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+            .to_vec()
+    })
+    .await;
+    let running = start(&origins, &["a.test"], true).await;
+    let mut stream = dial(running.proxy.address()).await;
+    let port = origin.port;
+    stream
+        .write_all(
+            format!(
+                "GET http://a.test:{port}/ws HTTP/1.1\r\nHost: a.test:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        assert_eq!(stream.read(&mut byte).await.unwrap(), 1);
+        head.push(byte[0]);
+    }
+    // A masked text frame, as a browser sends it.
+    let payload = b"{\"op\":\"hello\"}";
+    let key = [0x11, 0x22, 0x33, 0x44];
+    let mut frame = vec![0x81, 0x80 | u8::try_from(payload.len()).unwrap()];
+    frame.extend_from_slice(&key);
+    frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i % 4]));
+    stream.write_all(&frame).await.unwrap();
+    let mut echoed = vec![0u8; frame.len()];
+    stream.read_exact(&mut echoed).await.unwrap();
+    // Forwarded byte for byte, mask and all.
+    assert_eq!(echoed, frame);
+    drop(stream);
+
+    let done = running.history.completed(1).await;
+    assert_eq!(done[0].1.status, Some(101));
+    assert!(
+        done[0]
+            .1
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("messages are recorded")
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if !running.history.ws_done.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the connection's summary never came"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let ws = running.history.ws.lock().unwrap().clone();
+    assert_eq!(ws.len(), 2, "{ws:?}");
+    assert!(ws[0].1.from_client && !ws[1].1.from_client);
+    for (id, m) in &ws {
+        assert_eq!(*id, 1);
+        assert_eq!(m.kind, aegis_http::WsKind::Text);
+        assert_eq!(m.data, b"{\"op\":\"hello\"}");
+    }
+    let summary = running.history.ws_done.lock().unwrap()[0].1;
+    assert_eq!((summary.recorded, summary.not_recorded), (2, 0));
+}
+
+#[tokio::test]
 async fn sni_must_name_the_connect_host() {
     let origins = Origins::new();
     let origin = h1_origin(Some(origins.tls("a.test", &[b"http/1.1"])), |_| {

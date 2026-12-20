@@ -10,7 +10,10 @@ use aegis_model::{
     AegisError, BodyView, ErrorCode, ExchangeView, Highlight, HistoryQuery, HistoryRow,
     HistorySource, MessageView,
 };
-use aegis_proxy::{Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, Recorder};
+use aegis_proxy::{
+    Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse, RecordedWsMessage,
+    Recorder, WsSummary,
+};
 use aegis_store::{
     CapturedBody, CapturedRequest, CapturedResponse, ExchangeDetail, ExchangeSource, HistoryEntry,
     HistoryFilter, ProjectDb, StoredBody,
@@ -97,6 +100,53 @@ impl Recorder for StoreRecorder {
             }
             Ok(())
         })
+    }
+
+    fn ws_message(&self, exchange_id: i64, message: RecordedWsMessage) -> RecordFuture<'_, ()> {
+        self.blocking(move |db| {
+            db.add_ws_message(exchange_id, &stored_ws(message))
+                .map(|_| ())
+        })
+    }
+
+    fn ws_finished(&self, exchange_id: i64, summary: WsSummary) -> RecordFuture<'_, ()> {
+        self.blocking(move |db| {
+            let mut line = format!(
+                "WebSocket closed: {} message{} recorded",
+                summary.recorded,
+                if summary.recorded == 1 { "" } else { "s" }
+            );
+            if summary.not_recorded > 0 {
+                line.push_str(&format!(", {} not recorded", summary.not_recorded));
+            }
+            if summary.unreadable {
+                line.push_str(", part of the stream could not be read as WebSocket");
+            }
+            db.append_exchange_note(exchange_id, &line)
+        })
+    }
+}
+
+fn stored_ws(m: RecordedWsMessage) -> aegis_store::StoredWsMessage {
+    use aegis_http::WsKind;
+    use aegis_store::WsMessageKind;
+    aegis_store::StoredWsMessage {
+        id: 0,
+        from_client: m.from_client,
+        kind: match m.kind {
+            WsKind::Text => WsMessageKind::Text,
+            WsKind::Binary => WsMessageKind::Binary,
+            WsKind::Close => WsMessageKind::Close,
+            WsKind::Ping => WsMessageKind::Ping,
+            WsKind::Pong => WsMessageKind::Pong,
+        },
+        payload: m.data,
+        size: m.size,
+        truncated: m.truncated,
+        compressed: m.compressed,
+        inflate_failed: m.inflate_failed,
+        lost_before: m.lost_before,
+        at: m.at,
     }
 }
 

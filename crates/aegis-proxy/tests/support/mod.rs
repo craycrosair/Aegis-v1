@@ -26,7 +26,7 @@ use aegis_model::{HostKind, ProjectId, ProjectSettings, RuleAction, ScopeRule, S
 use aegis_net::{Egress, Policy, PolicyRead, PolicyUnavailable, Resolver};
 use aegis_proxy::{
     Intercept, Proxy, ProxyDeps, RecordError, RecordFuture, RecordedRequest, RecordedResponse,
-    Recorder,
+    RecordedWsMessage, Recorder, WsSummary,
 };
 use aegis_scope::Scope;
 use bytes::Bytes;
@@ -126,6 +126,8 @@ pub struct Record {
 #[derive(Default)]
 pub struct Memory {
     pub exchanges: Mutex<Vec<Record>>,
+    pub ws: Mutex<Vec<(i64, RecordedWsMessage)>>,
+    pub ws_done: Mutex<Vec<(i64, WsSummary)>>,
 }
 
 impl Memory {
@@ -172,6 +174,20 @@ impl Recorder for Memory {
                 .get_mut(index)
                 .ok_or_else(|| RecordError("no such id".to_owned()))?;
             record.response = Some(response);
+            Ok(())
+        })
+    }
+
+    fn ws_message(&self, exchange_id: i64, message: RecordedWsMessage) -> RecordFuture<'_, ()> {
+        Box::pin(async move {
+            self.ws.lock().unwrap().push((exchange_id, message));
+            Ok(())
+        })
+    }
+
+    fn ws_finished(&self, exchange_id: i64, summary: WsSummary) -> RecordFuture<'_, ()> {
+        Box::pin(async move {
+            self.ws_done.lock().unwrap().push((exchange_id, summary));
             Ok(())
         })
     }
