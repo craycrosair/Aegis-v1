@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-ai"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-model",
  "serde_json",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-browser"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-model",
  "tempfile",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-ca"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-ai",
  "aegis-browser",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-core",
  "aegis-ipc",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-http"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-ipc"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-model",
  "serde",
@@ -128,14 +128,14 @@ dependencies = [
 
 [[package]]
 name = "aegis-lease"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "aegis-mcp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-ipc",
  "aegis-model",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-model"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-net"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-lease",
  "aegis-model",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-oob"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "hmac",
  "rcgen",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-proxy"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-ca",
  "aegis-http",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-scope"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-lease",
  "aegis-model",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-store"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aegis-model",
  "rusqlite",

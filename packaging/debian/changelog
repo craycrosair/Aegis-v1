@@ -1,3 +1,32 @@
+aegis (0.11.0) unstable; urgency=medium
+
+  * Licence: Aegis is open source under Apache-2.0; the Aegis name and Kiro
+    artwork stay brand assets (BRAND.md).
+  * WebSocket: every message of an upgraded connection is recorded in both
+    directions; a recorded handshake can be replayed and messages sent on
+    it; Intercept can hold, edit and drop WebSocket messages.
+  * Collaborator: an out-of-band client for the standalone aegis-oob
+    server. Payload hosts, callbacks matched to the probe that planted
+    them, and the active scanner plants SSRF and command-injection payloads
+    whose callbacks become findings. The poll runs on this machine only,
+    never sends the secret (challenge-response) and checks every page's
+    signature. Reviewed independently three times and cleared.
+  * Projects: save any project as an encrypted archive and add one back as
+    a new project, from the Projects screen or the start screen.
+  * Session handling: cookie jar, login macros and rules; refresh happens
+    only when a session check fails.
+  * Interop: import and export HAR and Burp XML traffic, export Burp
+    issues XML; exports go through the save dialog.
+  * Scanner: Send to Scanner runs an active scan of that request; refusals
+    are counted; findings keep the strongest severity and confidence seen.
+  * Security: tamper-evident audit log with rotation; per-host rate limit
+    across projects; the setup script pins and verifies what it downloads.
+  * Interface: Day and Night themes, density, grouped command palette with
+    history search, keyboard shortcuts for every tool, a one-form start
+    with an optional setup, no sample values, and a live Dashboard.
+
+ -- craycrosair <craycrosair@gmail.com>  Sun, 20 Dec 2026 20:30:00 +0530
+
 aegis (0.10.0) unstable; urgency=medium
 
   * Active scanner: adds a response header injection (CRLF) check. A probe
