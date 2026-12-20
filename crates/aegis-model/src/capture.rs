@@ -1027,3 +1027,88 @@ pub struct OrganizerItem {
     #[ts(type = "number")]
     pub created_at: i64,
 }
+
+/// The out-of-band (Collaborator) client's settings, without the secret
+/// (work package C4, ADR-0038).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct OobSettingsView {
+    pub enabled: bool,
+    /// The callback server's poll address, such as `http://127.0.0.1:8899`.
+    pub poll_url: String,
+    /// The DNS name payloads are made under, such as `oob.example.net`.
+    pub payload_domain: String,
+    /// A poll secret is kept in the OS keyring.
+    pub secret_set: bool,
+}
+
+/// New out-of-band settings.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct OobSettingsInput {
+    pub enabled: bool,
+    pub poll_url: String,
+    pub payload_domain: String,
+    /// A new poll secret; absent keeps the one in the keyring.
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for OobSettingsInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OobSettingsInput")
+            .field("enabled", &self.enabled)
+            .field("poll_url", &self.poll_url)
+            .field("payload_domain", &self.payload_domain)
+            .field("secret", &self.secret.as_ref().map(|_| "<set>"))
+            .finish()
+    }
+}
+
+/// A payload host handed out, to plant where a target may look it up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct OobPayloadView {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub token: String,
+    /// `<token>.<payload domain>`.
+    pub host: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OobProtocol {
+    Dns,
+    Http,
+    Https,
+}
+
+/// A callback the server saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct OobInteractionView {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub protocol: OobProtocol,
+    /// When the server saw it, Unix milliseconds.
+    #[ts(type = "number")]
+    pub at: i64,
+    /// The address it came from.
+    pub source: String,
+    pub token: Option<String>,
+    /// The name looked up (DNS) or the request head (HTTP, HTTPS).
+    pub detail: String,
+    /// The payload of this project it carried, if any.
+    pub payload: Option<OobPayloadView>,
+}
+
+/// What one poll pulled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct OobPollReport {
+    /// Callbacks new to this project, newest first.
+    pub added: Vec<OobInteractionView>,
+}

@@ -10,6 +10,7 @@ mod db;
 mod environment;
 mod error;
 mod match_rule;
+mod oob;
 mod organizer;
 mod project_db;
 mod scan;
@@ -36,6 +37,7 @@ pub use environment::{
 };
 pub use error::StoreError;
 pub use match_rule::{MAX_MATCH_RULES, MAX_RULE_COMMENT_CHARS};
+pub use oob::{MAX_OOB_DETAIL, MAX_OOB_PAGE, OobInteraction, OobPayload, OobProtocol, OobSettings};
 pub use organizer::{
     MAX_ORGANIZER_NOTE_CHARS, MAX_ORGANIZER_TITLE_CHARS, NewOrganizerItem, OrganizerEdit,
 };

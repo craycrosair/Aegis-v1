@@ -14,6 +14,7 @@ use aegis_model::{
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
     HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
     ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
+    OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
     SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage,
@@ -785,6 +786,55 @@ pub(crate) async fn ws_messages(
     limit: u32,
 ) -> Result<WsMessagePage, AegisError> {
     aegis.ws_messages(&id, exchange_id, after, limit).await
+}
+
+/// The project's out-of-band (Collaborator) client settings.
+#[tauri::command]
+pub(crate) async fn oob_settings(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<OobSettingsView, AegisError> {
+    aegis.oob_settings(&id).await
+}
+
+/// Saves the out-of-band client settings; the secret goes to the keyring.
+#[tauri::command]
+pub(crate) async fn oob_settings_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    settings: OobSettingsInput,
+) -> Result<OobSettingsView, AegisError> {
+    aegis.oob_settings_set(&id, settings).await
+}
+
+/// Hands out a new payload host.
+#[tauri::command]
+pub(crate) async fn oob_payload_new(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    note: Option<String>,
+) -> Result<OobPayloadView, AegisError> {
+    aegis.oob_payload_new(&id, note).await
+}
+
+/// Pulls new callbacks from the callback server once.
+#[tauri::command]
+pub(crate) async fn oob_poll(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<OobPollReport, AegisError> {
+    aegis.oob_poll(&id).await
+}
+
+/// Stored callbacks, newest first.
+#[tauri::command]
+pub(crate) async fn oob_interactions(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    before: Option<i64>,
+    limit: u32,
+) -> Result<Vec<OobInteractionView>, AegisError> {
+    aegis.oob_interactions(&id, before, limit).await
 }
 
 /// Opens a WebSocket replay with a recorded exchange's handshake.

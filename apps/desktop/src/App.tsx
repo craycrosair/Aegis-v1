@@ -70,6 +70,7 @@ import {
 import { DecoderView } from "./tools/DecoderView";
 import { HistoryView, messageText, type ComparerItem } from "./tools/HistoryView";
 import type { HistoryRow } from "./bindings/HistoryRow";
+import { CollaboratorView } from "./tools/CollaboratorView";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
@@ -98,6 +99,7 @@ export type ViewId =
   | "scanner"
   | "crawl"
   | "sequencer"
+  | "collaborator"
   | "decoder"
   | "comparer"
   | "logger"
@@ -136,6 +138,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "session", label: "Session", icon: "session", needsProject: true },
   { view: "sequencer", label: "Sequencer", icon: "sequencer", needsProject: true },
   { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true, group: true },
+  { view: "collaborator", label: "Collaborator", icon: "send", needsProject: true },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
   { view: "organizer", label: "Organizer", icon: "organizer", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "decoder", group: true },
@@ -210,6 +213,7 @@ const KIRO_PENDING_POLL_MS = 3000;
 /** Views that show one project and close when it does. */
 const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "target",
+  "collaborator",
   "proxy",
   "repeater",
   "access",
@@ -1394,6 +1398,9 @@ function AppShell({ initial }: AppProps) {
       case "sequencer":
         // Rendered below and kept mounted, so a sample stays while other tools are open.
         return null;
+      case "collaborator":
+        // Mounted only while shown: it polls the callback server only then.
+        return <CollaboratorView key={projectId} projectId={projectId} />;
       case "organizer":
         // Rendered below and kept mounted, so the worklist and any open note stay while other tools are open.
         return null;

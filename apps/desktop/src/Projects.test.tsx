@@ -87,6 +87,11 @@ vi.mock("./api", () => ({
   ),
   browserOpen: vi.fn(() => Promise.resolve([])),
   projectSummary: vi.fn(() => Promise.reject({ code: "internal", message: "not mocked" })),
+  oobSettings: vi.fn(() => Promise.resolve({ enabled: false, poll_url: "", payload_domain: "", secret_set: false })),
+  oobInteractions: vi.fn(() => Promise.resolve([])),
+  oobSettingsSet: vi.fn(),
+  oobPayloadNew: vi.fn(),
+  oobPoll: vi.fn(),
   caStatus: vi.fn(() =>
     Promise.resolve({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
   ),

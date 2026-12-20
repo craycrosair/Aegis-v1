@@ -370,7 +370,7 @@ describe("shell", () => {
     const labels = within(nav).getAllByRole("button").map((b) => b.textContent);
     expect(labels).toEqual([
       "Dashboard", "Target", "Proxy", "Crawl", "Repeater", "Intruder", "Access", "Session", "Sequencer",
-      "Scanner", "Logger", "Organizer", "Decoder", "Comparer", "Projects", "Agents", "Settings",
+      "Scanner", "Collaborator", "Logger", "Organizer", "Decoder", "Comparer", "Projects", "Agents", "Settings",
     ]);
     const stops = within(nav).getAllByRole("button").filter((b) => b.tabIndex === 0);
     expect(stops.map((b) => b.textContent)).toEqual(["Dashboard"]);

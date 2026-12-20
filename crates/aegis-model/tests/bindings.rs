@@ -18,7 +18,8 @@ use aegis_model::{
     HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind,
     ImportPreview, ImportedRequest, IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport,
     IntruderRow, MacroExtractSource, MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule,
-    MatchTarget, MatchTestResult, MessageView, OrganizerItem, OrganizerState, PayloadRule,
+    MatchTarget, MatchTestResult, MessageView, OobInteractionView, OobPayloadView, OobPollReport,
+    OobProtocol, OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, PayloadRule,
     PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
     RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
     ScanError, ScanIssue, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
@@ -30,7 +31,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 102], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 108], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -186,6 +187,21 @@ fn generate_bindings() -> Result<[(&'static str, String); 102], ts_rs::ExportErr
             WsReplayMessage::export_to_string(&cfg)?,
         ),
         ("WsReplayView.ts", WsReplayView::export_to_string(&cfg)?),
+        (
+            "OobSettingsView.ts",
+            OobSettingsView::export_to_string(&cfg)?,
+        ),
+        (
+            "OobSettingsInput.ts",
+            OobSettingsInput::export_to_string(&cfg)?,
+        ),
+        ("OobPayloadView.ts", OobPayloadView::export_to_string(&cfg)?),
+        ("OobProtocol.ts", OobProtocol::export_to_string(&cfg)?),
+        (
+            "OobInteractionView.ts",
+            OobInteractionView::export_to_string(&cfg)?,
+        ),
+        ("OobPollReport.ts", OobPollReport::export_to_string(&cfg)?),
     ])
 }
 

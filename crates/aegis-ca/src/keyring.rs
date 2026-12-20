@@ -73,7 +73,13 @@ pub struct SecretServiceKeyring;
 #[derive(Debug, Default)]
 pub struct ProviderKeyring;
 
+/// The Secret Service, for the poll secrets of out-of-band callback servers
+/// (ADR-0038). Kept apart from the CA key and model API keys.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CallbackKeyring;
+
 const PROVIDER_PURPOSE: &str = "ai-provider-key";
+const CALLBACK_PURPOSE: &str = "oob-poll-secret";
 
 async fn connect() -> Result<SecretService<'static>, KeyringError> {
     SecretService::connect(EncryptionType::Dh)
@@ -146,6 +152,25 @@ impl Keyring for SecretServiceKeyring {
 
     fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
         Box::pin(remove_items(PURPOSE, id))
+    }
+}
+
+impl Keyring for CallbackKeyring {
+    fn store<'a>(&'a self, id: &'a str, secret: &'a [u8]) -> Boxed<'a, ()> {
+        Box::pin(store_item(
+            CALLBACK_PURPOSE,
+            "Aegis callback server secret",
+            id,
+            secret,
+        ))
+    }
+
+    fn fetch<'a>(&'a self, id: &'a str) -> Boxed<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(fetch_item(CALLBACK_PURPOSE, id))
+    }
+
+    fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
+        Box::pin(remove_items(CALLBACK_PURPOSE, id))
     }
 }
 

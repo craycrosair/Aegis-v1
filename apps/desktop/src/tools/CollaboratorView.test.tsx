@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
+import type { OobInteractionView } from "../bindings/OobInteractionView";
+import type { OobSettingsView } from "../bindings/OobSettingsView";
+import { keyboardProblems } from "../test/keyboardAudit";
+import { CollaboratorView, callbackSummary } from "./CollaboratorView";
+
+vi.mock("../api", () => ({
+  oobSettings: vi.fn(),
+  oobSettingsSet: vi.fn(),
+  oobPayloadNew: vi.fn(),
+  oobPoll: vi.fn(),
+  oobInteractions: vi.fn(),
+}));
+
+const OFF: OobSettingsView = { enabled: false, poll_url: "", payload_domain: "", secret_set: false };
+const ON: OobSettingsView = {
+  enabled: true,
+  poll_url: "http://127.0.0.1:8899",
+  payload_domain: "cb.example.org",
+  secret_set: true,
+};
+
+function callback(over: Partial<OobInteractionView>): OobInteractionView {
+  return {
+    id: 1,
+    protocol: "dns",
+    at: 1_700_000_000_000,
+    source: "198.51.100.7",
+    token: "abc",
+    detail: "abc.cb.example.org",
+    payload: null,
+    ...over,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("callbackSummary", () => {
+  it("names the payload's purpose, or says the token is not ours", () => {
+    const payload = { id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: "SSRF in /fetch" };
+    expect(callbackSummary(callback({ payload }))).toBe("SSRF in /fetch");
+    expect(callbackSummary(callback({ payload: { ...payload, note: null } }))).toBe("abc.cb.example.org");
+    expect(callbackSummary(callback({}))).toBe("Token abc (not from this project)");
+    expect(callbackSummary(callback({ token: null }))).toBe("No token");
+  });
+});
+
+describe("CollaboratorView", () => {
+  it("saves the server settings with the secret and keeps the secret out of the form", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(OFF);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobSettingsSet).mockResolvedValue(ON);
+    render(<CollaboratorView projectId="p1" />);
+    await waitFor(() => expect(oobSettings).toHaveBeenCalledWith("p1"));
+    expect(keyboardProblems(document.body)).toEqual([]);
+    // Off: nothing is handed out or polled.
+    expect((screen.getByRole("button", { name: "New payload" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Poll now" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Use a callback server/ }));
+    fireEvent.change(screen.getByLabelText(/Poll address/), { target: { value: "http://127.0.0.1:8899" } });
+    fireEvent.change(screen.getByLabelText(/Payload domain/), { target: { value: "cb.example.org" } });
+    fireEvent.change(screen.getByLabelText(/Poll secret/), { target: { value: "s3cret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(oobSettingsSet).toHaveBeenCalledWith("p1", {
+        enabled: true,
+        poll_url: "http://127.0.0.1:8899",
+        payload_domain: "cb.example.org",
+        secret: "s3cret",
+      }),
+    );
+    expect(await screen.findByText("Saved. The client is on.")).toBeTruthy();
+    expect((screen.getByLabelText(/Poll secret/) as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/kept in the keyring/)).toBeTruthy();
+  });
+
+  it("shows why a setting was refused", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(OFF);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobSettingsSet).mockRejectedValue({
+      code: "out_of_scope",
+      message: "the poll address is in this project's scope",
+    });
+    render(<CollaboratorView projectId="p1" />);
+    await waitFor(() => expect(oobSettings).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("in this project's scope");
+  });
+
+  it("hands out a payload, polls and shows what a callback carried", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPayloadNew).mockResolvedValue({
+      id: 4,
+      token: "abc",
+      host: "abc.cb.example.org",
+      created_at: 0,
+      note: "SSRF in /fetch",
+    });
+    render(<CollaboratorView projectId="p1" />);
+    const make = await screen.findByRole("button", { name: "New payload" });
+    await waitFor(() => expect((make as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText(/What it is for/), { target: { value: "SSRF in /fetch" } });
+    fireEvent.click(make);
+    expect(await screen.findByText("abc.cb.example.org")).toBeTruthy();
+    expect(oobPayloadNew).toHaveBeenCalledWith("p1", "SSRF in /fetch");
+
+    const payload = { id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: "SSRF in /fetch" };
+    vi.mocked(oobPoll).mockResolvedValue({
+      added: [callback({ id: 9, protocol: "http", detail: "GET / HTTP/1.1\r\nHost: abc.cb.example.org", payload })],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
+    expect(await screen.findByText(/: 1 new\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show callback 9" }));
+    expect(screen.getByText(/HTTP from 198.51.100.7 for abc.cb.example.org/)).toBeTruthy();
+    expect(screen.getByText(/GET \/ HTTP\/1.1/)).toBeTruthy();
+  });
+
+  it("says when the server refuses the secret", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPoll).mockRejectedValue({ code: "permission_denied", message: "the callback server refused the secret" });
+    render(<CollaboratorView projectId="p1" />);
+    const pollNow = await screen.findByRole("button", { name: "Poll now" });
+    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(pollNow);
+    expect((await screen.findByRole("alert")).textContent).toContain("refused the secret");
+  });
+});

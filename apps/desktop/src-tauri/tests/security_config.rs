@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 104] = [
+const ALLOWED_PERMISSIONS: [&str; 109] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     "allow-project-list",
@@ -46,6 +46,11 @@ const ALLOWED_PERMISSIONS: [&str; 104] = [
     "allow-scan-report-save",
     "allow-project-summary",
     "allow-window-theme",
+    "allow-oob-settings",
+    "allow-oob-settings-set",
+    "allow-oob-payload-new",
+    "allow-oob-poll",
+    "allow-oob-interactions",
     "allow-ws-replay-open",
     "allow-ws-replay-send",
     "allow-ws-replay-status",

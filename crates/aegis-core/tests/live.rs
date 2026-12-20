@@ -2365,3 +2365,183 @@ async fn holding_websocket_messages_is_saved_with_the_project_apart_from_http() 
     let status = reopened.proxy_status(&id).unwrap();
     assert!(!status.intercept_websockets && status.intercept_requests);
 }
+
+/// A stand-in for an aegis-oob poll API: answers GET /interactions with the
+/// callbacks after `after`, if the secret matches. Counts connections.
+async fn poll_api(
+    secret: &'static str,
+    callbacks: Arc<Mutex<Vec<serde_json::Value>>>,
+    connections: Arc<std::sync::atomic::AtomicUsize>,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let callbacks = callbacks.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let authorised = head
+                    .lines()
+                    .any(|l| l.to_ascii_lowercase() == format!("x-aegis-secret: {secret}"));
+                let (status, body) = if !authorised {
+                    ("401 Unauthorized", "{}".to_owned())
+                } else if let Some(after) = target.strip_prefix("/interactions?after=") {
+                    let after: u64 = after.parse().unwrap_or(0);
+                    let list: Vec<_> = callbacks
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|c| c["id"].as_u64().unwrap() > after)
+                        .cloned()
+                        .collect();
+                    ("200 OK", serde_json::to_string(&list).unwrap())
+                } else {
+                    ("404 Not Found", "{}".to_owned())
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_callbacks() {
+    use aegis_model::{OobProtocol, OobSettingsInput};
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let port = poll_api("s3cret", callbacks.clone(), connections.clone()).await;
+    let id = aegis.create_project("oob").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let input = |enabled: bool, url: &str, domain: &str, secret: Option<&str>| OobSettingsInput {
+        enabled,
+        poll_url: url.to_owned(),
+        payload_domain: domain.to_owned(),
+        secret: secret.map(str::to_owned),
+    };
+    let poll_url = format!("http://callback.test:{port}");
+
+    // Off by default, and nothing is handed out or polled while off.
+    let start = aegis.oob_settings(&id).await.unwrap();
+    assert!(!start.enabled && !start.secret_set && start.poll_url.is_empty());
+    assert_eq!(
+        aegis.oob_payload_new(&id, None).await.unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
+
+    // Rule 3: the poll address must not be a target.
+    let refused = aegis
+        .oob_settings_set(
+            &id,
+            input(false, &format!("http://lab.test:{port}"), "", None),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    // Rule 4: not a public suffix, not in scope.
+    for domain in ["co.uk", "lab.test", "127.0.0.1", "nodot"] {
+        assert!(
+            aegis
+                .oob_settings_set(&id, input(false, &poll_url, domain, None))
+                .await
+                .is_err(),
+            "{domain}"
+        );
+    }
+    aegis.add_rule(&id, &lab("cb.example.net")).unwrap();
+    // A domain whose hosts are in scope (the rule names one host only, so
+    // the check uses a probe under it): a wildcard would catch it.
+    let mut wildcard = lab("oob.example.net");
+    wildcard.host_kind = HostKind::Subdomains;
+    aegis.add_rule(&id, &wildcard).unwrap();
+    assert_eq!(
+        aegis
+            .oob_settings_set(&id, input(false, &poll_url, "oob.example.net", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::OutOfScope
+    );
+    // Turning on needs the secret.
+    assert!(
+        aegis
+            .oob_settings_set(&id, input(true, &poll_url, "cb.example.org", None))
+            .await
+            .is_err()
+    );
+    let on = aegis
+        .oob_settings_set(
+            &id,
+            input(
+                true,
+                &format!("{poll_url}/"),
+                "CB.Example.org.",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(on.enabled && on.secret_set);
+    assert_eq!(on.poll_url, poll_url);
+    assert_eq!(on.payload_domain, "cb.example.org");
+
+    let payload = aegis
+        .oob_payload_new(&id, Some("blind SSRF in /fetch".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(payload.host, format!("{}.cb.example.org", payload.token));
+    assert_eq!(payload.note.as_deref(), Some("blind SSRF in /fetch"));
+
+    callbacks.lock().unwrap().extend([
+        serde_json::json!({"id": 1, "protocol": "dns", "at_unix_ms": 1_700_000_000_001u64,
+            "source": "198.51.100.7", "token": payload.token, "detail": payload.host}),
+        serde_json::json!({"id": 2, "protocol": "http", "at_unix_ms": 1_700_000_000_002u64,
+            "source": "198.51.100.8", "token": "zzzzzzzzzzzzzzzzzzzz", "detail": "GET / HTTP/1.1"}),
+    ]);
+    let first = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(first.added.len(), 2);
+    // Newest first.
+    assert_eq!(first.added[0].protocol, OobProtocol::Http);
+    assert!(first.added[0].payload.is_none());
+    assert_eq!(first.added[1].payload.as_ref().unwrap().id, payload.id);
+    // The next poll asks only for newer callbacks.
+    assert!(aegis.oob_poll(&id).await.unwrap().added.is_empty());
+    let stored = aegis.oob_interactions(&id, None, 50).await.unwrap();
+    assert_eq!(stored.len(), 2);
+
+    // A wrong secret is reported as such.
+    aegis
+        .oob_settings_set(&id, input(true, &poll_url, "cb.example.org", Some("wrong")))
+        .await
+        .unwrap();
+    assert_eq!(
+        aegis.oob_poll(&id).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+
+    // Rule 3 again before each poll: once the poll host is in scope, nothing
+    // is sent.
+    let before = connections.load(std::sync::atomic::Ordering::SeqCst);
+    aegis.add_rule(&id, &lab("callback.test")).unwrap();
+    assert_eq!(
+        aegis.oob_poll(&id).await.unwrap_err().code,
+        ErrorCode::OutOfScope
+    );
+    assert_eq!(
+        connections.load(std::sync::atomic::Ordering::SeqCst),
+        before
+    );
+}

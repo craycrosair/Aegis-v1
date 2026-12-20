@@ -15,6 +15,7 @@ mod import;
 mod interop;
 mod intruder;
 mod live;
+mod oob;
 mod organizer;
 mod policy;
 mod report;
@@ -30,7 +31,9 @@ use std::{
 };
 
 use aegis_browser::Browsers;
-use aegis_ca::{CaStore, CertificateAuthority, Keyring, ProviderKeyring, SecretServiceKeyring};
+use aegis_ca::{
+    CaStore, CallbackKeyring, CertificateAuthority, Keyring, ProviderKeyring, SecretServiceKeyring,
+};
 use aegis_net::Egress;
 
 use tokio::sync::Semaphore;
@@ -117,6 +120,8 @@ struct Inner {
     rule_sessions: session::RuleSessions,
     /// Open WebSocket replays, by replay id.
     ws_replays: ws::WsReplays,
+    /// The poll secrets of out-of-band callback servers (ADR-0038 rule 7).
+    oob_keyring: oob::Secrets,
 }
 
 impl Inner {
@@ -191,10 +196,11 @@ impl Aegis {
         let egress = Egress::system()
             .map(Arc::new)
             .map_err(|e| format!("the network layer could not start: {e}"));
-        Self::open_with_keyrings(
+        Self::open_all(
             data_dir,
             Arc::new(SecretServiceKeyring),
             Arc::new(ProviderKeyring),
+            Arc::new(CallbackKeyring),
             egress,
         )
     }
@@ -209,11 +215,22 @@ impl Aegis {
         Self::open_with_keyrings(data_dir, keyring.clone(), keyring, egress)
     }
 
-    /// The engine with one keyring for the CA key and one for model API keys.
+    /// The engine with one keyring for the CA key and one for model API keys
+    /// and callback server secrets.
     pub fn open_with_keyrings(
         data_dir: &Path,
         keyring: Arc<dyn Keyring>,
         ai_keyring: Arc<dyn Keyring>,
+        egress: std::result::Result<Arc<Egress>, String>,
+    ) -> Self {
+        Self::open_all(data_dir, keyring, ai_keyring.clone(), ai_keyring, egress)
+    }
+
+    fn open_all(
+        data_dir: &Path,
+        keyring: Arc<dyn Keyring>,
+        ai_keyring: Arc<dyn Keyring>,
+        oob_keyring: Arc<dyn Keyring>,
         egress: std::result::Result<Arc<Egress>, String>,
     ) -> Self {
         let inner = Store::open(data_dir)
@@ -239,6 +256,7 @@ impl Aegis {
                     macro_cancels: Mutex::default(),
                     rule_sessions: Mutex::default(),
                     ws_replays: ws::WsReplays::default(),
+                    oob_keyring: oob::Secrets(oob_keyring),
                 })
             })
             .map_err(from_store);

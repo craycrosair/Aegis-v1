@@ -862,3 +862,44 @@ tr.selected td { background: var(--accent-dim); }
   resize: vertical;
   width: 100%;
 }
+
+/* Collaborator (out-of-band client). */
+.collab-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.collab-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.collab-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 40rem;
+}
+
+.collab-actions {
+  align-items: flex-end;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.collab-payloads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.collab-table {
+  max-height: 40vh;
+  overflow: auto;
+}

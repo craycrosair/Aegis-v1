@@ -33,7 +33,7 @@ Status words:
 | 11 | Send to Scanner | Partial | `App.tsx` calls `scanPassive(projectId, [row.id])` only; failures are not shown | none |
 | 12 | Passive scanning | Implemented | `aegis-proxy/src/passive.rs`, `MAX_SCAN_EXCHANGES = 20_000` | No consolidation of repeated issues across hosts beyond upsert by kind/host/path |
 | 13 | API testing | Partial | `core/src/import.rs` + `tools/ImportPanel.tsx` import OpenAPI, Swagger and Postman into Repeater; no API scan, no GraphQL | none |
-| 14 | Out-of-band (Collaborator) | Partial | `crates/aegis-oob` server is complete; no client. **New evidence:** `aegis-net/src/service.rs` (`Egress::service_call`, ADR-0036, Accepted) already provides a reviewed, non-target egress path for operator-configured endpoints | Decided in ADR-0038 (Accepted) on this evidence |
+| 14 | Out-of-band (Collaborator) | **Partial** | Client built in C4 (20 Dec 2026) under ADR-0038: per-project settings (poll address, payload domain; off by default), the poll secret in the OS keyring (`CallbackKeyring`), both addresses refused when in scope (on save and before every poll), payload domain refused when a public suffix, IP or in scope; payload hosts of 100 random bits recorded with their purpose; one-GET polls through `Egress::service_call` (5 s, 256 KiB) only while the Collaborator screen is open; every callback stored before it is matched (project schema 13). Not built yet: the scanner planting payloads and raising findings from callbacks (C4 part 2), and the independent review ADR-0038 requires before a release | `crates/aegis-core/tests/live.rs` `the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_callbacks`; `crates/aegis-store/tests/oob.rs`; `CollaboratorView.test.tsx` |
 | 15 | DOM / client-side testing | Missing | none | Out of 1.0 per the research's own definition |
 | 16 | Access control testing | Implemented | `core/src/access.rs`, `store/src/access.rs`, `tools/AccessView.tsx` (≤ 8 roles, ≤ 25 requests per run) | none |
 | 17 | Sequencer | Implemented | `core/src/sequencer.rs`, `proxy/src/sequencer.rs` | none |
@@ -74,7 +74,7 @@ there. Order is by dependency, then by how often an ordinary engagement needs it
 | 3 | B5 | HAR and Burp saved-items XML import/export; Burp issues XML export | — | Built (cloud checks); Kali NOT RUN |
 | 4 | B2 | Session handling: cookie jar, session rules, login macros, validity checks | — | Implemented (unit, integration & frontend tests pass); Kali operator acceptance (R-04) pending |
 | 5 | B1 | WebSocket message recording, history, replay and interception | — | Built (cloud checks; Kali NOT RUN): recording and history (B1), replay and interception (B1b) |
-| 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Planned |
+| 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Client and Collaborator screen built (cloud checks). Scanner payloads and findings next (C4 part 2); independent review before a release |
 | 7 | B6 | Temporary project, project bundle export/import, start-up config | — | Planned |
 | 8 | B4 | Upstream proxy (HTTP/SOCKS5) through `aegis-net` | — | Planned; needs an ADR (new dial path) |
 | 9 | C2 | Scan engine core: insertion points (JSON, XML, multipart, cookie, header, path, nested), tiers, error accounting | — | Planned |

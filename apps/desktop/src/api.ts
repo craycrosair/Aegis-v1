@@ -8,6 +8,11 @@ import type { HistoryImportReport } from "./bindings/HistoryImportReport";
 import type { WsMessagePage } from "./bindings/WsMessagePage";
 import type { WsReplayMessage } from "./bindings/WsReplayMessage";
 import type { WsReplayView } from "./bindings/WsReplayView";
+import type { OobInteractionView } from "./bindings/OobInteractionView";
+import type { OobPayloadView } from "./bindings/OobPayloadView";
+import type { OobPollReport } from "./bindings/OobPollReport";
+import type { OobSettingsInput } from "./bindings/OobSettingsInput";
+import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
@@ -362,6 +367,35 @@ export function wsMessages(
   limit: number,
 ): Promise<WsMessagePage> {
   return invoke<WsMessagePage>("ws_messages", { id, exchange_id: exchangeId, after, limit });
+}
+
+/** The project's out-of-band (Collaborator) client settings. */
+export function oobSettings(id: ProjectId): Promise<OobSettingsView> {
+  return invoke<OobSettingsView>("oob_settings", { id });
+}
+
+/** Saves the out-of-band client settings; a secret goes to the OS keyring. */
+export function oobSettingsSet(id: ProjectId, settings: OobSettingsInput): Promise<OobSettingsView> {
+  return invoke<OobSettingsView>("oob_settings_set", { id, settings });
+}
+
+/** Hands out a new payload host. */
+export function oobPayloadNew(id: ProjectId, note: string | null): Promise<OobPayloadView> {
+  return invoke<OobPayloadView>("oob_payload_new", { id, note });
+}
+
+/** Pulls new callbacks from the callback server once. */
+export function oobPoll(id: ProjectId): Promise<OobPollReport> {
+  return invoke<OobPollReport>("oob_poll", { id });
+}
+
+/** Stored callbacks, newest first. */
+export function oobInteractions(
+  id: ProjectId,
+  before: number | null,
+  limit: number,
+): Promise<OobInteractionView[]> {
+  return invoke<OobInteractionView[]>("oob_interactions", { id, before, limit });
 }
 
 /** Opens a WebSocket replay with a recorded exchange's handshake. */
