@@ -28,6 +28,19 @@ export function callbackSummary(c: OobInteractionView): string {
   return c.token === null ? "No token" : `Token ${visibleText(c.token)}`;
 }
 
+/** The engine's limits on a poll secret (aegis-core `checked_secret`). */
+export const MIN_SECRET = 32;
+export const MAX_SECRET = 512;
+
+/** Why a typed poll secret would be refused, or null when it fits. */
+export function secretProblem(secret: string): string | null {
+  if (!/^[\x21-\x7e]*$/.test(secret)) return "Use visible ASCII characters only, with no spaces.";
+  if (secret.length < MIN_SECRET)
+    return `${secret.length} of at least ${MIN_SECRET} characters.`;
+  if (secret.length > MAX_SECRET) return `At most ${MAX_SECRET} characters.`;
+  return null;
+}
+
 const COLUMNS: Column<OobInteractionView>[] = [
   { key: "at", header: "Time", width: "11rem", mono: true, render: (c) => formatTime(c.at).slice(0, 19) },
   { key: "type", header: "Type", width: "5rem", render: (c) => PROTOCOL_WORDS[c.protocol] },
@@ -65,6 +78,8 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [pollUrl, setPollUrl] = useState("");
   const [domain, setDomain] = useState("");
   const [secret, setSecret] = useState("");
+  const [secretTouched, setSecretTouched] = useState(false);
+  const secretRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -172,6 +187,11 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
 
   const save = (e: FormEvent) => {
     e.preventDefault();
+    if (secret !== "" && secretProblem(secret) !== null) {
+      setSecretTouched(true);
+      secretRef.current?.focus();
+      return;
+    }
     store(enabled, secret === "" ? null : secret, (s) =>
       s.enabled ? "Saved. The client is on." : "Saved. The client is off.",
     );
@@ -236,6 +256,9 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   };
 
   const shown = callbacks.find((c) => c.id === selected) ?? null;
+  const secretIssue = secret === "" ? null : secretProblem(secret);
+  // Said once the operator leaves the field or tries to save, not on the first key.
+  const showSecretProblem = secretTouched && secretIssue !== null;
 
   return (
     <div className="view-container view-container-wide collab-view">
@@ -281,18 +304,36 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                   onChange={(e) => setDomain(e.target.value)}
                 />
               </label>
-              <label className="form-field">
-                <span className="form-label">
-                  Poll secret{settings?.secret_set === true ? " (kept in the keyring; type to replace)" : " (32 characters or more; aegis-oob prints one when started without --secret)"}
-                </span>
+              <div className="form-field">
+                <label className="form-label" htmlFor="collab-secret">
+                  Poll secret
+                </label>
                 <input
+                  id="collab-secret"
+                  ref={secretRef}
                   className="text-input mono"
                   type="password"
                   autoComplete="off"
+                  spellCheck={false}
                   value={secret}
+                  aria-invalid={showSecretProblem}
+                  aria-describedby={showSecretProblem ? "collab-secret-problem collab-secret-hint" : "collab-secret-hint"}
                   onChange={(e) => setSecret(e.target.value)}
+                  onBlur={() => setSecretTouched(secret !== "")}
                 />
-              </label>
+                {showSecretProblem && (
+                  <span id="collab-secret-problem" className="field-error">
+                    {secretIssue}
+                  </span>
+                )}
+                <span id="collab-secret-hint" className="field-hint">
+                  {MIN_SECRET} to {MAX_SECRET} visible characters, no spaces. aegis-oob prints one when
+                  started without --secret.
+                  {settings?.secret_set === true
+                    ? " One is kept in the keyring; leave this blank to keep it, or type a new one to replace it."
+                    : ""}
+                </span>
+              </div>
               <p className="field-hint">
                 The poll address must be on this machine (127.0.0.1, ::1 or localhost) so the secret
                 never crosses a network in clear: reach a remote server through an SSH tunnel to its

@@ -124,15 +124,6 @@
   margin: var(--space-1) 0 0;
 }
 
-.field-error {
-  color: var(--text-error);
-  font-size: var(--text-xs);
-}
-
-.text-input[aria-invalid="true"] {
-  border-color: var(--status-error);
-}
-
 @media (max-width: 900px) {
   .view-container .settings-layout {
     gap: var(--space-4);

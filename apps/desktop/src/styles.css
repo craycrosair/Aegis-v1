@@ -755,6 +755,16 @@ input[type="radio"] {
   font-weight: 500;
 }
 
+/* An inline reason a field's value would be refused, under the field. */
+.field-error {
+  color: var(--text-error);
+  font-size: var(--text-xs);
+}
+
+.text-input[aria-invalid="true"] {
+  border-color: var(--status-error);
+}
+
 .field-hint {
   color: var(--text-tertiary);
   font-size: var(--text-xs);

@@ -7,7 +7,7 @@ import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import { keyboardProblems } from "../test/keyboardAudit";
 import { ToastRegion, clearToasts } from "../ui/toast";
-import { CollaboratorView, callbackSummary } from "./CollaboratorView";
+import { CollaboratorView, callbackSummary, secretProblem } from "./CollaboratorView";
 
 vi.mock("../api", () => ({
   oobSettings: vi.fn(),
@@ -297,5 +297,42 @@ describe("CollaboratorView", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss warnings" }));
     expect(screen.queryByRole("list", { name: "Warnings from the callback server" })).toBeNull();
+  });
+
+  it("says why a poll secret would be refused, and saves nothing until it fits", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(OFF);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobSettingsSet).mockResolvedValue(ON);
+    render(<CollaboratorView projectId="p1" />);
+    await waitFor(() => expect(oobSettings).toHaveBeenCalled());
+    const field = screen.getByLabelText("Poll secret") as HTMLInputElement;
+    expect(field.value).toBe("");
+    // The rule is always under the field.
+    expect(screen.getByText(/32 to 512 visible characters, no spaces/)).toBeTruthy();
+    // Not said on the first key, only once the field is left.
+    fireEvent.change(field, { target: { value: "short" } });
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    fireEvent.blur(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("5 of at least 32 characters.")).toBeTruthy();
+    // Save is held, and focus goes back to the field.
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(oobSettingsSet).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: `${"a".repeat(32)} b` } });
+    expect(screen.getByText("Use visible ASCII characters only, with no spaces.")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "a".repeat(32) } });
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(oobSettingsSet).toHaveBeenCalledTimes(1));
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("checks secrets the way the engine does", () => {
+    expect(secretProblem("a".repeat(31))).toBe("31 of at least 32 characters.");
+    expect(secretProblem("a".repeat(32))).toBeNull();
+    expect(secretProblem("a".repeat(512))).toBeNull();
+    expect(secretProblem("a".repeat(513))).toBe("At most 512 characters.");
+    expect(secretProblem(`${"a".repeat(32)}\u00e9`)).toContain("visible ASCII");
   });
 });
