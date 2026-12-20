@@ -49,6 +49,7 @@ import { SiteMapView, buildTree, endpointsUnder, matchesFilter, origin } from ".
 import type { SiteMapEntry } from "../bindings/SiteMapEntry";
 import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchReplaceView";
 
+import { keyboardProblems } from "../test/keyboardAudit";
 vi.mock("../api", () => ({
   siteMap: vi.fn(),
   matchRules: vi.fn(),
@@ -403,6 +404,9 @@ describe("HistoryView", () => {
     fireEvent.keyDown(table, { key: "ArrowDown" });
     fireEvent.keyDown(table, { key: "ArrowDown" });
     fireEvent.keyDown(table, { key: "F10", shiftKey: true });
+    // Rows and the open menu: every control named and reachable.
+    screen.getByRole("menu");
+    expect(keyboardProblems(document.body)).toEqual([]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Send to Intruder" }));
     expect(onIntruder).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
 

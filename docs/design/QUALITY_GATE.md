@@ -15,43 +15,50 @@ also deferred Kali runs until the app is useful to pentesters. Those columns the
 |---|---|---|
 | Tokens | `design/tokens-only.test.ts`, `design/contrast.test.ts` | No colour outside `tokens.css`; no read of an undefined property; both themes meet AA |
 | h1 | `Projects.test.tsx` walks every tool | Exactly one `h1` on the screen |
-| Keyboard | Named unit test | Every action on the screen is reachable and works from the keyboard in the test |
+| Keyboard audit | `test/keyboardAudit.ts`, run by `Projects.test.tsx` on every tool and sub-tab and on the start screen | Every control has a name; every enabled control is reachable by Tab or by the arrow keys of its group; no positive tabindex; nothing reacts only to a mouse click |
+| Keyboard use | Named unit test | The screen's main actions are driven from the keyboard in a test |
 | Real data | Code read plus `scripts/check-no-stub.py` | Everything shown comes from an engine command; no sample, demo or invented data |
 | On screen | Kali or another real WebKitGTK window | Zoom, forced colours, Orca, window sizes, both themes |
 
 "Code read" means the screen's source was read for this check, not that it was run.
 
+The keyboard audit runs on an open project with no traffic, so it sees each screen's empty
+state. Screens with data are audited where a test puts them in that state: Scanner with
+findings and evidence open (`tools/ScannerView.design.test.tsx`), and HTTP history with rows and
+a row menu open (`tools/tools.test.tsx`).
+
 ## Screens
 
-| Screen | Tokens | h1 | Keyboard | Real data | On screen |
-|---|---|---|---|---|---|
-| Shell: tool bar, status bar, top bar | pass | n/a (shell) | pass: `ui/design.test.tsx` (one tab stop, arrows, Ctrl+1–9, Alt+Left) | pass (code read) | open |
-| Command palette | pass | n/a (dialog) | pass: `ui/design.test.tsx` (groups, disabled items skipped, history search) | pass (code read) | open |
-| Shortcut sheet | pass | n/a (dialog) | pass: `ui/design.test.tsx` (Ctrl+/ opens, Esc closes) | pass (registry) | open |
-| Toasts | pass | n/a | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
-| Kiro panel edge | pass | n/a | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
-| Start screen | pass | pass | not tested by keyboard (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
-| Dashboard and checklist | pass | pass | pass: checklist hide and tick from state (`ui/design.test.tsx`) | pass: steps tick from project state | open |
-| Target: site map | pass | pass (visually hidden) | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Target: scope | pass | pass | not tested by keyboard (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |
-| Proxy: intercept, history, match and replace, settings | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Crawl | pass | pass | not tested by keyboard | pass (code read) | open |
-| Repeater | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Intruder | pass | pass | not tested by keyboard (behaviour: `IntruderView.test.tsx`) | pass (code read) | open |
-| Access | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
-| Session | pass | pass | not tested by keyboard (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
-| Sequencer | pass | pass | not tested by keyboard | pass (code read) | open |
-| Scanner | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
-| Logger | pass | pass | not tested by keyboard (behaviour: `tools/tools.test.tsx`, history view) | pass (code read) | open |
-| Organizer | pass | pass | not tested by keyboard | pass (code read) | open |
-| Decoder | pass | pass | not tested by keyboard (behaviour: `tools/workbench.test.tsx`, `App.test.tsx`) | pass | open |
-| Comparer | pass | pass | not tested by keyboard (behaviour: `tools/workbench.test.tsx`) | pass | open |
-| Projects | pass | pass | not tested by keyboard (behaviour: `Projects.test.tsx`) | pass | open |
-| Agents | pass | pass | not tested by keyboard (behaviour: `App.test.tsx`) | pass | open |
-| Settings | pass | pass | pass: General controls (`ui/design.test.tsx`), sections without a project (`Projects.test.tsx`) | pass | open |
+| Screen | Tokens | h1 | Keyboard audit | Keyboard use | Real data | On screen |
+|---|---|---|---|---|---|---|
+| Shell: tool bar, status bar, top bar | pass | n/a (shell) | pass | pass: `ui/design.test.tsx` (one tab stop, arrows, Ctrl+1–9, Alt+Left) | pass (code read) | open |
+| Command palette | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (groups, disabled items skipped, history search) | pass (code read) | open |
+| Shortcut sheet | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (Ctrl+/ opens, Esc closes) | pass (registry) | open |
+| Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
+| Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
+| Start screen | pass | pass | pass | not yet (behaviour: `views/StartView.test.tsx`, `startup/Startup.test.tsx`) | pass (code read) | open |
+| Dashboard and checklist | pass | pass | pass | pass: checklist hide and tick from state (`ui/design.test.tsx`) | pass: steps tick from project state | open |
+| Target: site map | pass | pass (visually hidden) | pass | Send to menu component only (`ui/design.test.tsx`); screen not tested by keyboard (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
+| Target: scope | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`, `ui/a11y.test.tsx`) | pass | open |
+| Proxy: intercept, history, match and replace, settings | pass | pass | pass | HTTP history rows: pass, sent from the row menu by Shift+F10 and the Menu key (`tools/tools.test.tsx`); other sub-tabs not yet | pass (code read) | open |
+| Crawl | pass | pass | pass | not yet | pass (code read) | open |
+| Repeater | pass | pass | pass | not yet (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
+| Intruder | pass | pass | pass | not yet (behaviour: `IntruderView.test.tsx`) | pass (code read) | open |
+| Access | pass | pass | pass | not yet (behaviour: `tools/tools.test.tsx`) | pass (code read) | open |
+| Session | pass | pass | pass | not yet (behaviour: `tools/SessionView.test.tsx`) | not yet read (added by the feature thread on 17 December) | open |
+| Sequencer | pass | pass | pass | not yet | pass (code read) | open |
+| Scanner | pass | pass | pass | pass: `tools/ScannerView.design.test.tsx` (table by keyboard, evidence, confirm clear) | pass | open |
+| Logger | pass | pass | pass | pass for row actions (same table and menu as HTTP history) | pass (code read) | open |
+| Organizer | pass | pass | pass | not yet | pass (code read) | open |
+| Decoder | pass | pass | pass | not yet (behaviour: `tools/workbench.test.tsx`, `App.test.tsx`) | pass | open |
+| Comparer | pass | pass | pass | not yet (behaviour: `tools/workbench.test.tsx`) | pass | open |
+| Projects | pass | pass | pass | not yet (behaviour: `Projects.test.tsx`) | pass | open |
+| Agents | pass | pass | pass | not yet (behaviour: `App.test.tsx`) | pass | open |
+| Kiro panel | pass | n/a (panel) | pass (opened with Ctrl+L in the walk) | Ctrl+L opens and closes it (`App.test.tsx`); edge resize (`ui/design.test.tsx`) | pass (code read) | open |
+| Settings | pass | pass | pass | pass: General controls (`ui/design.test.tsx`), sections without a project (`Projects.test.tsx`) | pass | open |
 
-"Not tested by keyboard" means the screen's behaviour has tests that click, but no test drives
-its actions from the keyboard. Each is a gap to close before the screen can pass.
+"Not yet" in Keyboard use means the screen's behaviour has tests that click, and the audit shows
+every control can be reached, but no test drives its main actions from the keyboard yet.
 
 ## How a screen moves to done
 

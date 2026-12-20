@@ -103,6 +103,7 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 |---|---|---|
 | Preferences store | `ui/preferences.ts` | One versioned key (`aegis.ui.v1`) in local storage holding theme, density, guidance, checklist, Kiro width and per-project navigation. Every field is validated on load. Storage that is corrupt, from another version or cleared falls back to defaults and never throws. No captured data is stored there. |
 | Toasts | `ui/toast.tsx` | `notify(tone, message)`. Errors go to an `aria-live="assertive"` region and stay until dismissed. Other tones go to a polite region and leave after 5 s. At most four are shown. Each has a dismiss button. |
+| Context menu | `ui/Menu.tsx` | The same menu list opened at a point. Tables that pass `rowMenu` (HTTP history and Logger today) open it with Shift+F10, the Menu key or a right-click. Keys used by the menu stay in it, and closing it returns focus to the table. |
 | Menu button | `ui/Menu.tsx` | WAI-ARIA menu button. Enter, Space or Down open it on the first item, and Up opens it on the last. Arrows, Home, End and type-ahead move between items, skipping disabled ones. Esc closes it and returns focus. A disabled item says why in `aria-description`. |
 | Shortcut registry and sheet | `ui/shortcuts.tsx` | Every global shortcut is defined once. The tooltips, the palette hints and the sheet (Ctrl+/ or F1) all read it. While typing in a field, only Ctrl+K, Ctrl+L, Ctrl+/ and F1 act. |
 | Command palette | `ui/CommandPalette.tsx` | Results are grouped by section (Tools, Actions, Projects, and a search of history). Every word typed must match, and label prefixes rank first. Unavailable entries show their reason and cannot be chosen. |
@@ -111,6 +112,11 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 All of them have forced-colours rules in `ui/components.css`.
+
+`test/keyboardAudit.ts` checks a rendered screen: every control named, every enabled control
+reachable by Tab or by its group's arrow keys, no positive tabindex, and nothing that reacts
+only to a mouse click. `Projects.test.tsx` runs it on the start screen, every tool, every
+sub-tab and the open Kiro panel.
 
 ## Shell rules
 
@@ -136,8 +142,8 @@ and action is still there. Guidance never changes scope, approval or what can be
 
 ## Still open
 
-- Shift+F10 opening a row's Send to menu from the History and site-map tables. The menu
-  button is keyboard-reachable today, but there is no context menu on a row yet.
+- Row menus beyond HTTP history and Logger: the site map is a tree, and the other tables have
+  no row actions to offer yet.
 - A W3C design-tokens JSON export (named in WP-4.1).
 - Screenshots of every tool in both themes, and an Orca pass. These are deferred with the
   Kali runs.

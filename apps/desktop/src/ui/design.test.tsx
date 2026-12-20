@@ -11,6 +11,7 @@ import { CommandPalette } from "./CommandPalette";
 import { KiroResize } from "./KiroResize";
 import { MenuButton } from "./Menu";
 import { VirtualTable } from "../tools/VirtualTable";
+import { keyboardProblems } from "../test/keyboardAudit";
 import {
   DEFAULT_PREFERENCES,
   KIRO_WIDTH_MAX,
@@ -244,6 +245,36 @@ describe("row context menu", () => {
   });
 });
 
+describe("keyboard audit", () => {
+  it("reports unnamed and unreachable controls, positive tabindex and mouse-only targets", () => {
+    const { container } = render(
+      <div>
+        <button type="button" aria-label="Fine" />
+        <button type="button" />
+        <span role="button" tabIndex={-1}>
+          Stuck
+        </span>
+        <input aria-label="Order" tabIndex={2} />
+        <div onClick={() => undefined}>Clickable box</div>
+        <div role="tablist" aria-label="Tabs">
+          <button type="button" role="tab" tabIndex={0}>
+            One
+          </button>
+          <button type="button" role="tab" tabIndex={-1}>
+            Two
+          </button>
+        </div>
+      </div>,
+    );
+    expect(keyboardProblems(container)).toEqual([
+      'no name: <button> ""',
+      'not reachable by keyboard: <span role=button> "Stuck"',
+      'positive tabindex: <input> "Order"',
+      'mouse only: <div> "Clickable box"',
+    ]);
+  });
+});
+
 describe("toasts", () => {
   it("lets a success leave by itself and keeps an error until dismissed", () => {
     vi.useFakeTimers();
@@ -254,6 +285,7 @@ describe("toasts", () => {
     });
     expect(within(screen.getByLabelText("Notices")).getByText("Sent to Organizer")).toBeTruthy();
     expect(within(screen.getByLabelText("Errors")).getByText(/denied/)).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
     act(() => {
       vi.advanceTimersByTime(TOAST_TIMEOUT_MS + 10);
     });
@@ -297,6 +329,7 @@ describe("KiroResize", () => {
   it("changes and remembers the panel width from the keyboard, within its limits", () => {
     render(<KiroResize />);
     const edge = screen.getByRole("separator", { name: "Kiro panel width" });
+    expect(keyboardProblems(document.body)).toEqual([]);
     const start = getPreferences().kiroWidth;
     fireEvent.keyDown(edge, { key: "ArrowLeft" });
     expect(getPreferences().kiroWidth).toBe(start + 16);
@@ -365,6 +398,7 @@ describe("shell", () => {
     fireEvent.keyDown(window, { key: "/", ctrlKey: true });
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).getByText("Open the command palette")).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
     fireEvent.keyDown(sheet, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
   });
@@ -398,6 +432,7 @@ describe("shell", () => {
     const input = screen.getByRole("combobox", { name: "Go to" });
     expect(screen.getByRole("group", { name: "Tools" })).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "Tools" })).getByRole("option", { name: /Scanner.*Open a project first/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(keyboardProblems(document.body)).toEqual([]);
     fireEvent.change(input, { target: { value: "theme day" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(document.documentElement.dataset.theme).toBe("day");

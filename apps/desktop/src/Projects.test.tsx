@@ -28,6 +28,7 @@ import {
   scopeRemoveRule,
 } from "./api";
 import type { Project } from "./bindings/Project";
+import { keyboardProblems } from "./test/keyboardAudit";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
 
 vi.mock("./api", () => ({
@@ -66,6 +67,12 @@ vi.mock("./api", () => ({
   envList: vi.fn(() => Promise.resolve({ active: null, environments: [] })),
   historyQuery: vi.fn(() => Promise.resolve({ rows: [], next: null })),
   historyTags: vi.fn(() => Promise.resolve([])),
+  siteMap: vi.fn(() => Promise.resolve({ entries: [], truncated: false })),
+  matchRules: vi.fn(() => Promise.resolve([])),
+  browserStatus: vi.fn(() => Promise.resolve([])),
+  caStatus: vi.fn(() =>
+    Promise.resolve({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
+  ),
   appInfo: vi.fn(),
   agentBridgeStatus: vi.fn(),
   projectList: vi.fn(),
@@ -645,5 +652,48 @@ describe("Projects and Scope UI", () => {
       const headings = screen.getAllByRole("heading", { level: 1 });
       expect(headings, `tool ${id}`).toHaveLength(1);
     }
+  });
+
+  it("names every control and reaches it from the keyboard on every tool and sub-tab", async () => {
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    render(<App />);
+    const problems: string[] = [];
+    const audit = (where: string) => {
+      for (const p of keyboardProblems(document.body)) problems.push(`${where}: ${p}`);
+    };
+    await screen.findByRole("button", { name: "Continue with Alpha" });
+    audit("start screen");
+    await continueWith("Alpha");
+    const bar = screen.getByRole("navigation", { name: "Tools" });
+    const ids = within(bar)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("data-tool") ?? "");
+    const visited: string[] = [];
+    for (const id of ids) {
+      await act(async () => {
+        fireEvent.click(bar.querySelector(`[data-tool="${id}"]`) as HTMLButtonElement);
+      });
+      audit(id);
+      const main = document.querySelector("main") as HTMLElement;
+      for (const list of within(main).queryAllByRole("tablist")) {
+        for (const tab of within(list).queryAllByRole("tab")) {
+          await act(async () => {
+            fireEvent.click(tab);
+          });
+          audit(`${id} / ${tab.textContent ?? ""}`);
+          visited.push(`${id} / ${tab.textContent ?? ""}`);
+        }
+      }
+    }
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    });
+    await screen.findByRole("separator", { name: "Kiro panel width" });
+    audit("Kiro panel");
+    expect([...new Set(problems)]).toEqual([]);
+    // The walk reached the sub-tabs, not only the tools.
+    expect(visited).toEqual(expect.arrayContaining(["target / Scope", "proxy / HTTP history", "proxy / Proxy settings"]));
   });
 });

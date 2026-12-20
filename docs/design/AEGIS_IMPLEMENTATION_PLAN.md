@@ -47,7 +47,7 @@ Built on `claude/project-thread-rweytu`, which is based on `claude/project-threa
 |---|---|
 | A1–A4 | Met |
 | B1, B2, B4, B5 | Met |
-| B3 | Met for the menu button. Shift+F10 on a table row is not built yet. |
+| B3 | Met. Shift+F10, the Menu key and right-click open a row's menu in HTTP history and Logger. |
 | C1–C8 | Met. C2's history search opens History with the words typed; inline matches wait on E3. |
 | D1, D2, D3, D4 | Met. D3 is checked by walking every tool in `Projects.test.tsx`. |
 | E1–E4 | Proposed only (the feature thread owns E1–E3) |

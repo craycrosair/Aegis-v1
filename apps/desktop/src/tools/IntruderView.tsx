@@ -277,6 +277,7 @@ export function IntruderView(props: {
         <textarea
           ref={templateRef}
           className="text-input intruder-template mono"
+          aria-label="Request template"
           value={template}
           onChange={(e) => setTemplate(e.target.value)}
           spellCheck={false}

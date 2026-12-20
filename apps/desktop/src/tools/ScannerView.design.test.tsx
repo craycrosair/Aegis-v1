@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { historyExchange, scanClear, scanFindings } from "../api";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { ScanIssue } from "../bindings/ScanIssue";
+import { keyboardProblems } from "../test/keyboardAudit";
 import { ScannerView } from "./ScannerView";
 
 vi.mock("../api", () => ({
@@ -95,6 +96,8 @@ describe("Scanner screen", () => {
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 7));
     const request = await screen.findByLabelText("Request of exchange #7");
     expect(request.textContent).toContain("GET /search?q=probe HTTP/1.1");
+    // With findings, a selection and the evidence open, every control is named and reachable.
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("asks before clearing and clears only on the second press", async () => {
