@@ -236,8 +236,12 @@ describe("CollaboratorView", () => {
       callback({ id: 7, source: "198.51.100.7\u202e", detail: "GET /\u200bok\u0007 HTTP/1.1", payload }),
     ]);
     render(<CollaboratorView projectId="p1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show callback 7" }));
-    expect(screen.getByText("GET /\\u{200B}ok\\u{0007} HTTP/1.1")).toBeTruthy();
-    expect(screen.getAllByText(/198\.51\.100\.7\\u\{202E\}/).length).toBeGreaterThan(0);
+    const table = await screen.findByRole("region", { name: "Callbacks received" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(screen.getByLabelText("What the callback carried").textContent).toBe(
+      "GET /\\u{200B}ok\\u{0007} HTTP/1.1",
+    );
+    const heading = screen.getByRole("heading", { level: 3, name: /DNS from/ });
+    expect(heading.textContent).toContain("198.51.100.7\\u{202E}");
   });
 });
