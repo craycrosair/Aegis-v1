@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../bindings/Project";
 import { StartView } from "./StartView";
@@ -32,7 +32,11 @@ afterEach(cleanup);
 describe("StartView", () => {
   it("offers the last project and lists the others, newest first, without archived ones", async () => {
     const props = setup([A, B, OLD], A.id);
-    const names = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    // The project list, not the list of what Aegis holds to above it.
+    const projects = screen
+      .getAllByRole("list")
+      .find((l) => l.getAttribute("aria-label") !== "What Aegis holds to") as HTMLElement;
+    const names = within(projects).getAllByRole("listitem").map((li) => li.textContent ?? "");
     expect(names[0]).toContain("Beta");
     expect(names[1]).toContain("Alpha");
     expect(screen.queryByText("Old")).toBeNull();

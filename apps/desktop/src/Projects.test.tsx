@@ -705,6 +705,10 @@ describe("Projects and Scope UI", () => {
     mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
     render(<App />);
     await continueWith("Alpha");
+    // The top bar always says what Aegis may touch and whether it is listening.
+    const engagement = screen.getByRole("group", { name: "Engagement" });
+    expect(within(engagement).getByRole("button", { name: /Scope: no targets yet/ })).toBeTruthy();
+    expect(within(engagement).getByRole("button", { name: /Proxy off/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Crawl" }));
     expect(screen.getByRole("status").textContent).toContain("Aegis refuses every request Crawl would send");
     fireEvent.click(screen.getByRole("button", { name: "Proxy" }));
@@ -742,5 +746,7 @@ describe("Projects and Scope UI", () => {
     await continueWith("Alpha");
     fireEvent.click(screen.getByRole("button", { name: "Crawl" }));
     expect(screen.queryByText(/Nothing is in scope yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Scope: 1 target\. Open Target, Scope/ }));
+    expect(screen.getByRole("heading", { level: 1, name: /Scope/ })).toBeTruthy();
   });
 });

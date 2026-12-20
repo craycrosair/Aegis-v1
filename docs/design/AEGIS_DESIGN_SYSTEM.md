@@ -111,6 +111,10 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | First-engagement checklist | `ui/Checklist.tsx` | Three steps, each ticked only from real project state. Hidden when guidance is off or once dismissed. |
 | Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
+| Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
+| Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a slow live dot that stops under reduced motion). Each opens the screen that changes it. |
+| Empty state with Kiro | `ui/primitives.tsx` (`EmptyState` `kiro` prop) | Kiro replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner). |
+
 All of them have forced-colours rules in `ui/components.css`.
 
 `test/keyboardAudit.ts` checks a rendered screen: every control named, every enabled control
@@ -133,6 +137,21 @@ sub-tab and the open Kiro panel.
   sections appear once a project is open.
 - The status bar names the scope (counts of include and exclude rules, or "no targets yet")
   and how many Kiro actions wait for approval.
+
+## Identity in use
+
+Aegis earns trust by showing, at every moment, what it may touch and what it is doing:
+
+- **Before the first project**, the start screen states the three rules the engine enforces:
+  only targets in scope, nothing sent without the operator's yes, and cloud models off with keys
+  in the keyring. Each one is enforced in code (ADR-0010 to ADR-0012, D10, D11), so the screen
+  promises nothing the app does not do.
+- **While working**, the engagement chips keep scope and proxy state in view, and the scope gate
+  notice turns a silent refusal into a sentence with a fix.
+- **Kiro's mood follows the work.** Kiro is idle with nothing running, focused while the proxy
+  listens, curious when an action waits for approval and content with the panel open. Kiro
+  appears in empty states only where the screen waits on the world. It is never decoration on
+  a form.
 
 ## Guidance layer
 

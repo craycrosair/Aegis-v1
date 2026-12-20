@@ -73,6 +73,30 @@ export function StartView({
           </div>
         </div>
 
+        <ul className="start-promises" aria-label="What Aegis holds to">
+          <li>
+            <Icon name="scope" size={16} />
+            <span>
+              <strong>Only your targets.</strong> Aegis's tools never send a request to a host outside the
+              project's scope.
+            </span>
+          </li>
+          <li>
+            <Icon name="agent" size={16} />
+            <span>
+              <strong>Nothing without your yes.</strong> A request Kiro or a connected agent proposes waits
+              until you approve that exact request.
+            </span>
+          </li>
+          <li>
+            <Icon name="lock" size={16} />
+            <span>
+              <strong>Your keys stay here.</strong> Cloud models stay off until you allow them for a project,
+              and their keys live in the desktop keyring.
+            </span>
+          </li>
+        </ul>
+
         {error !== null && (
           <div className="notice notice-error section-alert" role="alert">
             <span className="status-mark status-mark-error" aria-hidden="true" />

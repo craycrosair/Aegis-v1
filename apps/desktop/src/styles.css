@@ -866,6 +866,11 @@ input[type="radio"] {
   text-align: center;
 }
 
+.empty .empty-kiro {
+  display: flex;
+  justify-content: center;
+}
+
 .empty .empty-mark {
   align-items: center;
   background: var(--bg-raised);

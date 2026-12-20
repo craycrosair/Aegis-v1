@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 craycrosair
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { KiroMascot } from "../kiro/KiroMascot";
+import type { KiroMood } from "../kiro/mascot";
 import { Icon, type IconName } from "./Icon";
 import { usePreferences } from "./preferences";
 
@@ -30,13 +32,24 @@ export function EmptyState(props: {
   actions?: ReactNode;
   /** Heading level; pick the one that follows the heading above it. */
   level?: 2 | 3;
+  /**
+   * Kiro in place of the icon, for the few screens that wait on the world
+   * (traffic, findings) rather than on a form the operator fills in.
+   */
+  kiro?: KiroMood;
 }) {
   const Heading = props.level === 2 ? "h2" : "h3";
   return (
     <div className="empty">
-      <div className="empty-mark">
-        <Icon name={props.icon} size={22} />
-      </div>
+      {props.kiro !== undefined ? (
+        <div className="empty-kiro">
+          <KiroMascot mood={props.kiro} size={56} />
+        </div>
+      ) : (
+        <div className="empty-mark">
+          <Icon name={props.icon} size={22} />
+        </div>
+      )}
       <Heading>{props.title}</Heading>
       <p>{props.children}</p>
       {props.actions !== undefined && <div className="empty-actions">{props.actions}</div>}

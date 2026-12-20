@@ -105,7 +105,7 @@ export function OverviewView({
           <p className="muted">Open a project to see its traffic.</p>
         ) : detail.history_count === 0 ? (
           <div className="notice">
-            <EmptyState icon="history" title="No traffic yet">
+            <EmptyState icon="history" kiro="curious" title="No traffic yet">
               Start the proxy, or send a request from Repeater, and it appears in HTTP history.
             </EmptyState>
           </div>

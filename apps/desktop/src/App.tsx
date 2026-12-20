@@ -1466,6 +1466,51 @@ function AppShell({ initial }: AppProps) {
             )}
           </select>
         </div>
+        {currentProjectState.status === "ready" && (
+          <div className="engagement-chips" role="group" aria-label="Engagement">
+            {(() => {
+              const include = currentProjectState.data.rules.filter((r) => r.rule.action === "include").length;
+              const text =
+                include > 0
+                  ? `Scope: ${include} ${include === 1 ? "target" : "targets"}`
+                  : "Scope: no targets yet";
+              return (
+                <button
+                  type="button"
+                  className={`engagement-chip ${include > 0 ? "is-on" : "is-warn"}`}
+                  aria-label={`${text}. Open Target, Scope`}
+                  title="Target, Scope"
+                  onClick={() => {
+                    setTargetTab("scope");
+                    setActiveView("target");
+                  }}
+                >
+                  <Icon name="scope" size={13} />
+                  <span>{text}</span>
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              className={`engagement-chip ${proxyState?.running === true ? "is-live" : ""}`}
+              aria-label={`${
+                proxyState?.running === true ? `Proxy on ${proxyState.address ?? "127.0.0.1"}` : "Proxy off"
+              }. Open Proxy settings`}
+              title="Proxy settings"
+              onClick={() => {
+                setProxyTab("settings");
+                setActiveView("proxy");
+              }}
+            >
+              <span className="engagement-dot" aria-hidden="true" />
+              <span>
+                {proxyState?.running === true
+                  ? `Proxy on ${proxyState.address ?? "127.0.0.1"}`
+                  : "Proxy off"}
+              </span>
+            </button>
+          </div>
+        )}
         <span className="topbar-spacer" />
         <div className="topbar-group">
           <button
@@ -1486,7 +1531,15 @@ function AppShell({ initial }: AppProps) {
             onClick={() => setKiroOpen((open) => !open)}
           >
             <KiroMascot
-              mood={kiroPending > 0 ? "curious" : kiroOpen ? "content" : "idle"}
+              mood={
+                kiroPending > 0
+                  ? "curious"
+                  : kiroOpen
+                    ? "content"
+                    : proxyState?.running === true
+                      ? "focused"
+                      : "idle"
+              }
               size={24}
             />
             <span>Kiro</span>

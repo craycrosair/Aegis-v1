@@ -1099,6 +1099,7 @@ export function HistoryView(props: {
                   loading ? undefined : (
                     <EmptyState
                       icon="history"
+                      kiro={filtered ? undefined : "curious"}
                       title={filtered ? "Nothing matches" : "No traffic yet"}
                     >
                       {filtered
