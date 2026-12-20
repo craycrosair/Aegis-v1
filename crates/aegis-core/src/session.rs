@@ -8,19 +8,21 @@
 //! hold without exception.
 
 use std::collections::HashMap;
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aegis_http::decode_content;
 use aegis_model::{
-    ErrorCode, ExtractedVar, MacroRunReport, MacroStepOutcome, ProjectId, RepeaterVersion, Scheme,
-    SessionCookie, SessionMacro, SessionRule,
+    ErrorCode, ExtractedVar, MacroExtractSource, MacroRunReport, MacroStepOutcome, ProjectId,
+    RepeaterVersion, Scheme, SessionCookie, SessionMacro, SessionRule,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::Origin;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::session::{
-    cookie_matches, extract_macro_vars, inject_cookies, parse_set_cookies,
-    response_triggers_validity, rule_matches_host,
+    cookie_matches, extract_macro_vars_checked, inject_cookies, parse_set_cookies_for_scheme,
+    response_triggers_validity, rule_matches_host, validate_extractor_regex,
 };
 use aegis_store::{ProjectDb, StoreError, normalize_cookie, normalize_macro, normalize_rule};
 
@@ -30,6 +32,8 @@ use crate::live::blocking;
 use crate::{Aegis, Result, error, from_store};
 
 const DECODE_LIMIT: usize = 8 * 1024 * 1024;
+const MAX_SESSION_RETRIES: usize = 1;
+static NEXT_MACRO_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionTool {
@@ -61,6 +65,7 @@ fn split_message(msg: &[u8]) -> (&[u8], &[u8]) {
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .map(|i| i + 4)
+        .or_else(|| msg.windows(3).position(|w| w == b"\n\r\n").map(|i| i + 3))
         .or_else(|| msg.windows(2).position(|w| w == b"\n\n").map(|i| i + 2));
     match at {
         Some(at) => msg.split_at(at),
@@ -82,7 +87,9 @@ fn request_path_of(bytes: &[u8]) -> String {
 }
 
 /// Substitutes `{{macro.<name>}}` markers in text using extracted variables.
-fn expand_macro_markers(text: &str, vars: &HashMap<String, String>) -> String {
+/// When `sanitize_head` is true, CR/LF/NUL characters are stripped from
+/// substituted values to prevent response-to-request header injection.
+fn expand_macro_markers(text: &str, vars: &HashMap<String, String>, sanitize_head: bool) -> String {
     if vars.is_empty() || !text.contains("{{macro.") {
         return text.to_owned();
     }
@@ -97,7 +104,15 @@ fn expand_macro_markers(text: &str, vars: &HashMap<String, String>) -> String {
         };
         let key = &after[..end];
         if let Some(val) = vars.get(key) {
-            out.push_str(val);
+            if sanitize_head {
+                for ch in val.chars() {
+                    if ch != '\r' && ch != '\n' && ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+            } else {
+                out.push_str(val);
+            }
             rest = &after[end + 2..];
         } else {
             out.push_str("{{macro.");
@@ -117,15 +132,12 @@ fn prepare_outgoing(
 ) -> Vec<u8> {
     let (head, body) = split_message(raw);
     let head_str = String::from_utf8_lossy(head);
-    let head_expanded = expand_macro_markers(&head_str, vars);
+    let head_expanded = expand_macro_markers(&head_str, vars, true);
     let head_with_cookies = inject_cookies(&head_expanded, cookies);
-    // `inject_cookies` preserves the head/body separator when given a head
-    // ending in `\r\n\r\n` or `\n\n`, so append the body back directly unless
-    // `head` had no separator.
     let mut out = head_with_cookies.into_bytes();
     if !body.is_empty() {
         if let Ok(body_str) = std::str::from_utf8(body) {
-            out.extend_from_slice(expand_macro_markers(body_str, vars).as_bytes());
+            out.extend_from_slice(expand_macro_markers(body_str, vars, false).as_bytes());
         } else {
             out.extend_from_slice(body);
         }
@@ -140,9 +152,8 @@ pub(crate) fn record_set_cookies(
     host: &str,
     path: &str,
 ) -> u32 {
-    let cookies = parse_set_cookies(head, host, path, now_ms());
+    let cookies = parse_set_cookies_for_scheme(head, scheme == Scheme::Https, host, path, now_ms());
     let mut updated = 0u32;
-    let _ = scheme;
     for cookie in cookies {
         if db.upsert_session_cookie(cookie).is_ok() {
             updated = updated.saturating_add(1);
@@ -230,6 +241,18 @@ impl Aegis {
     ) -> Result<Vec<SessionMacro>> {
         let result = (|| {
             let item = normalize_macro(item).map_err(|msg| error(ErrorCode::InvalidInput, msg))?;
+            for (idx, step) in item.steps.iter().enumerate() {
+                for ex in &step.extractors {
+                    if ex.source == MacroExtractSource::BodyRegex {
+                        validate_extractor_regex(&ex.pattern).map_err(|msg| {
+                            error(
+                                ErrorCode::InvalidInput,
+                                format!("step {} extractor '{}': {msg}", idx + 1, ex.name),
+                            )
+                        })?;
+                    }
+                }
+            }
             let db = self.db(id)?;
             db.save_session_macro(item).map_err(|e| match e {
                 StoreError::NameTaken => error(
@@ -251,12 +274,45 @@ impl Aegis {
         self.audited("session_macro_delete", Some(id), result)
     }
 
+    /// Cancels an interactive `session_macro_run` for `id`, if one is running.
+    pub fn session_macro_cancel(&self, id: &ProjectId) {
+        if let Ok(inner) = self.inner()
+            && let Some((_, token)) = inner
+                .macro_cancels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+        {
+            token.cancel();
+        }
+    }
+
     pub async fn session_macro_run(&self, id: &ProjectId, macro_id: i64) -> Result<MacroRunReport> {
+        let inner = self.inner()?.clone();
+        let run_id = NEXT_MACRO_RUN_ID.fetch_add(1, Ordering::Relaxed);
         let cancel = CancellationToken::new();
+        {
+            let mut map = inner
+                .macro_cancels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, old)) = map.insert(id.clone(), (run_id, cancel.clone())) {
+                old.cancel();
+            }
+        }
         let result = self
             .run_macro_inner(id, macro_id, &cancel)
             .await
             .map(|(report, _)| report);
+        {
+            let mut map = inner
+                .macro_cancels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if map.get(id).is_some_and(|(cur, _)| *cur == run_id) {
+                map.remove(id);
+            }
+        }
         self.audited("session_macro_run", Some(id), result)
     }
 
@@ -324,14 +380,33 @@ impl Aegis {
         let mut succeeded = true;
 
         for (idx, step) in item.steps.iter().enumerate() {
+            let step_num = u32::try_from(idx + 1).unwrap_or(u32::MAX);
             if cancel.is_cancelled() {
                 succeeded = false;
+                outcomes.push(MacroStepOutcome {
+                    step: step_num,
+                    exchange_id: None,
+                    status: None,
+                    error: Some("macro run was cancelled".to_owned()),
+                    extracted: Vec::new(),
+                });
                 break;
             }
             let (mut used, mut unset) = (Vec::new(), Vec::new());
             let host = expand(&step.host, env_vars, &mut used, &mut unset)
                 .trim()
                 .to_owned();
+            if host.is_empty() {
+                succeeded = false;
+                outcomes.push(MacroStepOutcome {
+                    step: step_num,
+                    exchange_id: None,
+                    status: None,
+                    error: Some("step host is empty after variable expansion".to_owned()),
+                    extracted: Vec::new(),
+                });
+                break;
+            }
             let expanded_req = expand(&step.request, env_vars, &mut used, &mut unset);
             let req_path = request_path_of(expanded_req.as_bytes());
             let db_clone = db.clone();
@@ -365,7 +440,7 @@ impl Aegis {
                 Err(e) => {
                     succeeded = false;
                     outcomes.push(MacroStepOutcome {
-                        step: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                        step: step_num,
                         exchange_id: None,
                         status: None,
                         error: Some(e.to_string()),
@@ -405,9 +480,15 @@ impl Aegis {
                             .ok()
                             .flatten();
                         let body = decoded.as_deref().unwrap_or(raw_body);
-                        step_extracted = extract_macro_vars(&step.extractors, head, body);
-                        for v in &step_extracted {
+                        let (extracted, failures) =
+                            extract_macro_vars_checked(&step.extractors, head, body);
+                        for v in &extracted {
                             vars.insert(v.name.clone(), v.value.clone());
+                        }
+                        step_extracted = extracted;
+                        if !failures.is_empty() {
+                            succeeded = false;
+                            step_err = Some(failures.join("; "));
                         }
                     }
                 }
@@ -417,7 +498,7 @@ impl Aegis {
                 }
             }
             outcomes.push(MacroStepOutcome {
-                step: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                step: step_num,
                 exchange_id: Some(sent.exchange_id),
                 status,
                 error: step_err,
@@ -441,7 +522,7 @@ impl Aegis {
 
     /// Sends one tool request with active session rules applied: injects matching
     /// cookies, captures `Set-Cookie` headers, and if a response triggers a rule's
-    /// validity failure check, runs its login macro and retries once.
+    /// validity failure check, runs its login macro and retries at most once.
     pub(crate) async fn send_with_session(
         &self,
         id: &ProjectId,
@@ -451,6 +532,9 @@ impl Aegis {
         request: RepeaterRequest,
         cancel: &CancellationToken,
     ) -> std::result::Result<repeater::Sent, RepeaterError> {
+        if cancel.is_cancelled() {
+            return Err(RepeaterError::Cancelled);
+        }
         let inner = self.inner().map_err(|_| RepeaterError::PolicyUnavailable)?;
         let egress = inner
             .egress
@@ -471,13 +555,33 @@ impl Aegis {
         }
 
         let mut macro_vars: HashMap<String, String> = HashMap::new();
+        let mut ran_macros: Vec<i64> = Vec::new();
         for rule in &rules {
-            if rule.refresh_before_send
-                && let Some(mid) = rule.macro_id
-                && let Ok((_, vars)) = self.run_macro_inner(id, mid, cancel).await
-            {
-                macro_vars.extend(vars);
+            if !rule.refresh_before_send {
+                continue;
             }
+            let Some(mid) = rule.macro_id else {
+                return Err(RepeaterError::Invalid(format!(
+                    "session rule '{}' requires refresh before send, but has no macro assigned",
+                    rule.name
+                )));
+            };
+            if ran_macros.contains(&mid) {
+                continue;
+            }
+            ran_macros.push(mid);
+            let (report, vars) = self
+                .run_macro_inner(id, mid, cancel)
+                .await
+                .map_err(|e| map_macro_aegis_err(&e, cancel))?;
+            if !report.succeeded {
+                return Err(map_macro_report_failure(&report, cancel));
+            }
+            macro_vars.extend(vars);
+        }
+
+        if cancel.is_cancelled() {
+            return Err(RepeaterError::Cancelled);
         }
 
         let use_jar = rules.iter().any(|r| r.use_cookie_jar);
@@ -503,6 +607,9 @@ impl Aegis {
             ..request.clone()
         };
         let sent = repeater::send_as(origin, egress, &policy, recorder, &first_req, cancel).await?;
+        if cancel.is_cancelled() {
+            return Err(RepeaterError::Cancelled);
+        }
 
         let Ok(ref resp) = sent.response else {
             return Ok(sent);
@@ -537,12 +644,29 @@ impl Aegis {
         let Some(macro_id) = triggered_macro else {
             return Ok(sent);
         };
+        if MAX_SESSION_RETRIES == 0 {
+            return Ok(sent);
+        }
 
-        let Ok((report, retry_vars)) = self.run_macro_inner(id, macro_id, cancel).await else {
-            return Ok(sent);
+        let (report, retry_vars) = match self.run_macro_inner(id, macro_id, cancel).await {
+            Ok(res) => res,
+            Err(e) => {
+                let mapped = map_macro_aegis_err(&e, cancel);
+                return match mapped {
+                    RepeaterError::Cancelled | RepeaterError::OutOfScope(_) => Err(mapped),
+                    _ => Ok(sent),
+                };
+            }
         };
+        if cancel.is_cancelled() {
+            return Err(RepeaterError::Cancelled);
+        }
         if !report.succeeded {
-            return Ok(sent);
+            let mapped = map_macro_report_failure(&report, cancel);
+            return match mapped {
+                RepeaterError::Cancelled | RepeaterError::OutOfScope(_) => Err(mapped),
+                _ => Ok(sent),
+            };
         }
         macro_vars.extend(retry_vars);
 
@@ -586,6 +710,34 @@ impl Aegis {
     }
 }
 
+fn map_macro_aegis_err(e: &aegis_model::AegisError, cancel: &CancellationToken) -> RepeaterError {
+    if cancel.is_cancelled() || e.code == ErrorCode::Cancelled {
+        return RepeaterError::Cancelled;
+    }
+    match e.code {
+        ErrorCode::OutOfScope => RepeaterError::OutOfScope(e.message.clone()),
+        _ => RepeaterError::Invalid(format!("session refresh failed: {}", e.message)),
+    }
+}
+
+fn map_macro_report_failure(report: &MacroRunReport, cancel: &CancellationToken) -> RepeaterError {
+    if cancel.is_cancelled() {
+        return RepeaterError::Cancelled;
+    }
+    let reason = report
+        .steps
+        .iter()
+        .find_map(|s| s.error.as_deref())
+        .unwrap_or("macro step failed");
+    if reason.contains("cancelled") {
+        RepeaterError::Cancelled
+    } else if let Some(rest) = reason.strip_prefix("out of scope:") {
+        RepeaterError::OutOfScope(rest.trim().to_owned())
+    } else {
+        RepeaterError::Invalid(format!("session refresh failed: {reason}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,7 +746,8 @@ mod tests {
     fn expands_macro_markers_and_keeps_unknown_or_binary_safe() {
         let mut vars = HashMap::new();
         vars.insert("csrf".to_owned(), "tok-123".to_owned());
-        let raw = b"POST /go HTTP/1.1\r\nHost: a.test\r\nX-CSRF: {{macro.csrf}}\r\n\r\nt={{macro.csrf}}&u={{macro.missing}}";
+        vars.insert("evil".to_owned(), "val\r\nX-Injected: yes".to_owned());
+        let raw = b"POST /go HTTP/1.1\r\nHost: a.test\r\nX-CSRF: {{macro.csrf}}\r\nX-Test: {{macro.evil}}\r\n\r\nt={{macro.csrf}}&u={{macro.missing}}";
         let cookie = SessionCookie {
             id: 1,
             domain: "a.test".to_owned(),
@@ -608,6 +761,8 @@ mod tests {
         };
         let out = String::from_utf8(prepare_outgoing(raw, &vars, &[&cookie])).unwrap();
         assert!(out.contains("X-CSRF: tok-123\r\n"));
+        assert!(out.contains("X-Test: valX-Injected: yes\r\n"), "{out}");
+        assert!(!out.contains("\r\nX-Injected: yes"), "{out}");
         assert!(out.contains("Cookie: sid=s1\r\n"));
         assert!(out.ends_with("\r\n\r\nt=tok-123&u={{macro.missing}}"));
     }

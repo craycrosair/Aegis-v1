@@ -1593,4 +1593,335 @@ async fn session_rule_refreshes_expired_cookie_with_csrf_macro_and_retries() {
     let report = aegis.session_macro_run(&id, bad_id).await.unwrap();
     assert!(!report.succeeded);
     assert!(report.steps[0].error.as_deref().unwrap().contains("scope"));
+
+    // Invalid regex in extractor is rejected when saving a macro.
+    let bad_re = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Bad regex".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "lab.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: format!("GET /login HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                    extractors: vec![MacroExtractor {
+                        name: "tok".to_owned(),
+                        source: MacroExtractSource::BodyRegex,
+                        pattern: "(unclosed".to_owned(),
+                    }],
+                }],
+            },
+        )
+        .unwrap_err();
+    assert_eq!(bad_re.code, ErrorCode::InvalidInput);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_failed_refresh_before_send_blocks_stale_request_and_enforces_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let project = aegis.create_project("fail-closed").unwrap();
+    let id = project.id.clone();
+    let other = aegis.create_project("isolated").unwrap();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    aegis.add_rule(&other.id, &lab("lab.test")).unwrap();
+
+    // Seed a stale cookie in Project A only.
+    aegis
+        .session_cookie_save(
+            &id,
+            SessionCookie {
+                id: 0,
+                domain: "lab.test".to_owned(),
+                path: "/".to_owned(),
+                name: "sid".to_owned(),
+                value: "stale-secret-value".to_owned(),
+                secure: false,
+                http_only: true,
+                expires_at: None,
+                updated_at: 0,
+            },
+        )
+        .unwrap();
+
+    // Macro whose step 1 tries to extract a nonexistent CSRF field, so it fails.
+    let macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Broken refresh".to_owned(),
+                steps: vec![
+                    SessionMacroStep {
+                        scheme: Scheme::Http,
+                        host: "lab.test".to_owned(),
+                        port: server.port,
+                        protocol: RepeaterVersion::Http1,
+                        request: format!(
+                            "GET /login HTTP/1.1\r\nHost: lab.test:{}\r\n\r\n",
+                            server.port
+                        ),
+                        extractors: vec![MacroExtractor {
+                            name: "csrf".to_owned(),
+                            source: MacroExtractSource::InputField,
+                            pattern: "missing_csrf".to_owned(),
+                        }],
+                    },
+                    SessionMacroStep {
+                        scheme: Scheme::Http,
+                        host: "lab.test".to_owned(),
+                        port: server.port,
+                        protocol: RepeaterVersion::Http1,
+                        request: format!(
+                            "POST /login HTTP/1.1\r\nHost: lab.test:{}\r\n\r\ncsrf={{{{macro.csrf}}}}",
+                            server.port
+                        ),
+                        extractors: vec![],
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    let broken_id = macros[0].id;
+
+    // Require refresh-before-send.
+    aegis
+        .session_rule_save(
+            &id,
+            SessionRule {
+                id: 0,
+                enabled: true,
+                name: "Require fresh".to_owned(),
+                position: 0,
+                host_pattern: "lab.test".to_owned(),
+                apply_repeater: true,
+                apply_scanner: false,
+                apply_intruder: false,
+                apply_crawler: false,
+                use_cookie_jar: true,
+                macro_id: Some(broken_id),
+                refresh_before_send: true,
+                validity: None,
+            },
+        )
+        .unwrap();
+
+    let before = server.requests().len();
+    let err = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "protected".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port: server.port,
+                version: RepeaterVersion::Http1,
+                request: format!(
+                    "GET /protected HTTP/1.1\r\nHost: lab.test:{}\r\n\r\n",
+                    server.port
+                ),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    // Step 1 ran (/login), step 2 did NOT run, and /protected was NEVER sent with stale credentials.
+    let sent = server.requests();
+    assert_eq!(sent.len(), before + 1);
+    assert!(sent[before].starts_with("GET /login "));
+    assert!(!sent.iter().any(|r| r.starts_with("GET /protected ")));
+
+    // Project B must not receive Project A's cookies or rules.
+    let other_before = server.requests().len();
+    let res_b = aegis
+        .repeater_send(
+            &other.id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "other".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port: server.port,
+                version: RepeaterVersion::Http1,
+                request: format!(
+                    "GET /isolated HTTP/1.1\r\nHost: lab.test:{}\r\n\r\n",
+                    server.port
+                ),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_b.response.unwrap().status, 200);
+    let sent_b = &server.requests()[other_before..];
+    assert_eq!(sent_b.len(), 1);
+    assert!(!sent_b[0].contains("stale-secret-value"));
+
+    // Session cookie/macro/extracted secret values never appear in Debug formatting.
+    let dbg_cookies = format!("{:?}", aegis.session_cookies(&id).unwrap());
+    assert!(!dbg_cookies.contains("stale-secret-value"));
+    let dbg_macros = format!("{:?}", aegis.session_macros(&id).unwrap());
+    assert!(!dbg_macros.contains("{{macro.csrf}}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_macro_run_supports_cancellation_and_validity_caps_retries() {
+    // Slow server to test macro cancellation and always-401 server to test max retry cap.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(Mutex::new(Vec::<String>::new()));
+    let hits_srv = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let hits_srv = hits_srv.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("").to_owned();
+                hits_srv.lock().unwrap().push(first.clone());
+                if first.contains("/slow") {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .await;
+                } else if first.contains("/always-401") {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 7\r\n\r\nexpired")
+                        .await;
+                } else {
+                    let _ = stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nSet-Cookie: sid=r1; Path=/\r\nContent-Length: 2\r\n\r\nok",
+                        )
+                        .await;
+                }
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("cancel-retry").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Slow".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "lab.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: format!("GET /slow HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                    extractors: vec![],
+                }],
+            },
+        )
+        .unwrap();
+    let slow_id = macros[0].id;
+    let aegis_clone = aegis.clone();
+    let id_clone = id.clone();
+    let handle =
+        tokio::spawn(async move { aegis_clone.session_macro_run(&id_clone, slow_id).await });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    aegis.session_macro_cancel(&id);
+    let report = tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("macro run did not cancel promptly")
+        .unwrap()
+        .unwrap();
+    assert!(!report.succeeded);
+
+    // Fast refresh macro + rule matching always-401: must retry at most once (2 /always-401 hits).
+    let fast_macros = aegis
+        .session_macro_save(
+            &id,
+            SessionMacro {
+                id: 0,
+                name: "Fast".to_owned(),
+                steps: vec![SessionMacroStep {
+                    scheme: Scheme::Http,
+                    host: "lab.test".to_owned(),
+                    port,
+                    protocol: RepeaterVersion::Http1,
+                    request: format!("GET /ok HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                    extractors: vec![],
+                }],
+            },
+        )
+        .unwrap();
+    let fast_id = fast_macros.iter().find(|m| m.name == "Fast").unwrap().id;
+    aegis
+        .session_rule_save(
+            &id,
+            SessionRule {
+                id: 0,
+                enabled: true,
+                name: "Retry once".to_owned(),
+                position: 0,
+                host_pattern: "lab.test".to_owned(),
+                apply_repeater: true,
+                apply_scanner: false,
+                apply_intruder: false,
+                apply_crawler: false,
+                use_cookie_jar: true,
+                macro_id: Some(fast_id),
+                refresh_before_send: false,
+                validity: Some(SessionValidityCheck {
+                    status_codes: vec![401],
+                    redirect_contains: None,
+                    body_contains: None,
+                }),
+            },
+        )
+        .unwrap();
+    hits.lock().unwrap().clear();
+    let res = aegis
+        .repeater_send(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "401".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port,
+                version: RepeaterVersion::Http1,
+                request: format!("GET /always-401 HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n"),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.response.unwrap().status, 401);
+    let recorded_hits = hits.lock().unwrap().clone();
+    assert_eq!(
+        recorded_hits
+            .iter()
+            .filter(|h| h.contains("/always-401"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        recorded_hits.iter().filter(|h| h.contains("/ok")).count(),
+        1
+    );
 }

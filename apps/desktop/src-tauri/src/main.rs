@@ -169,6 +169,7 @@ fn main() -> ExitCode {
             commands::session_macro_save,
             commands::session_macro_delete,
             commands::session_macro_run,
+            commands::session_macro_cancel,
             commands::session_rules,
             commands::session_rule_save,
             commands::session_rule_delete,

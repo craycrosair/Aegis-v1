@@ -52,12 +52,12 @@ Thresholds are the research's proposals, to be calibrated in the first baseline 
 | R-01 | Install, upgrade and purge on a fresh VM | A1 | NOT RUN | — |
 | R-02 | Capture fidelity H1/H2/WebSockets vs TLS-keylogged capture | A1, B1 | NOT RUN (WebSocket messages not recorded yet) | — |
 | R-03 | Egress isolation (`test-netns.sh` over every tool) | A1, B4, C4, D1 | NOT RUN | — |
-| R-04 | Session survival (60 min, 5-min expiry, CSRF rotation) | B2 | NOT RUN (B2 not built) | — |
+| R-04 | Session survival (60 min, 5-min expiry, CSRF rotation) | B2 | NOT RUN (B2 implemented and unit/integration tested; operator acceptance pending) | — |
 | R-05 | Race conditions | B3 | BLOCKED (safety stop) | — |
 | R-06 | Scanner accuracy (OWASP Benchmark) | A3, C2, C5 | NOT RUN | — |
 | R-07 | Detection breadth (WAVSEP + Aegis lab) | A3, C2, C5 | NOT RUN | — |
 | R-08 | Crawl coverage (Juice Shop, logged in) | C3 | NOT RUN (needs a Burp licence for the baseline) | — |
-| R-09 | Authenticated scanning | B2, C3 | NOT RUN | — |
+| R-09 | Authenticated scanning | B2, C3 | NOT RUN (B2 implemented; C3 browser automation planned) | — |
 | R-10 | Out-of-band detection with restart | C4, C5 | NOT RUN (C4 not built) | — |
 | R-11 | Interoperability (HAR, Burp XML, DefectDojo, upstream) | B4, B5 | NOT RUN | — |
 | R-12 | Extension safety and power | D1, D2 | NOT RUN (D1 not built) | — |
@@ -74,3 +74,4 @@ Not acceptance. Recorded so a reviewer can see what the build session itself che
 | — | 0.10.0 `3ae35d4` | fmt, clippy `-D warnings`, `cargo test --workspace`, static checks, deny, audit, gitleaks, lintian 0 errors | release notes in `debian/changelog` |
 | A2 | 0.10.0+ (branch `claude/project-thread-765j5h`) | fmt, clippy `-D warnings`, `cargo test --workspace` (436 passed, 0 failed; includes `live.rs` active-scan tests that assert refused-by-scope counts), vitest 137 passed, typecheck, lint, vite build, boundaries, skills, no-stub, licensing, guards, forgery, shellcheck, deny, audit, notices | commit message of the A2 commit |
 | B5 | 0.10.0+ (branch `claude/project-thread-765j5h`) | `cargo test --workspace` 449 passed, 0 failed; 11 interop unit tests (HAR parse, Burp items round trip byte for byte, Burp-written items, gzip-decoded HAR export, issues XML well-formed), 2 integration tests (import marks scope per origin, Burp XML round trip between projects, DTD entity refused, unknown formats refused), 6 UI tests; full gate list as A2 | commit message of the B5 commit |
+| B2 | 0.10.0+ (branch `b2-session-handling`) | On Kali (excluding `aegis-desktop` pending system `-dev` apt packages): `cargo fmt --check`, `cargo clippy --workspace --exclude aegis-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude aegis-desktop` (454 passed, 0 failed, 5 ignored: 4 netns + 1 secret-service), `test-netns.sh` (4/4 passed), `test-forgery.sh`, `check-boundaries.py` (15 crates), `check-skills.py`, `third-party-notices.py --check`, `gitleaks`, `cargo deny`, `cargo audit`, `npm audit`, `vitest` (15 files, 147 passed including 4 `SessionView` tests), `typecheck`, `eslint`, `vite build` | `b2-session-handling` commit |

@@ -160,3 +160,85 @@ fn a_version_9_project_is_upgraded_in_place() {
     assert!(db.session_macros().unwrap().is_empty());
     assert!(db.session_rules().unwrap().is_empty());
 }
+
+#[test]
+fn expired_cookies_are_filtered_and_projects_stay_isolated() {
+    let dir = tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let a = store.create_project("Alpha").unwrap();
+    let b = store.create_project("Beta").unwrap();
+    let db_a = store.open_project(&a.id).unwrap();
+    let db_b = store.open_project(&b.id).unwrap();
+
+    // A future cookie persists, while an already-expired cookie is not returned.
+    db_a.upsert_session_cookie(SessionCookie {
+        id: 0,
+        domain: "app.test".to_owned(),
+        path: "/".to_owned(),
+        name: "live".to_owned(),
+        value: "v1".to_owned(),
+        secure: true,
+        http_only: true,
+        expires_at: Some(i64::MAX),
+        updated_at: 0,
+    })
+    .unwrap();
+    // Insert a row directly with an expired timestamp in the past to verify read filtering.
+    {
+        let raw = rusqlite::Connection::open(
+            dir.path()
+                .join("projects")
+                .join(a.id.as_str())
+                .join("project.db"),
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO cookie_jar (domain, path, name, value, secure, http_only, expires_at, updated_at)
+             VALUES ('app.test', '/', 'stale', 'old', 0, 0, 1000, 1000)",
+            [],
+        )
+        .unwrap();
+    }
+    let list_a = db_a.session_cookies().unwrap();
+    assert_eq!(list_a.len(), 1);
+    assert_eq!(list_a[0].name, "live");
+
+    // Project B sees nothing from Project A.
+    assert!(db_b.session_cookies().unwrap().is_empty());
+    assert!(db_b.session_macros().unwrap().is_empty());
+    assert!(db_b.session_rules().unwrap().is_empty());
+
+    // Validation rejects malformed cookie domains and refresh-before-send without macro.
+    assert!(
+        aegis_store::normalize_cookie(SessionCookie {
+            id: 0,
+            domain: "..app.test".to_owned(),
+            path: "/".to_owned(),
+            name: "x".to_owned(),
+            value: "1".to_owned(),
+            secure: false,
+            http_only: false,
+            expires_at: None,
+            updated_at: 0,
+        })
+        .is_err()
+    );
+    assert!(
+        aegis_store::normalize_rule(SessionRule {
+            id: 0,
+            enabled: true,
+            name: "Bad".to_owned(),
+            position: 0,
+            host_pattern: String::new(),
+            apply_repeater: true,
+            apply_scanner: false,
+            apply_intruder: false,
+            apply_crawler: false,
+            use_cookie_jar: true,
+            macro_id: None,
+            refresh_before_send: true,
+            validity: None,
+        })
+        .is_err()
+    );
+}

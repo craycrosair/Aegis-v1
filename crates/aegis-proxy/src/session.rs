@@ -14,17 +14,26 @@ use regex::RegexBuilder;
 const MAX_EXTRACTOR_REGEX_SIZE: usize = 256 * 1024;
 /// Bound body slice scanned by extractors / validity checks.
 const MAX_SCAN_TEXT: usize = 2 * 1024 * 1024;
+/// Bound individual `Set-Cookie` header value length and headers per response.
+const MAX_COOKIE_VALUE_BYTES: usize = 16 * 1024;
+const MAX_SET_COOKIE_LINE_BYTES: usize = 32 * 1024;
+const MAX_SET_COOKIES_PER_RESPONSE: usize = 256;
+
+fn is_ip_literal(host: &str) -> bool {
+    let bare = host.trim().trim_start_matches('[').trim_end_matches(']');
+    bare.parse::<std::net::IpAddr>().is_ok()
+}
 
 /// Returns true if `host` matches a session rule's `host_pattern`.
 #[must_use]
 pub fn rule_matches_host(pattern: &str, host: &str) -> bool {
-    let p = pattern.trim().to_ascii_lowercase();
+    let p = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
     if p.is_empty() {
         return true;
     }
-    let h = host.trim().to_ascii_lowercase();
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if let Some(suffix) = p.strip_prefix('.') {
-        h == suffix || h.ends_with(&p)
+        !is_ip_literal(&h) && (h == suffix || h.ends_with(&p))
     } else {
         h == p
     }
@@ -46,53 +55,110 @@ fn default_cookie_path(request_path: &str) -> String {
 }
 
 fn domain_matches_origin(cookie_domain: &str, origin_host: &str) -> bool {
-    let d = cookie_domain.trim_start_matches('.').to_ascii_lowercase();
-    let o = origin_host.trim().to_ascii_lowercase();
-    if d.is_empty() || o.is_empty() || is_public_suffix(&d) {
+    let d = cookie_domain
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let o = origin_host
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if d.is_empty() || o.is_empty() || d.contains("..") || is_public_suffix(&d) {
         return false;
+    }
+    if is_ip_literal(&o) || is_ip_literal(&d) {
+        return o == d;
     }
     o == d || o.ends_with(&format!(".{d}"))
 }
 
-/// Parses an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) into Unix ms UTC.
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+            if leap { 29 } else { 28 }
+        }
+        _ => 0,
+    }
+}
+
+fn parse_month(s: &str) -> Option<i64> {
+    match s.to_ascii_lowercase().as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+/// Parses an HTTP-date (IMF-fixdate / RFC 1123, RFC 850, or asctime) into Unix ms UTC.
 fn parse_http_date_ms(raw: &str) -> Option<i64> {
     let s = raw.trim();
-    let after_comma = s.split_once(',').map_or(s, |(_, rest)| rest.trim());
-    let parts: Vec<&str> = after_comma
-        .split([' ', '-', ':'])
-        .filter(|p| !p.is_empty())
-        .collect();
-    if parts.len() < 6 {
-        return None;
-    }
-    let day: i64 = parts[0].parse().ok()?;
-    let month: i64 = match parts[1].to_ascii_lowercase().as_str() {
-        "jan" => 1,
-        "feb" => 2,
-        "mar" => 3,
-        "apr" => 4,
-        "may" => 5,
-        "jun" => 6,
-        "jul" => 7,
-        "aug" => 8,
-        "sep" => 9,
-        "oct" => 10,
-        "nov" => 11,
-        "dec" => 12,
-        _ => return None,
+    let (day, month, mut year, hour, min, sec) = if let Some((_, rest)) = s.split_once(',') {
+        let parts: Vec<&str> = rest
+            .split([' ', '-', ':'])
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.len() < 6 {
+            return None;
+        }
+        (
+            parts[0].parse::<i64>().ok()?,
+            parse_month(parts[1])?,
+            parts[2].parse::<i64>().ok()?,
+            parts[3].parse::<i64>().ok()?,
+            parts[4].parse::<i64>().ok()?,
+            parts[5].parse::<i64>().ok()?,
+        )
+    } else {
+        // Support `Sun Nov  6 08:49:37 1994` (asctime) as well as `06 Nov 1994 08:49:37 GMT`.
+        let parts: Vec<&str> = s.split([' ', '-', ':']).filter(|p| !p.is_empty()).collect();
+        if parts.len() >= 6 && parse_month(parts[1]).is_some() && parts[0].parse::<i64>().is_err() {
+            // asctime: Wkd Mon DD HH MM SS YYYY
+            if parts.len() < 7 {
+                return None;
+            }
+            (
+                parts[2].parse::<i64>().ok()?,
+                parse_month(parts[1])?,
+                parts[6].parse::<i64>().ok()?,
+                parts[3].parse::<i64>().ok()?,
+                parts[4].parse::<i64>().ok()?,
+                parts[5].parse::<i64>().ok()?,
+            )
+        } else if parts.len() >= 6 {
+            (
+                parts[0].parse::<i64>().ok()?,
+                parse_month(parts[1])?,
+                parts[2].parse::<i64>().ok()?,
+                parts[3].parse::<i64>().ok()?,
+                parts[4].parse::<i64>().ok()?,
+                parts[5].parse::<i64>().ok()?,
+            )
+        } else {
+            return None;
+        }
     };
-    let mut year: i64 = parts[2].parse().ok()?;
     if year < 100 {
         year += if year >= 70 { 1900 } else { 2000 };
     }
-    let hour: i64 = parts[3].parse().ok()?;
-    let min: i64 = parts[4].parse().ok()?;
-    let sec: i64 = parts[5].parse().ok()?;
-    if !(1..=31).contains(&day)
+    if !(1970..=9999).contains(&year)
+        || !(1..=days_in_month(year, month)).contains(&day)
         || !(0..=23).contains(&hour)
         || !(0..=59).contains(&min)
         || !(0..=60).contains(&sec)
-        || !(1970..=9999).contains(&year)
     {
         return None;
     }
@@ -107,6 +173,26 @@ fn parse_http_date_ms(raw: &str) -> Option<i64> {
     secs.checked_mul(1000)
 }
 
+fn parse_max_age(raw: &str, now_ms: i64) -> Option<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if trimmed.starts_with('-') {
+        return Some(0);
+    }
+    match trimmed.parse::<i64>() {
+        Ok(0) => Some(0),
+        Ok(secs) => Some(now_ms.saturating_add(secs.saturating_mul(1000))),
+        // Per RFC 6265 §5.2.2, clamp oversized positive delta-seconds instead of dropping Max-Age.
+        Err(_) => Some(i64::MAX),
+    }
+}
+
 /// Parses every valid `Set-Cookie` header in `head` for `origin_host` and `request_path`.
 /// Cookies targeting a public suffix or an unrelated domain are ignored.
 #[must_use]
@@ -116,13 +202,36 @@ pub fn parse_set_cookies(
     request_path: &str,
     now_ms: i64,
 ) -> Vec<SessionCookie> {
-    let origin = origin_host.trim().to_ascii_lowercase();
+    parse_set_cookies_for_scheme(head, true, origin_host, request_path, now_ms)
+}
+
+/// Parses every valid `Set-Cookie` header in `head`, enforcing `Secure` cookie
+/// rules against `https` (a plain HTTP response cannot set `Secure`,
+/// `__Secure-`, or `__Host-` cookies).
+#[must_use]
+pub fn parse_set_cookies_for_scheme(
+    head: &[u8],
+    https: bool,
+    origin_host: &str,
+    request_path: &str,
+    now_ms: i64,
+) -> Vec<SessionCookie> {
+    let origin = origin_host
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     if origin.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for line in head.split(|&b| b == b'\n').skip(1) {
+        if out.len() >= MAX_SET_COOKIES_PER_RESPONSE {
+            break;
+        }
         let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.len() > MAX_SET_COOKIE_LINE_BYTES {
+            continue;
+        }
         let Some(colon) = line.iter().position(|&b| b == b':') else {
             continue;
         };
@@ -146,6 +255,7 @@ pub fn parse_set_cookies(
         let value = raw_cookie_val.trim();
         if name.is_empty()
             || name.len() > 256
+            || value.len() > MAX_COOKIE_VALUE_BYTES
             || name
                 .bytes()
                 .any(|b| b <= 0x20 || b >= 0x7f || b";,=".contains(&b))
@@ -154,6 +264,7 @@ pub fn parse_set_cookies(
             continue;
         }
         let mut domain = origin.clone();
+        let mut has_domain_attr = false;
         let mut path = default_cookie_path(request_path);
         let mut secure = false;
         let mut http_only = false;
@@ -170,22 +281,35 @@ pub fn parse_set_cookies(
                 let k = k.trim();
                 let v = v.trim();
                 if k.eq_ignore_ascii_case("domain") {
-                    let clean = v.trim_start_matches('.').to_ascii_lowercase();
+                    let clean = v
+                        .trim_start_matches('.')
+                        .trim_end_matches('.')
+                        .to_ascii_lowercase();
+                    if clean.is_empty() {
+                        // RFC 6265 §5.2.3: ignore empty Domain attribute.
+                        continue;
+                    }
                     if domain_matches_origin(&clean, &origin) {
-                        domain = format!(".{clean}");
+                        domain = if is_ip_literal(&origin) {
+                            origin.clone()
+                        } else {
+                            format!(".{clean}")
+                        };
+                        has_domain_attr = true;
+                        domain_invalid = false;
                     } else {
                         domain_invalid = true;
                     }
-                } else if k.eq_ignore_ascii_case("path") && v.starts_with('/') && v.len() <= 1024 {
+                } else if k.eq_ignore_ascii_case("path")
+                    && v.starts_with('/')
+                    && v.len() <= 1024
+                    && !v.chars().any(char::is_control)
+                {
                     path = v.to_owned();
                 } else if k.eq_ignore_ascii_case("max-age")
-                    && let Ok(secs) = v.parse::<i64>()
+                    && let Some(ms) = parse_max_age(v, now_ms)
                 {
-                    max_age = Some(if secs <= 0 {
-                        0
-                    } else {
-                        now_ms.saturating_add(secs.saturating_mul(1000))
-                    });
+                    max_age = Some(ms);
                 } else if k.eq_ignore_ascii_case("expires") {
                     expires = parse_http_date_ms(v);
                 }
@@ -196,6 +320,15 @@ pub fn parse_set_cookies(
             }
         }
         if domain_invalid {
+            continue;
+        }
+        if secure && !https {
+            continue;
+        }
+        if name.starts_with("__Secure-") && (!secure || !https) {
+            continue;
+        }
+        if name.starts_with("__Host-") && (!secure || !https || has_domain_attr || path != "/") {
             continue;
         }
         let expires_at = max_age.or(expires);
@@ -229,10 +362,14 @@ pub fn cookie_matches(
     if cookie.secure && !https {
         return false;
     }
-    let h = host.trim().to_ascii_lowercase();
-    let d = cookie.domain.trim().to_ascii_lowercase();
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let d = cookie
+        .domain
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     let domain_ok = if let Some(bare) = d.strip_prefix('.') {
-        h == bare || h.ends_with(&d)
+        !is_ip_literal(&h) && (h == bare || h.ends_with(&d))
     } else {
         h == d
     };
@@ -249,12 +386,23 @@ pub fn cookie_matches(
 
 /// Merges `cookies` into the outgoing `Cookie` header of `request_text`.
 /// Matching cookies from the jar overwrite stale cookies of the same name while
-/// preserving unrelated cookies already in the request.
+/// preserving unrelated cookies already in the request. Most-specific cookies
+/// (longest path, host-only before domain, newest) win on duplicate names.
 #[must_use]
 pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie]) -> String {
     if cookies.is_empty() {
         return request_text.to_owned();
     }
+    let mut ordered: Vec<&SessionCookie> = cookies.to_vec();
+    ordered.sort_by(|a, b| {
+        b.path
+            .len()
+            .cmp(&a.path.len())
+            .then_with(|| a.domain.starts_with('.').cmp(&b.domain.starts_with('.')))
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+
     let (head, sep, body) = match request_text.find("\r\n\r\n") {
         Some(i) => (&request_text[..i], "\r\n\r\n", &request_text[i + 4..]),
         None => match request_text.find("\n\n") {
@@ -292,7 +440,12 @@ pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie]) -> String 
         kept.push(line.to_owned());
     }
 
-    for c in cookies {
+    let mut applied_names: Vec<&str> = Vec::with_capacity(ordered.len());
+    for c in ordered {
+        if applied_names.contains(&c.name.as_str()) {
+            continue;
+        }
+        applied_names.push(c.name.as_str());
         if let Some(pos) = pairs.iter().position(|(n, _)| n == &c.name) {
             pairs[pos].1.clone_from(&c.value);
         } else {
@@ -360,6 +513,15 @@ pub fn response_triggers_validity(
     false
 }
 
+/// Validates a `BodyRegex` extractor pattern before saving.
+pub fn validate_extractor_regex(pattern: &str) -> Result<(), String> {
+    RegexBuilder::new(pattern)
+        .size_limit(MAX_EXTRACTOR_REGEX_SIZE)
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("invalid regular expression: {e}"))
+}
+
 /// Extracts named dynamic variables (such as CSRF tokens) from a macro step's
 /// response head and decoded body.
 #[must_use]
@@ -368,32 +530,77 @@ pub fn extract_macro_vars(
     head: &[u8],
     body: &[u8],
 ) -> Vec<ExtractedVar> {
+    extract_macro_vars_checked(extractors, head, body).0
+}
+
+/// Extracts named dynamic variables and reports per-extractor failures (invalid
+/// regex or unmatched extractor).
+#[must_use]
+pub fn extract_macro_vars_checked(
+    extractors: &[MacroExtractor],
+    head: &[u8],
+    body: &[u8],
+) -> (Vec<ExtractedVar>, Vec<String>) {
     let body_text = String::from_utf8_lossy(&body[..body.len().min(MAX_SCAN_TEXT)]);
     let mut out = Vec::new();
+    let mut failures = Vec::new();
     for ex in extractors {
-        let value = match ex.source {
-            MacroExtractSource::Header => header_ci(head, &ex.pattern),
-            MacroExtractSource::BodyRegex => RegexBuilder::new(&ex.pattern)
+        match ex.source {
+            MacroExtractSource::Header => match header_ci(head, &ex.pattern) {
+                Some(val) => out.push(ExtractedVar {
+                    name: ex.name.clone(),
+                    value: val,
+                }),
+                None => failures.push(format!(
+                    "extractor '{}': header '{}' not present",
+                    ex.name, ex.pattern
+                )),
+            },
+            MacroExtractSource::BodyRegex => match RegexBuilder::new(&ex.pattern)
                 .size_limit(MAX_EXTRACTOR_REGEX_SIZE)
                 .build()
-                .ok()
-                .and_then(|re| {
-                    re.captures(&body_text).and_then(|caps| {
-                        caps.get(1)
-                            .or_else(|| caps.get(0))
-                            .map(|m| m.as_str().to_owned())
-                    })
+            {
+                Ok(re) => match re.captures(&body_text).and_then(|caps| {
+                    caps.get(1)
+                        .or_else(|| caps.get(0))
+                        .map(|m| m.as_str().to_owned())
+                }) {
+                    Some(val) => out.push(ExtractedVar {
+                        name: ex.name.clone(),
+                        value: val,
+                    }),
+                    None => failures.push(format!(
+                        "extractor '{}': regex did not match response body",
+                        ex.name
+                    )),
+                },
+                Err(e) => failures.push(format!("extractor '{}': invalid regex ({e})", ex.name)),
+            },
+            MacroExtractSource::InputField => match extract_input_value(&body_text, &ex.pattern) {
+                Some(val) => out.push(ExtractedVar {
+                    name: ex.name.clone(),
+                    value: val,
                 }),
-            MacroExtractSource::InputField => extract_input_value(&body_text, &ex.pattern),
-        };
-        if let Some(val) = value {
-            out.push(ExtractedVar {
-                name: ex.name.clone(),
-                value: val,
-            });
+                None => failures.push(format!(
+                    "extractor '{}': <input name=\"{}\"> not found",
+                    ex.name, ex.pattern
+                )),
+            },
         }
     }
-    out
+    (out, failures)
+}
+
+fn decode_basic_html_entities(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_owned();
+    }
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
 }
 
 fn extract_input_value(html: &str, field_name: &str) -> Option<String> {
@@ -419,7 +626,7 @@ fn extract_input_value(html: &str, field_name: &str) -> Option<String> {
             if attr_name.eq_ignore_ascii_case("name") && attr_val == field_name {
                 matched_name = true;
             } else if attr_name.eq_ignore_ascii_case("value") {
-                value = Some(attr_val.to_owned());
+                value = Some(decode_basic_html_entities(attr_val));
             }
         }
         if matched_name {
@@ -458,10 +665,54 @@ mod tests {
     }
 
     #[test]
-    fn matching_and_injecting_cookies_preserves_other_cookies() {
-        let sid = SessionCookie {
+    fn cookie_edge_cases_prefixes_max_age_ips_and_malformed() {
+        // Max-Age overrides Expires; negative Max-Age deletes; overflow clamps to i64::MAX.
+        let head = b"HTTP/1.1 200 OK\r\n\
+            Set-Cookie: a=1; Max-Age=10; Expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n\
+            Set-Cookie: b=2; Max-Age=-5; Expires=Wed, 21 Oct 2099 07:28:00 GMT\r\n\
+            Set-Cookie: c=3; Max-Age=999999999999999999999\r\n\
+            Set-Cookie: __Host-id=ok; Path=/; Secure; HttpOnly\r\n\
+            Set-Cookie: __Host-bad=no; Path=/app; Secure\r\n\
+            Set-Cookie: __Host-dom=no; Domain=app.example.com; Path=/; Secure\r\n\
+            Set-Cookie: __Secure-bad=no; Path=/\r\n\
+            Set-Cookie: bad\rname=1\r\n\r\n";
+        let cookies = parse_set_cookies_for_scheme(head, true, "app.example.com", "/login", 5_000);
+        let names: Vec<&str> = cookies.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c", "__Host-id"]);
+        assert_eq!(cookies[0].expires_at, Some(15_000));
+        assert_eq!(cookies[1].expires_at, Some(0));
+        assert_eq!(cookies[2].expires_at, Some(i64::MAX));
+
+        // Plain HTTP refuses Secure, __Secure-, and __Host- cookies.
+        let http_cookies =
+            parse_set_cookies_for_scheme(head, false, "app.example.com", "/login", 5_000);
+        let http_names: Vec<&str> = http_cookies.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(http_names, ["a", "b", "c"]);
+
+        // IP origin refuses suffix-matching Domain=1.1.
+        let ip_head = b"HTTP/1.1 200 OK\r\nSet-Cookie: x=1; Domain=0.0.1\r\nSet-Cookie: y=2; Domain=127.0.0.1\r\n\r\n";
+        let ip_cookies = parse_set_cookies_for_scheme(ip_head, false, "127.0.0.1", "/", 1_000);
+        assert_eq!(ip_cookies.len(), 1);
+        assert_eq!(ip_cookies[0].name, "y");
+        assert_eq!(ip_cookies[0].domain, "127.0.0.1");
+    }
+
+    #[test]
+    fn matching_and_injecting_cookies_preserves_other_cookies_and_specificity() {
+        let root_sid = SessionCookie {
             id: 1,
             domain: ".example.test".to_owned(),
+            path: "/".to_owned(),
+            name: "sid".to_owned(),
+            value: "root".to_owned(),
+            secure: true,
+            http_only: true,
+            expires_at: None,
+            updated_at: 100,
+        };
+        let api_sid = SessionCookie {
+            id: 2,
+            domain: "api.example.test".to_owned(),
             path: "/api".to_owned(),
             name: "sid".to_owned(),
             value: "fresh".to_owned(),
@@ -471,21 +722,21 @@ mod tests {
             updated_at: 1,
         };
         assert!(cookie_matches(
-            &sid,
+            &api_sid,
             true,
             "api.example.test",
             "/api/v1",
             500
         ));
         assert!(!cookie_matches(
-            &sid,
+            &api_sid,
             false,
             "api.example.test",
             "/api/v1",
             500
         ));
         assert!(!cookie_matches(
-            &sid,
+            &api_sid,
             true,
             "api.example.test",
             "/apiv2",
@@ -493,15 +744,19 @@ mod tests {
         ));
 
         let req = "GET /api/v1 HTTP/1.1\r\nHost: api.example.test\r\nCookie: sid=stale; theme=dark\r\n\r\n";
-        let updated = inject_cookies(req, &[&sid]);
-        assert!(updated.contains("Cookie: sid=fresh; theme=dark\r\n"));
+        // Pass root_sid AFTER api_sid to verify specificity (longer path + host-only) still wins.
+        let updated = inject_cookies(req, &[&api_sid, &root_sid]);
+        assert!(
+            updated.contains("Cookie: sid=fresh; theme=dark\r\n"),
+            "{updated}"
+        );
     }
 
     #[test]
     fn extracts_csrf_from_input_header_and_regex() {
         let head = b"HTTP/1.1 200 OK\r\nX-Next-Token: hdr-99\r\n\r\n";
-        let body = br#"<form><input value="tok-42" type="hidden" name="csrf_token"></form>"#;
-        let vars = extract_macro_vars(
+        let body = br#"<form><input value="tok&amp;42" type="hidden" name="csrf_token"></form>"#;
+        let (vars, failures) = extract_macro_vars_checked(
             &[
                 MacroExtractor {
                     name: "csrf".to_owned(),
@@ -522,18 +777,74 @@ mod tests {
             head,
             body,
         );
+        assert!(failures.is_empty(), "{failures:?}");
         assert_eq!(vars.len(), 3);
-        assert_eq!(vars[0].value, "tok-42");
+        assert_eq!(vars[0].value, "tok&42");
         assert_eq!(vars[1].value, "hdr-99");
-        assert_eq!(vars[2].value, "tok-42");
+        assert_eq!(vars[2].value, "tok&amp;42");
+
+        let (vars2, failures2) = extract_macro_vars_checked(
+            &[MacroExtractor {
+                name: "missing".to_owned(),
+                source: MacroExtractSource::InputField,
+                pattern: "nope".to_owned(),
+            }],
+            head,
+            body,
+        );
+        assert!(vars2.is_empty());
+        assert_eq!(failures2.len(), 1);
+        assert!(validate_extractor_regex("(unclosed").is_err());
     }
 
     #[test]
-    fn http_date_parses_rfc1123() {
+    fn http_date_parses_rfc1123_rfc850_and_asctime() {
         assert_eq!(parse_http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
         assert_eq!(
             parse_http_date_ms("Sun, 06 Nov 1994 08:49:37 GMT"),
             Some(784_111_777_000)
         );
+        assert_eq!(
+            parse_http_date_ms("Sunday, 06-Nov-94 08:49:37 GMT"),
+            Some(784_111_777_000)
+        );
+        assert_eq!(
+            parse_http_date_ms("Sun Nov  6 08:49:37 1994"),
+            Some(784_111_777_000)
+        );
+        assert_eq!(parse_http_date_ms("Thu, 30 Feb 2026 00:00:00 GMT"), None);
+    }
+
+    #[test]
+    fn validity_checks_match_status_redirect_and_body() {
+        let check = SessionValidityCheck {
+            status_codes: vec![401],
+            redirect_contains: Some("/login".to_owned()),
+            body_contains: Some("session expired".to_owned()),
+        };
+        assert!(response_triggers_validity(
+            &check,
+            401,
+            b"HTTP/1.1 401\r\n\r\n",
+            b""
+        ));
+        assert!(response_triggers_validity(
+            &check,
+            302,
+            b"HTTP/1.1 302 Found\r\nLocation: /auth/LOGIN?next=/\r\n\r\n",
+            b""
+        ));
+        assert!(!response_triggers_validity(
+            &check,
+            200,
+            b"HTTP/1.1 200 OK\r\nLocation: /login\r\n\r\n",
+            b"welcome"
+        ));
+        assert!(response_triggers_validity(
+            &check,
+            200,
+            b"HTTP/1.1 200 OK\r\n\r\n",
+            b"Your Session Expired, please sign in"
+        ));
     }
 }

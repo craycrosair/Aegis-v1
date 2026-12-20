@@ -86,6 +86,7 @@ how the code behaves today, not a promise about later milestones.
 | Intercept | A message whose body is binary can be forwarded or dropped, not edited. |
 | History | A text search needs at least three characters (FTS5 trigram index). It covers URLs, headers and the first 1 MiB of each decoded text body. The viewer shows bodies up to 2 MiB. |
 | Repeater | HTTP/1.1 requests need an origin-form target (`/path` or `*`); the request is sent as written, so its `Host` header is not forced to match the target. HTTP/2 sends are HTTPS only. |
+| Session (B2) | Session rules apply to Repeater (when environment/session variable expansion is active, not Kiro exact-byte approved sends), Scanner, Intruder, and Crawl; proxy responses from in-scope hosts populate the cookie jar when enabled. `refresh_before_send` fails closed if the refresh macro fails or is missing; validity-triggered refresh retries at most once per request. Operator acceptance (`R-04`) and the native `aegis-desktop` build on this Kali environment (pending `sudo apt-get` for `pkg-config` and GTK/WebKitGTK `-dev` packages) remain pending. |
 | Contract | The UI command and type contract is generated from Rust with ts-rs (`crates/aegis-model/tests/bindings.rs`), not from a proto file as WP-1.1 planned. |
 
 ## Feature gaps against Burp Suite Pro

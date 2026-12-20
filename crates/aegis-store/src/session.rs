@@ -95,9 +95,12 @@ pub fn normalize_cookie(mut cookie: SessionCookie) -> Result<SessionCookie, &'st
         .to_ascii_lowercase();
     if cookie.domain.is_empty()
         || cookie.domain == "."
+        || cookie.domain.starts_with("..")
+        || cookie.domain.contains("..")
         || cookie.domain.len() > 255
         || cookie.domain.chars().any(char::is_control)
-        || cookie.domain.contains(['/', '\\', ' '])
+        || cookie.domain.chars().any(char::is_whitespace)
+        || cookie.domain.contains(['/', '\\', '*'])
     {
         return Err("cookie domain is not valid");
     }
@@ -171,9 +174,23 @@ pub fn normalize_macro(mut m: SessionMacro) -> Result<SessionMacro, String> {
 
 pub fn normalize_rule(mut rule: SessionRule) -> Result<SessionRule, String> {
     rule.name = validate_label(&rule.name, "a session rule")?;
-    rule.host_pattern = rule.host_pattern.trim().to_ascii_lowercase();
-    if rule.host_pattern.len() > 255 || rule.host_pattern.chars().any(char::is_control) {
+    rule.host_pattern = rule
+        .host_pattern
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if rule.host_pattern == "."
+        || rule.host_pattern.starts_with("..")
+        || rule.host_pattern.contains("..")
+        || rule.host_pattern.len() > 255
+        || rule.host_pattern.chars().any(char::is_control)
+        || rule.host_pattern.chars().any(char::is_whitespace)
+        || rule.host_pattern.contains(['/', '\\', '*'])
+    {
         return Err("host pattern is not valid".to_owned());
+    }
+    if rule.refresh_before_send && rule.macro_id.is_none() {
+        return Err("refresh-before-send requires selecting a login macro".to_owned());
     }
     if let Some(v) = &mut rule.validity {
         if v.status_codes.len() > 16 {
@@ -239,15 +256,18 @@ impl ProjectDb {
     /// All non-expired cookies (plus session cookies where `expires_at` is
     /// `None`) stored for this project, ordered by domain, path, name.
     pub fn session_cookies(&self) -> Result<Vec<SessionCookie>, StoreError> {
+        let now = now_millis()?;
         let reader = self.lock_reader()?;
         let mut stmt = reader
             .prepare_cached(
                 "SELECT id, domain, path, name, value, secure, http_only, expires_at, updated_at
-                 FROM cookie_jar ORDER BY domain, path, name, id",
+                 FROM cookie_jar
+                 WHERE expires_at IS NULL OR expires_at > ?1
+                 ORDER BY domain, path, name, id",
             )
             .map_err(map_sqlite_err)?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map([now], |r| {
                 Ok(SessionCookie {
                     id: r.get(0)?,
                     domain: r.get(1)?,
@@ -304,9 +324,19 @@ impl ProjectDb {
             )
             .map_err(map_sqlite_err)?;
         } else {
-            let count: i64 = tx
+            let mut count: i64 = tx
                 .query_row("SELECT COUNT(*) FROM cookie_jar", [], |r| r.get(0))
                 .map_err(map_sqlite_err)?;
+            if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_COOKIES {
+                tx.execute(
+                    "DELETE FROM cookie_jar WHERE expires_at IS NOT NULL AND expires_at <= ?1",
+                    [now],
+                )
+                .map_err(map_sqlite_err)?;
+                count = tx
+                    .query_row("SELECT COUNT(*) FROM cookie_jar", [], |r| r.get(0))
+                    .map_err(map_sqlite_err)?;
+            }
             if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_COOKIES {
                 return Err(StoreError::InvalidInput);
             }

@@ -555,6 +555,10 @@ export function sessionMacroRun(id: ProjectId, macroId: number): Promise<MacroRu
   return invoke<MacroRunReport>("session_macro_run", { id, macro_id: macroId });
 }
 
+export function sessionMacroCancel(id: ProjectId): Promise<void> {
+  return invoke<void>("session_macro_cancel", { id });
+}
+
 export function sessionRules(id: ProjectId): Promise<SessionRule[]> {
   return invoke<SessionRule[]>("session_rules", { id });
 }
