@@ -66,7 +66,7 @@ function blankStep(): SessionMacroStep {
     host: "",
     port: 443,
     protocol: "http1",
-    request: "GET /login HTTP/1.1\r\nHost: \r\n\r\n",
+    request: "",
     extractors: [],
   };
 }
@@ -482,7 +482,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input"
                         value={ruleDraft.name}
-                        placeholder="Keep app session alive"
                         onChange={(e) => setRuleDraft({ ...ruleDraft, name: e.target.value })}
                       />
                     </label>
@@ -491,7 +490,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={ruleDraft.host_pattern}
-                        placeholder="All in-scope hosts (or .example.test)"
+                        placeholder="Blank: every in-scope host"
                         onChange={(e) =>
                           setRuleDraft({ ...ruleDraft, host_pattern: e.target.value })
                         }
@@ -531,7 +530,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={ruleDraft.validity?.redirect_contains ?? ""}
-                        placeholder="/login"
                         onChange={(e) =>
                           setRuleDraft({
                             ...ruleDraft,
@@ -549,7 +547,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={ruleDraft.validity?.body_contains ?? ""}
-                        placeholder="Session expired"
                         onChange={(e) =>
                           setRuleDraft({
                             ...ruleDraft,
@@ -795,7 +792,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                     <input
                       className="text-input"
                       value={macroDraft.name}
-                      placeholder="CSRF login flow"
                       onChange={(e) => setMacroDraft({ ...macroDraft, name: e.target.value })}
                     />
                   </label>
@@ -897,7 +893,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                           <input
                             className="text-input mono"
                             value={step.host}
-                            placeholder="app.example.test"
                             onChange={(e) => {
                               const steps = [...macroDraft.steps];
                               steps[sIdx] = { ...step, host: e.target.value };
@@ -963,7 +958,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                             className="text-input mono"
                             aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} name`}
                             value={ex.name}
-                            placeholder="csrf"
                             spellCheck={false}
                             onChange={(e) => {
                               const steps = [...macroDraft.steps];
@@ -1210,7 +1204,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={cookieDraft.domain}
-                        placeholder=".example.test"
                         spellCheck={false}
                         onChange={(e) => setCookieDraft({ ...cookieDraft, domain: e.target.value })}
                       />
@@ -1220,7 +1213,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={cookieDraft.path}
-                        placeholder="/"
                         spellCheck={false}
                         onChange={(e) => setCookieDraft({ ...cookieDraft, path: e.target.value })}
                       />
@@ -1230,7 +1222,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                       <input
                         className="text-input mono"
                         value={cookieDraft.name}
-                        placeholder="session_id"
                         spellCheck={false}
                         onChange={(e) => setCookieDraft({ ...cookieDraft, name: e.target.value })}
                       />
@@ -1242,7 +1233,6 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                           type={revealDraftValue ? "text" : "password"}
                           className="text-input mono"
                           value={cookieDraft.value}
-                          placeholder="token"
                           autoComplete="off"
                           spellCheck={false}
                           onChange={(e) =>

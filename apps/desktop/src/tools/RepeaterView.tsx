@@ -516,7 +516,6 @@ export function RepeaterView(props: {
                 className="text-input mono"
                 value={tab.host}
                 spellCheck={false}
-                placeholder="example.com"
                 onChange={(e) => setTarget(tab.scheme, e.target.value, tab.port, tab.version)}
               />
             </label>

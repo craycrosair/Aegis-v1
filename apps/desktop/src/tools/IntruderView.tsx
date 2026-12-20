@@ -245,7 +245,7 @@ export function IntruderView(props: {
           </label>
           <label className="form-field grow">
             <span className="form-label">Target host</span>
-            <input className="text-input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" />
+            <input className="text-input" value={host} onChange={(e) => setHost(e.target.value)} />
           </label>
           <label className="form-field">
             <span className="form-label">Target port</span>
@@ -282,7 +282,6 @@ export function IntruderView(props: {
           onChange={(e) => setTemplate(e.target.value)}
           spellCheck={false}
           rows={12}
-          placeholder={`GET /search?q=${MARKER}term${MARKER} HTTP/1.1\nHost: example.com\n`}
         />
         <p className="field-hint">
           Select the text to replace and press Mark selection, or wrap it in {MARKER} by hand. Send a request

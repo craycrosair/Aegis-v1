@@ -71,7 +71,7 @@ export function GeneralSection() {
             onChange={(e) => setPreference("guidance", e.target.checked)}
           />
           <span>
-            Show hints, concept notes and the first-engagement checklist{" "}
+            Show hints and concept notes{" "}
             <span className="muted">Every tool and control stays available either way.</span>
           </span>
         </label>

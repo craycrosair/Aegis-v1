@@ -30,15 +30,13 @@ const SOURCE_WORDS: Record<SourceKind, string> = {
   regex: "Regex capture",
 };
 
-const DEFAULT_REQUEST = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
-
 export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSeed | null }) {
   const seed = props.seed ?? null;
   const [scheme, setScheme] = useState<Scheme>(seed?.scheme ?? "https");
   const [host, setHost] = useState(seed?.host ?? "");
   const [port, setPort] = useState(seed?.port ?? 443);
   const [http2, setHttp2] = useState(false);
-  const [request, setRequest] = useState(seed?.request ?? DEFAULT_REQUEST);
+  const [request, setRequest] = useState(seed?.request ?? "");
   const [count, setCount] = useState(200);
 
   const [sourceKind, setSourceKind] = useState<SourceKind>("cookie");
@@ -68,13 +66,14 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
 
   const problem = useMemo(() => {
     if (host.trim() === "") return "Set the target host.";
+    if (request.trim() === "") return "Write the base request, or send one here from HTTP history.";
     if (count < 1) return "Collect at least one token.";
     if (sourceKind === "cookie" && cookieName.trim() === "") return "Name the cookie to read.";
     if (sourceKind === "header" && headerName.trim() === "") return "Name the response header.";
     if (sourceKind === "delimited" && after === "") return "Set the text the token comes after.";
     if (sourceKind === "regex" && pattern === "") return "Write the capture pattern.";
     return null;
-  }, [host, count, sourceKind, cookieName, headerName, after, pattern]);
+  }, [host, request, count, sourceKind, cookieName, headerName, after, pattern]);
 
   const run = useCallback(async () => {
     if (problem !== null) return;
@@ -194,24 +193,24 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
           {sourceKind === "cookie" && (
             <label className="form-field">
               <span className="form-label">Cookie name</span>
-              <input className="text-input mono" value={cookieName} onChange={(e) => setCookieName(e.target.value)} placeholder="sessionid" />
+              <input className="text-input mono" value={cookieName} onChange={(e) => setCookieName(e.target.value)} />
             </label>
           )}
           {sourceKind === "header" && (
             <label className="form-field">
               <span className="form-label">Header name</span>
-              <input className="text-input mono" value={headerName} onChange={(e) => setHeaderName(e.target.value)} placeholder="X-CSRF-Token" />
+              <input className="text-input mono" value={headerName} onChange={(e) => setHeaderName(e.target.value)} />
             </label>
           )}
           {sourceKind === "delimited" && (
             <div className="form-row">
               <label className="form-field grow">
                 <span className="form-label">After</span>
-                <input className="text-input mono" value={after} onChange={(e) => setAfter(e.target.value)} placeholder='value="' />
+                <input className="text-input mono" value={after} onChange={(e) => setAfter(e.target.value)} />
               </label>
               <label className="form-field grow">
                 <span className="form-label">Before</span>
-                <input className="text-input mono" value={before} onChange={(e) => setBefore(e.target.value)} placeholder='"' />
+                <input className="text-input mono" value={before} onChange={(e) => setBefore(e.target.value)} />
               </label>
             </div>
           )}
@@ -219,7 +218,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
             <div className="form-row">
               <label className="form-field grow">
                 <span className="form-label">Pattern</span>
-                <input className="text-input mono" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="token=([a-f0-9]+)" />
+                <input className="text-input mono" value={pattern} onChange={(e) => setPattern(e.target.value)} />
               </label>
               <label className="form-field">
                 <span className="form-label">Group</span>

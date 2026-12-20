@@ -140,7 +140,6 @@ export function ProjectsView({
                 className="text-input"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Target engagement"
               />
             </div>
             <button

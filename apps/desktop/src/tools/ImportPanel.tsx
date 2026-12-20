@@ -182,7 +182,7 @@ export function ImportPanel(props: {
             rows={5}
             spellCheck={false}
             value={fileName === null ? text : ""}
-            placeholder={fileName === null ? '{"openapi": "3.0.3", …}' : `Read from ${fileName}`}
+            placeholder={fileName === null ? "Paste an OpenAPI, Swagger or Postman description" : `Read from ${fileName}`}
             onChange={(e) => {
               setFileName(null);
               setText(e.target.value);
@@ -196,7 +196,6 @@ export function ImportPanel(props: {
             className="text-input mono"
             value={baseUrl}
             spellCheck={false}
-            placeholder="https://staging.example.com/api"
             onChange={(e) => setBaseUrl(e.target.value)}
           />
         </label>

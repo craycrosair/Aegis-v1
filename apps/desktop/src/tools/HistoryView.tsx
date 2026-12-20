@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { formatError } from "../App";
 import {
@@ -393,7 +394,6 @@ function AnnotationPanel(props: {
           className="text-input"
           list="history-known-tags"
           value={tags}
-          placeholder="idor, auth"
           onChange={(e) => {
             setTags(e.target.value);
             setSaved(false);
@@ -696,6 +696,8 @@ export function HistoryView(props: {
   logger?: boolean;
   /** A full-text search to start with, such as one typed in the command palette. */
   initialText?: string;
+  /** What to offer while nothing is recorded, such as opening a browser through the proxy. */
+  emptyActions?: ReactNode;
 }) {
   const { projectId, logger = false } = props;
   const [initialFilters] = useState<Filters>(() =>
@@ -962,7 +964,6 @@ export function HistoryView(props: {
               <input
                 className="text-input"
                 {...field("host")}
-                placeholder="example.com"
               />
             </label>
             <label>
@@ -1101,6 +1102,7 @@ export function HistoryView(props: {
                       icon="history"
                       kiro={filtered ? undefined : "curious"}
                       title={filtered ? "Nothing matches" : "No traffic yet"}
+                      actions={filtered ? undefined : props.emptyActions}
                     >
                       {filtered
                         ? "No exchange matches these filters."

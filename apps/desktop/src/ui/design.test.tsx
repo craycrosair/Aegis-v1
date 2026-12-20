@@ -417,13 +417,11 @@ describe("shell", () => {
     expect(screen.queryByRole("heading", { name: "First engagement" })).toBeNull();
   });
 
-  it("shows the first-engagement checklist from real state while guidance is on", async () => {
+  it("shows no setup checklist: the Dashboard without a project only points at Projects", async () => {
     await enter();
-    const checklist = screen.getByRole("heading", { name: "First engagement" }).closest("section");
-    expect(checklist).not.toBeNull();
-    expect(within(checklist as HTMLElement).getByText("0 of 4 done")).toBeTruthy();
-    fireEvent.click(within(checklist as HTMLElement).getByRole("button", { name: "Hide checklist" }));
     expect(screen.queryByRole("heading", { name: "First engagement" })).toBeNull();
+    expect(screen.queryByText(/of \d+ done/)).toBeNull();
+    expect(screen.getByText(/No project is open/)).toBeTruthy();
   });
 
   it("offers themes and grouped tools in the palette", async () => {

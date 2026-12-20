@@ -21,10 +21,8 @@ export interface ProjectNav {
 export interface Preferences {
   theme: ThemePreference;
   density: Density;
-  /** The Guidance layer: hints, concept notes and the first-engagement checklist. */
+  /** The Guidance layer: hints and concept notes beside the tools. */
   guidance: boolean;
-  /** The operator closed the first-engagement checklist. */
-  checklistDismissed: boolean;
   kiroWidth: number;
   projects: Record<string, ProjectNav>;
 }
@@ -39,7 +37,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "night",
   density: "compact",
   guidance: true,
-  checklistDismissed: false,
   kiroWidth: 400,
   projects: {},
 };
@@ -89,7 +86,6 @@ export function parsePreferences(raw: string | null): Preferences {
     theme: data.theme === "day" || data.theme === "system" ? data.theme : "night",
     density: data.density === "comfortable" ? "comfortable" : "compact",
     guidance: typeof data.guidance === "boolean" ? data.guidance : DEFAULT_PREFERENCES.guidance,
-    checklistDismissed: data.checklistDismissed === true,
     kiroWidth:
       typeof data.kiroWidth === "number" && Number.isFinite(data.kiroWidth)
         ? clampWidth(data.kiroWidth)

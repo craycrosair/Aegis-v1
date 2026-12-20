@@ -218,7 +218,6 @@
   cursor: default;
 }
 
-
 .palette li[role="presentation"] {
   display: block;
   height: auto;
@@ -227,54 +226,6 @@
 }
 
 .palette li.palette-empty { padding: var(--space-3); }
-
-/* ---------- First-engagement checklist ---------- */
-.checklist-head {
-  align-items: center;
-  display: flex;
-  gap: var(--space-3);
-}
-
-.checklist-head h2 { margin: 0; }
-.checklist-head .grow,
-.checklist-steps .grow { flex: 1; }
-
-.checklist-steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  list-style: none;
-  margin: var(--space-3) 0 0;
-  padding: 0;
-}
-
-.checklist-steps li {
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  display: flex;
-  gap: var(--space-3);
-  min-height: calc(var(--control-height) + var(--space-2));
-  padding: var(--space-1) var(--space-3);
-}
-
-.checklist-mark {
-  align-items: center;
-  border: 1.5px solid var(--border-control);
-  border-radius: 50%;
-  display: inline-flex;
-  flex: 0 0 18px;
-  height: 18px;
-  justify-content: center;
-}
-
-.checklist-steps li.is-done .checklist-mark {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--text-on-accent);
-}
-
-.checklist-steps li.is-done b { color: var(--text-secondary); }
 
 /* ---------- Kiro dock: resize handle and panel ---------- */
 .kiro-dock {
@@ -382,3 +333,90 @@
 }
 
 .start-promises strong { color: var(--text-primary); font-weight: 600; }
+
+/* ---------- Start screen: one form for a new engagement ---------- */
+.start-create {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.start-create h2 {
+  font-size: var(--text-lg);
+  margin: 0;
+}
+
+/* ---------- Certificate notice ---------- */
+.certificate-notice {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.certificate-notice strong { font-weight: 600; }
+.certificate-error { color: var(--text-error); }
+
+.certificate-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+/* ---------- Browser launcher (empty traffic) ---------- */
+.browser-launcher {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+/* ---------- Transitions ----------
+   Short entrances only, so a change of screen or state reads as one motion
+   rather than a jump: the workspace after the start screen, each tool as it is
+   shown (kept-mounted tools replay it when unhidden), the Kiro panel, a first
+   result replacing an empty state, and notices. All of it is off under reduced
+   motion, where the motion tokens are zero. */
+@keyframes aegis-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-rise));
+  }
+}
+
+@keyframes aegis-fade {
+  from { opacity: 0; }
+}
+
+@keyframes aegis-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--motion-rise) * 4));
+  }
+}
+
+.app-shell,
+.start-card {
+  animation: aegis-fade var(--motion-enter) var(--ease);
+}
+
+.main-pane > :not([hidden]),
+.empty,
+.engagement-card,
+.toast {
+  animation: aegis-enter var(--motion-enter) var(--ease);
+}
+
+.kiro-dock {
+  animation: aegis-slide-in var(--motion-enter) var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .start-card,
+  .main-pane > :not([hidden]),
+  .empty,
+  .engagement-card,
+  .toast,
+  .kiro-dock {
+    animation: none;
+  }
+}

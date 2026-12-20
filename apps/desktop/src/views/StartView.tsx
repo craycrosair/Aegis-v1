@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
 import { KiroMascot } from "../kiro/KiroMascot";
 import { Icon } from "../ui/Icon";
-import { OnboardingView } from "./OnboardingView";
+import { parseTarget } from "../ui/target";
+
+/** Where the workspace opens after the start screen. */
+export type Landing = "traffic" | "scope";
 
 interface StartViewProps {
   projectsState: LoadState<Project[]>;
@@ -18,8 +21,12 @@ interface StartViewProps {
   onOpen: (id: ProjectId) => Promise<void>;
   onCreate: (name: string) => Promise<ProjectId>;
   onAddRule: (projectId: ProjectId, rule: ScopeRuleInput) => Promise<void>;
-  /** Leaves the start screen; called once a project is open. */
-  onStarted: () => void;
+  /**
+   * Leaves the start screen once a project is open. A new project with a target
+   * lands on its live traffic; one without lands on its scope. An opened project
+   * passes nothing and goes where it was left.
+   */
+  onStarted: (landing?: Landing) => void;
   /** Leaves the start screen with no project open, for the tools that need none. */
   onSkip: () => void;
   /** The running version, once known. */
@@ -27,8 +34,9 @@ interface StartViewProps {
 }
 
 /**
- * The start-up screen: pick a project, or make one, then Aegis opens on Target.
- * Nothing is contacted from here; opening a project only reads its files.
+ * The start-up screen: pick a project, or make one in a single form (a name and
+ * the first target), and the workspace opens. Nothing is contacted from here;
+ * opening a project only reads its files.
  */
 export function StartView({
   projectsState,
@@ -45,7 +53,9 @@ export function StartView({
   const noProjects = projectsState.status === "ready" && projects.length === 0;
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const createdRef = useRef(false);
+  const [name, setName] = useState("");
+  const [target, setTarget] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const last = projects.find((p) => p.id === lastOpened) ?? null;
   const recent = [...projects].sort((a, b) => b.created_at - a.created_at);
@@ -61,6 +71,26 @@ export function StartView({
   };
 
   const showForm = creating || noProjects;
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim() === "" || busy) return;
+    const parsed = target.trim() === "" ? null : parseTarget(target);
+    if (parsed !== null && "error" in parsed) {
+      setError(parsed.error);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const id = await onCreate(name.trim());
+      if (parsed !== null) await onAddRule(id, parsed.rule);
+      onStarted(parsed !== null ? "traffic" : "scope");
+    } catch (err: unknown) {
+      setError(formatError(err));
+      setBusy(false);
+    }
+  };
 
   return (
     <main className="start-screen">
@@ -113,24 +143,50 @@ export function StartView({
         )}
 
         {showForm ? (
-          <OnboardingView
-              title={noProjects ? "Create your first project" : "New project"}
-              finishLabel="Start"
-              skipLabel={noProjects ? null : "Back"}
-              onCreate={async (name) => {
-                const id = await onCreate(name);
-                createdRef.current = true;
-                return id;
-              }}
-              onAddRule={onAddRule}
-              onFinish={() => {
-                if (createdRef.current) {
-                  onStarted();
-                } else {
-                  setCreating(false);
-                }
-              }}
-            />
+          <form className="start-create" onSubmit={(e) => void create(e)} aria-labelledby="start-create-title">
+            <h2 id="start-create-title">{noProjects ? "Start your first engagement" : "New engagement"}</h2>
+            <div className="form-field">
+              <label className="form-label" htmlFor="start-name">
+                Project name
+              </label>
+              <input
+                id="start-name"
+                className="text-input"
+                value={name}
+                maxLength={120}
+                autoFocus
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label className="form-label" htmlFor="start-target">
+                Target you are authorised to test
+              </label>
+              <input
+                id="start-target"
+                className="text-input mono"
+                value={target}
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-describedby="start-target-hint"
+                onChange={(e) => setTarget(e.target.value)}
+              />
+              <span id="start-target-hint" className="field-hint">
+                A host, an address or a URL; start it with *. to include subdomains. Leave it blank to set
+                scope later. Aegis contacts nothing until a target is in scope.
+              </span>
+            </div>
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ""}>
+                {busy ? "Starting…" : "Start"} <Icon name="chevron" size={14} />
+              </button>
+              {!noProjects && (
+                <button type="button" className="btn btn-ghost" onClick={() => setCreating(false)}>
+                  Back
+                </button>
+              )}
+            </div>
+          </form>
         ) : (
           projectsState.status === "ready" && (
             <div className="start-body">

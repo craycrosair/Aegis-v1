@@ -1,0 +1,211 @@
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Dashboard's live view of one engagement: the newest traffic, the
+// findings and the scope. Everything shown comes from the engine
+// (history_query, scan_findings and the project's own rules) and refreshes
+// while the Dashboard is open, so it never shows a count that went stale.
+import { useEffect, useRef, useState } from "react";
+import { historyQuery, scanFindings } from "../api";
+import { formatError } from "../App";
+import type { HistoryQuery } from "../bindings/HistoryQuery";
+import type { ProjectDetail } from "../bindings/ProjectDetail";
+import type { ProxyStatus } from "../bindings/ProxyStatus";
+import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
+
+/** How often the Dashboard re-reads traffic and findings while it is open. */
+export const TRAFFIC_POLL_MS = 4000;
+export const FINDINGS_POLL_MS = 10000;
+const LATEST_ROWS = 8;
+const TOP_FINDINGS = 5;
+
+const EVERYTHING: HistoryQuery = {
+  host: null,
+  method: null,
+  status: null,
+  status_class: null,
+  mime: null,
+  in_scope: null,
+  from: null,
+  to: null,
+  url_contains: null,
+  text: null,
+  tag: null,
+  highlight: null,
+  annotated: null,
+  source: null,
+};
+
+type Live<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
+
+/** Reads `load` now and every `ms` while the window is visible. */
+function usePoll<T>(load: () => Promise<T>, ms: number, key: string): Live<T> {
+  const [state, setState] = useState<{ key: string; live: Live<T> }>({ key, live: { status: "loading" } });
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  });
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      loadRef.current().then(
+        (data) => {
+          if (!cancelled) setState({ key, live: { status: "ready", data } });
+        },
+        (err: unknown) => {
+          if (!cancelled) setState({ key, live: { status: "error", message: formatError(err) } });
+        },
+      );
+    };
+    read();
+    const timer = window.setInterval(read, ms);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [key, ms]);
+  return state.key === key ? state.live : { status: "loading" };
+}
+
+export interface EngagementActions {
+  openScope: () => void;
+  openHistory: () => void;
+  openScanner: () => void;
+}
+
+export function EngagementPanels(props: {
+  detail: ProjectDetail;
+  proxy: ProxyStatus | null;
+  actions: EngagementActions;
+}) {
+  const { detail, proxy, actions } = props;
+  const id = detail.project.id;
+  const traffic = usePoll(() => historyQuery(id, EVERYTHING, null, LATEST_ROWS).then((p) => p.rows), TRAFFIC_POLL_MS, id);
+  const findings = usePoll(() => scanFindings(id), FINDINGS_POLL_MS, id);
+  const rows = traffic.status === "ready" ? traffic.data : null;
+  const issues = findings.status === "ready" ? findings.data : null;
+  const includes = detail.rules.filter((r) => r.rule.action === "include");
+  const excludes = detail.rules.length - includes.length;
+
+  return (
+    <>
+      <div className="engagement-grid">
+        <section className="engagement-card" aria-labelledby="eng-traffic">
+          <header>
+            <h2 id="eng-traffic">Latest traffic</h2>
+            <button type="button" className="btn-link" onClick={actions.openHistory}>
+              HTTP history
+            </button>
+          </header>
+          {traffic.status === "loading" && <p className="muted">Reading history…</p>}
+          {traffic.status === "error" && (
+            <p className="notice notice-error" role="alert">
+              History could not be read: {traffic.message}
+            </p>
+          )}
+          {rows !== null && rows.length === 0 && (
+            <p className="muted">
+              {proxy?.running === true
+                ? "Nothing recorded yet. In-scope requests appear here as they happen."
+                : "The proxy is off, so nothing is being recorded."}
+            </p>
+          )}
+          {rows !== null && rows.length > 0 && (
+            <ol className="eng-list" aria-label="Newest exchanges first">
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <span className="eng-method mono">{r.method}</span>
+                  <span className="eng-url mono" title={`${r.host}${r.path}`}>
+                    {r.host}
+                    <span className="muted">{r.path}</span>
+                  </span>
+                  <span
+                    className={`eng-status mono ${
+                      r.error !== null ? "is-error" : r.status !== null && r.status >= 400 ? "is-warn" : ""
+                    }`}
+                  >
+                    {r.error !== null ? "failed" : (r.status ?? "–")}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+
+        <section className="engagement-card" aria-labelledby="eng-findings">
+          <header>
+            <h2 id="eng-findings">Findings</h2>
+            <button type="button" className="btn-link" onClick={actions.openScanner}>
+              Scanner
+            </button>
+          </header>
+          {findings.status === "loading" && <p className="muted">Reading findings…</p>}
+          {findings.status === "error" && (
+            <p className="notice notice-error" role="alert">
+              Findings could not be read: {findings.message}
+            </p>
+          )}
+          {issues !== null && (
+            <>
+              <ul className="eng-severity" aria-label="Findings by severity">
+                {SEVERITY_ORDER.map((sev) => (
+                  <li key={sev} className={`sev-${sev}`}>
+                    <span className="eng-severity-count">{issues.filter((f) => f.severity === sev).length}</span>
+                    <span>{SEVERITY_LABEL[sev]}</span>
+                  </li>
+                ))}
+              </ul>
+              {issues.length === 0 ? (
+                <p className="muted">No findings yet. The passive checks run on recorded traffic and send nothing.</p>
+              ) : (
+                <ol className="eng-list" aria-label="Most severe first">
+                  {issues.slice(0, TOP_FINDINGS).map((f) => (
+                    <li key={f.id}>
+                      <SeverityChip severity={f.severity} />
+                      <span className="eng-url">
+                        {f.title}
+                        <span className="muted mono"> {f.host}{f.path}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="engagement-card" aria-labelledby="eng-scope">
+          <header>
+            <h2 id="eng-scope">Scope</h2>
+            <button type="button" className="btn-link" onClick={actions.openScope}>
+              Edit scope
+            </button>
+          </header>
+          {includes.length === 0 ? (
+            <p className="muted">No targets yet. Aegis contacts nothing until you add one.</p>
+          ) : (
+            <ul className="eng-list" aria-label="Included targets">
+              {includes.map((r) => (
+                <li key={r.id}>
+                  <span className="eng-url mono">
+                    {r.rule.host_kind === "subdomains" ? "*." : ""}
+                    {r.rule.host}
+                    {r.rule.port !== null ? `:${r.rule.port}` : ""}
+                    {r.rule.path_prefix ?? ""}
+                  </span>
+                  <span className="muted">{r.rule.scheme ?? "any"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {excludes > 0 && (
+            <p className="muted">
+              {excludes} exclude {excludes === 1 ? "rule wins" : "rules win"} over these.
+            </p>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}

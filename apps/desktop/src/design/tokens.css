@@ -45,6 +45,9 @@
   /* Motion: short, only to explain a state change. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
+  /* Entrances: a view, a panel or a first result settling into place. */
+  --motion-enter: 160ms;
+  --motion-rise: 4px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -235,5 +238,7 @@
   :root {
     --motion-fast: 0ms;
     --motion-base: 0ms;
+    --motion-enter: 0ms;
+    --motion-rise: 0px;
   }
 }

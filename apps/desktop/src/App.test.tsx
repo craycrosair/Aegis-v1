@@ -108,7 +108,7 @@ describe("App", () => {
 
   it("starts on the start screen with no tool tabs", async () => {
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Create your first project" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Start your first engagement" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Tools" })).toBeNull();
   });
 

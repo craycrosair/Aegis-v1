@@ -166,7 +166,6 @@ function ModelForm(props: {
           className="text-input mono"
           value={draft.base_url}
           required
-          placeholder="http://127.0.0.1:11434/v1"
           onChange={(e) => set({ base_url: e.target.value })}
         />
 
@@ -206,7 +205,6 @@ function ModelForm(props: {
             value={draft.model}
             required
             list={found === null ? undefined : `${ids}-found`}
-            placeholder="qwen3:14b"
             onChange={(e) => set({ model: e.target.value })}
           />
           <button type="button" className="btn btn-sm" disabled={finding || draft.base_url.trim() === ""} onClick={() => void find()}>

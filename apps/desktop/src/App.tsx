@@ -15,6 +15,7 @@ import {
   projectRename,
   projectSetArchived,
   projectSetSettings,
+  proxyStart,
   proxyStatus,
   proxyStop,
   scopeAddRule,
@@ -33,9 +34,11 @@ import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
-import { FirstEngagementChecklist } from "./ui/Checklist";
 import { KiroResize } from "./ui/KiroResize";
 import { ScopeGateNotice, type ScopeGateKind } from "./ui/ScopeGateNotice";
+import { CertificateNotice } from "./ui/CertificateNotice";
+import { BrowserLauncher } from "./ui/BrowserLauncher";
+import { ruleUrl } from "./ui/target";
 import {
   projectNav,
   rememberProjectNav,
@@ -136,6 +139,9 @@ const TOOL_TABS: ToolTab[] = [
   { view: "agents", label: "Agents", icon: "agent" },
   { view: "settings", label: "Settings", icon: "settings" },
 ];
+
+/** The port the proxy starts on by itself; Proxy settings can use another. */
+const DEFAULT_PROXY_PORT = 8080;
 
 /** Tools that send requests of their own, all through the scope gate. */
 const SENDING_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
@@ -652,6 +658,7 @@ function AppShell({ initial }: AppProps) {
     currentProjectState.status === "ready"
       ? currentProjectState.data.project.id
       : null;
+  const [proxyNudge, setProxyNudge] = useState(0);
   useEffect(() => {
     if (currentProjectId === null) return;
     let cancelled = false;
@@ -671,12 +678,50 @@ function AppShell({ initial }: AppProps) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [currentProjectId]);
+  }, [currentProjectId, proxyNudge]);
 
   const proxyState =
     proxyPoll !== null && proxyPoll.id === currentProjectId
       ? proxyPoll.status
       : null;
+
+  // Offered where traffic is awaited: a browser through the proxy, on the first target.
+  const firstTarget =
+    currentProjectState.status === "ready"
+      ? (currentProjectState.data.rules.find((r) => r.rule.action === "include")?.rule ?? null)
+      : null;
+  const browserLauncher =
+    currentProjectId !== null && firstTarget !== null ? (
+      <BrowserLauncher
+        projectId={currentProjectId}
+        url={ruleUrl(firstTarget)}
+        proxyRunning={proxyState?.running === true}
+      />
+    ) : undefined;
+
+  // The proxy starts on its own once a project has a target, once per project
+  // in this session, so stopping it by hand keeps it stopped.
+  const autoStarted = useRef(new Set<string>());
+  const hasTarget =
+    currentProjectState.status === "ready" &&
+    currentProjectState.data.rules.some((r) => r.rule.action === "include");
+  useEffect(() => {
+    if (currentProjectId === null || !hasTarget || proxyState === null) return;
+    if (proxyState.running || autoStarted.current.has(currentProjectId)) return;
+    autoStarted.current.add(currentProjectId);
+    const id = currentProjectId;
+    proxyStart(id, DEFAULT_PROXY_PORT).then(
+      (status) => {
+        if (mountedRef.current) setProxyPoll({ id, status });
+      },
+      (err: unknown) => {
+        notify(
+          "error",
+          `The proxy could not start on 127.0.0.1:${DEFAULT_PROXY_PORT}: ${formatError(err)}. Choose another port in Proxy settings.`,
+        );
+      },
+    );
+  }, [currentProjectId, hasTarget, proxyState]);
 
   const handleSendToRepeater = useCallback((tab: RepeaterTabView) => {
     setRepeaterIncoming(tab);
@@ -987,7 +1032,7 @@ function AppShell({ initial }: AppProps) {
       label: prefs.guidance ? "Turn guidance off" : "Turn guidance on",
       icon: "info",
       section: "Actions",
-      keywords: "hints help checklist beginner guided",
+      keywords: "hints help beginner guided",
     },
     ...activeProjects.map((p) => ({
       id: `project:${p.id}`,
@@ -1162,6 +1207,7 @@ function AppShell({ initial }: AppProps) {
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
             onSendToSequencer={handleSendToSequencer}
+            emptyActions={browserLauncher}
           />
         )}
         {proxyTab === "match" && (
@@ -1223,70 +1269,18 @@ function AppShell({ initial }: AppProps) {
             currentProjectState={currentProjectState}
             onGoToProjects={() => setActiveView("projects")}
             onNavigate={setActiveView}
-            onOpenHistory={() => {
-              setProxyTab("history");
-              setActiveView("proxy");
+            proxy={proxyState}
+            actions={{
+              openScope: () => {
+                setTargetTab("scope");
+                setActiveView("target");
+              },
+              openHistory: () => {
+                setProxyTab("history");
+                setActiveView("proxy");
+              },
+              openScanner: () => setActiveView("scanner"),
             }}
-            checklist={
-              <FirstEngagementChecklist
-                steps={[
-                  {
-                    id: "project",
-                    label: "Open a project",
-                    why: "A project keeps one engagement's scope, traffic and findings together.",
-                    done: hasOpenProject,
-                    action: { label: "Choose a project", onClick: () => setActiveView("projects") },
-                  },
-                  {
-                    id: "scope",
-                    label: "Add the targets you are authorised to test",
-                    why: "Aegis never sends anything to a host outside scope.",
-                    done:
-                      currentProjectState.status === "ready" &&
-                      currentProjectState.data.rules.some((r) => r.rule.action === "include"),
-                    action: hasOpenProject
-                      ? {
-                          label: "Scope",
-                          onClick: () => {
-                            setTargetTab("scope");
-                            setActiveView("target");
-                          },
-                        }
-                      : undefined,
-                  },
-                  {
-                    id: "ca",
-                    label: "Create or unlock the interception certificate",
-                    why: "Without it the proxy cannot read HTTPS, so secure sites are passed through unrecorded.",
-                    done: proxyState !== null && !proxyState.ca_needed,
-                    action: hasOpenProject
-                      ? {
-                          label: "Certificate",
-                          onClick: () => {
-                            setProxyTab("settings");
-                            setActiveView("proxy");
-                          },
-                        }
-                      : undefined,
-                  },
-                  {
-                    id: "proxy",
-                    label: "Start the proxy",
-                    why: "Your browser's traffic then appears in HTTP history.",
-                    done: proxyState?.running === true,
-                    action: hasOpenProject
-                      ? {
-                          label: "Proxy settings",
-                          onClick: () => {
-                            setProxyTab("settings");
-                            setActiveView("proxy");
-                          },
-                        }
-                      : undefined,
-                  },
-                ]}
-              />
-            }
           />
         );
       default:
@@ -1313,6 +1307,7 @@ function AppShell({ initial }: AppProps) {
             onSendToScanner={handleSendToScanner}
             onSendToSequencer={handleSendToSequencer}
             onSendToOrganizer={handleSendToOrganizer}
+            emptyActions={browserLauncher}
           />
         );
       case "access":
@@ -1400,8 +1395,18 @@ function AppShell({ initial }: AppProps) {
           return handleOnboardingCreate(name);
         }}
         onAddRule={handleAddRule}
-        onStarted={() => {
-          applyNav(pendingNav.current, "target");
+        onStarted={(landing) => {
+          if (landing === "traffic") {
+            setProxyTab("history");
+            setActiveView("proxy");
+          } else if (landing === "scope") {
+            setTargetTab("scope");
+            setActiveView("target");
+          } else {
+            // An opened project goes where it was left, or to its live traffic.
+            if (pendingNav.current === null) setProxyTab("history");
+            applyNav(pendingNav.current, "proxy");
+          }
           pendingNav.current = null;
           setStarted(true);
         }}
@@ -1630,6 +1635,23 @@ function AppShell({ initial }: AppProps) {
             }}
           />
         )}
+        {scopeGate === null &&
+          proxyState?.running === true &&
+          proxyState.ca_needed &&
+          ((activeView === "proxy" && proxyTab !== "settings") ||
+            activeView === "logger" ||
+            activeView === "dashboard" ||
+            (activeView === "target" && targetTab === "sitemap")) && (
+            <CertificateNotice
+              key={currentProjectId ?? ""}
+              workspace={workspace || proxyLayout}
+              onReady={() => setProxyNudge((n) => n + 1)}
+              onOpenSettings={() => {
+                setProxyTab("settings");
+                setActiveView("proxy");
+              }}
+            />
+          )}
         {renderMainView()}
         <div hidden={activeView !== "decoder"}>
           <DecoderView />

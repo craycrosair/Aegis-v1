@@ -137,7 +137,6 @@ export function EnvironmentsPanel(props: {
             <input
               className="text-input"
               value={editing.name}
-              placeholder="Staging"
               onChange={(e) => {
                 setSaved(false);
                 setEditing((x) => ({ ...x, name: e.target.value }));

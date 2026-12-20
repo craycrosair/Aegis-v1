@@ -88,7 +88,6 @@ export function CrawlView(props: { projectId: ProjectId }) {
               rows={5}
               spellCheck={false}
               value={seeds}
-              placeholder={"https://example.com/\nhttps://example.com/login"}
               onChange={(e) => setSeeds(e.target.value)}
             />
           </label>

@@ -344,7 +344,6 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
                   className="text-input mono"
                   value={host}
                   onChange={(e) => setHost(e.target.value)}
-                  placeholder="example.com"
                 />
               </div>
 
@@ -372,7 +371,6 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
                   className="text-input mono"
                   value={pathPrefix}
                   onChange={(e) => setPathPrefix(e.target.value)}
-                  placeholder="/api"
                 />
               </div>
 
@@ -439,7 +437,6 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
                   className="text-input mono"
                   value={checkUrl}
                   onChange={(e) => setCheckUrl(e.target.value)}
-                  placeholder="https://example.com/"
                 />
               </div>
               <button

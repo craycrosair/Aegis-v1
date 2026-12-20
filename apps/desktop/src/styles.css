@@ -1219,63 +1219,6 @@ input[type="radio"] {
 .shortcut b { display: block; font-weight: 600; }
 .shortcut span span { color: var(--text-secondary); font-size: var(--text-sm); }
 
-.wizard {
-  margin: var(--space-6) auto;
-  max-width: 640px;
-}
-
-.wizard-steps {
-  counter-reset: step;
-  display: flex;
-  gap: var(--space-2);
-  list-style: none;
-  margin: 0 0 var(--space-5);
-  padding: 0;
-}
-
-.wizard-steps li {
-  align-items: center;
-  color: var(--text-tertiary);
-  display: flex;
-  flex: 1;
-  font-size: var(--text-sm);
-  gap: var(--space-2);
-}
-
-.wizard-steps li::before {
-  align-items: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  content: counter(step);
-  counter-increment: step;
-  display: inline-flex;
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  height: 20px;
-  justify-content: center;
-  width: 20px;
-}
-
-.wizard-steps li[aria-current="step"] { color: var(--text-primary); }
-.wizard-steps li[aria-current="step"]::before {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--text-on-accent);
-}
-.wizard-steps li[data-done="true"]::before {
-  background: var(--bg-active);
-  border-color: var(--accent-dim);
-  color: var(--accent-text);
-  content: "\2713";
-}
-
-.wizard h1,
-.wizard-title {
-  font-size: var(--text-xl);
-  margin: 0 0 var(--space-1);
-}
-
 .palette-backdrop {
   align-items: flex-start;
   background: var(--backdrop);
@@ -1310,7 +1253,6 @@ input[type="radio"] {
   padding: 0 var(--space-4);
   width: 100%;
 }
-
 
 .palette ul {
   list-style: none;
@@ -1594,17 +1536,6 @@ input[type="radio"] {
     text-decoration: underline;
   }
 
-  .wizard-steps li[aria-current="step"] {
-    font-weight: 700;
-    text-decoration: underline;
-  }
-
-  .wizard-steps li[aria-current="step"]::before {
-    background-color: Highlight;
-    color: HighlightText;
-    forced-color-adjust: none;
-  }
-
   .status-mark {
     forced-color-adjust: none;
   }
@@ -1787,10 +1718,6 @@ input[type="radio"] {
   flex-wrap: wrap;
   gap: var(--space-2);
   padding-top: var(--space-3);
-}
-
-.start-screen .wizard {
-  margin: 0;
 }
 
 .start-version {

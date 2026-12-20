@@ -14,6 +14,12 @@ import App from "./App";
 import {
   agentBridgeStatus,
   appInfo,
+  browserOpen,
+  browserStatus,
+  caCreate,
+  historyQuery,
+  proxyStart,
+  proxyStatus,
   projectCreate,
   projectDelete,
   projectLastOpened,
@@ -62,6 +68,7 @@ vi.mock("./api", () => ({
   organizerEdit: vi.fn(() => Promise.resolve(null)),
   organizerRemove: vi.fn(() => Promise.resolve()),
   proxyStatus: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
+  proxyStart: vi.fn(() => Promise.resolve({ running: true, address: "127.0.0.1:8080", problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, held: 0, ca_needed: false })),
   repeaterTabs: vi.fn(() => Promise.resolve([])),
   envList: vi.fn(() => Promise.resolve({ active: null, environments: [] })),
@@ -70,6 +77,10 @@ vi.mock("./api", () => ({
   siteMap: vi.fn(() => Promise.resolve({ entries: [], truncated: false })),
   matchRules: vi.fn(() => Promise.resolve([])),
   browserStatus: vi.fn(() => Promise.resolve([])),
+  caCreate: vi.fn(() =>
+    Promise.resolve({ state: "unlocked", protection: "keyring", fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
+  ),
+  browserOpen: vi.fn(() => Promise.resolve([])),
   caStatus: vi.fn(() =>
     Promise.resolve({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null }),
   ),
@@ -748,5 +759,141 @@ describe("Projects and Scope UI", () => {
     expect(screen.queryByText(/Nothing is in scope yet/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Scope: 1 target\. Open Target, Scope/ }));
     expect(screen.getByRole("heading", { level: 1, name: /Scope/ })).toBeTruthy();
+  });
+
+  describe("a project with a target", () => {
+    // Each test starts with no remembered place, as on a first run.
+    beforeEach(() => localStorage.clear());
+
+    const withTarget = () =>
+      makeDetail(PROJECT_A, [
+        {
+          id: 1,
+          rule: {
+            action: "include",
+            scheme: "https",
+            host_kind: "exact",
+            host: "alpha.example.com",
+            port: null,
+            path_prefix: null,
+            allow_private: false,
+            note: null,
+          },
+        },
+      ]);
+    const proxy = (over: Partial<{ running: boolean; ca_needed: boolean }>) => ({
+      running: false,
+      address: null,
+      problem: null,
+      intercept_requests: false,
+      intercept_responses: false,
+      held: 0,
+      ca_needed: false,
+      ...over,
+    });
+
+    it("starts the proxy on its own, once, and lands on live traffic", async () => {
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      await waitFor(() => expect(proxyStart).toHaveBeenCalledWith(PROJECT_A.id, 8080));
+      expect(screen.getByRole("tab", { name: "HTTP history" }).getAttribute("aria-selected")).toBe("true");
+      await screen.findByRole("button", { name: /Proxy on 127\.0\.0\.1:8080/ });
+      // The poll still reports it stopped (as if stopped by hand); no second start.
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(proxyStart).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not start the proxy for a project with nothing in scope", async () => {
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+      render(<App />);
+      await continueWith("Alpha");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(proxyStart).not.toHaveBeenCalled();
+    });
+
+    it("offers the certificate once the proxy runs without one, and creates it in the keyring", async () => {
+      vi.mocked(proxyStatus).mockResolvedValue(proxy({ running: true, ca_needed: true }));
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      const create = await screen.findByRole("button", { name: "Create certificate" }, { timeout: 4000 });
+      expect(screen.getByText(/HTTPS needs the interception certificate/)).toBeTruthy();
+      // The button waits for the certificate's state before it can be pressed.
+      await waitFor(() => expect((create as HTMLButtonElement).disabled).toBe(false));
+      vi.mocked(proxyStatus).mockResolvedValue(proxy({ running: true }));
+      fireEvent.click(create);
+      await waitFor(() => expect(caCreate).toHaveBeenCalledWith(null));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Create certificate" })).toBeNull(), { timeout: 4000 });
+    });
+
+    it("opens a browser through the proxy on the first target from empty history", async () => {
+      vi.mocked(proxyStatus).mockResolvedValue(proxy({ running: true }));
+      vi.mocked(browserStatus).mockResolvedValue([
+        { kind: "chromium", executable: "/usr/bin/chromium", trusts_ca: true, running: false },
+      ]);
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      fireEvent.click(await screen.findByRole("button", { name: "Open Chromium" }, { timeout: 4000 }));
+      await waitFor(() =>
+        expect(browserOpen).toHaveBeenCalledWith(PROJECT_A.id, "chromium", "https://alpha.example.com/"),
+      );
+    });
+
+    it("shows the newest traffic, findings and scope live on the Dashboard", async () => {
+      vi.mocked(historyQuery).mockResolvedValue({
+        rows: [
+          {
+            id: 9,
+            source: "proxy",
+            started_at: 0,
+            duration_ms: 3,
+            scheme: "https",
+            host: "alpha.example.com",
+            port: 443,
+            remote_ip: null,
+            http_version: "HTTP/1.1",
+            method: "POST",
+            path: "/login",
+            status: 302,
+            mime: "html",
+            request_size: 1,
+            response_size: 1,
+            in_scope: true,
+            error: null,
+            note: null,
+            edited: false,
+            comment: null,
+            highlight: null,
+            tags: [],
+          },
+        ],
+        next: null,
+      });
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      const latest = await screen.findByRole("list", { name: "Newest exchanges first" });
+      expect(within(latest).getByText("POST")).toBeTruthy();
+      expect(within(latest).getByText("/login")).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");
+      expect(within(screen.getByRole("list", { name: "Findings by severity" })).getAllByRole("listitem")).toHaveLength(4);
+    });
   });
 });
