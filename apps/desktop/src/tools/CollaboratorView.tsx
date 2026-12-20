@@ -8,6 +8,9 @@ import type { OobPayloadView } from "../bindings/OobPayloadView";
 import type { OobProtocol } from "../bindings/OobProtocol";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import type { ProjectId } from "../bindings/ProjectId";
+import { DataTable, type Column } from "../ui/DataTable";
+import { EmptyState } from "../ui/primitives";
+import { notify } from "../ui/toast";
 import { formatTime } from "./text";
 import "./workbench.css";
 
@@ -22,6 +25,30 @@ const PROTOCOL_WORDS: Record<OobProtocol, string> = { dns: "DNS", http: "HTTP", 
 export function callbackSummary(c: OobInteractionView): string {
   if (c.payload !== null) return c.payload.note ?? c.payload.host;
   return c.token === null ? "No token" : `Token ${c.token} (not from this project)`;
+}
+
+const COLUMNS: Column<OobInteractionView>[] = [
+  { key: "at", header: "Time", width: "11rem", mono: true, render: (c) => formatTime(c.at).slice(0, 19) },
+  { key: "type", header: "Type", width: "5rem", render: (c) => PROTOCOL_WORDS[c.protocol] },
+  { key: "from", header: "From", width: "12rem", mono: true, clip: true, render: (c) => c.source },
+  { key: "payload", header: "Payload", clip: true, render: callbackSummary },
+];
+
+/** Puts text on the clipboard and says whether it worked. */
+export function copyToClipboard(text: string): Promise<void> {
+  const clipboard = navigator.clipboard as Clipboard | undefined;
+  if (clipboard === undefined) {
+    notify("error", "The clipboard is not available here. Select the text and copy it.");
+    return Promise.resolve();
+  }
+  return clipboard.writeText(text).then(
+    () => {
+      notify("ok", `Copied ${text}`);
+    },
+    (err: unknown) => {
+      notify("error", `Could not copy: ${formatError(err)}`);
+    },
+  );
 }
 
 /**
@@ -132,7 +159,9 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     );
   };
 
-  const newPayload = () => {
+  const newPayload = (e: FormEvent) => {
+    e.preventDefault();
+    if (!on) return;
     setProblem(null);
     oobPayloadNew(projectId, note.trim() === "" ? null : note.trim()).then(
       (p) => {
@@ -146,180 +175,185 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     );
   };
 
-  const copy = (text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-  };
-
   const shown = callbacks.find((c) => c.id === selected) ?? null;
 
   return (
-    <div className="collab-view">
+    <div className="view-container view-container-wide collab-view">
       <header className="view-header">
-        <h1>Collaborator</h1>
-        <p className="view-sub">
-          Finds blind issues: plant a payload host where the target may look it up, and see the
-          DNS and HTTP callbacks it receives. Callbacks arrive at your own aegis-oob server; Aegis
-          only reads its log.
-        </p>
+        <div>
+          <h1>Collaborator</h1>
+          <p className="view-sub">
+            Finds blind issues. Plant a payload host where the target may look it up, and see the
+            DNS and HTTP callbacks it receives. Callbacks arrive at your own aegis-oob server; Aegis
+            only reads its log.
+          </p>
+        </div>
+        <span className={on ? "collab-state is-on" : "collab-state"} role="status">
+          <span className="engagement-dot" aria-hidden="true" />
+          {settings === null ? "Reading settings…" : on ? "Client on" : "Client off"}
+        </span>
       </header>
 
-      <section className="collab-section" aria-labelledby="collab-server">
-        <h2 id="collab-server">Callback server</h2>
-        <form className="collab-form" onSubmit={save} noValidate>
-          <label className="checkbox-label">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            Use a callback server for this project
-          </label>
-          <label className="form-field">
-            <span className="form-label">Poll address of your aegis-oob server</span>
-            <input
-              className="text-input mono"
-              spellCheck={false}
-              value={pollUrl}
-              onChange={(e) => setPollUrl(e.target.value)}
-            />
-          </label>
-          <label className="form-field">
-            <span className="form-label">Payload domain (the server's own domain)</span>
-            <input
-              className="text-input mono"
-              spellCheck={false}
-              value={domain}
-              onChange={(e) => setDomain(e.target.value)}
-            />
-          </label>
-          <label className="form-field">
-            <span className="form-label">
-              Poll secret{settings?.secret_set === true ? " (kept in the keyring; type to replace)" : ""}
-            </span>
-            <input
-              className="text-input mono"
-              type="password"
-              autoComplete="off"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-            />
-          </label>
-          <div className="collab-actions">
-            <button type="submit" className="btn btn-primary" disabled={saving || settings === null}>
-              {saving ? "Saving…" : "Save"}
-            </button>
-            {saved !== null && (
-              <span className="muted" role="status">
-                {saved}
-              </span>
-            )}
-          </div>
-          <p className="view-sub">
-            The poll address and the payload domain must not be in this project's scope, so the
-            secret never goes to a target and a payload is never one.
-          </p>
-        </form>
-        {problem !== null && (
-          <div className="notice notice-error" role="alert">
-            {problem}
-          </div>
-        )}
-      </section>
-
-      <section className="collab-section" aria-labelledby="collab-payloads">
-        <h2 id="collab-payloads">Payloads</h2>
-        <div className="collab-actions">
-          <label className="form-field grow">
-            <span className="form-label">What it is for (kept with the payload)</span>
-            <input className="text-input" value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-          <button type="button" className="btn" disabled={!on} onClick={newPayload}>
-            New payload
-          </button>
-        </div>
-        {!on && <p className="muted">Turn the client on to hand out payloads.</p>}
-        {payloads.length > 0 && (
-          <ul className="collab-payloads">
-            {payloads.map((p) => (
-              <li key={p.id}>
-                <span className="mono">{p.host}</span>
-                {p.note !== null && <span className="muted"> {p.note}</span>}{" "}
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={`Copy ${p.host}`}
-                  onClick={() => copy(p.host)}
-                >
-                  Copy
+      <div className="collab-grid">
+        <div className="collab-side">
+          <section className="engagement-card collab-card" aria-labelledby="collab-server">
+            <h2 id="collab-server">Callback server</h2>
+            <form className="collab-form" onSubmit={save} noValidate>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                Use a callback server for this project
+              </label>
+              <label className="form-field">
+                <span className="form-label">Poll address of your aegis-oob server</span>
+                <input
+                  className="text-input mono"
+                  spellCheck={false}
+                  value={pollUrl}
+                  onChange={(e) => setPollUrl(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                <span className="form-label">Payload domain (the server's own domain)</span>
+                <input
+                  className="text-input mono"
+                  spellCheck={false}
+                  value={domain}
+                  onChange={(e) => setDomain(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                <span className="form-label">
+                  Poll secret{settings?.secret_set === true ? " (kept in the keyring; type to replace)" : ""}
+                </span>
+                <input
+                  className="text-input mono"
+                  type="password"
+                  autoComplete="off"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                />
+              </label>
+              <p className="field-hint">
+                The poll address and the payload domain must not be in this project's scope, so the
+                secret never goes to a target and a payload is never one.
+              </p>
+              <div className="collab-actions">
+                <button type="submit" className="btn btn-primary" disabled={saving || settings === null}>
+                  {saving ? "Saving…" : "Save"}
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="collab-section" aria-labelledby="collab-callbacks">
-        <h2 id="collab-callbacks">Callbacks</h2>
-        <div className="collab-actions">
-          <button type="button" className="btn" disabled={!on || polling} onClick={() => void poll()}>
-            {polling ? "Polling…" : "Poll now"}
-          </button>
-          <span className="muted" role="status">
-            {lastPoll === null
-              ? on
-                ? "Polls every 10 seconds while this screen is open."
-                : "Off."
-              : `Polled at ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.`}
-          </span>
-        </div>
-        {pollProblem !== null && (
-          <div className="notice notice-error" role="alert">
-            {pollProblem}
-          </div>
-        )}
-        {callbacks.length === 0 ? (
-          <p className="muted">No callbacks yet.</p>
-        ) : (
-          <div className="table-wrap collab-table">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Time</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">From</th>
-                  <th scope="col">Payload</th>
-                </tr>
-              </thead>
-              <tbody>
-                {callbacks.map((c) => (
-                  <tr key={c.id} aria-selected={c.id === selected} className={c.id === selected ? "selected" : undefined}>
-                    <td className="mono">{formatTime(c.at).slice(0, 19)}</td>
-                    <td>{PROTOCOL_WORDS[c.protocol]}</td>
-                    <td className="mono">{c.source}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-ghost socket-pick"
-                        aria-label={`Show callback ${c.id}`}
-                        onClick={() => setSelected(c.id)}
-                      >
-                        {callbackSummary(c)}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {shown !== null && (
-          <section className="socket-detail" aria-label="Selected callback">
-            <p className="muted">
-              {PROTOCOL_WORDS[shown.protocol]} from {shown.source}
-              {shown.payload !== null && ` for ${shown.payload.host}`}
-            </p>
-            <pre className="code-block">
-              <code>{shown.detail}</code>
-            </pre>
+                {saved !== null && (
+                  <span className="muted" role="status">
+                    {saved}
+                  </span>
+                )}
+              </div>
+            </form>
+            {problem !== null && (
+              <div className="notice notice-error" role="alert">
+                {problem}
+              </div>
+            )}
           </section>
-        )}
-      </section>
+
+          <section className="engagement-card collab-card" aria-labelledby="collab-payloads">
+            <h2 id="collab-payloads">Payloads</h2>
+            <form className="collab-actions" onSubmit={newPayload}>
+              <label className="form-field grow">
+                <span className="form-label">What it is for (kept with the payload)</span>
+                <input className="text-input" value={note} onChange={(e) => setNote(e.target.value)} />
+              </label>
+              <button type="submit" className="btn" disabled={!on}>
+                New payload
+              </button>
+            </form>
+            {!on && <p className="muted">Turn the client on and save to hand out payloads.</p>}
+            {payloads.length > 0 && (
+              <ul className="collab-payloads" aria-label="Payloads handed out">
+                {payloads.map((p) => (
+                  <li key={p.id}>
+                    <div className="collab-payload-text">
+                      <span className="mono">{p.host}</span>
+                      {p.note !== null && <span className="muted">{p.note}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`Copy ${p.host}`}
+                      onClick={() => void copyToClipboard(p.host)}
+                    >
+                      Copy
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <section className="engagement-card collab-card collab-callbacks" aria-labelledby="collab-callbacks">
+          <div className="collab-bar">
+            <h2 id="collab-callbacks">Callbacks</h2>
+            <span className="grow" />
+            <span className="muted" role="status">
+              {lastPoll === null
+                ? on
+                  ? "Polls every 10 seconds while this screen is open."
+                  : "Not polling: the client is off."
+                : `Polled at ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.`}
+            </span>
+            <button type="button" className="btn btn-sm" disabled={!on || polling} onClick={() => void poll()}>
+              {polling ? "Polling…" : "Poll now"}
+            </button>
+          </div>
+          {pollProblem !== null && (
+            <div className="notice notice-error" role="alert">
+              {pollProblem}
+            </div>
+          )}
+          {callbacks.length === 0 ? (
+            <EmptyState
+              icon="callback"
+              kiro={on ? "curious" : undefined}
+              title={on ? "No callbacks yet" : "The client is off"}
+              level={3}
+            >
+              {on
+                ? "Plant a payload host in a request. When the target looks it up or fetches it, the callback shows here."
+                : "Point this project at your aegis-oob server, turn the client on and save."}
+            </EmptyState>
+          ) : (
+            <div className="collab-body">
+              <div className="collab-list">
+                <DataTable
+                  label="Callbacks received"
+                  columns={COLUMNS}
+                  rows={callbacks}
+                  rowId={(c) => String(c.id)}
+                  selectedId={selected === null ? null : String(selected)}
+                  onSelect={(id) => setSelected(Number(id))}
+                />
+              </div>
+              {shown === null ? (
+                <p className="muted collab-hint">Select a callback to see what it carried.</p>
+              ) : (
+                <section className="socket-detail" aria-labelledby="collab-detail">
+                  <h3 id="collab-detail" className="collab-detail-title">
+                    {PROTOCOL_WORDS[shown.protocol]} from <span className="mono">{shown.source}</span>
+                    {shown.payload !== null && (
+                      <>
+                        {" "}for <span className="mono">{shown.payload.host}</span>
+                      </>
+                    )}
+                  </h3>
+                  <pre className="code-block" tabIndex={0} aria-label="What the callback carried">
+                    <code>{shown.detail}</code>
+                  </pre>
+                </section>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -252,34 +252,35 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
     <div className="ws">
       <div className="ws-toolbar">
         <h1>Intercept</h1>
-        <button
-          type="button"
-          className="btn btn-sm"
-          aria-pressed={requests}
-          disabled={status?.running !== true}
-          onClick={() => void toggle(!requests, responses)}
-        >
-          Requests: {requests ? "held" : "pass"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
-          aria-pressed={responses}
-          disabled={status?.running !== true}
-          onClick={() => void toggle(requests, !responses)}
-        >
-          Responses: {responses ? "held" : "pass"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
-          aria-pressed={websockets}
-          disabled={status?.running !== true}
-          title="Holds WebSocket messages sent after this is on. A connection opened while it is on is offered no compression, so its messages can be edited."
-          onClick={() => void toggleWebsockets(!websockets)}
-        >
-          WebSocket: {websockets ? "held" : "pass"}
-        </button>
+        <span className="hold-label" id="intercept-hold">
+          Hold
+        </span>
+        <div className="segmented" role="group" aria-labelledby="intercept-hold">
+          <button
+            type="button"
+            aria-pressed={requests}
+            disabled={status?.running !== true}
+            onClick={() => void toggle(!requests, responses)}
+          >
+            Requests
+          </button>
+          <button
+            type="button"
+            aria-pressed={responses}
+            disabled={status?.running !== true}
+            onClick={() => void toggle(requests, !responses)}
+          >
+            Responses
+          </button>
+          <button
+            type="button"
+            aria-pressed={websockets}
+            disabled={status?.running !== true}
+            onClick={() => void toggleWebsockets(!websockets)}
+          >
+            WebSocket
+          </button>
+        </div>
         <span className="grow" />
         <span className="muted" role="status">
           {held.length === 1 ? "1 message held" : `${held.length} messages held`}
@@ -322,6 +323,8 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
           <Hint>
             Only in-scope traffic is held. A message with no decision after five minutes
             is not passed on, and the browser gets an error.
+            {websockets &&
+              " WebSocket messages are held from now on. A connection opened while this is on is offered no compression, so its messages can be edited."}
           </Hint>
           <SplitPane
             direction="row"

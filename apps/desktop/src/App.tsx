@@ -138,7 +138,7 @@ const TOOL_TABS: ToolTab[] = [
   { view: "session", label: "Session", icon: "session", needsProject: true },
   { view: "sequencer", label: "Sequencer", icon: "sequencer", needsProject: true },
   { view: "scanner", label: "Scanner", icon: "scanner", needsProject: true, group: true },
-  { view: "collaborator", label: "Collaborator", icon: "send", needsProject: true },
+  { view: "collaborator", label: "Collaborator", icon: "callback", needsProject: true },
   { view: "logger", label: "Logger", icon: "history", needsProject: true },
   { view: "organizer", label: "Organizer", icon: "organizer", needsProject: true },
   { view: "decoder", label: "Decoder", icon: "decoder", group: true },
@@ -1280,6 +1280,7 @@ function AppShell({ initial }: AppProps) {
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
             onSendToSequencer={handleSendToSequencer}
+            onSendToOrganizer={handleSendToOrganizer}
             emptyActions={browserLauncher}
           />
         )}

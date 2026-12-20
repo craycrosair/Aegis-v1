@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { wsMessages, wsReplayClose, wsReplayOpen, wsReplaySend, wsReplayStatus } from "../api";
 import type { WsMessageView } from "../bindings/WsMessageView";
 import type { WsReplayView } from "../bindings/WsReplayView";
+import { keyboardProblems } from "../test/keyboardAudit";
 import { WsTab, draftOf } from "./WsReplay";
 
 vi.mock("../api", () => ({
@@ -86,9 +87,10 @@ describe("WebSocket replay", () => {
     expect(await screen.findByText("Sent")).toBeTruthy();
     expect(screen.getByText("Received")).toBeTruthy();
     expect(wsMessages).toHaveBeenCalledWith("p1", 99, null, 500);
+    expect(keyboardProblems(document.body)).toEqual([]);
 
     // A recorded message goes into the editor, then out.
-    fireEvent.click(screen.getAllByRole("button", { name: "Show message 1" })[0]!);
+    fireEvent.keyDown(screen.getByRole("region", { name: "WebSocket messages" }), { key: "Home" });
     fireEvent.click(screen.getByRole("button", { name: "Use in replay" }));
     const editor = screen.getByRole("textbox", { name: "Message to send" }) as HTMLTextAreaElement;
     expect(editor.value).toBe('{"op":"hello"}');

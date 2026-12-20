@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatError } from "../App";
 import { wsMessages } from "../api";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { WsMessageKind } from "../bindings/WsMessageKind";
 import type { WsMessageView } from "../bindings/WsMessageView";
+import { DataTable, type Column } from "../ui/DataTable";
+import { EmptyState } from "../ui/primitives";
 import { formatBytes, formatTime } from "./text";
 
 /** Messages fetched per page. */
@@ -60,6 +62,8 @@ export function WsMessages(props: {
   children?: ReactNode;
   /** Said when nothing is recorded yet. */
   emptyText?: string;
+  /** The list's name, when more than one list is on screen. */
+  label?: string;
 }) {
   const { projectId, exchangeId, live = false } = props;
   const words = props.directions ?? { toServer: "To server", toClient: "To browser" };
@@ -115,6 +119,27 @@ export function WsMessages(props: {
   }, [live, fetchPage]);
 
   const shown = messages.find((m) => m.id === selected) ?? null;
+  // Told in full under the list: who sent it to whom.
+  const directionOf = (m: WsMessageView) =>
+    props.directions === undefined
+      ? m.from_client
+        ? "Browser to server"
+        : "Server to browser"
+      : m.from_client
+        ? words.toServer
+        : words.toClient;
+
+  const columns = useMemo<Column<WsMessageView>[]>(() => {
+    const order = new Map(messages.map((m, i) => [m.id, i + 1]));
+    return [
+      { key: "n", header: "#", width: "3.5rem", numeric: true, mono: true, render: (m) => order.get(m.id) },
+      { key: "dir", header: "Direction", width: "7rem", render: (m) => (m.from_client ? words.toServer : words.toClient) },
+      { key: "kind", header: "Type", width: "5rem", render: (m) => KIND_WORDS[m.kind] },
+      { key: "size", header: "Size", width: "6rem", numeric: true, mono: true, render: (m) => formatBytes(m.size) },
+      { key: "at", header: "Time", width: "7rem", mono: true, render: (m) => formatTime(m.at).slice(11) },
+      { key: "msg", header: "Message", clip: true, mono: true, render: preview },
+    ];
+  }, [messages, words.toServer, words.toClient]);
 
   return (
     <div className="panel-body socket-messages">
@@ -137,51 +162,24 @@ export function WsMessages(props: {
           {problem}
         </div>
       )}
-      {!loading && messages.length === 0 && problem === null && (
-        <p className="muted">
-          {props.emptyText ??
-            "No messages were recorded on this connection. Messages appear here as the browser and the server send them."}
-        </p>
-      )}
+      {!loading && messages.length === 0 && problem === null &&
+        (props.emptyText !== undefined ? (
+          <p className="muted">{props.emptyText}</p>
+        ) : (
+          <EmptyState icon="list" title="No messages recorded" level={3}>
+            Messages appear here as the browser and the server send them on this connection.
+          </EmptyState>
+        ))}
       {messages.length > 0 && (
-        <div className="table-wrap socket-table">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">#</th>
-                <th scope="col">Direction</th>
-                <th scope="col">Type</th>
-                <th scope="col">Size</th>
-                <th scope="col">Time</th>
-                <th scope="col">Message</th>
-              </tr>
-            </thead>
-            <tbody>
-              {messages.map((m, i) => (
-                <tr
-                  key={m.id}
-                  aria-selected={m.id === selected}
-                  className={m.id === selected ? "selected" : undefined}
-                >
-                  <td className="mono">{i + 1}</td>
-                  <td>{m.from_client ? words.toServer : words.toClient}</td>
-                  <td>{KIND_WORDS[m.kind]}</td>
-                  <td className="mono">{formatBytes(m.size)}</td>
-                  <td className="mono">{formatTime(m.at).slice(11)}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-ghost socket-pick"
-                      aria-label={`Show message ${i + 1}`}
-                      onClick={() => setSelected(m.id)}
-                    >
-                      <span className="mono">{preview(m)}</span>
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="socket-table">
+          <DataTable
+            label={props.label ?? "WebSocket messages"}
+            columns={columns}
+            rows={messages}
+            rowId={(m) => String(m.id)}
+            selectedId={selected === null ? null : String(selected)}
+            onSelect={(id) => setSelected(Number(id))}
+          />
         </div>
       )}
       {next !== null && (
@@ -191,9 +189,8 @@ export function WsMessages(props: {
       )}
       {shown !== null && (
         <section className="socket-detail" aria-label="Selected message">
-          <p className="muted">
-            {shown.from_client ? "Browser to server" : "Server to browser"}, {KIND_WORDS[shown.kind]},{" "}
-            {formatBytes(shown.size)}
+          <p className="socket-detail-title">
+            {directionOf(shown)}, {KIND_WORDS[shown.kind]}, {formatBytes(shown.size)}
             {messageFlags(shown).length > 0 && ` (${messageFlags(shown).join("; ")})`}
           </p>
           {shown.close_code !== null && <p>Close code {shown.close_code}</p>}
@@ -203,13 +200,13 @@ export function WsMessages(props: {
             </button>
           )}
           {shown.text !== null ? (
-            <pre className="code-block">
+            <pre className="code-block" tabIndex={0} aria-label="Message text">
               <code>{shown.text}</code>
             </pre>
           ) : (
             <>
               <p className="muted">Not valid UTF-8; shown as Base64.</p>
-              <pre className="code-block">
+              <pre className="code-block" tabIndex={0} aria-label="Message as Base64">
                 <code>{shown.base64}</code>
               </pre>
             </>

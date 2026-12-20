@@ -6,6 +6,7 @@ import { oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } 
 import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import { keyboardProblems } from "../test/keyboardAudit";
+import { ToastRegion, clearToasts } from "../ui/toast";
 import { CollaboratorView, callbackSummary } from "./CollaboratorView";
 
 vi.mock("../api", () => ({
@@ -39,6 +40,7 @@ function callback(over: Partial<OobInteractionView>): OobInteractionView {
 
 afterEach(() => {
   cleanup();
+  clearToasts();
   vi.clearAllMocks();
 });
 
@@ -119,9 +121,50 @@ describe("CollaboratorView", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
     expect(await screen.findByText(/: 1 new\./)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show callback 9" }));
-    expect(screen.getByText(/HTTP from 198.51.100.7 for abc.cb.example.org/)).toBeTruthy();
-    expect(screen.getByText(/GET \/ HTTP\/1.1/)).toBeTruthy();
+    // The callbacks table is one tab stop; arrows pick a row.
+    const table = screen.getByRole("region", { name: "Callbacks received" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    const heading = screen.getByRole("heading", { level: 3, name: /HTTP from/ });
+    expect(heading.textContent).toBe("HTTP from 198.51.100.7 for abc.cb.example.org");
+    expect(screen.getByLabelText("What the callback carried").textContent).toContain("GET / HTTP/1.1");
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("says whether a payload host was copied", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPayloadNew).mockResolvedValue({ id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: null });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(
+      <>
+        <CollaboratorView projectId="p1" />
+        <ToastRegion />
+      </>,
+    );
+    const make = await screen.findByRole("button", { name: "New payload" });
+    await waitFor(() => expect((make as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(make);
+    fireEvent.click(await screen.findByRole("button", { name: "Copy abc.cb.example.org" }));
+    expect(writeText).toHaveBeenCalledWith("abc.cb.example.org");
+    expect(await screen.findByText("Copied abc.cb.example.org")).toBeTruthy();
+
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy abc.cb.example.org" }));
+    expect(await screen.findByText(/Could not copy/)).toBeTruthy();
+  });
+
+  it("explains an empty list by whether the client is on", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(OFF);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    render(<CollaboratorView projectId="p1" />);
+    expect(await screen.findByRole("heading", { name: "The client is off" })).toBeTruthy();
+    expect(screen.getByText("Client off")).toBeTruthy();
+    cleanup();
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    render(<CollaboratorView projectId="p1" />);
+    expect(await screen.findByRole("heading", { name: "No callbacks yet" })).toBeTruthy();
+    expect(screen.getByText("Client on")).toBeTruthy();
   });
 
   it("says when the server refuses the secret", async () => {

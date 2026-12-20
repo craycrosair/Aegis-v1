@@ -112,11 +112,13 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Certificate notice | `ui/CertificateNotice.tsx` | Shown while the proxy runs without a usable certificate: Create certificate (keyring), Unlock, or the passphrase route in Proxy settings. |
 | Set up | `views/SetupView.tsx` | The optional setup: five steps (scope, proxy listener, certificate, browser, project options) in a side list that goes in any order. Each step is marked done from engine state, with Next, Skip the rest and Close setup. |
 | Browser launcher | `ui/BrowserLauncher.tsx` | Opens an installed Chromium or Firefox ESR through the proxy on the first target, from empty history. |
+| Focus after a swap | `ui/useFocusNext.ts` | When a keyboard action replaces the control that had focus, the screen names the control that takes it after the next render: Start proxy and Stop proxy, Lock and Unlock, the certificate delete confirmation (Esc backs out to its button), and moved, added or removed match and replace rules. |
 | Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 | Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
 | Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a slow live dot that stops under reduced motion). Each opens the screen that changes it. |
-| Empty state with Kiro | `ui/primitives.tsx` (`EmptyState` `kiro` prop) | Kiro replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner). |
+| Empty state with Kiro | `ui/primitives.tsx` (`EmptyState` `kiro` prop) | Kiro replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
+| Segmented toggles | `styles.css` (`.segmented`) | A labelled `role="group"` of `aria-pressed` buttons for on and off choices that belong together: Intercept's Hold (Requests, Responses, WebSocket) and an Organizer entry's state. The label says what the group does, so each button is one word. |
 
 All of them have forced-colours rules in `ui/components.css`.
 
@@ -128,12 +130,15 @@ sub-tab and the open Kiro panel.
 ## Shell rules
 
 - **Tool bar order by stage** (D19 kept: each tool is still its own top-level tab):
-  Dashboard | Target, Proxy, Crawl | Repeater, Intruder, Access, Session, Sequencer | Scanner, Logger,
-  Organizer | Decoder, Comparer | Projects, Agents, Settings. Dividers mark the stages.
+  Dashboard | Target, Proxy, Crawl | Repeater, Intruder, Access, Session, Sequencer | Scanner,
+  Collaborator, Logger, Organizer | Decoder, Comparer | Projects, Agents, Settings. Dividers
+  mark the stages. Collaborator has its own callback icon.
 - The tool bar is one tab stop. The arrow keys, Home and End move along it, skipping
   disabled tools.
 - Ctrl+Enter runs the open tool's main action from the field being edited: Send in Repeater,
-  Forward in Intercept, Start attack, Start crawl and Start collection (`ui/primaryAction.ts`).
+  Forward in Intercept, Start attack, Start crawl and Start collection (`ui/primaryAction.ts`),
+  Send in a WebSocket replay, Save rules or Try rules in Match and replace (by the section the
+  focus is in), and Save note in Organizer.
   It does nothing while that action is already running or the form is incomplete.
 - Ctrl+1 to Ctrl+9 open the first nine tools. Ctrl+, opens Settings. Alt+Left returns to the
   previous tool.
@@ -167,6 +172,9 @@ and action is still there. Guidance never changes scope, approval or what can be
 
 ## Still open
 
+- Tables built by hand: every list of rows that the operator picks from now uses `DataTable`
+  (one tab stop, arrows, Home, End), including Collaborator's callbacks, WebSocket messages and
+  the Organizer worklist. Match and replace keeps an editable grid of fields, reached by Tab.
 - Row menus beyond HTTP history and Logger: the site map is a tree, and the other tables have
   no row actions to offer yet.
 - A W3C design-tokens JSON export (named in WP-4.1).

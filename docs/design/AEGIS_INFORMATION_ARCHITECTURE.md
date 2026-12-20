@@ -62,7 +62,7 @@ reads as the engagement does.
 | Overview | Dashboard | all | no (shows "No project open" with the next step) |
 | Discover | Target (Site map, Scope), Proxy (Intercept, HTTP history, Match and replace, Proxy settings), Crawl | set up, discover | yes |
 | Test | Repeater, Intruder, Access, Session, Sequencer | test | yes |
-| Analyse | Scanner, Logger, Organizer | analyse, report | yes |
+| Analyse | Scanner, Collaborator, Logger, Organizer | analyse, report | yes |
 | Utilities | Decoder, Comparer | any | no |
 | Workspace | Projects, Agents, Settings | any | no (Settings shows the app-level sections without a project) |
 
@@ -77,6 +77,13 @@ Session (session-handling rules, macros and the cookie jar) was added by the fea
 after this was written. It sits in Test beside Access, because both decide which identity a
 request is sent with. It moves Scanner to tenth place, out of reach of Ctrl+1 to Ctrl+9;
 Scanner stays one Ctrl+K search away.
+
+Collaborator (the out-of-band client, ADR-0038) was added by the feature thread on 20 December.
+It sits beside Scanner in Analyse, because its callbacks are evidence of blind issues. WebSockets
+did not become a Proxy sub-tab after all: recorded messages and replay live in the WebSocket tab
+of the upgrading exchange in HTTP history and Logger, and holding WebSocket messages is one of
+the three choices in Intercept's Hold group. Both places keep a message beside the handshake it
+belongs to.
 
 ## Getting anywhere
 

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { wsMessages } from "../api";
 import type { WsMessageView } from "../bindings/WsMessageView";
+import { keyboardProblems } from "../test/keyboardAudit";
 import { WsMessages, messageFlags, preview } from "./WsMessages";
 
 vi.mock("../api", () => ({ wsMessages: vi.fn() }));
@@ -59,10 +60,12 @@ describe("WsMessages", () => {
     expect(wsMessages).toHaveBeenCalledWith("p1", 42, null, 500);
     expect(screen.getByText("To server")).toBeTruthy();
     expect(screen.getByText("To browser")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show message 2" }));
+    const list = screen.getByRole("region", { name: "WebSocket messages" });
+    fireEvent.keyDown(list, { key: "End" });
     const detail = screen.getByRole("region", { name: "Selected message" });
     expect(detail.textContent).toContain('{"op":"welcome"}');
     expect(detail.textContent).toContain("Server to browser");
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("loads the next page after the last message", async () => {
@@ -72,12 +75,12 @@ describe("WsMessages", () => {
     render(<WsMessages projectId="p1" exchangeId={42} />);
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await waitFor(() => expect(wsMessages).toHaveBeenLastCalledWith("p1", 42, 3, 500));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /Show message/ })).toHaveLength(2));
+    await waitFor(() => expect(document.querySelectorAll("[data-row]")).toHaveLength(2));
   });
 
   it("says plainly when nothing was recorded", async () => {
     vi.mocked(wsMessages).mockResolvedValue({ messages: [], next: null, total: 0 });
     render(<WsMessages projectId="p1" exchangeId={42} />);
-    expect(await screen.findByText(/No messages were recorded/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "No messages recorded" })).toBeTruthy();
   });
 });

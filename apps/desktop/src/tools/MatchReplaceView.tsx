@@ -7,7 +7,9 @@ import type { HeldDirection } from "../bindings/HeldDirection";
 import type { MatchRule } from "../bindings/MatchRule";
 import type { MatchTarget } from "../bindings/MatchTarget";
 import type { ProjectId } from "../bindings/ProjectId";
+import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState } from "../ui/primitives";
+import { byLabel, useFocusNext } from "../ui/useFocusNext";
 import "./workbench.css";
 
 /** The engine refuses more; the form stops here first. */
@@ -198,6 +200,8 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
   } | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const mounted = useRef(true);
+  // After a keyboard edit moves rows about, focus stays with the operator's place.
+  const { root: rulesRef, focusNext } = useFocusNext<HTMLElement>();
 
   useEffect(() => {
     mounted.current = true;
@@ -276,7 +280,12 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
 
   return (
     <div className="mr-view">
-      <section aria-labelledby="mr-title" className="mr-rules">
+      <section
+        ref={rulesRef}
+        aria-labelledby="mr-title"
+        className="mr-rules"
+        onKeyDown={(e) => primaryActionKey(() => void save(), dirty && !saving)(e)}
+      >
         <h2 id="mr-title" className="section-title">
           Match and replace
         </h2>
@@ -285,7 +294,7 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           response it passes, before Intercept shows them. Header rules work
           line by line: a rule with nothing to match adds its replacement as a
           new line, and a line replaced with nothing is removed. History keeps
-          the message as it was before the rules.
+          the message as it was before the rules. Ctrl+Enter saves.
         </p>
         {rules.length === 0 ? (
           <EmptyState icon="swap" title="No rules">
@@ -315,8 +324,17 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
                   index={i}
                   count={rules.length}
                   onChange={(r) => edit(rules.map((x, j) => (j === i ? r : x)))}
-                  onMove={(by) => edit(moveRule(rules, i, by))}
-                  onRemove={() => edit(rules.filter((_, j) => j !== i))}
+                  onMove={(by) => {
+                    const to = Math.min(rules.length, Math.max(1, i + 1 + by));
+                    const way = by < 0 ? "up" : "down";
+                    focusNext(byLabel(`Move rule ${to} ${way}`), byLabel(`Move rule ${to} ${way === "up" ? "down" : "up"}`));
+                    edit(moveRule(rules, i, by));
+                  }}
+                  onRemove={() => {
+                    // The rule that takes its place, else the one before, else Add rule.
+                    focusNext(byLabel(`Remove rule ${i + 1}`), byLabel(`Remove rule ${i}`), "[data-add-rule]");
+                    edit(rules.filter((_, j) => j !== i));
+                  }}
                 />
               ))}
             </tbody>
@@ -326,8 +344,12 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
           <button
             type="button"
             className="btn"
+            data-add-rule=""
             disabled={full}
-            onClick={() => edit([...rules, blankRule()])}
+            onClick={() => {
+              focusNext(byLabel(`Rule ${rules.length + 1} applies to`));
+              edit([...rules, blankRule()]);
+            }}
           >
             Add rule
           </button>
@@ -363,13 +385,18 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
         )}
       </section>
 
-      <section aria-labelledby="mr-test-title" className="mr-test">
+      <section
+        aria-labelledby="mr-test-title"
+        className="mr-test"
+        onKeyDown={(e) => primaryActionKey(() => void test(), !testing && sample !== "")(e)}
+      >
         <h2 id="mr-test-title" className="section-title">
           Try the rules
         </h2>
         <p className="field-hint">
           Paste a whole request or response to see what the rules on this page,
-          saved or not, would make of it. Nothing is sent.
+          saved or not, would make of it. Nothing is sent. Ctrl+Enter tries
+          them.
         </p>
         <div className="inline-confirm">
           <label className="form-field">

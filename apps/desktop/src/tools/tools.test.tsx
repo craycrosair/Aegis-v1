@@ -7,6 +7,8 @@ import {
   accessRoles,
   accessRun,
   caCreate,
+  caDelete,
+  caLock,
   caStatus,
   browserStatus,
   envList,
@@ -22,6 +24,7 @@ import {
   interceptList,
   interceptSetWebsockets,
   proxyStart,
+  proxyStop,
   proxyStatus,
   repeaterFromExchange,
   repeaterSave,
@@ -365,10 +368,15 @@ describe("InterceptView", () => {
     vi.mocked(interceptList).mockResolvedValue([]);
     vi.mocked(interceptSetWebsockets).mockResolvedValue({ ...RUNNING, intercept_websockets: true });
     render(<InterceptView projectId="p1" onOpenProxy={vi.fn()} />);
-    const toggle = await screen.findByRole("button", { name: "WebSocket: pass" });
+    const hold = await screen.findByRole("group", { name: "Hold" });
+    const toggle = within(hold).getByRole("button", { name: "WebSocket" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toggle);
     await waitFor(() => expect(interceptSetWebsockets).toHaveBeenCalledWith("p1", true));
-    expect((await screen.findByRole("button", { name: "WebSocket: held" })).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByText(/A connection opened while this is on is offered no compression/)).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("points to Proxy settings while the proxy is stopped", async () => {
@@ -805,6 +813,61 @@ describe("ProxyView certificate", () => {
   });
 });
 
+describe("ProxyView by keyboard", () => {
+  const UNLOCKED = { state: "unlocked" as const, protection: "secret_service" as const, fingerprint: "AA:BB", subject: "Aegis Interception CA", not_before: "2026-12-14T00:00:00Z", not_after: "2036-12-14T00:00:00Z", root_pem: "-----BEGIN CERTIFICATE-----" };
+
+  it("keeps focus on the control that replaces the one used", async () => {
+    const STOPPED = { ...RUNNING, running: false, address: null };
+    vi.mocked(proxyStatus).mockResolvedValue(STOPPED);
+    vi.mocked(caStatus).mockResolvedValue(UNLOCKED);
+    vi.mocked(browserStatus).mockResolvedValue([]);
+    vi.mocked(proxyStart).mockResolvedValue(RUNNING);
+    vi.mocked(proxyStop).mockResolvedValue(STOPPED);
+    vi.mocked(caLock).mockResolvedValue({ ...UNLOCKED, state: "locked" });
+    render(<ProxyView projectId="p1" />);
+
+    // The port field starts at the default port and Enter starts the proxy.
+    const port = (await screen.findByLabelText("Port on 127.0.0.1")) as HTMLInputElement;
+    expect(port.value).toBe("8080");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Start proxy" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.submit(port.closest("form") as HTMLFormElement);
+    const stop = await screen.findByRole("button", { name: "Stop proxy" });
+    await waitFor(() => expect(document.activeElement).toBe(stop));
+    fireEvent.click(stop);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Port on 127.0.0.1")));
+
+    // Delete asks for the word; Escape backs out to the button, focus and all.
+    fireEvent.click(screen.getByRole("button", { name: "Delete certificate" }));
+    const confirm = screen.getByLabelText("Type delete to confirm");
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(screen.queryByLabelText("Type delete to confirm")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete certificate" }));
+
+    // Locking swaps the panel for the Unlock form, which takes focus.
+    fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+    const unlock = await screen.findByRole("button", { name: "Unlock" });
+    await waitFor(() => expect(document.activeElement).toBe(unlock));
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("deletes the certificate with Enter once the word is typed", async () => {
+    vi.mocked(caStatus).mockResolvedValue(UNLOCKED);
+    vi.mocked(browserStatus).mockResolvedValue([]);
+    vi.mocked(caDelete).mockResolvedValue({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null });
+    render(<ProxyView projectId="p1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete certificate" }));
+    const confirm = screen.getByLabelText("Type delete to confirm");
+    fireEvent.keyDown(confirm, { key: "Enter" });
+    expect(caDelete).not.toHaveBeenCalled();
+    fireEvent.change(confirm, { target: { value: "delete" } });
+    fireEvent.keyDown(confirm, { key: "Enter" });
+    await waitFor(() => expect(caDelete).toHaveBeenCalledTimes(1));
+    const create = await screen.findByRole("button", { name: "Create certificate" });
+    await waitFor(() => expect(document.activeElement).toBe(create));
+  });
+});
+
 describe("tool screens accessibility", () => {
   const ROLES = ["button", "textbox", "checkbox", "radio", "combobox", "searchbox", "spinbutton"] as const;
 
@@ -1074,6 +1137,43 @@ describe("Match and replace", () => {
     const after = await screen.findByLabelText("Message after the rules");
     expect(after.textContent).toContain("X-A: 1");
     expect(vi.mocked(matchRulesTest).mock.calls[0]?.[1]).toBe("request");
+  });
+
+  it("keeps the operator's place when rules are added, moved and removed by keyboard", async () => {
+    const rule = (pattern: string) => ({ ...blankRule(), target: "request_body" as const, pattern, replacement: "x" });
+    vi.mocked(matchRules).mockResolvedValue([rule("a"), rule("b"), rule("c")]);
+    vi.mocked(matchRulesSet).mockImplementation((_id, rules) => Promise.resolve(rules));
+    vi.mocked(matchRulesTest).mockResolvedValue({ changed: null });
+    render(<MatchReplaceView projectId="p1" />);
+    await screen.findByLabelText("Rule 3 match");
+    expect(keyboardProblems(document.body)).toEqual([]);
+    const pattern = (n: number) => (screen.getByLabelText(`Rule ${n} match`) as HTMLInputElement).value;
+
+    // Down moves the rule, and focus moves with it.
+    fireEvent.click(screen.getByRole("button", { name: "Move rule 1 down" }));
+    expect([pattern(1), pattern(2), pattern(3)]).toEqual(["b", "a", "c"]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 2 down" }));
+    // At the bottom the Down button is off, so focus lands on Up.
+    fireEvent.click(screen.getByRole("button", { name: "Move rule 2 down" }));
+    expect(pattern(3)).toBe("a");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 3 up" }));
+
+    // Removing the last rule leaves focus on the one before it.
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule 3" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove rule 2" }));
+    // A new rule takes focus at its first field.
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Rule 3 applies to"));
+    fireEvent.change(screen.getByLabelText("Rule 3 replace"), { target: { value: "X-A: 1" } });
+
+    // Ctrl+Enter saves from inside the rules, and tries from the sample.
+    fireEvent.keyDown(screen.getByLabelText("Rule 3 replace"), { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(matchRulesSet).toHaveBeenCalledTimes(1));
+    const sample = screen.getByLabelText("Message to try");
+    fireEvent.change(sample, { target: { value: "GET / HTTP/1.1\r\n\r\n" } });
+    fireEvent.keyDown(sample, { key: "Enter", ctrlKey: true });
+    expect(await screen.findByText("No rule changed this message.")).toBeTruthy();
+    expect(matchRulesSet).toHaveBeenCalledTimes(1);
   });
 
   it("shows the engine's reason when it refuses a rule", async () => {

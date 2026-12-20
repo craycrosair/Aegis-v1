@@ -165,7 +165,9 @@ export function WsReplay(props: {
             : view === null
               ? "Not connected"
               : open
-                ? `Connected (handshake answered ${view.status ?? "?"})`
+                ? view.status === null
+                  ? "Connected"
+                  : `Connected (handshake answered ${view.status})`
                 : `Closed: ${view.ended ?? "the connection is closed"}`}
         </span>
         <span className="grow" />
@@ -237,6 +239,7 @@ export function WsReplay(props: {
           live={open}
           directions={{ toServer: "Sent", toClient: "Received" }}
           emptyText="Nothing sent or received yet."
+          label="Messages on this replay"
         />
       )}
     </section>

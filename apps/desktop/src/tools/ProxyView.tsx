@@ -11,6 +11,7 @@ import {
   caLock,
   caStatus,
   caUnlock,
+  DEFAULT_PROXY_PORT,
   proxyStart,
   proxyStatus,
   proxyStop,
@@ -21,6 +22,7 @@ import type { CaStatus } from "../bindings/CaStatus";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
 import { Hint } from "../ui/primitives";
+import { useFocusNext } from "../ui/useFocusNext";
 import { parsePort } from "./text";
 
 const STATUS_POLL_MS = 1000;
@@ -60,6 +62,8 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
   const [showPem, setShowPem] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteText, setDeleteText] = useState("");
+  // Each state replaces the form that had focus; its own first control takes it.
+  const { root, focusNext } = useFocusNext<HTMLElement>();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -78,6 +82,7 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
       setConfirm("");
       setDeleting(false);
       setDeleteText("");
+      focusNext("#ca-unlock", "[data-ca-primary]");
       onChange(next);
     } catch (err: unknown) {
       if (mounted.current) setError(formatError(err));
@@ -101,13 +106,19 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
     void run(() => caCreate(useKeyring ? null : passphrase));
   };
 
+  const cancelDelete = () => {
+    focusNext("[data-ca-delete]");
+    setDeleting(false);
+    setDeleteText("");
+  };
+
   const unlock = (e: FormEvent) => {
     e.preventDefault();
     void run(() => caUnlock(ca?.protection === "passphrase" ? passphrase : null));
   };
 
   return (
-    <section className="section" aria-labelledby="section-ca">
+    <section ref={root} className="section" aria-labelledby="section-ca">
       <h2 id="section-ca">Interception certificate</h2>
       <Hint>
         Aegis signs a certificate for each HTTPS site with this certificate authority, so
@@ -173,7 +184,7 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
             </div>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" data-ca-primary="" disabled={busy}>
               {busy ? "Creating…" : "Create certificate"}
             </button>
           </div>
@@ -204,7 +215,7 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
             </div>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" data-ca-primary="" disabled={busy}>
               {busy ? "Unlocking…" : "Unlock"}
             </button>
           </div>
@@ -240,7 +251,7 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
             </div>
           </dl>
           <div className="form-actions form-actions-start">
-            <button type="button" className="btn" disabled={busy} onClick={() => void run(caLock)}>
+            <button type="button" className="btn" data-ca-primary="" disabled={busy} onClick={() => void run(caLock)}>
               Lock
             </button>
             <button
@@ -254,8 +265,12 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
             <button
               type="button"
               className="btn btn-danger"
+              data-ca-delete=""
               disabled={busy}
-              onClick={() => setDeleting(true)}
+              onClick={() => {
+                focusNext("#ca-delete-confirm");
+                setDeleting(true);
+              }}
             >
               Delete certificate
             </button>
@@ -266,7 +281,17 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
             </pre>
           )}
           {deleting && (
-            <div className="confirm-box" role="group" aria-label="Delete certificate">
+            <div
+              className="confirm-box"
+              role="group"
+              aria-label="Delete certificate"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelDelete();
+                }
+              }}
+            >
               <p>
                 This deletes the certificate and its key, and the Aegis browsers stop
                 trusting it. Sites stay readable only after a new certificate is created.
@@ -281,6 +306,12 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
                   className="text-input confirm-input"
                   value={deleteText}
                   onChange={(e) => setDeleteText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && deleteText === "delete" && !busy) {
+                      e.preventDefault();
+                      void run(caDelete);
+                    }
+                  }}
                 />
                 <button
                   type="button"
@@ -293,10 +324,7 @@ function CaSection({ ca, onChange }: { ca: CaStatus | null; onChange: (ca: CaSta
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => {
-                    setDeleting(false);
-                    setDeleteText("");
-                  }}
+                  onClick={cancelDelete}
                 >
                   Cancel
                 </button>
@@ -315,7 +343,9 @@ function ListenerSection(props: {
   onChange: (s: ProxyStatus) => void;
 }) {
   const { projectId, status, onChange } = props;
-  const [portText, setPortText] = useState("8080");
+  const [portText, setPortText] = useState(String(DEFAULT_PROXY_PORT));
+  // Start becomes Stop and back; focus follows to the control that replaced it.
+  const { root, focusNext } = useFocusNext<HTMLElement>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -329,7 +359,9 @@ function ListenerSection(props: {
     setBusy(true);
     setError(null);
     try {
-      onChange(await proxyStart(projectId, port));
+      const next = await proxyStart(projectId, port);
+      focusNext("[data-proxy-stop]");
+      onChange(next);
     } catch (err: unknown) {
       setError(formatError(err));
     } finally {
@@ -341,7 +373,9 @@ function ListenerSection(props: {
     setBusy(true);
     setError(null);
     try {
-      onChange(await proxyStop(projectId));
+      const next = await proxyStop(projectId);
+      focusNext("#proxy-port");
+      onChange(next);
     } catch (err: unknown) {
       setError(formatError(err));
     } finally {
@@ -350,7 +384,7 @@ function ListenerSection(props: {
   };
 
   return (
-    <section className="section" aria-labelledby="section-listener">
+    <section ref={root} className="section" aria-labelledby="section-listener">
       <h2 id="section-listener">Proxy listener</h2>
       <Hint>
         The proxy listens on this computer only (127.0.0.1). In-scope traffic is
@@ -376,7 +410,7 @@ function ListenerSection(props: {
             <span className="status-mark status-mark-listening" aria-hidden="true" /> Listening
             on <span className="mono">{status.address}</span>
           </span>
-          <button type="button" className="btn" disabled={busy} onClick={() => void stop()}>
+          <button type="button" className="btn" data-proxy-stop="" disabled={busy} onClick={() => void stop()}>
             Stop proxy
           </button>
         </div>
