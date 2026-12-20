@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { exportFileName, importSummary, TrafficTransfer } from "./TrafficTransfer";
+import { importSummary, TrafficTransfer } from "./TrafficTransfer";
 
 const historyImport = vi.fn();
-const historyExport = vi.fn();
+const historyExportSave = vi.fn();
 vi.mock("../api", () => ({
   historyImport: (...a: unknown[]) => historyImport(...a),
-  historyExport: (...a: unknown[]) => historyExport(...a),
+  historyExportSave: (...a: unknown[]) => historyExportSave(...a),
 }));
 
 const report = (over: Partial<Parameters<typeof importSummary>[0]> = {}) => ({
@@ -38,12 +38,7 @@ describe("TrafficTransfer", () => {
   afterEach(cleanup);
   beforeEach(() => {
     historyImport.mockReset();
-    historyExport.mockReset();
-  });
-
-  it("names exports by format and count", () => {
-    expect(exportFileName("har", 3)).toBe("aegis-traffic-3.har");
-    expect(exportFileName("burp-xml", 1)).toBe("aegis-traffic-1.xml");
+    historyExportSave.mockReset();
   });
 
   it("imports a chosen file and reports the result and warnings", async () => {
@@ -66,18 +61,27 @@ describe("TrafficTransfer", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("bad.har was not imported"));
   });
 
-  it("exports the rows shown, and refuses an empty list", async () => {
-    historyExport.mockResolvedValue("{}");
-    const create = vi.fn(() => "blob:x");
-    const revoke = vi.fn();
-    Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+  it("saves the rows shown where the operator chooses, and says where", async () => {
+    historyExportSave.mockResolvedValue("/home/tester/out.xml");
     const { rerender } = render(<TrafficTransfer projectId="p1" shownIds={[]} onImported={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Export HAR" }));
     expect(screen.getByRole("status").textContent).toContain("nothing in the list");
-    expect(historyExport).not.toHaveBeenCalled();
+    expect(historyExportSave).not.toHaveBeenCalled();
     rerender(<TrafficTransfer projectId="p1" shownIds={[4, 9]} onImported={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Export Burp XML" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Exported 2 exchanges as Burp XML."));
-    expect(historyExport).toHaveBeenCalledWith("p1", "burp-xml", [4, 9]);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain(
+        "Saved 2 exchanges as Burp XML to /home/tester/out.xml",
+      ),
+    );
+    expect(historyExportSave).toHaveBeenCalledWith("p1", "burp-xml", [4, 9]);
+  });
+
+  it("says nothing when the save dialog is cancelled", async () => {
+    historyExportSave.mockResolvedValue(null);
+    render(<TrafficTransfer projectId="p1" shownIds={[1]} onImported={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Export HAR" }));
+    await waitFor(() => expect(historyExportSave).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

@@ -19,7 +19,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
-  scanReport: vi.fn(),
+  scanReportSave: vi.fn(),
 }));
 
 function issue(over: Partial<ScanIssue>): ScanIssue {

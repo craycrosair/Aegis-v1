@@ -9,7 +9,7 @@ import {
   scanClear,
   scanFindings,
   scanPassive,
-  scanReport,
+  scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
@@ -105,6 +105,7 @@ export function ScannerView(props: {
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -167,20 +168,11 @@ export function ScannerView(props: {
     async (format: "html" | "xml" | "burp-issues") => {
       setBusy(true);
       setError(null);
+      setSaved(null);
       try {
         const name = props.projectName ?? "project";
-        const text = await scanReport(props.projectId, name, format);
-        const slug = name.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || "project";
-        const type = format === "html" ? "text/html" : "application/xml";
-        const url = URL.createObjectURL(new Blob([text], { type }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download =
-          format === "burp-issues" ? `aegis-burp-issues-${slug}.xml` : `aegis-report-${slug}.${format}`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        const path = await scanReportSave(props.projectId, name, format);
+        if (path !== null) setSaved(`Saved the report to ${path}`);
       } catch (e) {
         setError(formatError(e));
       } finally {
@@ -336,6 +328,12 @@ export function ScannerView(props: {
       {error !== null && (
         <div className="notice notice-error ws-alert" role="status">
           {error}
+        </div>
+      )}
+
+      {saved !== null && (
+        <div className="notice notice-ok ws-alert" role="status">
+          {saved}
         </div>
       )}
 

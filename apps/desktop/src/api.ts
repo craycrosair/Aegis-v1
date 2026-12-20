@@ -315,6 +315,26 @@ export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });
 }
 
+/**
+ * Asks where to save a scan report with the native save dialog, then writes
+ * it there. Resolves to the path written, or null when the operator cancelled.
+ */
+export function scanReportSave(
+  id: ProjectId,
+  project: string,
+  format: "html" | "xml" | "burp-issues",
+): Promise<string | null> {
+  return invoke<string | null>("scan_report_save", { id, project, format });
+}
+
+/**
+ * The project's summary (settings, scope, recorded exchange count), read
+ * without reopening the project, so it can be refreshed while the proxy runs.
+ */
+export function projectSummary(id: ProjectId): Promise<ProjectDetail> {
+  return invoke<ProjectDetail>("project_summary", { id });
+}
+
 /** Traffic formats history reads and writes. */
 export type TrafficFormat = "har" | "burp-xml";
 
@@ -328,6 +348,19 @@ export function historyImport(
   format?: TrafficFormat,
 ): Promise<HistoryImportReport> {
   return invoke<HistoryImportReport>("history_import", { id, format: format ?? null, text });
+}
+
+/**
+ * Asks where to save exchanges (or the whole history) as HAR or Burp XML with
+ * the native save dialog, then writes them there. Resolves to the path
+ * written, or null when the operator cancelled.
+ */
+export function historyExportSave(
+  id: ProjectId,
+  format: TrafficFormat,
+  exchangeIds?: number[],
+): Promise<string | null> {
+  return invoke<string | null>("history_export_save", { id, format, exchange_ids: exchangeIds ?? null });
 }
 
 /** Writes the given exchanges, or the whole history, as HAR or Burp XML text. */

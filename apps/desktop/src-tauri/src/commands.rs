@@ -878,3 +878,191 @@ pub(crate) async fn session_rule_delete(
 ) -> Result<Vec<SessionRule>, AegisError> {
     run(aegis, move |a| a.session_rule_delete(&id, rule_id)).await
 }
+
+// ---- Saving exports to a file the operator picks --------------------------
+
+fn save_error(code: ErrorCode, message: impl Into<String>) -> AegisError {
+    AegisError {
+        code,
+        message: message.into(),
+    }
+}
+
+/// Asks where to save, with the native GTK file chooser, run on the main
+/// thread as GTK requires. `None` when the operator closes it without
+/// choosing.
+async fn ask_save_path(
+    app: &tauri::AppHandle,
+    file_name: String,
+    filter: (&'static str, &'static [&'static str]),
+) -> Result<Option<std::path::PathBuf>, AegisError> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let chosen = rfd::FileDialog::new()
+            .set_title("Save export")
+            .set_file_name(file_name)
+            .add_filter(filter.0, filter.1)
+            .save_file();
+        let _ = tx.send(chosen);
+    })
+    .map_err(|_| save_error(ErrorCode::Internal, "the save dialog could not open"))?;
+    rx.await
+        .map_err(|_| save_error(ErrorCode::Internal, "the save dialog closed unexpectedly"))
+}
+
+/// Writes an export, readable by its owner only: exports hold captured
+/// traffic, which can carry credentials.
+async fn write_export(path: std::path::PathBuf, text: String) -> Result<String, AegisError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| {
+                save_error(
+                    ErrorCode::PermissionDenied,
+                    format!("could not write {}: {e}", path.display()),
+                )
+            })?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| {
+                save_error(
+                    ErrorCode::Internal,
+                    format!("could not write {}: {e}", path.display()),
+                )
+            })?;
+        Ok(path.display().to_string())
+    })
+    .await
+    .map_err(|_| save_error(ErrorCode::Internal, "saving the export failed unexpectedly"))?
+}
+
+fn file_slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if slug.is_empty() {
+        "project".to_owned()
+    } else {
+        slug
+    }
+}
+
+/// Builds a scan report and saves it where the operator chooses. Returns the
+/// path written, or `None` when the operator cancelled.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_report_save(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    project: String,
+    format: String,
+) -> Result<Option<String>, AegisError> {
+    let slug = file_slug(&project);
+    let (file_name, filter): (String, (&'static str, &'static [&'static str])) =
+        match format.as_str() {
+            "html" => (
+                format!("aegis-report-{slug}.html"),
+                ("HTML report", &["html"]),
+            ),
+            "xml" => (format!("aegis-report-{slug}.xml"), ("XML report", &["xml"])),
+            "burp-issues" => (
+                format!("aegis-burp-issues-{slug}.xml"),
+                ("Burp issues XML", &["xml"]),
+            ),
+            other => {
+                return Err(save_error(
+                    ErrorCode::InvalidInput,
+                    format!("unknown report format: {other}"),
+                ));
+            }
+        };
+    let Some(path) = ask_save_path(&app, file_name, filter).await? else {
+        return Ok(None);
+    };
+    let text = aegis.scan_report(&id, project, format).await?;
+    write_export(path, text).await.map(Some)
+}
+
+/// Writes exchanges (or the whole history) as HAR or Burp XML to a file the
+/// operator chooses. Returns the path written, or `None` when cancelled.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_export_save(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_ids: Option<Vec<i64>>,
+    format: String,
+) -> Result<Option<String>, AegisError> {
+    let count = exchange_ids.as_ref().map_or(0, Vec::len);
+    let (file_name, filter): (String, (&'static str, &'static [&'static str])) =
+        match format.as_str() {
+            "har" => (
+                format!("aegis-traffic-{count}.har"),
+                ("HAR", &["har", "json"]),
+            ),
+            "burp-xml" => (format!("aegis-traffic-{count}.xml"), ("Burp XML", &["xml"])),
+            other => {
+                return Err(save_error(
+                    ErrorCode::InvalidInput,
+                    format!("unknown export format: {other}"),
+                ));
+            }
+        };
+    let Some(path) = ask_save_path(&app, file_name, filter).await? else {
+        return Ok(None);
+    };
+    let text = aegis.history_export(&id, exchange_ids, format).await?;
+    write_export(path, text).await.map(Some)
+}
+
+/// The project's summary (name, settings, scope and how many exchanges are
+/// recorded), read without reopening it, so a running proxy keeps its handle.
+#[tauri::command]
+pub(crate) async fn project_summary(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ProjectDetail, AegisError> {
+    run(aegis, move |a| a.project_detail(&id)).await
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn project_names_become_safe_file_names() {
+        assert_eq!(file_slug("Acme Corp / Q4 test!"), "acme-corp-q4-test");
+        assert_eq!(file_slug("../../etc"), "etc");
+        assert_eq!(file_slug("   "), "project");
+    }
+
+    #[tokio::test]
+    async fn exports_are_written_for_their_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.har");
+        let written = write_export(path.clone(), "{}".to_owned()).await.unwrap();
+        assert_eq!(written, path.display().to_string());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
