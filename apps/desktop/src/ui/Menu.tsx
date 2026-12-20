@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // Menus in the WAI-ARIA menu pattern. MenuButton opens from its button: Enter,
 // Space or Down open it on the first item, Up on the last. ContextMenu opens at

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! `Egress::open`: a raw stream to an in-scope destination, for the proxy and
 //! Repeater. Same checks as `send`, then the caller owns the bytes.
 

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Kiro's side panel: chat with the chosen model about the open project.
 // Kiro reads the project through the engine's read-only tools; anything that
 // would send a request or change scope comes back as a card that does nothing

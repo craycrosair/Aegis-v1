@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The crawl engine: it reads an HTML response and finds the in-scope links to
 //! follow next. It does no I/O; the caller fetches each link through the scope
 //! gate and records it. Link discovery and relative-URL resolution live here

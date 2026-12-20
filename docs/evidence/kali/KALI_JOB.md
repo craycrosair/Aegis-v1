@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Kali verification job (work package A1)
 
 For the operator's Kali machine (the cloud build session cannot reach Kali or Debian

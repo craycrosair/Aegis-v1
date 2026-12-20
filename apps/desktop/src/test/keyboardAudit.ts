@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // A keyboard and naming audit for a rendered screen, used by the unit tests
 // (docs/design/QUALITY_GATE.md, Keyboard column). It reports:

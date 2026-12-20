@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! A small DNS message reader and writer, enough to answer the A queries a
 //! target's resolver sends when it looks up an Aegis callback host. It parses
 //! the first question of a query and builds a reply that points every A query

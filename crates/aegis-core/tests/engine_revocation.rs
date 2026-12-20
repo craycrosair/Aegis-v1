@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! End-to-end SEC-1 revocation tests through the real `Aegis` engine,
 //! `ProjectPolicy`, `aegis_net::Egress`, and loopback TCP fixtures.
 

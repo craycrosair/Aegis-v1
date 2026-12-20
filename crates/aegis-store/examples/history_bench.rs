@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! P4: can SQLite search large HTTP histories fast enough, and at what cost?
 //!
 //! `cargo run --release -p aegis-store --example history_bench -- <rows> [variant...]`

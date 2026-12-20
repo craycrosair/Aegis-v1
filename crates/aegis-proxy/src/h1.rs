@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! One HTTP/1.1 exchange on an in-scope connection, for intercepted TLS and
 //! for plain HTTP alike: read the request strictly, optionally hold it,
 //! record it, forward it over a connection from `aegis-net`, read the

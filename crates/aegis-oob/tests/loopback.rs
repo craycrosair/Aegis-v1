@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Drives the server over loopback on ephemeral ports: a DNS lookup and an
 //! HTTP callback both land, and the polling API hands them back only with the
 //! right secret. The HTTPS listener shares the same `capture_http` path (which

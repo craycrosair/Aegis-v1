@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Outside agents (Claude Code, Antigravity, any MCP client) reach Aegis
 // through the aegis-mcp bridge. They see one shared project, read-only, and
 // can only propose requests, which wait for approval in Kiro's panel.

@@ -2,7 +2,7 @@
 
 Decision: D17 in the Aegis 1.0 master plan decision register
 
-Status: **Proposed — awaiting owner decision**
+Status: **Superseded** by [ADR-0040](0040-open-source-licence.md) on 20 December 2026: the whole project, the SDK included, is Apache-2.0.
 
 ## Decision
 

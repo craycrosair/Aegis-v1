@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Dedicated browser profiles (ADR-0017). Aegis starts Firefox ESR and
 //! Chromium with profiles of its own that send traffic to the Aegis proxy,
 //! have QUIC switched off, and trust the Aegis CA. Nothing outside those

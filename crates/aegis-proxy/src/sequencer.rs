@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Sequencer analysis. A token (a session id, a CSRF value) is pulled from
 //! each of many responses, then the set is measured for how much it varies.
 //! This module is pure: it extracts a token from one response and computes a

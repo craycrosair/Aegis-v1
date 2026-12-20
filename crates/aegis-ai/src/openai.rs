@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! OpenAI-style `/chat/completions`, as Ollama, LM Studio, vLLM, llama.cpp,
 //! OpenAI, OpenRouter and others speak it.
 

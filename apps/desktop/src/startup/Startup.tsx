@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Loading screen: shown until the two read-only startup commands have answered.
 // Plain on purpose: Kiro and the name, no animation.
 import { useEffect, useState } from "react";

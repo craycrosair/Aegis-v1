@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The operator's comments, highlights and tags on exchanges: saving,
 //! normalising, filtering, counting, deleting, and the upgrade of a version 2
 //! project database.

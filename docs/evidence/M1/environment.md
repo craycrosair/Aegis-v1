@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # M1 acceptance: the machine these runs were made on
 
 **Not the Step 0 VM.** These runs were made on the owner's working Kali machine

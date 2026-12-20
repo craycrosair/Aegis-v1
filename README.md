@@ -40,13 +40,20 @@ Run every check with `scripts/check.sh`.
 
 ## Licence
 
-Copyright (c) 2026 craycrosair. All rights reserved.
+Copyright 2026 The Aegis Authors.
 
-Aegis is **proprietary software. All rights reserved.** This repository is
-public for continuous-integration convenience only. Its visibility grants no
-right to use, copy, modify, redistribute or commercially exploit the code. See
-[LICENSE](LICENSE). Third-party components keep their own licences, listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Aegis is open source under the [Apache License 2.0](LICENSE): use it, study
+it, change it and share it, at work or at home, with the patent grant the
+licence carries. See [NOTICE](NOTICE).
+
+The Aegis name and the Kiro mascot artwork are the project's brand assets and
+are not covered by the Apache licence. [BRAND.md](BRAND.md) says how to use
+them, and what to change if you ship your own build.
+
+Third-party components keep their own licences, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions are welcome
+under the terms in [CONTRIBUTING.md](CONTRIBUTING.md); report security problems
+as [SECURITY.md](SECURITY.md) says.
 
 ## Stack
 

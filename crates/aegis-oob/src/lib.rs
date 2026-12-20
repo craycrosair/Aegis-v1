@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! A self-hosted out-of-band callback server for Aegis, in the spirit of
 //! Burp's Collaborator. The scanner plants unique hostnames under a domain the
 //! user runs this server on; when a target resolves or visits one, the lookup

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 """Architecture boundary checks (docs/ARCHITECTURE.md §2; AC-09, S-02, SR-09).
 
 Clippy enforces the socket bans (clippy.toml). This checks what Clippy cannot:

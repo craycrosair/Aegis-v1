@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Accessibility scan: runs the @accesslint/core rule engine (the engine behind the
 // accesslint plugin's audit_live) inside the served production build, on every screen
 // and state, with the mocked IPC of harness.mjs.

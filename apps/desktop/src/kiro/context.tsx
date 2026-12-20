@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // What the operator is looking at, kept for Kiro. Tools report what they show;
 // the panel reads it when a message is sent. Nothing here leaves the window
 // unless the operator sends a message.

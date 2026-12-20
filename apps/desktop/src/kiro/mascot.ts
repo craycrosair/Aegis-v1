@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: LicenseRef-Aegis-Brand
 // Kiro, the Aegis mascot, drawn for Aegis on a 64 by 64 grid. These path
 // strings are the one source of the drawing: the window draws them as SVG and
 // scripts/make-icons.py reads them to render the app icons. Keep each value a

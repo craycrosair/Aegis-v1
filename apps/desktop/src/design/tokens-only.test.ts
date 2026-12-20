@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //
 // Colours live in design/tokens.css only, so both themes and forced colours stay
 // in step. Any hex or rgb() colour in another stylesheet, or a read of a custom

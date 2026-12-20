@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Add, edit, choose and remove the models Kiro can use. Keys go to the desktop
 // keyring through the engine; this window never stores them.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";

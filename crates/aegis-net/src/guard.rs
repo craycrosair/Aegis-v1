@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Ties I/O to a lease. Each poll runs inside [`Lease::run`], so the check and
 //! the system call it permits cannot be separated by a revocation (SEC-1).
 

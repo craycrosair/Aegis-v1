@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Accessibility behaviour checks (WP-UI-7): ARIA relationships, focus management, keyboard,
 // 200% zoom, forced colours and the minimum window, under the production CSP.
 //

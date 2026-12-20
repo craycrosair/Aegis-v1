@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! P8 and SR-01 to SR-05, SR-09: real sockets against local fixtures.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Out-of-scope traffic: opaque tunnels and single plain-HTTP requests,
 //! never intercepted or recorded (ADR-0010 to ADR-0012). The address is
 //! still checked: Aegis's own listeners, unspecified, link-local and

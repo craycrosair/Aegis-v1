@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Pure HTTP session helpers for B2: RFC 6265 `Set-Cookie` parsing, cookie
 //! matching and `Cookie` header injection, session validity matching, and
 //! macro token extraction (header, regex, HTML `<input>` value).

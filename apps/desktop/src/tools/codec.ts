@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 // Decoder transforms. Pure functions over text; nothing is sent anywhere.
 // Text is treated as UTF-8 wherever bytes are involved.
 

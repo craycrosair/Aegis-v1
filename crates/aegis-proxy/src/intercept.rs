@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The Intercept queue (`docs/WP3_DESIGN.md` section 6). A held message keeps
 //! its client waiting until the operator forwards, edits or drops it. Nothing
 //! is held when interception is off for that direction; switching it off

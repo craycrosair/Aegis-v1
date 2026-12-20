@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 import { useCallback, useMemo, useState } from "react";
 import { formatError } from "../App";
 import { sequencerCancel, sequencerRun } from "../api";

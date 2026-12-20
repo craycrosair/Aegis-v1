@@ -1,5 +1,5 @@
-<!-- SPDX-FileCopyrightText: 2026 craycrosair -->
-<!-- SPDX-License-Identifier: LicenseRef-Proprietary -->
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # M1 acceptance results
 
 Commit `65f4929`, branch `claude/project-thread-h96jg3`, 14 Dec 2026, on the

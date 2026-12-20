@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Reads an API description (OpenAPI 3, Swagger 2 or a Postman 2.x
 //! collection, as JSON) and turns each operation into a request the operator
 //! can open in Repeater. Nothing is sent and nothing is stored here.

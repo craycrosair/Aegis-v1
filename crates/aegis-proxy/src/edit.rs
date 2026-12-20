@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Text forms of messages for Intercept and Repeater, and the checks an
 //! edited message must pass before it is sent. Edited text is parsed
 //! leniently (a person typed it) and then checked strictly, exactly like a

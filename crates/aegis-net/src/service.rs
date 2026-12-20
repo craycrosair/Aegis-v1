@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Requests to services the operator configured for Aegis itself, such as an
 //! AI model server. This is not target traffic: no project scope applies, no
 //! history is recorded, and nothing a target or a model says can choose the

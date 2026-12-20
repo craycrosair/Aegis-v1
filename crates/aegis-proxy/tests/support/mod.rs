@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Loopback fixtures for the proxy tests: a policy that leases like the
 //! engine, an in-memory recorder, origin servers with their own CA, and a
 //! browser stand-in. Listeners and client sockets are needed here, so the

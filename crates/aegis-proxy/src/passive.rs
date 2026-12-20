@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Passive scan checks: things a response says about itself, found without
 //! sending anything of our own. Each check reads one exchange and reports
 //! issues that need no probing to confirm — missing security headers, weak

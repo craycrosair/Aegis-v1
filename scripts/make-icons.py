@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 """Draw the Aegis app icons: Kiro on a blue tile, at the freedesktop sizes.
 
 Kiro's shapes come from apps/desktop/src/kiro/mascot.ts, the same strings the

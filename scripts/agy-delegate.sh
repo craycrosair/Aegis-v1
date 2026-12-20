@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # Run a bounded task on the `agy` sub-agent inside a bubblewrap jail.
 #
 #   scripts/agy-delegate.sh <review|edit> <brief-file> <out-dir> [model]

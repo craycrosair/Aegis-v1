@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Whatever the input, a decision to allow must respect the rules below.
 //! Input: a URL, then a redirect target, then raw bytes for resolved addresses,
 //! separated by newlines.

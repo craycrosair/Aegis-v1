@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Kiro, the assistant in the side panel (D10, D11, D18).
 //!
 //! - The operator adds models in Settings. Model settings live in `ai.json`

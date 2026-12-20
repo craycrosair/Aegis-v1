@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # Runtime acceptance on a real X11 session: AC-03 (launch, 30 s, screenshot),
 # AC-05 (closed and open), AC-07 (permissions on the live socket) and AC-08 (no
 # listeners). Starts and stops the app itself.

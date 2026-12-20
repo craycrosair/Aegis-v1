@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 craycrosair
-# SPDX-License-Identifier: LicenseRef-Proprietary
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
 # M1 acceptance: the checks that genuinely automate without driving the UI.
 #
 # The execution plan asks this script to run AT-02 to AT-13 headless. It cannot:

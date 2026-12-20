@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The operator's own marks on an exchange: a comment, a highlight colour and
 //! tags. Aegis's connection notes (`note`) are separate and never edited here.
 

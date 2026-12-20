@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! Proxy, interception CA, history detail, Intercept, Repeater and browser
 //! types exchanged with the UI (M1). Captured bytes cross as display text:
 //! invalid UTF-8 and control characters are escaped by the engine.

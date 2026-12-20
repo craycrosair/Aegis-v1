@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2026 craycrosair
-// SPDX-License-Identifier: LicenseRef-Proprietary
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
 //! The CA on disk: `root.pem` and `ca.json` (the sealed key) in a 0700
 //! directory, each file 0600, written by rename so a crash leaves the old
 //! state or the new one.
