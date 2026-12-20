@@ -17,12 +17,19 @@ vi.mock("../api", () => ({
   oobInteractions: vi.fn(),
 }));
 
-const OFF: OobSettingsView = { enabled: false, poll_url: "", payload_domain: "", secret_set: false };
+const OFF: OobSettingsView = {
+  enabled: false,
+  poll_url: "",
+  payload_domain: "",
+  secret_set: false,
+  secret_problem: null,
+};
 const ON: OobSettingsView = {
   enabled: true,
   poll_url: "http://127.0.0.1:8899",
   payload_domain: "cb.example.org",
   secret_set: true,
+  secret_problem: null,
 };
 
 function callback(over: Partial<OobInteractionView>): OobInteractionView {
@@ -45,11 +52,11 @@ afterEach(() => {
 });
 
 describe("callbackSummary", () => {
-  it("names the payload's purpose, or says the token is not ours", () => {
+  it("names the payload's purpose, or the token", () => {
     const payload = { id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: "SSRF in /fetch" };
     expect(callbackSummary(callback({ payload }))).toBe("SSRF in /fetch");
     expect(callbackSummary(callback({ payload: { ...payload, note: null } }))).toBe("abc.cb.example.org");
-    expect(callbackSummary(callback({}))).toBe("Token abc (not from this project)");
+    expect(callbackSummary(callback({}))).toBe("Token abc");
     expect(callbackSummary(callback({ token: null }))).toBe("No token");
   });
 });
@@ -118,6 +125,8 @@ describe("CollaboratorView", () => {
     const payload = { id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: "SSRF in /fetch" };
     vi.mocked(oobPoll).mockResolvedValue({
       added: [callback({ id: 9, protocol: "http", detail: "GET / HTTP/1.1\r\nHost: abc.cb.example.org", payload })],
+      ignored: 0,
+      warnings: [],
     });
     fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
     expect(await screen.findByText(/: 1 new\./)).toBeTruthy();
@@ -176,5 +185,59 @@ describe("CollaboratorView", () => {
     await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(pollNow);
     expect((await screen.findByRole("alert")).textContent).toContain("refused the secret");
+  });
+
+  it("reports callbacks not kept and what the server lost", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPoll).mockResolvedValue({
+      added: [],
+      ignored: 3,
+      warnings: ["The callback server started again since the last poll; callbacks it held before then are gone."],
+    });
+    render(<CollaboratorView projectId="p1" />);
+    const pollNow = await screen.findByRole("button", { name: "Poll now" });
+    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(pollNow);
+    expect(await screen.findByText(/3 for other projects or unknown payloads were not kept/)).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("started again");
+  });
+
+  it("forgets the kept secret and turns the client off", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobSettingsSet).mockResolvedValue({ ...ON, enabled: false, secret_set: false });
+    render(<CollaboratorView projectId="p1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Forget secret" }));
+    await waitFor(() =>
+      expect(oobSettingsSet).toHaveBeenCalledWith("p1", {
+        enabled: false,
+        poll_url: "http://127.0.0.1:8899",
+        payload_domain: "cb.example.org",
+        secret: "",
+      }),
+    );
+    expect(await screen.findByText(/removed from the keyring/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Forget secret" })).toBeNull();
+  });
+
+  it("says when the keyring or the kept callbacks cannot be read", async () => {
+    vi.mocked(oobSettings).mockResolvedValue({ ...ON, secret_problem: "the keyring is locked" });
+    vi.mocked(oobInteractions).mockRejectedValue({ code: "internal", message: "database is locked" });
+    render(<CollaboratorView projectId="p1" />);
+    expect(await screen.findByText(/The keyring could not be read: the keyring is locked/)).toBeTruthy();
+    expect(await screen.findByText(/Kept callbacks could not be loaded/)).toBeTruthy();
+  });
+
+  it("shows hidden characters in what a callback carried as escapes", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    const payload = { id: 4, token: "abc", host: "abc.cb.example.org", created_at: 0, note: null };
+    vi.mocked(oobInteractions).mockResolvedValue([
+      callback({ id: 7, source: "198.51.100.7\u202e", detail: "GET /\u200bok\u0007 HTTP/1.1", payload }),
+    ]);
+    render(<CollaboratorView projectId="p1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show callback 7" }));
+    expect(screen.getByText("GET /\\u{200B}ok\\u{0007} HTTP/1.1")).toBeTruthy();
+    expect(screen.getAllByText(/198\.51\.100\.7\\u\{202E\}/).length).toBeGreaterThan(0);
   });
 });

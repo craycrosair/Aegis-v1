@@ -8,4 +8,12 @@ export type OobPollReport = {
 /**
  * Callbacks new to this project, newest first.
  */
-added: Array<OobInteractionView>, };
+added: Array<OobInteractionView>, 
+/**
+ * Callbacks that carried no payload of this project: counted, not kept.
+ */
+ignored: number, 
+/**
+ * Things the operator must know, such as callbacks the server dropped.
+ */
+warnings: Array<string>, };

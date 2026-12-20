@@ -373,6 +373,7 @@ impl Transport for EgressTransport {
                     body: call.body,
                     timeout: self.timeout,
                     max_response: aegis_ai::MAX_RESPONSE_BYTES,
+                    refuse: None,
                 })
                 .await
                 .map_err(|e| e.to_string())?;

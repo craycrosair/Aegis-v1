@@ -10,12 +10,18 @@
 //! The rules of ADR-0038, each kept here:
 //! 1. The settings come from the operator only (these calls); off by default.
 //! 2. A poll is one `GET` through `Egress::service_call`, 5 s, 256 KiB.
-//! 3. The poll address must not be in the project's scope, when saved and
-//!    before every poll, so the secret never goes to a target.
+//! 3. The poll address must not be a target, so the secret never goes to
+//!    one: its host may not be named by any include rule (whatever port,
+//!    scheme or path the rule names), and every address the poll connects to
+//!    must be on this machine and outside every in-scope address range,
+//!    checked on the addresses actually dialled. A remote aegis-oob is
+//!    reached through an SSH tunnel to its loopback poll port, so the secret
+//!    never crosses a network in clear (independent review F-1, F-7).
 //! 4. The payload domain is a DNS name that is not a public suffix and not in
 //!    scope, so a planted host is never itself a target.
 //! 5. Polling happens only on request while the project is open and the
-//!    client is on; there is no background poll to cancel.
+//!    client is on; there is no background poll to cancel. The scope is read
+//!    after the keyring, right before the call (review F-5).
 //! 6. Payloads and callbacks are stored in the project.
 //! 7. The secret is in the OS keyring, never in the project or a report.
 
@@ -27,11 +33,11 @@ use aegis_model::{
     OobSettingsView, ProjectId,
 };
 use aegis_model::{ScanConfidence, ScanSeverity};
-use aegis_net::{ServiceCall, ServiceMethod};
-use aegis_scope::{Destination, Scope, is_public_suffix};
+use aegis_net::{RefuseAddress, ServiceCall, ServiceMethod};
+use aegis_scope::{Destination, Host, Scope, is_public_suffix};
 use aegis_store::{
-    NewFinding, OobInteraction, OobPayload, OobProtocol as StoredProtocol, OobSettings,
-    PayloadOrigin, ProjectDb,
+    NewFinding, OobCursor, OobInteraction, OobPayload, OobProtocol as StoredProtocol, OobSettings,
+    OobStored, PayloadOrigin, ProjectDb,
 };
 use serde::Deserialize;
 
@@ -74,6 +80,22 @@ const TOKEN_LEN: usize = 20;
 /// The longest secret kept.
 const MAX_SECRET: usize = 512;
 
+/// Callbacks asked for in one page.
+const POLL_PAGE: usize = 200;
+/// Pages read in one poll before the rest waits for the next.
+const MAX_PAGES: usize = 10;
+
+/// One page of the `aegis-oob` poll API.
+#[derive(Debug, Deserialize)]
+struct PulledPage {
+    /// Random for each start of the server.
+    instance: String,
+    /// The lowest id the server still holds, 0 when none.
+    oldest: u64,
+    more: bool,
+    interactions: Vec<Pulled>,
+}
+
 /// One callback as the `aegis-oob` poll API sends it.
 #[derive(Debug, Deserialize)]
 struct Pulled {
@@ -83,6 +105,23 @@ struct Pulled {
     source: String,
     token: Option<String>,
     detail: String,
+}
+
+/// Removes a deleted project's callback server secret from the keyring, in
+/// the background since the keyring may wait on an unlock prompt. Outside a
+/// runtime, or if the keyring refuses, the item stays as an orphan that no
+/// project reads; KNOWN_GAPS records this.
+pub(crate) fn forget_secret(keyring: std::sync::Arc<dyn aegis_ca::Keyring>, id: &ProjectId) {
+    let key = keyring_id(id);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            if let Err(e) = keyring.remove(&key).await
+                && !matches!(e, KeyringError::NotFound)
+            {
+                tracing::warn!(error = %e, "a deleted project's callback secret stayed in the keyring");
+            }
+        });
+    }
 }
 
 fn keyring_id(id: &ProjectId) -> String {
@@ -104,7 +143,8 @@ fn keyring_problem(e: &KeyringError) -> aegis_model::AegisError {
 }
 
 /// The poll address as an absolute `http` or `https` URL with no query,
-/// fragment or user part, without a trailing slash.
+/// fragment or user part, without a trailing slash. An address written as an
+/// IP must be on this machine; a name is checked when it is resolved.
 fn checked_poll_url(raw: &str) -> Result<String> {
     let url = raw.trim().trim_end_matches('/');
     let rest = url
@@ -122,35 +162,60 @@ fn checked_poll_url(raw: &str) -> Result<String> {
             "the poll address must be a plain address, such as http://127.0.0.1:8899",
         ));
     }
-    Destination::parse(&format!("{url}/")).map_err(|e| {
+    let destination = Destination::parse(&format!("{url}/")).map_err(|e| {
         error(
             ErrorCode::InvalidInput,
             format!("the poll address is not valid ({e})"),
         )
     })?;
+    if let Host::Ip(ip) = destination.host()
+        && !ip.to_canonical().is_loopback()
+    {
+        return Err(error(ErrorCode::InvalidInput, NOT_LOCAL));
+    }
     Ok(url.to_owned())
 }
 
-/// ADR-0038 rule 3: the secret would go with the poll, so the poll address
-/// must not be a target.
+const NOT_LOCAL: &str = "the poll address must be on this machine (127.0.0.1, ::1 or localhost), so the secret never crosses a network in clear; reach a remote aegis-oob through an SSH tunnel to its loopback poll port";
+
+/// ADR-0038 rule 3 on the written address: its host must not be named by any
+/// include rule, whatever port, scheme or path the rule is limited to.
 fn poll_url_outside(scope: &Scope, url: &str) -> Result<()> {
-    let destination = Destination::parse(&format!("{url}/interactions")).map_err(|e| {
+    let destination = Destination::parse(&format!("{url}/")).map_err(|e| {
         error(
             ErrorCode::InvalidInput,
             format!("the poll address is not valid ({e})"),
         )
     })?;
-    if scope.admit(&destination).is_ok() {
+    let named = scope.names_host(destination.host())
+        || matches!(destination.host(), Host::Ip(ip) if scope.names_address(*ip));
+    if named {
         return Err(error(
             ErrorCode::OutOfScope,
-            "the poll address is in this project's scope, so polling would send the server's secret to a target; use the callback server's own address",
+            "the poll address names a host this project's scope includes, so polling would send the server's secret to a target; use the callback server's own address",
         ));
     }
     Ok(())
 }
 
-/// ADR-0038 rule 4: a DNS name the operator controls, not a public suffix and
-/// not in scope.
+/// ADR-0038 rule 3 on what the poll actually connects to: only this machine,
+/// and nothing an include rule's address or range names.
+fn refuse_for(scope: &Scope) -> RefuseAddress {
+    let named = scope.included_addresses();
+    std::sync::Arc::new(move |ip: std::net::IpAddr| {
+        let ip = ip.to_canonical();
+        if !ip.is_loopback() {
+            return Some(format!("{ip}, which is not on this machine"));
+        }
+        named
+            .names(ip)
+            .then(|| format!("{ip}, which this project's scope includes"))
+    })
+}
+
+/// ADR-0038 rule 4: a DNS name the operator controls, not a public suffix,
+/// and neither it nor any name below it named by an include rule, whatever
+/// port, scheme or path the rule is limited to.
 fn checked_domain(scope: &Scope, raw: &str) -> Result<String> {
     let domain = raw.trim().trim_end_matches('.').to_ascii_lowercase();
     let label_ok = |l: &str| {
@@ -185,26 +250,42 @@ fn checked_domain(scope: &Scope, raw: &str) -> Result<String> {
             format!("{domain} is a public suffix; use a domain you control"),
         ));
     }
-    // The domain itself and the hosts under it, where payloads go.
-    for host in [domain.clone(), format!("aegis-probe.{domain}")] {
-        for scheme in ["http", "https"] {
-            let probe = Destination::parse(&format!("{scheme}://{host}/")).map_err(|e| {
-                error(
-                    ErrorCode::InvalidInput,
-                    format!("the payload domain is not valid ({e})"),
-                )
-            })?;
-            if scope.admit(&probe).is_ok() {
-                return Err(error(
-                    ErrorCode::OutOfScope,
-                    format!(
-                        "{domain} or hosts under it are in this project's scope, so a payload would be a target; use the callback server's own domain"
-                    ),
-                ));
-            }
-        }
+    if scope.names_below(&domain) {
+        return Err(error(
+            ErrorCode::OutOfScope,
+            format!(
+                "{domain} or names under it are in this project's scope, so a payload would be a target; use the callback server's own domain"
+            ),
+        ));
     }
     Ok(domain)
+}
+
+/// What the keyring says about a project's secret: kept, missing, or a
+/// problem reaching it (such as a locked keyring).
+async fn secret_state(secrets: &Secrets, id: &ProjectId) -> (bool, Option<String>) {
+    match secrets.fetch(&keyring_id(id)).await {
+        Ok(_) => (true, None),
+        Err(KeyringError::NotFound) => (false, None),
+        Err(e) => (false, Some(keyring_problem(&e).message)),
+    }
+}
+
+/// The server reads the secret from a header, so only visible ASCII can be
+/// sent as it was typed.
+fn checked_secret(secret: &str) -> Result<()> {
+    if secret.is_empty()
+        || secret.len() > MAX_SECRET
+        || !secret.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(error(
+            ErrorCode::InvalidInput,
+            format!(
+                "the secret must be 1 to {MAX_SECRET} visible ASCII characters, with no spaces"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn new_token() -> Result<String> {
@@ -230,10 +311,10 @@ fn payload_view(p: OobPayload) -> OobPayloadView {
 }
 
 fn interaction_view(db: &ProjectDb, i: OobInteraction) -> Result<OobInteractionView> {
-    let payload = match i.payload_id {
-        Some(id) => db.oob_payload(id).map_err(from_store)?.map(payload_view),
-        None => None,
-    };
+    let payload = db
+        .oob_payload(i.payload_id)
+        .map_err(from_store)?
+        .map(payload_view);
     Ok(OobInteractionView {
         id: i.id,
         protocol: match i.protocol {
@@ -243,7 +324,7 @@ fn interaction_view(db: &ProjectDb, i: OobInteraction) -> Result<OobInteractionV
         },
         at: i.at,
         source: i.source,
-        token: i.token,
+        token: Some(i.token),
         detail: i.detail,
         payload,
     })
@@ -251,13 +332,7 @@ fn interaction_view(db: &ProjectDb, i: OobInteraction) -> Result<OobInteractionV
 
 /// A scanner payload's callback as a finding on the exchange that carried it.
 fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<NewFinding>> {
-    let Some(payload) = callback
-        .payload_id
-        .map(|id| db.oob_payload(id))
-        .transpose()
-        .map_err(from_store)?
-        .flatten()
-    else {
+    let Some(payload) = db.oob_payload(callback.payload_id).map_err(from_store)? else {
         return Ok(None);
     };
     let (Some(probe), Some(exchange_id)) = (payload.probe.as_deref(), payload.exchange_id) else {
@@ -337,11 +412,133 @@ pub(crate) fn plant(
     Ok(format!("{token}.{domain}"))
 }
 
+/// What storing one page came to.
+struct PageStep {
+    added: Vec<OobInteractionView>,
+    ignored: u32,
+    warnings: Vec<String>,
+    full: bool,
+    /// The server is a new instance: ask again from its start.
+    restarted: bool,
+}
+
+/// Keeps the page's callbacks that carry a payload of this project, raises
+/// findings for scanner payloads, and moves the cursor. Says when the server
+/// started again or dropped callbacks before they were read (review F-3).
+fn store_page(
+    db: &ProjectDb,
+    url: &str,
+    cursor: Option<OobCursor>,
+    page: PulledPage,
+) -> Result<PageStep> {
+    let mut step = PageStep {
+        added: Vec::new(),
+        ignored: 0,
+        warnings: Vec::new(),
+        full: false,
+        restarted: false,
+    };
+    let mut after = match &cursor {
+        Some(c) if c.instance == page.instance => c.last_id,
+        Some(_) => {
+            // This page was cut at the old server's position; start again
+            // from the beginning of the new one with the next request.
+            step.warnings.push(
+                "The callback server started again since the last poll; callbacks it held before then are gone.".to_owned(),
+            );
+            step.restarted = true;
+            db.set_oob_cursor(
+                url,
+                &OobCursor {
+                    instance: page.instance,
+                    last_id: 0,
+                },
+            )
+            .map_err(from_store)?;
+            return Ok(step);
+        }
+        None => 0,
+    };
+    let oldest = i64::try_from(page.oldest).unwrap_or(i64::MAX);
+    if oldest > after.saturating_add(1) && after > 0 {
+        step.warnings.push(format!(
+            "The callback server dropped {} callbacks before they were read (its log is full); some may have been for this project.",
+            oldest - after - 1
+        ));
+    }
+    let pulled_at = now_ms();
+    let mut findings = Vec::new();
+    for p in page.interactions {
+        let server_id = i64::try_from(p.id).unwrap_or(i64::MAX);
+        after = after.max(server_id);
+        let protocol = match p.protocol.as_str() {
+            "dns" => StoredProtocol::Dns,
+            "http" => StoredProtocol::Http,
+            "https" => StoredProtocol::Https,
+            _ => {
+                step.ignored += 1;
+                continue;
+            }
+        };
+        let Some(token) = p
+            .token
+            .map(|t| t.chars().take(63).collect::<String>().to_ascii_lowercase())
+        else {
+            step.ignored += 1;
+            continue;
+        };
+        let interaction = OobInteraction {
+            id: 0,
+            instance: page.instance.clone(),
+            server_id,
+            protocol,
+            at: i64::try_from(p.at_unix_ms).unwrap_or(i64::MAX),
+            source: p.source.chars().take(100).collect(),
+            token,
+            detail: p.detail,
+            payload_id: 0,
+        };
+        match db
+            .add_oob_interaction(url, &interaction, pulled_at)
+            .map_err(from_store)?
+        {
+            OobStored::Added(stored) => {
+                if let Some(finding) = scanner_finding(db, &stored)? {
+                    findings.push(finding);
+                }
+                step.added.push(interaction_view(db, stored)?);
+            }
+            OobStored::NotOurs => step.ignored += 1,
+            OobStored::Seen => {}
+            OobStored::Full => {
+                step.full = true;
+                step.warnings.push(format!(
+                    "This project already keeps {} callbacks, so newer ones are not kept. Clear old ones to keep collecting.",
+                    aegis_store::MAX_OOB_INTERACTIONS
+                ));
+                break;
+            }
+        }
+    }
+    if !findings.is_empty() {
+        db.scan_upsert(&findings).map_err(from_store)?;
+    }
+    db.set_oob_cursor(
+        url,
+        &OobCursor {
+            instance: page.instance,
+            last_id: after,
+        },
+    )
+    .map_err(from_store)?;
+    Ok(step)
+}
+
 impl Aegis {
     /// The payload domain when the project's out-of-band client is on and
     /// passes its checks; scans then plant payloads under it.
     pub(crate) fn oob_scan_domain(&self, id: &ProjectId) -> Option<String> {
-        self.oob_ready(id).ok().map(|(_, s)| s.payload_domain)
+        self.oob_ready(id).ok().map(|(_, s, _)| s.payload_domain)
     }
 
     /// The project's out-of-band client settings.
@@ -349,18 +546,19 @@ impl Aegis {
         let inner = self.inner()?.clone();
         let db = self.db(id)?;
         let settings = blocking(move || db.oob_settings().map_err(from_store)).await?;
-        let secret_set = inner.oob_keyring.fetch(&keyring_id(id)).await.is_ok();
+        let (secret_set, secret_problem) = secret_state(&inner.oob_keyring, id).await;
         Ok(OobSettingsView {
             enabled: settings.enabled,
             poll_url: settings.poll_url,
             payload_domain: settings.payload_domain,
             secret_set,
+            secret_problem,
         })
     }
 
     /// Saves the out-of-band client settings after the checks of ADR-0038
     /// rules 3 and 4. Turning it on needs a poll address, a payload domain
-    /// and a secret.
+    /// and a secret. An empty secret forgets the kept one.
     pub async fn oob_settings_set(
         &self,
         id: &ProjectId,
@@ -383,24 +581,28 @@ impl Aegis {
                 checked_domain(&scope, &input.payload_domain)?
             };
             let key = keyring_id(id);
-            if let Some(secret) = &input.secret {
-                if secret.is_empty() || secret.len() > MAX_SECRET {
-                    return Err(error(
-                        ErrorCode::InvalidInput,
-                        format!("the secret must be 1 to {MAX_SECRET} characters"),
-                    ));
+            match input.secret.as_deref() {
+                None => {}
+                Some("") => match inner.oob_keyring.remove(&key).await {
+                    Ok(()) | Err(KeyringError::NotFound) => {}
+                    Err(e) => return Err(keyring_problem(&e)),
+                },
+                Some(secret) => {
+                    checked_secret(secret)?;
+                    inner
+                        .oob_keyring
+                        .store(&key, secret.as_bytes())
+                        .await
+                        .map_err(|e| keyring_problem(&e))?;
                 }
-                inner
-                    .oob_keyring
-                    .store(&key, secret.as_bytes())
-                    .await
-                    .map_err(|e| keyring_problem(&e))?;
             }
-            let secret_set = inner.oob_keyring.fetch(&key).await.is_ok();
+            let (secret_set, secret_problem) = secret_state(&inner.oob_keyring, id).await;
             if input.enabled && (poll_url.is_empty() || payload_domain.is_empty() || !secret_set) {
                 return Err(error(
                     ErrorCode::InvalidInput,
-                    "to turn the client on, give the poll address, the payload domain and the secret",
+                    secret_problem.clone().unwrap_or_else(|| {
+                        "to turn the client on, give the poll address, the payload domain and the secret".to_owned()
+                    }),
                 ));
             }
             let settings = OobSettings {
@@ -415,15 +617,16 @@ impl Aegis {
                 poll_url: settings.poll_url,
                 payload_domain: settings.payload_domain,
                 secret_set,
+                secret_problem,
             })
         }
         .await;
         self.audited("oob_settings_set", Some(id), result)
     }
 
-    /// The project's settings when the client is on, checked again against
-    /// the scope as it is now.
-    fn oob_ready(&self, id: &ProjectId) -> Result<(std::sync::Arc<ProjectDb>, OobSettings)> {
+    /// The project's settings and scope when the client is on, checked again
+    /// against the scope as it is now.
+    fn oob_ready(&self, id: &ProjectId) -> Result<(std::sync::Arc<ProjectDb>, OobSettings, Scope)> {
         let inner = self.inner()?;
         let db = self.db(id)?;
         let settings = db.oob_settings().map_err(from_store)?;
@@ -436,7 +639,7 @@ impl Aegis {
         let scope = inner.scope(&db)?;
         poll_url_outside(&scope, &settings.poll_url)?;
         checked_domain(&scope, &settings.payload_domain)?;
-        Ok((db, settings))
+        Ok((db, settings, scope))
     }
 
     /// Hands out a new payload host and records it with `note`.
@@ -445,7 +648,7 @@ impl Aegis {
         id: &ProjectId,
         note: Option<String>,
     ) -> Result<OobPayloadView> {
-        let (db, settings) = self.oob_ready(id)?;
+        let (db, settings, _) = self.oob_ready(id)?;
         let token = new_token()?;
         let note = note
             .map(|n| n.trim().chars().take(200).collect::<String>())
@@ -466,8 +669,8 @@ impl Aegis {
         Ok(payload_view(payload))
     }
 
-    /// Pulls new callbacks from the server once, stores each, and returns
-    /// those new to this project.
+    /// Pulls new callbacks from the server, a page at a time, and keeps
+    /// those that carry a payload of this project; returns those new here.
     pub async fn oob_poll(&self, id: &ProjectId) -> Result<OobPollReport> {
         let result = async {
             let inner = self.inner()?.clone();
@@ -475,7 +678,9 @@ impl Aegis {
                 .egress
                 .clone()
                 .map_err(|reason| error(ErrorCode::Network, reason))?;
-            let (db, settings) = self.oob_ready(id)?;
+            // The keyring can wait on an unlock prompt, so it comes first and
+            // the scope is read after it, right before the call (review F-5).
+            self.oob_ready(id)?;
             let secret = inner
                 .oob_keyring
                 .fetch(&keyring_id(id))
@@ -487,80 +692,82 @@ impl Aegis {
                     ),
                     other => keyring_problem(&other),
                 })?;
-            let secret = std::str::from_utf8(&secret)
-                .map_err(|_| error(ErrorCode::Internal, "the kept secret is not text"))?
-                .to_owned();
-            let url = settings.poll_url.clone();
-            let reader = db.clone();
-            let after = blocking(move || reader.oob_last_server_id(&url).map_err(from_store)).await?;
-            let reply = egress
-                .service_call(ServiceCall {
-                    method: ServiceMethod::Get,
-                    url: format!("{}/interactions?after={after}", settings.poll_url),
-                    headers: vec![("x-aegis-secret".to_owned(), secret)],
-                    body: Vec::new(),
-                    timeout: POLL_TIMEOUT,
-                    max_response: POLL_MAX_RESPONSE,
-                })
-                .await
-                .map_err(|e| error(ErrorCode::Network, format!("the callback server could not be reached: {e}")))?;
-            if reply.status == 401 {
-                return Err(error(
-                    ErrorCode::PermissionDenied,
-                    "the callback server refused the secret; check it in Collaborator settings",
-                ));
-            }
-            if reply.status != 200 {
-                return Err(error(
-                    ErrorCode::Network,
-                    format!("the callback server answered {}", reply.status),
-                ));
-            }
-            let pulled: Vec<Pulled> = serde_json::from_slice(&reply.body).map_err(|_| {
-                error(
-                    ErrorCode::Network,
-                    "the callback server's answer is not the list Aegis expects; is this an aegis-oob server?",
-                )
-            })?;
-            let url = settings.poll_url;
-            blocking(move || {
-                let pulled_at = now_ms();
-                let mut added = Vec::new();
-                let mut findings = Vec::new();
-                for p in pulled {
-                    let protocol = match p.protocol.as_str() {
-                        "dns" => StoredProtocol::Dns,
-                        "http" => StoredProtocol::Http,
-                        "https" => StoredProtocol::Https,
-                        _ => continue,
-                    };
-                    let interaction = OobInteraction {
-                        id: 0,
-                        server_id: i64::try_from(p.id).unwrap_or(i64::MAX),
-                        protocol,
-                        at: i64::try_from(p.at_unix_ms).unwrap_or(i64::MAX),
-                        source: p.source.chars().take(100).collect(),
-                        token: p.token.map(|t| t.chars().take(63).collect::<String>().to_ascii_lowercase()),
-                        detail: p.detail,
-                        payload_id: None,
-                    };
-                    if let Some(stored) = db
-                        .add_oob_interaction(&url, &interaction, pulled_at)
-                        .map_err(from_store)?
-                    {
-                        if let Some(finding) = scanner_finding(&db, &stored)? {
-                            findings.push(finding);
-                        }
-                        added.push(interaction_view(&db, stored)?);
-                    }
+            let mut report = OobPollReport {
+                added: Vec::new(),
+                ignored: 0,
+                warnings: Vec::new(),
+            };
+            for _ in 0..MAX_PAGES {
+                let (db, settings, scope) = self.oob_ready(id)?;
+                let url = settings.poll_url.clone();
+                let reader = db.clone();
+                let cursor =
+                    blocking(move || reader.oob_cursor(&url).map_err(from_store)).await?;
+                let after = cursor.as_ref().map_or(0, |c| c.last_id);
+                let header = std::str::from_utf8(&secret)
+                    .map_err(|_| error(ErrorCode::Internal, "the kept secret is not text"))?
+                    .to_owned();
+                let reply = egress
+                    .service_call(ServiceCall {
+                        method: ServiceMethod::Get,
+                        url: format!(
+                            "{}/interactions?after={after}&limit={POLL_PAGE}",
+                            settings.poll_url
+                        ),
+                        headers: vec![("x-aegis-secret".to_owned(), header)],
+                        body: Vec::new(),
+                        timeout: POLL_TIMEOUT,
+                        max_response: POLL_MAX_RESPONSE,
+                        refuse: Some(refuse_for(&scope)),
+                    })
+                    .await
+                    .map_err(|e| match e {
+                        aegis_net::NetError::Endpoint(reason) => error(
+                            ErrorCode::OutOfScope,
+                            format!("the poll was not sent: {reason}. {NOT_LOCAL}"),
+                        ),
+                        aegis_net::NetError::ResponseTooLarge => error(
+                            ErrorCode::Network,
+                            "the callback server sent more than Aegis reads at once; update aegis-oob to a version that pages its answers",
+                        ),
+                        other => error(
+                            ErrorCode::Network,
+                            format!("the callback server could not be reached: {other}"),
+                        ),
+                    })?;
+                if reply.status == 401 {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        "the callback server refused the secret; check it in Collaborator settings",
+                    ));
                 }
-                if !findings.is_empty() {
-                    db.scan_upsert(&findings).map_err(from_store)?;
+                if reply.status != 200 {
+                    return Err(error(
+                        ErrorCode::Network,
+                        format!("the callback server answered {}", reply.status),
+                    ));
                 }
-                added.reverse();
-                Ok(OobPollReport { added })
-            })
-            .await
+                let page: PulledPage = serde_json::from_slice(&reply.body).map_err(|_| {
+                    error(
+                        ErrorCode::Network,
+                        "the callback server's answer is not what Aegis expects; is this an aegis-oob server of this version?",
+                    )
+                })?;
+                let more = page.more;
+                let url = settings.poll_url;
+                let step = blocking(move || store_page(&db, &url, cursor, page)).await?;
+                report.ignored = report.ignored.saturating_add(step.ignored);
+                report.warnings.extend(step.warnings);
+                report.added.extend(step.added);
+                if step.restarted {
+                    continue;
+                }
+                if !more || step.full {
+                    break;
+                }
+            }
+            report.added.reverse();
+            Ok(report)
         }
         .await;
         self.audited("oob_poll", Some(id), result)

@@ -54,9 +54,11 @@ fn dns_query(name: &str) -> Vec<u8> {
     q
 }
 
-async fn poll(addr: std::net::SocketAddr, query: &str) -> String {
+async fn poll(addr: std::net::SocketAddr, query: &str, secret: &str) -> String {
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    let req = format!("GET {query} HTTP/1.1\r\nHost: poll\r\nConnection: close\r\n\r\n");
+    let req = format!(
+        "GET {query} HTTP/1.1\r\nHost: poll\r\nX-Aegis-Secret: {secret}\r\nConnection: close\r\n\r\n"
+    );
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut out)).await;
@@ -96,7 +98,7 @@ async fn callbacks_land_and_the_poll_api_returns_them() {
     // Poll until both callbacks are visible (capture runs in spawned tasks).
     let mut body = String::new();
     for _ in 0..50 {
-        body = poll(addrs.poll, "/interactions?secret=test-secret").await;
+        body = poll(addrs.poll, "/interactions", "test-secret").await;
         if body.contains("dnsprobe") && body.contains("httpprobe") {
             break;
         }
@@ -111,6 +113,6 @@ async fn callbacks_land_and_the_poll_api_returns_them() {
     );
 
     // The wrong secret is refused.
-    let denied = poll(addrs.poll, "/interactions?secret=wrong").await;
+    let denied = poll(addrs.poll, "/interactions", "wrong").await;
     assert!(denied.starts_with("HTTP/1.1 401"), "{denied}");
 }

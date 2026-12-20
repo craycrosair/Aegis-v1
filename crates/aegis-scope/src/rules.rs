@@ -194,7 +194,7 @@ impl Rule {
             && self.input.port.is_none_or(|p| p == to.port())
     }
 
-    fn host_matches(&self, host: &Host) -> bool {
+    pub(crate) fn host_matches(&self, host: &Host) -> bool {
         match (&self.host, host) {
             (HostMatch::Name(rule), Host::Domain(name)) => rule == name,
             (HostMatch::Below(rule), Host::Domain(name)) => name
@@ -241,6 +241,30 @@ impl Rule {
             HostMatch::Range(net) => Some(net),
             HostMatch::Address(ip) => Some(IpNet::from(ip)),
             HostMatch::Name(_) | HostMatch::Below(_) => None,
+        }
+    }
+
+    /// Whether this rule covers any name below `domain` (or `domain` itself),
+    /// whatever scheme, port or path it is limited to.
+    pub(crate) fn covers_names_below(&self, domain: &str) -> bool {
+        match &self.host {
+            HostMatch::Name(name) => {
+                name == domain
+                    || name
+                        .strip_suffix(domain)
+                        .is_some_and(|front| front.ends_with('.'))
+            }
+            HostMatch::Below(rule) => {
+                // *.rule covers names below domain when one is below the other.
+                rule == domain
+                    || rule
+                        .strip_suffix(domain)
+                        .is_some_and(|front| front.ends_with('.'))
+                    || domain
+                        .strip_suffix(rule.as_str())
+                        .is_some_and(|front| front.ends_with('.'))
+            }
+            HostMatch::Address(_) | HostMatch::Range(_) => false,
         }
     }
 

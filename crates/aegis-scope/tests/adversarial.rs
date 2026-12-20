@@ -1527,3 +1527,38 @@ proptest! {
         }
     }
 }
+
+/// ADR-0038: infrastructure that must never be a target (a callback server's
+/// poll host, a payload domain) is checked against what any include rule
+/// names, whatever scheme, port or path that rule is limited to.
+#[test]
+fn naming_checks_ignore_scheme_port_and_path_limits() {
+    let host = |s: &str| parse(&format!("http://{s}/")).host().clone();
+    let limited = build_scope(vec![
+        with_port(include_exact("poll.test"), 9999),
+        with_scheme(include_exact("other.test"), Scheme::Https),
+        with_port(include_subdomains("example.org"), 8443),
+        include_cidr("10.9.0.0/16"),
+        exclude_exact("gone.test"),
+    ]);
+    assert!(limited.names_host(&host("poll.test")));
+    assert!(limited.names_host(&host("other.test")));
+    assert!(limited.names_host(&host("a.example.org")));
+    assert!(!limited.names_host(&host("gone.test")));
+    assert!(!limited.names_host(&host("elsewhere.test")));
+
+    // A domain is named when it, or any name below it, could be a target.
+    assert!(limited.names_below("example.org"));
+    assert!(limited.names_below("cb.example.org"));
+    assert!(limited.names_below("test") && limited.names_below("poll.test"));
+    assert!(!limited.names_below("cb.example.net"));
+    assert!(!limited.names_below("example.org.evil"));
+
+    // Addresses, including the IPv4 an IPv6 address carries.
+    let in_range: IpAddr = "10.9.4.2".parse().unwrap();
+    assert!(limited.names_address(in_range));
+    assert!(limited.names_address("::ffff:10.9.4.2".parse().unwrap()));
+    assert!(!limited.names_address("10.10.0.1".parse().unwrap()));
+    let detached = limited.included_addresses();
+    assert!(detached.names(in_range) && !detached.names(public_ip()));
+}

@@ -15,6 +15,8 @@ use crate::{
 pub const MAX_OOB_PAGE: u32 = 500;
 /// Longest detail kept for one callback (a DNS name or a request head).
 pub const MAX_OOB_DETAIL: usize = 16 * 1024;
+/// Most callbacks one project keeps; later ones are counted, not kept.
+pub const MAX_OOB_INTERACTIONS: i64 = 100_000;
 
 /// The client's settings, without the secret.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -80,27 +82,38 @@ impl OobProtocol {
 pub struct OobInteraction {
     /// 0 for one not stored yet.
     pub id: i64,
-    /// The id the server gave it; polls ask for ids after the last one.
+    /// The server start it came from, and the id that start gave it.
+    pub instance: String,
     pub server_id: i64,
     pub protocol: OobProtocol,
     pub at: i64,
     pub source: String,
-    pub token: Option<String>,
+    pub token: String,
     pub detail: String,
-    /// The handed-out token it matched, if any.
-    pub payload_id: Option<i64>,
+    /// The payload of this project it carried.
+    pub payload_id: i64,
 }
 
-type Row = (
-    i64,
-    i64,
-    String,
-    i64,
-    String,
-    Option<String>,
-    String,
-    Option<i64>,
-);
+/// Where a project's reading of one server stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OobCursor {
+    pub instance: String,
+    pub last_id: i64,
+}
+
+/// What storing one pulled callback came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stored {
+    Added(OobInteraction),
+    /// Its token was not handed out by this project.
+    NotOurs,
+    /// Already stored.
+    Seen,
+    /// The project holds [`MAX_OOB_INTERACTIONS`] already.
+    Full,
+}
+
+type Row = (i64, String, i64, String, i64, String, String, String, i64);
 
 impl ProjectDb {
     pub fn oob_settings(&self) -> Result<OobSettings, StoreError> {
@@ -192,30 +205,46 @@ impl ProjectDb {
             .map_err(map_sqlite_err)
     }
 
-    /// The highest server id stored for callbacks pulled from `poll_url`.
-    pub fn oob_last_server_id(&self, poll_url: &str) -> Result<i64, StoreError> {
+    pub fn oob_cursor(&self, poll_url: &str) -> Result<Option<OobCursor>, StoreError> {
         let reader = self.lock_reader()?;
         reader
             .query_row(
-                "SELECT COALESCE(MAX(server_id), 0) FROM oob_interaction WHERE poll_url = ?1",
+                "SELECT instance, last_id FROM oob_cursor WHERE poll_url = ?1",
                 [poll_url],
-                |r| r.get(0),
+                |r| {
+                    Ok(OobCursor {
+                        instance: r.get(0)?,
+                        last_id: r.get(1)?,
+                    })
+                },
             )
+            .optional()
             .map_err(map_sqlite_err)
     }
 
-    /// Stores a pulled callback, matched to the token it carries when that
-    /// token was handed out by this project. A callback already stored (the
-    /// same server id from the same server) is skipped: returns `None`.
+    pub fn set_oob_cursor(&self, poll_url: &str, cursor: &OobCursor) -> Result<(), StoreError> {
+        let writer = self.lock_writer()?;
+        writer
+            .execute(
+                "INSERT INTO oob_cursor (poll_url, instance, last_id) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (poll_url) DO UPDATE SET instance = ?2, last_id = ?3",
+                rusqlite::params![poll_url, cursor.instance, cursor.last_id],
+            )
+            .map_err(map_sqlite_err)?;
+        Ok(())
+    }
+
+    /// Stores a pulled callback when it carries a token this project handed
+    /// out; anything else is not kept (it belongs to another engagement or to
+    /// nobody).
     pub fn add_oob_interaction(
         &self,
         poll_url: &str,
         interaction: &OobInteraction,
         pulled_at: i64,
-    ) -> Result<Option<OobInteraction>, StoreError> {
-        let payload_id = match &interaction.token {
-            Some(token) => self.oob_payload_by_token(token)?.map(|p| p.id),
-            None => None,
+    ) -> Result<Stored, StoreError> {
+        let Some(payload) = self.oob_payload_by_token(&interaction.token)? else {
+            return Ok(Stored::NotOurs);
         };
         let mut detail = interaction.detail.clone();
         if detail.len() > MAX_OOB_DETAIL {
@@ -226,31 +255,39 @@ impl ProjectDb {
             detail.truncate(cut);
         }
         let writer = self.lock_writer()?;
+        let count: i64 = writer
+            .query_row("SELECT COUNT(*) FROM oob_interaction", [], |r| r.get(0))
+            .map_err(map_sqlite_err)?;
+        if count >= MAX_OOB_INTERACTIONS {
+            return Ok(Stored::Full);
+        }
         let added = writer
             .execute(
                 "INSERT OR IGNORE INTO oob_interaction
-                   (server_id, poll_url, protocol, at, source, token, detail, payload_id, pulled_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                   (poll_url, instance, server_id, protocol, at, source, token, detail,
+                    payload_id, pulled_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 rusqlite::params![
-                    interaction.server_id,
                     poll_url,
+                    interaction.instance,
+                    interaction.server_id,
                     interaction.protocol.as_str(),
                     interaction.at,
                     interaction.source,
                     interaction.token,
                     detail,
-                    payload_id,
+                    payload.id,
                     pulled_at,
                 ],
             )
             .map_err(map_sqlite_err)?;
         if added == 0 {
-            return Ok(None);
+            return Ok(Stored::Seen);
         }
-        Ok(Some(OobInteraction {
+        Ok(Stored::Added(OobInteraction {
             id: writer.last_insert_rowid(),
             detail,
-            payload_id,
+            payload_id: payload.id,
             ..interaction.clone()
         }))
     }
@@ -264,7 +301,7 @@ impl ProjectDb {
         let reader = self.lock_reader()?;
         let mut stmt = reader
             .prepare_cached(
-                "SELECT id, server_id, protocol, at, source, token, detail, payload_id
+                "SELECT id, instance, server_id, protocol, at, source, token, detail, payload_id
                    FROM oob_interaction
                   WHERE id < ?1
                   ORDER BY id DESC
@@ -284,16 +321,18 @@ impl ProjectDb {
                         r.get(5)?,
                         r.get(6)?,
                         r.get(7)?,
+                        r.get(8)?,
                     ))
                 },
             )
             .map_err(map_sqlite_err)?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, server_id, protocol, at, source, token, detail, payload_id) =
+            let (id, instance, server_id, protocol, at, source, token, detail, payload_id) =
                 row.map_err(map_sqlite_err)?;
             out.push(OobInteraction {
                 id,
+                instance,
                 server_id,
                 protocol: OobProtocol::from_db(&protocol)?,
                 at,

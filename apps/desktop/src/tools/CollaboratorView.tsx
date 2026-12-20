@@ -11,7 +11,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/primitives";
 import { notify } from "../ui/toast";
-import { formatTime } from "./text";
+import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
 /** How often the open screen asks the server for new callbacks. */
@@ -24,13 +24,13 @@ const PROTOCOL_WORDS: Record<OobProtocol, string> = { dns: "DNS", http: "HTTP", 
 /** What a callback is about, in one line. */
 export function callbackSummary(c: OobInteractionView): string {
   if (c.payload !== null) return c.payload.note ?? c.payload.host;
-  return c.token === null ? "No token" : `Token ${c.token} (not from this project)`;
+  return c.token === null ? "No token" : `Token ${visibleText(c.token)}`;
 }
 
 const COLUMNS: Column<OobInteractionView>[] = [
   { key: "at", header: "Time", width: "11rem", mono: true, render: (c) => formatTime(c.at).slice(0, 19) },
   { key: "type", header: "Type", width: "5rem", render: (c) => PROTOCOL_WORDS[c.protocol] },
-  { key: "from", header: "From", width: "12rem", mono: true, clip: true, render: (c) => c.source },
+  { key: "from", header: "From", width: "12rem", mono: true, clip: true, render: (c) => visibleText(c.source) },
   { key: "payload", header: "Payload", clip: true, render: callbackSummary },
 ];
 
@@ -72,8 +72,12 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [callbacks, setCallbacks] = useState<OobInteractionView[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [polling, setPolling] = useState(false);
-  const [lastPoll, setLastPoll] = useState<{ at: number; added: number } | null>(null);
+  const [lastPoll, setLastPoll] = useState<{ at: number; added: number; ignored: number } | null>(
+    null,
+  );
   const [pollProblem, setPollProblem] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -104,7 +108,9 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
       (list) => {
         if (mounted.current) setCallbacks(list);
       },
-      () => undefined,
+      (err: unknown) => {
+        if (mounted.current) setLoadProblem(`Kept callbacks could not be loaded: ${formatError(err)}`);
+      },
     );
   }, [projectId]);
 
@@ -114,7 +120,8 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
       (report) => {
         if (!mounted.current) return;
         setCallbacks((list) => [...report.added, ...list].slice(0, SHOWN));
-        setLastPoll({ at: Date.now(), added: report.added.length });
+        setLastPoll({ at: Date.now(), added: report.added.length, ignored: report.ignored });
+        if (report.warnings.length > 0) setWarnings((old) => [...report.warnings, ...old].slice(0, 5));
         setPollProblem(null);
         setPolling(false);
       },
@@ -134,21 +141,20 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     return () => window.clearInterval(timer);
   }, [on, poll]);
 
-  const save = (e: FormEvent) => {
-    e.preventDefault();
+  const store = (on: boolean, newSecret: string | null, done: (s: OobSettingsView) => string) => {
     setSaving(true);
     setProblem(null);
     setSaved(null);
     oobSettingsSet(projectId, {
-      enabled,
+      enabled: on,
       poll_url: pollUrl,
       payload_domain: domain,
-      secret: secret === "" ? null : secret,
+      secret: newSecret,
     }).then(
       (s) => {
         if (!mounted.current) return;
         apply(s);
-        setSaved(s.enabled ? "Saved. The client is on." : "Saved. The client is off.");
+        setSaved(done(s));
         setSaving(false);
       },
       (err: unknown) => {
@@ -157,6 +163,20 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         setSaving(false);
       },
     );
+  };
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    store(enabled, secret === "" ? null : secret, (s) =>
+      s.enabled ? "Saved. The client is on." : "Saved. The client is off.",
+    );
+  };
+
+  // An empty secret asks the engine to remove the kept one; the client is
+  // turned off with it, since it cannot poll without one.
+  const forget = () => {
+    setEnabled(false);
+    store(false, "", () => "The secret was removed from the keyring. The client is off.");
   };
 
   const newPayload = (e: FormEvent) => {
@@ -234,13 +254,25 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                 />
               </label>
               <p className="field-hint">
-                The poll address and the payload domain must not be in this project's scope, so the
-                secret never goes to a target and a payload is never one.
+                The poll address must be on this machine (127.0.0.1, ::1 or localhost) so the secret
+                never crosses a network in clear: reach a remote server through an SSH tunnel to its
+                poll port. Neither the poll address nor the payload domain may be in this project's
+                scope, so the secret never goes to a target and a payload is never one.
               </p>
+              {settings?.secret_problem != null && (
+                <div className="notice notice-error" role="alert">
+                  The keyring could not be read: {settings.secret_problem}
+                </div>
+              )}
               <div className="collab-actions">
                 <button type="submit" className="btn btn-primary" disabled={saving || settings === null}>
                   {saving ? "Saving…" : "Save"}
                 </button>
+                {settings?.secret_set === true && (
+                  <button type="button" className="btn" disabled={saving} onClick={forget}>
+                    Forget secret
+                  </button>
+                )}
                 {saved !== null && (
                   <span className="muted" role="status">
                     {saved}
@@ -299,7 +331,11 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                 ? on
                   ? "Polls every 10 seconds while this screen is open."
                   : "Not polling: the client is off."
-                : `Polled at ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.`}
+                : `Polled at ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.${
+                    lastPoll.ignored > 0
+                      ? ` ${lastPoll.ignored} for other projects or unknown payloads were not kept.`
+                      : ""
+                  }`}
             </span>
             <button type="button" className="btn btn-sm" disabled={!on || polling} onClick={() => void poll()}>
               {polling ? "Polling…" : "Poll now"}
@@ -308,6 +344,16 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
           {pollProblem !== null && (
             <div className="notice notice-error" role="alert">
               {pollProblem}
+            </div>
+          )}
+          {warnings.map((w, i) => (
+            <div key={`${i}-${w}`} className="notice notice-caution" role="alert">
+              {w}
+            </div>
+          ))}
+          {loadProblem !== null && (
+            <div className="notice notice-error" role="alert">
+              {loadProblem}
             </div>
           )}
           {callbacks.length === 0 ? (
@@ -338,7 +384,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               ) : (
                 <section className="socket-detail" aria-labelledby="collab-detail">
                   <h3 id="collab-detail" className="collab-detail-title">
-                    {PROTOCOL_WORDS[shown.protocol]} from <span className="mono">{shown.source}</span>
+                    {PROTOCOL_WORDS[shown.protocol]} from <span className="mono">{visibleText(shown.source)}</span>
                     {shown.payload !== null && (
                       <>
                         {" "}for <span className="mono">{shown.payload.host}</span>
@@ -346,7 +392,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                     )}
                   </h3>
                   <pre className="code-block" tabIndex={0} aria-label="What the callback carried">
-                    <code>{shown.detail}</code>
+                    <code>{visibleText(shown.detail)}</code>
                   </pre>
                 </section>
               )}

@@ -2366,13 +2366,67 @@ async fn holding_websocket_messages_is_saved_with_the_project_apart_from_http() 
     assert!(!status.intercept_websockets && status.intercept_requests);
 }
 
-/// A stand-in for an aegis-oob poll API: answers GET /interactions with the
-/// callbacks after `after`, if the secret matches. Counts connections.
-async fn poll_api(
-    secret: &'static str,
-    callbacks: Arc<Mutex<Vec<serde_json::Value>>>,
-    connections: Arc<std::sync::atomic::AtomicUsize>,
-) -> u16 {
+/// A stand-in for an aegis-oob poll API (ADR-0037): answers
+/// `GET /interactions?after=&limit=` with one page of the callbacks after
+/// `after`, if the secret header matches. Counts connections; the instance
+/// and the held callbacks can be changed to act out a restart or a rollover.
+#[derive(Default)]
+struct FakeOob {
+    instance: Mutex<String>,
+    callbacks: Mutex<Vec<serde_json::Value>>,
+    connections: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeOob {
+    fn connections(&self) -> usize {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn push(&self, id: u64, token: &str, protocol: &str, detail: &str) {
+        self.callbacks.lock().unwrap().push(serde_json::json!({
+            "id": id, "protocol": protocol, "at_unix_ms": 1_700_000_000_000u64 + id,
+            "source": "198.51.100.7", "token": token, "detail": detail
+        }));
+    }
+
+    fn page(&self, query: &str) -> String {
+        let field = |name: &str| -> u64 {
+            query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        };
+        let (after, limit) = (field("after"), field("limit").max(1));
+        let held = self.callbacks.lock().unwrap().clone();
+        let newer: Vec<_> = held
+            .iter()
+            .filter(|c| c["id"].as_u64().unwrap() > after)
+            .cloned()
+            .collect();
+        // Like aegis-oob, a page also stops before 192 KiB of callbacks.
+        let mut bytes = 0;
+        let page: Vec<_> = newer
+            .iter()
+            .take(limit as usize)
+            .take_while(|c| {
+                bytes += c.to_string().len();
+                bytes <= 192 * 1024
+            })
+            .cloned()
+            .collect();
+        serde_json::json!({
+            "instance": *self.instance.lock().unwrap(),
+            "oldest": held.iter().map(|c| c["id"].as_u64().unwrap()).min().unwrap_or(0),
+            "more": newer.len() > page.len(),
+            "interactions": page,
+        })
+        .to_string()
+    }
+}
+
+async fn poll_api(secret: &'static str, oob: Arc<FakeOob>) -> u16 {
+    *oob.instance.lock().unwrap() = "first".to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -2380,8 +2434,9 @@ async fn poll_api(
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
-            connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let callbacks = callbacks.clone();
+            oob.connections
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let oob = oob.clone();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 8192];
                 let n = stream.read(&mut buf).await.unwrap_or(0);
@@ -2392,16 +2447,8 @@ async fn poll_api(
                     .any(|l| l.to_ascii_lowercase() == format!("x-aegis-secret: {secret}"));
                 let (status, body) = if !authorised {
                     ("401 Unauthorized", "{}".to_owned())
-                } else if let Some(after) = target.strip_prefix("/interactions?after=") {
-                    let after: u64 = after.parse().unwrap_or(0);
-                    let list: Vec<_> = callbacks
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .filter(|c| c["id"].as_u64().unwrap() > after)
-                        .cloned()
-                        .collect();
-                    ("200 OK", serde_json::to_string(&list).unwrap())
+                } else if let Some(query) = target.strip_prefix("/interactions?") {
+                    ("200 OK", oob.page(query))
                 } else {
                     ("404 Not Found", "{}".to_owned())
                 };
@@ -2416,27 +2463,36 @@ async fn poll_api(
     port
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_callbacks() {
-    use aegis_model::{OobProtocol, OobSettingsInput};
-    let dir = tempfile::tempdir().unwrap();
-    let aegis = engine(dir.path());
-    let callbacks = Arc::new(Mutex::new(Vec::new()));
-    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let port = poll_api("s3cret", callbacks.clone(), connections.clone()).await;
-    let id = aegis.create_project("oob").unwrap().id;
-    aegis.add_rule(&id, &lab("lab.test")).unwrap();
-    let input = |enabled: bool, url: &str, domain: &str, secret: Option<&str>| OobSettingsInput {
+fn oob_input(
+    enabled: bool,
+    url: &str,
+    domain: &str,
+    secret: Option<&str>,
+) -> aegis_model::OobSettingsInput {
+    aegis_model::OobSettingsInput {
         enabled,
         poll_url: url.to_owned(),
         payload_domain: domain.to_owned(),
         secret: secret.map(str::to_owned),
-    };
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_callbacks() {
+    use aegis_model::OobProtocol;
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("oob").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let input = oob_input;
     let poll_url = format!("http://callback.test:{port}");
 
     // Off by default, and nothing is handed out or polled while off.
     let start = aegis.oob_settings(&id).await.unwrap();
     assert!(!start.enabled && !start.secret_set && start.poll_url.is_empty());
+    assert!(start.secret_problem.is_none());
     assert_eq!(
         aegis.oob_payload_new(&id, None).await.unwrap_err().code,
         ErrorCode::InvalidInput
@@ -2451,6 +2507,16 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::OutOfScope);
+    // The poll address is on this machine, so the secret never crosses a
+    // network in clear (review F-7).
+    assert_eq!(
+        aegis
+            .oob_settings_set(&id, input(false, "http://192.0.2.10:8899", "", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
     // Rule 4: not a public suffix, not in scope.
     for domain in ["co.uk", "lab.test", "127.0.0.1", "nodot"] {
         assert!(
@@ -2461,9 +2527,6 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
             "{domain}"
         );
     }
-    aegis.add_rule(&id, &lab("cb.example.net")).unwrap();
-    // A domain whose hosts are in scope (the rule names one host only, so
-    // the check uses a probe under it): a wildcard would catch it.
     let mut wildcard = lab("oob.example.net");
     wildcard.host_kind = HostKind::Subdomains;
     aegis.add_rule(&id, &wildcard).unwrap();
@@ -2475,12 +2538,23 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
             .code,
         ErrorCode::OutOfScope
     );
-    // Turning on needs the secret.
+    // Turning on needs the secret, which must be printable text.
     assert!(
         aegis
             .oob_settings_set(&id, input(true, &poll_url, "cb.example.org", None))
             .await
             .is_err()
+    );
+    assert_eq!(
+        aegis
+            .oob_settings_set(
+                &id,
+                input(true, &poll_url, "cb.example.org", Some("a\r\nb"))
+            )
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
     );
     let on = aegis
         .oob_settings_set(
@@ -2505,20 +2579,27 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
     assert_eq!(payload.host, format!("{}.cb.example.org", payload.token));
     assert_eq!(payload.note.as_deref(), Some("blind SSRF in /fetch"));
 
-    callbacks.lock().unwrap().extend([
-        serde_json::json!({"id": 1, "protocol": "dns", "at_unix_ms": 1_700_000_000_001u64,
-            "source": "198.51.100.7", "token": payload.token, "detail": payload.host}),
-        serde_json::json!({"id": 2, "protocol": "http", "at_unix_ms": 1_700_000_000_002u64,
-            "source": "198.51.100.8", "token": "zzzzzzzzzzzzzzzzzzzz", "detail": "GET / HTTP/1.1"}),
-    ]);
+    oob.push(1, &payload.token, "dns", &payload.host);
+    oob.push(2, "zzzzzzzzzzzzzzzzzzzz", "http", "GET / HTTP/1.1");
+    oob.push(3, &payload.token, "http", "GET /x HTTP/1.1");
     let first = aegis.oob_poll(&id).await.unwrap();
+    // Only this project's callbacks are kept (review F-4); the other one is
+    // counted, not stored.
     assert_eq!(first.added.len(), 2);
+    assert_eq!(first.ignored, 1);
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
     // Newest first.
     assert_eq!(first.added[0].protocol, OobProtocol::Http);
-    assert!(first.added[0].payload.is_none());
-    assert_eq!(first.added[1].payload.as_ref().unwrap().id, payload.id);
+    assert_eq!(first.added[1].protocol, OobProtocol::Dns);
+    assert!(
+        first
+            .added
+            .iter()
+            .all(|a| a.payload.as_ref().unwrap().id == payload.id)
+    );
     // The next poll asks only for newer callbacks.
-    assert!(aegis.oob_poll(&id).await.unwrap().added.is_empty());
+    let again = aegis.oob_poll(&id).await.unwrap();
+    assert!(again.added.is_empty() && again.ignored == 0);
     let stored = aegis.oob_interactions(&id, None, 50).await.unwrap();
     assert_eq!(stored.len(), 2);
 
@@ -2532,18 +2613,312 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
         ErrorCode::PermissionDenied
     );
 
+    // An empty secret forgets it, and polling then says what is missing.
+    let forgot = aegis
+        .oob_settings_set(&id, input(false, &poll_url, "cb.example.org", Some("")))
+        .await
+        .unwrap();
+    assert!(!forgot.secret_set);
+
     // Rule 3 again before each poll: once the poll host is in scope, nothing
     // is sent.
-    let before = connections.load(std::sync::atomic::Ordering::SeqCst);
+    aegis
+        .oob_settings_set(
+            &id,
+            input(true, &poll_url, "cb.example.org", Some("s3cret")),
+        )
+        .await
+        .unwrap();
+    let before = oob.connections();
     aegis.add_rule(&id, &lab("callback.test")).unwrap();
     assert_eq!(
         aegis.oob_poll(&id).await.unwrap_err().code,
         ErrorCode::OutOfScope
     );
+    assert_eq!(oob.connections(), before);
+}
+
+/// Review F-7: deleting a project removes its callback server secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_project_removes_its_callback_secret_from_the_keyring() {
+    use aegis_ca::Keyring;
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(MemoryKeyring::default());
+    let egress = Egress::new(Arc::new(Loopback), RootCertStore::empty(), Vec::new()).unwrap();
+    let aegis = Aegis::open_with(dir.path(), keyring.clone(), Ok(Arc::new(egress)));
+    let id = aegis.create_project("f7").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(false, "http://127.0.0.1:8899", "", Some("s3cret")),
+        )
+        .await
+        .unwrap();
+    let key = format!("oob-{}", id.as_str());
+    assert!(keyring.fetch(&key).await.is_ok());
+    aegis.set_archived(&id, true).unwrap();
+    aegis.delete_project(&id, "f7").unwrap();
+    for _ in 0..50 {
+        if keyring.fetch(&key).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the secret stayed in the keyring");
+}
+
+/// Review R1: a rule limited to another port, scheme or path still makes the
+/// poll host a target, so it is refused when set and before each poll.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_scheme_or_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let poll_url = format!("http://callback.test:{port}");
+    let variants = [
+        ScopeRuleInput {
+            port: Some(9999),
+            ..lab("callback.test")
+        },
+        ScopeRuleInput {
+            scheme: Some(Scheme::Https),
+            ..lab("callback.test")
+        },
+        ScopeRuleInput {
+            path_prefix: Some("/app/".to_owned()),
+            ..lab("callback.test")
+        },
+    ];
+    for (n, rule) in variants.iter().enumerate() {
+        let id = aegis.create_project(&format!("r1-{n}")).unwrap().id;
+        aegis.add_rule(&id, rule).unwrap();
+        assert_eq!(
+            aegis
+                .oob_settings_set(
+                    &id,
+                    oob_input(true, &poll_url, "cb.example.org", Some("s3cret"))
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::OutOfScope,
+            "variant {n}"
+        );
+    }
+    // Added after the settings were saved: refused before anything is sent.
+    let id = aegis.create_project("r1-late").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(true, &poll_url, "cb.example.org", Some("s3cret")),
+        )
+        .await
+        .unwrap();
+    let mut rule = lab("callback.test");
+    rule.port = Some(9999);
+    aegis.add_rule(&id, &rule).unwrap();
     assert_eq!(
-        connections.load(std::sync::atomic::Ordering::SeqCst),
-        before
+        aegis.oob_poll(&id).await.unwrap_err().code,
+        ErrorCode::OutOfScope
     );
+    assert_eq!(oob.connections(), 0);
+}
+
+/// Review R2: a poll name that resolves into an in-scope range is refused on
+/// the address actually dialled, with nothing sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_name_resolving_into_an_in_scope_range_is_refused_before_it_is_dialled() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("r2").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let mut range = lab("127.0.0.0/24");
+    range.host_kind = HostKind::Cidr;
+    aegis.add_rule(&id, &range).unwrap();
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert!(refused.message.contains("scope"), "{}", refused.message);
+    assert_eq!(oob.connections(), 0);
+    // Written as the address itself, it is refused when saved.
+    assert_eq!(
+        aegis
+            .oob_settings_set(
+                &id,
+                oob_input(
+                    true,
+                    &format!("http://127.0.0.1:{port}"),
+                    "cb.example.org",
+                    Some("s3cret")
+                ),
+            )
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::OutOfScope
+    );
+}
+
+/// Review R3: a Subdomains rule limited to a port still covers every name
+/// below the domain, so the domain cannot carry payloads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payload_domain_under_a_port_limited_subdomains_rule_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("r3").unwrap().id;
+    let mut rule = lab("example.org");
+    rule.host_kind = HostKind::Subdomains;
+    rule.port = Some(8443);
+    aegis.add_rule(&id, &rule).unwrap();
+    for domain in ["example.org", "cb.example.org"] {
+        assert_eq!(
+            aegis
+                .oob_settings_set(&id, oob_input(false, "http://127.0.0.1:8899", domain, None))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::OutOfScope,
+            "{domain}"
+        );
+    }
+}
+
+/// Review R4: a flood of large callbacks cannot wedge polling. The server
+/// pages its answers and the client reads page after page, so a real
+/// callback behind 40 large ones of 8 KiB is still stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_of_large_callbacks_does_not_stop_a_real_one_being_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("r4").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let payload = aegis.oob_payload_new(&id, None).await.unwrap();
+    let junk = "A".repeat(8 * 1024);
+    for n in 1..=40 {
+        oob.push(n, "zzzzzzzzzzzzzzzzzzzz", "http", &junk);
+    }
+    oob.push(41, &payload.token, "http", "GET / HTTP/1.1");
+    // 41 callbacks of 8 KiB are more than one answer may carry (256 KiB),
+    // so they come in pages and the client reads on until the last.
+    let pulled = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(pulled.added.len(), 1);
+    assert_eq!(pulled.ignored, 40);
+    assert_eq!(
+        aegis.oob_interactions(&id, None, 50).await.unwrap().len(),
+        1
+    );
+}
+
+/// Review F-3: a restarted server (new instance) or callbacks dropped before
+/// they were read are told to the operator, and polling starts over.
+#[tokio::test(flavor = "multi_thread")]
+async fn callbacks_lost_to_a_restart_or_a_full_server_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let id = aegis.create_project("f3").unwrap().id;
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("http://callback.test:{port}"),
+                "cb.example.org",
+                Some("s3cret"),
+            ),
+        )
+        .await
+        .unwrap();
+    let payload = aegis.oob_payload_new(&id, None).await.unwrap();
+    for n in 1..=5 {
+        oob.push(n, &payload.token, "dns", &payload.host);
+    }
+    assert_eq!(aegis.oob_poll(&id).await.unwrap().added.len(), 5);
+
+    // The server restarts: ids begin again at 1.
+    *oob.instance.lock().unwrap() = "second".to_owned();
+    oob.callbacks.lock().unwrap().clear();
+    oob.push(1, &payload.token, "http", "GET /after-restart HTTP/1.1");
+    let after_restart = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(after_restart.added.len(), 1);
+    assert!(
+        after_restart
+            .warnings
+            .iter()
+            .any(|w| w.contains("started again")),
+        "{:?}",
+        after_restart.warnings
+    );
+
+    // The server dropped ids 2 to 9 before they were read.
+    oob.callbacks.lock().unwrap().clear();
+    oob.push(10, &payload.token, "dns", &payload.host);
+    let gap = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!(gap.added.len(), 1);
+    assert!(
+        gap.warnings.iter().any(|w| w.contains('8')),
+        "{:?}",
+        gap.warnings
+    );
+    assert_eq!(
+        aegis.oob_interactions(&id, None, 50).await.unwrap().len(),
+        7
+    );
+}
+
+/// Review F-4: two projects polling one server each keep only their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_projects_on_one_callback_server_keep_only_their_own_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api("s3cret", oob.clone()).await;
+    let url = format!("http://callback.test:{port}");
+    let a = aegis.create_project("a").unwrap().id;
+    let b = aegis.create_project("b").unwrap().id;
+    for id in [&a, &b] {
+        aegis
+            .oob_settings_set(id, oob_input(true, &url, "cb.example.org", Some("s3cret")))
+            .await
+            .unwrap();
+    }
+    let pa = aegis.oob_payload_new(&a, None).await.unwrap();
+    let pb = aegis.oob_payload_new(&b, None).await.unwrap();
+    oob.push(1, &pa.token, "http", "GET /a HTTP/1.1");
+    oob.push(2, &pb.token, "http", "GET /b HTTP/1.1");
+    let got_a = aegis.oob_poll(&a).await.unwrap();
+    let got_b = aegis.oob_poll(&b).await.unwrap();
+    assert_eq!((got_a.added.len(), got_a.ignored), (1, 1));
+    assert_eq!((got_b.added.len(), got_b.ignored), (1, 1));
+    assert_eq!(got_a.added[0].detail, "GET /a HTTP/1.1");
+    assert_eq!(got_b.added[0].detail, "GET /b HTTP/1.1");
 }
 
 /// A target that answers 200 and keeps each request line it saw.
@@ -2581,9 +2956,8 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
     let aegis = engine(dir.path());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let target = recording_origin(seen.clone()).await;
-    let callbacks = Arc::new(Mutex::new(Vec::new()));
-    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let poll = poll_api("s3cret", callbacks.clone(), connections).await;
+    let oob = Arc::new(FakeOob::default());
+    let poll = poll_api("s3cret", oob.clone()).await;
     let id = aegis.create_project("oob-scan").unwrap().id;
     aegis.add_rule(&id, &lab("lab.test")).unwrap();
     let mut settings = aegis.project_detail(&id).unwrap().settings;
@@ -2648,10 +3022,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
     let cmdi = token_in("url=%24%28nslookup");
     assert_ne!(ssrf, cmdi);
 
-    callbacks.lock().unwrap().push(serde_json::json!({
-        "id": 1, "protocol": "http", "at_unix_ms": 1_700_000_000_000u64,
-        "source": "198.51.100.7", "token": ssrf, "detail": "GET / HTTP/1.1"
-    }));
+    oob.push(1, &ssrf, "http", "GET / HTTP/1.1");
     let pulled = aegis.oob_poll(&id).await.unwrap();
     assert_eq!(pulled.added.len(), 1);
     let findings = aegis.scan_findings(&id).await.unwrap();

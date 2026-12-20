@@ -233,7 +233,9 @@ fn poll_reply(head: &http::RequestHead, config: &Config, interactions: &Interact
         return http::not_found_response().to_vec();
     }
 
-    let supplied = query_param(query, "secret").or_else(|| header(&head.raw, "x-aegis-secret"));
+    // The secret travels in a header only, so it stays out of proxy logs and
+    // shell history.
+    let supplied = header(&head.raw, "x-aegis-secret");
     if !secret_matches(supplied.as_deref(), &config.secret) {
         return http::unauthorized_response().to_vec();
     }
@@ -241,17 +243,37 @@ fn poll_reply(head: &http::RequestHead, config: &Config, interactions: &Interact
     let after = query_param(query, "after")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let found = interactions.since(after);
-    match serde_json::to_string(&found) {
+    let limit = query_param(query, "limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(POLL_PAGE)
+        .clamp(1, POLL_PAGE);
+    let page = interactions.page(after, limit, POLL_PAGE_BYTES);
+    match serde_json::to_string(&page) {
         Ok(body) => http::json_response(&body),
-        Err(_) => http::json_response("[]"),
+        Err(_) => http::not_found_response().to_vec(),
     }
 }
 
-/// Whether the supplied secret equals the configured one. An empty configured
-/// secret rejects every request, so the log is never open by accident.
+/// Most callbacks in one poll answer.
+const POLL_PAGE: usize = 200;
+/// About the most detail bytes in one poll answer, under a client's 256 KiB.
+const POLL_PAGE_BYTES: usize = 192 * 1024;
+
+/// Whether the supplied secret equals the configured one, compared in time
+/// that does not depend on where they differ. An empty configured secret
+/// rejects every request, so the log is never open by accident.
 fn secret_matches(supplied: Option<&str>, configured: &str) -> bool {
-    !configured.is_empty() && supplied == Some(configured)
+    let Some(supplied) = supplied else {
+        return false;
+    };
+    if configured.is_empty() || supplied.len() != configured.len() {
+        return false;
+    }
+    supplied
+        .bytes()
+        .zip(configured.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 /// Reads an HTTP request head from `stream`, stopping at the blank line, a
@@ -326,7 +348,14 @@ mod tests {
         );
         let no_secret = poll_reply(&head("/interactions", ""), &config(), &log);
         assert!(String::from_utf8_lossy(&no_secret).starts_with("HTTP/1.1 401"));
-        let wrong = poll_reply(&head("/interactions?secret=nope", ""), &config(), &log);
+        let wrong = poll_reply(
+            &head("/interactions", "X-Aegis-Secret: nope"),
+            &config(),
+            &log,
+        );
+        assert!(String::from_utf8_lossy(&wrong).starts_with("HTTP/1.1 401"));
+        // The secret in the query is not accepted.
+        let wrong = poll_reply(&head("/interactions?secret=s3cret", ""), &config(), &log);
         assert!(String::from_utf8_lossy(&wrong).starts_with("HTTP/1.1 401"));
     }
 
@@ -339,10 +368,15 @@ mod tests {
             Some("tok".into()),
             "GET /".into(),
         );
-        let reply = poll_reply(&head("/interactions?secret=s3cret", ""), &config(), &log);
+        let reply = poll_reply(
+            &head("/interactions", "X-Aegis-Secret: s3cret"),
+            &config(),
+            &log,
+        );
         let text = String::from_utf8_lossy(&reply);
         assert!(text.starts_with("HTTP/1.1 200"));
         assert!(text.contains("\"token\":\"tok\""));
+        assert!(text.contains("\"instance\":"));
     }
 
     #[test]
@@ -368,7 +402,7 @@ mod tests {
         let mut c = config();
         c.secret = String::new();
         let log = Interactions::new(10);
-        let reply = poll_reply(&head("/interactions?secret=", ""), &c, &log);
+        let reply = poll_reply(&head("/interactions", "X-Aegis-Secret: "), &c, &log);
         assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 401"));
     }
 
@@ -378,12 +412,50 @@ mod tests {
         log.record(Protocol::Dns, "a".into(), None, "one".into());
         log.record(Protocol::Dns, "b".into(), None, "two".into());
         let reply = poll_reply(
-            &head("/interactions?secret=s3cret&after=1", ""),
+            &head("/interactions?after=1", "X-Aegis-Secret: s3cret"),
             &config(),
             &log,
         );
         let text = String::from_utf8_lossy(&reply);
         assert!(text.contains("two"));
         assert!(!text.contains("one"));
+    }
+
+    #[test]
+    fn pages_stay_under_the_size_a_client_reads_and_say_what_was_dropped() {
+        let log = Interactions::new(5);
+        for n in 0..8 {
+            log.record(Protocol::Http, "a".into(), None, "A".repeat(40 * 1024 + n));
+        }
+        // Three were dropped from the front: a client at 0 missed them.
+        let page = log.page(0, 200, POLL_PAGE_BYTES);
+        assert_eq!(page.oldest, 4);
+        assert!(
+            page.interactions
+                .iter()
+                .all(|i| i.detail.len() <= crate::store::PAGE_DETAIL)
+        );
+        let reply = poll_reply(
+            &head("/interactions?after=0&limit=2", "X-Aegis-Secret: s3cret"),
+            &config(),
+            &log,
+        );
+        assert!(reply.len() < 256 * 1024);
+        let body = String::from_utf8_lossy(&reply);
+        let json = body.split("\r\n\r\n").nth(1).unwrap();
+        let page: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(page["interactions"].as_array().unwrap().len(), 2);
+        assert_eq!(page["more"], true);
+        // A flood of large callbacks still pages under the cap.
+        let big = Interactions::new(100);
+        for _ in 0..60 {
+            big.record(Protocol::Http, "a".into(), None, "B".repeat(8 * 1024));
+        }
+        let reply = poll_reply(
+            &head("/interactions", "X-Aegis-Secret: s3cret"),
+            &config(),
+            &big,
+        );
+        assert!(reply.len() < 256 * 1024, "{}", reply.len());
     }
 }

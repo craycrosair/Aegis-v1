@@ -43,7 +43,7 @@ import { HistoryView, parseTags, toQuery } from "./HistoryView";
 import { InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
 import { RepeaterView, syncHost } from "./RepeaterView";
-import { formatBytes, headerLines, parsePort, restoreLineEndings } from "./text";
+import { formatBytes, headerLines, parsePort, restoreLineEndings, visibleText } from "./text";
 import { VirtualTable } from "./VirtualTable";
 import { environmentProblem } from "./EnvironmentsPanel";
 import { scopeLabel, tabFor } from "./ImportPanel";
@@ -149,6 +149,15 @@ afterEach(() => {
 });
 
 describe("text helpers", () => {
+  it("shows controls, bidi overrides and zero-width characters as escapes", () => {
+    expect(visibleText("a\tb\r\nc")).toBe("a\tb\r\nc");
+    expect(visibleText("pay\u202Eemaxe")).toBe("pay\\u{202E}emaxe");
+    expect(visibleText("\u0000\u001b[31m\u007f\u0085\u200b\u2066\ufeff")).toBe(
+      "\\u{0000}\\u{001B}[31m\\u{007F}\\u{0085}\\u{200B}\\u{2066}\\u{FEFF}",
+    );
+    expect(visibleText("héllo ✓")).toBe("héllo ✓");
+  });
+
   it("restores CRLF in a body that had it and leaves other bodies alone", () => {
     const original = "POST / HTTP/1.1\r\nHost: a\r\n\r\n--b\r\nx\r\n--b--\r\n";
     expect(restoreLineEndings("POST / HTTP/1.1\nHost: a\nX: 1\n\n--b\nx\n--b--\n", original)).toBe(

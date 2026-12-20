@@ -23,18 +23,28 @@ CREATE TABLE oob_payload (
     note        TEXT
 );
 
--- Every callback pulled from the server, stored before it is matched.
+-- Callbacks pulled from the server that carry a token this project handed
+-- out (others are counted, not kept: they belong to other engagements).
 CREATE TABLE oob_interaction (
     id          INTEGER PRIMARY KEY,
-    server_id   INTEGER NOT NULL,
     poll_url    TEXT NOT NULL,
+    -- The server's start: its ids begin again at 1 each time it starts.
+    instance    TEXT NOT NULL,
+    server_id   INTEGER NOT NULL,
     protocol    TEXT NOT NULL CHECK (protocol IN ('dns', 'http', 'https')),
     at          INTEGER NOT NULL,
     source      TEXT NOT NULL,
-    token       TEXT,
+    token       TEXT NOT NULL,
     detail      TEXT NOT NULL,
-    payload_id  INTEGER REFERENCES oob_payload (id) ON DELETE SET NULL,
+    payload_id  INTEGER NOT NULL REFERENCES oob_payload (id) ON DELETE CASCADE,
     pulled_at   INTEGER NOT NULL,
-    UNIQUE (poll_url, server_id)
+    UNIQUE (poll_url, instance, server_id)
 );
-CREATE INDEX oob_interaction_token ON oob_interaction (token);
+CREATE INDEX oob_interaction_payload ON oob_interaction (payload_id);
+
+-- How far this project has read each server's log, per server start.
+CREATE TABLE oob_cursor (
+    poll_url    TEXT PRIMARY KEY,
+    instance    TEXT NOT NULL,
+    last_id     INTEGER NOT NULL
+);

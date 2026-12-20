@@ -61,7 +61,14 @@ pub struct ServiceCall {
     pub timeout: Duration,
     /// Bytes of response body kept; the rest is refused, not truncated.
     pub max_response: usize,
+    /// Addresses this call must not connect to, checked on the very
+    /// addresses that are dialled. A callback server's poll (ADR-0038) uses
+    /// it so the secret never reaches a target or leaves this machine.
+    pub refuse: Option<RefuseAddress>,
 }
+
+/// Says why an address must not be used for a call, or nothing.
+pub type RefuseAddress = std::sync::Arc<dyn Fn(IpAddr) -> Option<String> + Send + Sync>;
 
 /// Headers can hold an API key, so they are not printed.
 impl std::fmt::Debug for ServiceCall {
@@ -96,6 +103,8 @@ pub enum EndpointError {
     OwnListener,
     #[error("the endpoint did not resolve to any address")]
     NoAddress,
+    #[error("the endpoint resolves to {0}")]
+    Refused(String),
 }
 
 /// Checks resolved addresses against the endpoint rules in the module docs.
@@ -163,6 +172,16 @@ impl Egress {
             &self.own_listeners(),
         )
         .map_err(NetError::Endpoint)?;
+        // The caller's own refusals, on the same addresses that are dialled,
+        // so an answer that changes between a check and the connection
+        // cannot slip through.
+        if let Some(refuse) = &call.refuse {
+            for address in &addresses {
+                if let Some(reason) = refuse(address.ip()) {
+                    return Err(NetError::Endpoint(EndpointError::Refused(reason)));
+                }
+            }
+        }
 
         let (tcp, _connected) = dial::connect_service(&addresses, CONNECT_TIMEOUT)
             .await

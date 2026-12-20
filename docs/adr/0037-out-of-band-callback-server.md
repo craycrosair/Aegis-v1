@@ -50,3 +50,12 @@ host running `aegis-oob` (an `NS` record), and the listeners need the usual priv
 The server's HTTPS certificate is self-signed: a client's callback completes the handshake
 without verifying it, which is all the signal needs. None of this touches the app's own
 network path.
+
+## Amendment, 20 December 2026
+
+After the ADR-0038 review the polling API takes the secret only from the `x-aegis-secret`
+header (never the query string, which ends up in logs) and compares it in constant time. It
+answers in pages: `GET /interactions?after=<id>&limit=<n>` returns
+`{instance, oldest, more, interactions}`, where `instance` is random for each start of the
+server, `oldest` is the lowest id still held, and a page stays under 192 KiB with each
+detail cut at 16 KiB. A client of the earlier, unpaged API is told to update.

@@ -16,4 +16,8 @@ payload_domain: string,
 /**
  * A poll secret is kept in the OS keyring.
  */
-secret_set: boolean, };
+secret_set: boolean, 
+/**
+ * Why the keyring could not be read, such as it being locked.
+ */
+secret_problem: string | null, };

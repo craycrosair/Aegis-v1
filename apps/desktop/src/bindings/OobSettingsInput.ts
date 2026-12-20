@@ -5,6 +5,7 @@
  */
 export type OobSettingsInput = { enabled: boolean, poll_url: string, payload_domain: string, 
 /**
- * A new poll secret; absent keeps the one in the keyring.
+ * A new poll secret; absent keeps the one in the keyring, and an empty
+ * one forgets it.
  */
 secret: string | null, };

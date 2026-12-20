@@ -34,6 +34,10 @@ afterEach(() => {
 });
 
 describe("WebSocket message helpers", () => {
+  it("shows hidden characters in a message as escapes", () => {
+    expect(preview(msg({ text: "ok\u202e\u200b" }))).toBe("ok\\u{202E}\\u{200B}");
+  });
+
   it("previews text, close frames and binary", () => {
     expect(preview(msg({}))).toBe('{"op":"hello"}');
     expect(preview(msg({ kind: "close", close_code: 1000, text: "bye" }))).toBe("code 1000: bye");

@@ -8,7 +8,7 @@ import type { WsMessageKind } from "../bindings/WsMessageKind";
 import type { WsMessageView } from "../bindings/WsMessageView";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/primitives";
-import { formatBytes, formatTime } from "./text";
+import { formatBytes, formatTime, visibleText } from "./text";
 
 /** Messages fetched per page. */
 const PAGE = 500;
@@ -37,9 +37,9 @@ export function messageFlags(m: WsMessageView): string[] {
 export function preview(m: WsMessageView): string {
   if (m.kind === "close") {
     const code = m.close_code === null ? "no code" : `code ${m.close_code}`;
-    return m.text ? `${code}: ${m.text}` : code;
+    return m.text ? `${code}: ${visibleText(m.text)}` : code;
   }
-  if (m.text !== null) return m.text.slice(0, 200).replace(/\s+/g, " ");
+  if (m.text !== null) return visibleText(m.text.slice(0, 200).replace(/\s+/g, " "));
   return `${formatBytes(m.size)} binary`;
 }
 
@@ -201,7 +201,7 @@ export function WsMessages(props: {
           )}
           {shown.text !== null ? (
             <pre className="code-block" tabIndex={0} aria-label="Message text">
-              <code>{shown.text}</code>
+              <code>{visibleText(shown.text)}</code>
             </pre>
           ) : (
             <>

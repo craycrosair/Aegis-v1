@@ -57,6 +57,22 @@ impl Denied {
     }
 }
 
+/// The addresses and ranges a scope's include rules name.
+#[derive(Debug, Clone, Default)]
+pub struct IncludedAddresses(Vec<IpNet>);
+
+impl IncludedAddresses {
+    /// Whether `ip`, or the IPv4 address it carries, falls in one of them.
+    #[must_use]
+    pub fn names(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        let carried = embedded_ipv4(ip).map(IpAddr::from);
+        self.0
+            .iter()
+            .any(|net| net.contains(&ip) || carried.is_some_and(|c| net.contains(&c)))
+    }
+}
+
 /// The scope of one project at one revision.
 #[derive(Debug)]
 pub struct Scope {
@@ -106,6 +122,43 @@ impl Scope {
 
     fn rules_with(&self, action: RuleAction) -> impl Iterator<Item = &Rule> {
         self.rules.iter().filter(move |r| r.input.action == action)
+    }
+
+    /// Whether any include rule names `host`, whatever scheme, port or path it
+    /// is limited to. For infrastructure that must never be a target, such as
+    /// a callback server's poll address (ADR-0038): excludes do not make a host
+    /// safe here, since some of it is still a target.
+    #[must_use]
+    pub fn names_host(&self, host: &Host) -> bool {
+        self.rules_with(RuleAction::Include)
+            .any(|r| r.host_matches(host))
+    }
+
+    /// Whether any include rule names `domain` or a name below it, whatever
+    /// scheme, port or path it is limited to.
+    #[must_use]
+    pub fn names_below(&self, domain: &str) -> bool {
+        self.rules_with(RuleAction::Include)
+            .any(|r| r.covers_names_below(domain))
+    }
+
+    /// Whether `ip` (or the IPv4 address it carries) is named by an include
+    /// rule's address or range. Checked against what a name actually
+    /// resolved to, for connections that must not reach a target.
+    #[must_use]
+    pub fn names_address(&self, ip: IpAddr) -> bool {
+        self.included_addresses().names(ip)
+    }
+
+    /// The include rules' addresses and ranges, detached from this scope so a
+    /// check can run later on another thread, such as at connect time.
+    #[must_use]
+    pub fn included_addresses(&self) -> IncludedAddresses {
+        IncludedAddresses(
+            self.rules_with(RuleAction::Include)
+                .filter_map(Rule::address_range)
+                .collect(),
+        )
     }
 
     /// First stage: does the written destination fall inside the scope?

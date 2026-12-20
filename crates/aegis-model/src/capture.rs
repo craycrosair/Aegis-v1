@@ -1043,6 +1043,8 @@ pub struct OobSettingsView {
     pub payload_domain: String,
     /// A poll secret is kept in the OS keyring.
     pub secret_set: bool,
+    /// Why the keyring could not be read, such as it being locked.
+    pub secret_problem: Option<String>,
 }
 
 /// New out-of-band settings.
@@ -1052,7 +1054,8 @@ pub struct OobSettingsInput {
     pub enabled: bool,
     pub poll_url: String,
     pub payload_domain: String,
-    /// A new poll secret; absent keeps the one in the keyring.
+    /// A new poll secret; absent keeps the one in the keyring, and an empty
+    /// one forgets it.
     pub secret: Option<String>,
 }
 
@@ -1114,4 +1117,8 @@ pub struct OobInteractionView {
 pub struct OobPollReport {
     /// Callbacks new to this project, newest first.
     pub added: Vec<OobInteractionView>,
+    /// Callbacks that carried no payload of this project: counted, not kept.
+    pub ignored: u32,
+    /// Things the operator must know, such as callbacks the server dropped.
+    pub warnings: Vec<String>,
 }

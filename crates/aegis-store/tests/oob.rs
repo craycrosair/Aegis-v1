@@ -3,23 +3,27 @@
 //! The out-of-band client's records (C4, ADR-0038).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use aegis_store::{MAX_OOB_DETAIL, OobInteraction, OobProtocol, OobSettings, PayloadOrigin, Store};
+use aegis_store::{
+    MAX_OOB_DETAIL, OobCursor, OobInteraction, OobProtocol, OobSettings, OobStored, PayloadOrigin,
+    Store,
+};
 
-fn callback(server_id: i64, token: Option<&str>) -> OobInteraction {
+fn callback(server_id: i64, token: &str) -> OobInteraction {
     OobInteraction {
         id: 0,
+        instance: "start-1".to_owned(),
         server_id,
         protocol: OobProtocol::Dns,
         at: 1_700_000_000_000 + server_id,
         source: "203.0.113.9".to_owned(),
-        token: token.map(str::to_owned),
-        detail: format!("{}.oob.example.net", token.unwrap_or("x")),
-        payload_id: None,
+        token: token.to_owned(),
+        detail: format!("{token}.oob.example.net"),
+        payload_id: 0,
     }
 }
 
 #[test]
-fn settings_payloads_and_callbacks_are_kept_and_matched() {
+fn only_this_projects_callbacks_are_kept_and_matched() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let project = store.create_project("oob").unwrap();
@@ -49,48 +53,60 @@ fn settings_payloads_and_callbacks_are_kept_and_matched() {
         db.oob_payload_by_token("k3j2h1").unwrap(),
         Some(payload.clone())
     );
-    assert_eq!(db.oob_payload(payload.id).unwrap(), Some(payload.clone()));
     assert!(
         db.add_oob_payload("k3j2h1", "oob.example.net", 6, &PayloadOrigin::default())
             .is_err()
     );
 
     let url = &settings.poll_url;
-    assert_eq!(db.oob_last_server_id(url).unwrap(), 0);
-    let matched = db
-        .add_oob_interaction(url, &callback(1, Some("k3j2h1")), 10)
-        .unwrap()
-        .unwrap();
-    assert_eq!(matched.payload_id, Some(payload.id));
-    let stray = db
-        .add_oob_interaction(url, &callback(2, Some("other")), 10)
-        .unwrap()
-        .unwrap();
-    assert_eq!(stray.payload_id, None);
-    // The same callback pulled twice is stored once.
-    assert_eq!(
-        db.add_oob_interaction(url, &callback(2, Some("other")), 11)
-            .unwrap(),
-        None
-    );
-    assert_eq!(db.oob_last_server_id(url).unwrap(), 2);
-    // Another server's ids start again.
-    assert_eq!(db.oob_last_server_id("https://other.example").unwrap(), 0);
+    assert_eq!(db.oob_cursor(url).unwrap(), None);
+    let cursor = OobCursor {
+        instance: "start-1".to_owned(),
+        last_id: 7,
+    };
+    db.set_oob_cursor(url, &cursor).unwrap();
+    assert_eq!(db.oob_cursor(url).unwrap(), Some(cursor));
 
-    let mut long = callback(3, None);
+    let OobStored::Added(matched) = db
+        .add_oob_interaction(url, &callback(1, "k3j2h1"), 10)
+        .unwrap()
+    else {
+        panic!("not stored");
+    };
+    assert_eq!(matched.payload_id, payload.id);
+    // Another engagement's callback is not kept.
+    assert_eq!(
+        db.add_oob_interaction(url, &callback(2, "other"), 10)
+            .unwrap(),
+        OobStored::NotOurs
+    );
+    // The same callback pulled twice is stored once; a new server start may
+    // reuse the id.
+    assert_eq!(
+        db.add_oob_interaction(url, &callback(1, "k3j2h1"), 11)
+            .unwrap(),
+        OobStored::Seen
+    );
+    let mut restarted = callback(1, "k3j2h1");
+    restarted.instance = "start-2".to_owned();
+    assert!(matches!(
+        db.add_oob_interaction(url, &restarted, 12).unwrap(),
+        OobStored::Added(_)
+    ));
+
+    let mut long = callback(3, "k3j2h1");
     long.detail = "é".repeat(MAX_OOB_DETAIL);
-    let kept = db.add_oob_interaction(url, &long, 12).unwrap().unwrap();
+    let OobStored::Added(kept) = db.add_oob_interaction(url, &long, 12).unwrap() else {
+        panic!("not stored");
+    };
     assert!(kept.detail.len() <= MAX_OOB_DETAIL);
     assert!(kept.detail.chars().all(|c| c == 'é'));
 
     let newest = db.oob_interactions(None, 2).unwrap();
     assert_eq!(
         newest.iter().map(|i| i.server_id).collect::<Vec<_>>(),
-        vec![3, 2]
+        vec![3, 1]
     );
     let older = db.oob_interactions(Some(newest[1].id), 10).unwrap();
-    assert_eq!(
-        older.iter().map(|i| i.server_id).collect::<Vec<_>>(),
-        vec![1]
-    );
+    assert_eq!(older.len(), 1);
 }

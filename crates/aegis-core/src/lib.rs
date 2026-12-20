@@ -379,6 +379,10 @@ impl Aegis {
                 .delete_project(id, confirm_name)
                 .map_err(from_store)
         });
+        if result.is_ok() {
+            // The callback server secret goes with the project (review F-7).
+            oob::forget_secret(inner.oob_keyring.0.clone(), id);
+        }
         self.audited("project_delete", Some(id), result)
     }
 

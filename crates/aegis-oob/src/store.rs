@@ -39,7 +39,25 @@ pub struct Interaction {
 pub struct Interactions {
     inner: Mutex<Inner>,
     cap: usize,
+    /// Random for each start of the server. Ids start again at 1 on every
+    /// start, so a client keeps its cursor per instance.
+    instance: String,
 }
+
+/// One page of the poll API's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Page {
+    pub instance: String,
+    /// The lowest id still held, 0 when none is. A client whose cursor is
+    /// below `oldest - 1` missed the callbacks in between.
+    pub oldest: u64,
+    /// More callbacks wait after this page.
+    pub more: bool,
+    pub interactions: Vec<Interaction>,
+}
+
+/// The most of one callback's `detail` a page carries.
+pub const PAGE_DETAIL: usize = 16 * 1024;
 
 #[derive(Debug)]
 struct Inner {
@@ -56,6 +74,7 @@ impl Interactions {
                 log: VecDeque::new(),
             }),
             cap: cap.max(1),
+            instance: uuid::Uuid::new_v4().simple().to_string(),
         }
     }
 
@@ -88,6 +107,41 @@ impl Interactions {
     pub fn since(&self, after: u64) -> Vec<Interaction> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner.log.iter().filter(|i| i.id > after).cloned().collect()
+    }
+
+    /// Callbacks with an id greater than `after`, oldest first: at most
+    /// `limit` of them and about `max_bytes` of detail, each detail cut to
+    /// [`PAGE_DETAIL`]. At least one is returned when any waits.
+    pub fn page(&self, after: u64, limit: usize, max_bytes: usize) -> Page {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let oldest = inner.log.front().map_or(0, |i| i.id);
+        let mut interactions = Vec::new();
+        let mut bytes = 0usize;
+        let mut more = false;
+        for entry in inner.log.iter().filter(|i| i.id > after) {
+            let mut entry = entry.clone();
+            if entry.detail.len() > PAGE_DETAIL {
+                let mut cut = PAGE_DETAIL;
+                while !entry.detail.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                entry.detail.truncate(cut);
+            }
+            let size = entry.detail.len() + entry.source.len() + 128;
+            if interactions.len() >= limit || (!interactions.is_empty() && bytes + size > max_bytes)
+            {
+                more = true;
+                break;
+            }
+            bytes += size;
+            interactions.push(entry);
+        }
+        Page {
+            instance: self.instance.clone(),
+            oldest,
+            more,
+            interactions,
+        }
     }
 
     /// The number of callbacks currently held.

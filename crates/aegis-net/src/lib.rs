@@ -46,7 +46,9 @@ use tokio::{
 pub use tokio_util::sync::CancellationToken;
 
 pub use error::NetError;
-pub use service::{EndpointError, ServiceCall, ServiceMethod, ServiceReply, check_addresses};
+pub use service::{
+    EndpointError, RefuseAddress, ServiceCall, ServiceMethod, ServiceReply, check_addresses,
+};
 
 const MAX_CONNECTIONS: usize = 20;
 /// Streams opened for the proxy and Repeater at once. A browser opens many

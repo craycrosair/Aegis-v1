@@ -122,6 +122,56 @@ before it ships in a release, at the SEC-1 bar: that the endpoint cannot be stee
 target or a third party, that scope revocation and project close stop the poll, and that the
 secret never reaches a target. The review record goes in `docs/evidence/` beside the build.
 
+## Amendment, 20 December 2026: after the independent review
+
+The independent review (`docs/evidence/reviews/ADR-0038-collaborator-review.md`, on commit
+`30d835b`) found four Medium and five Low issues and judged the client not releasable. The
+rules above are tightened as follows; each change has a regression test named in the
+acceptance tracker.
+
+- **Rule 3 is about what the poll can reach, not how the scope is written** (review F-1).
+  The poll address must be on this machine: `localhost`, `127.0.0.0/8` or `::1`. An IP
+  literal elsewhere is refused when saved; a name is allowed but every address it resolves
+  to must be loopback, checked by `service_call` on the very addresses it then dials (the new
+  `ServiceCall::refuse` hook), so a rebinding answer cannot slip between check and connect. A
+  remote `aegis-oob` is reached through an SSH tunnel to its loopback poll port, which also
+  keeps the secret off any network in clear. The host must not be named by **any** include
+  rule, whatever scheme, port or path that rule is limited to (`Scope::names_host`), and no
+  dialled address may fall in an include rule's address or range
+  (`Scope::included_addresses`, IPv4-mapped and carried IPv4 included). Excludes do not make
+  the host safe here.
+- **Rule 4 likewise ignores scheme, port and path** (review F-6): the payload domain is
+  refused when it, or any name below it, is named by an include rule (`Scope::names_below`).
+- **Rule 2 gains paging** (review F-2). The poll asks
+  `GET /interactions?after=<id>&limit=200` and the server answers one page
+  `{instance, oldest, more, interactions}` that it keeps under 192 KiB (each callback's
+  detail cut at 16 KiB), so the 256 KiB cap is never what stops polling. The client reads up
+  to ten pages a poll and leaves the rest for the next.
+- **Rule 6 gains loss reporting and a per-server position** (review F-3). The server sends a
+  random `instance` id per start and the lowest id it still holds. The client keeps a cursor
+  per poll address and instance (`oob_cursor`): a new instance says the server started again
+  and reads it from the start; a gap between the cursor and `oldest` says how many callbacks
+  were dropped unread. Both reach the operator as poll warnings.
+- **Rule 6 keeps only this project's callbacks** (review F-4). A callback is stored only when
+  its token is a payload this project handed out; the rest are counted (`ignored`) and not
+  kept, so one server shared by several projects does not copy one project's callbacks into
+  another. A project keeps at most 100 000 callbacks and says so when full (review F-9).
+- **Rule 7 is completed** (review F-7): the secret is visible ASCII of 1 to 512 bytes; an
+  empty secret removes it from the keyring ("Forget secret"); deleting the project removes it
+  too; a locked or missing keyring is reported on the settings screen. The server takes the
+  secret only from the `x-aegis-secret` header and compares it in constant time (review
+  F-10).
+- **Display** (review F-8): callback text and WebSocket message text show control, bidi and
+  zero-width characters as visible `\u{…}` escapes.
+
+Residual, recorded in `docs/security/KNOWN_GAPS.md`: a poll already in flight (at most 5 s)
+is not cancelled when the scope changes; it was checked against the scope read just before
+it was sent. The secret is copied into the request header as an ordinary string, so it is not
+zeroed from memory after the call.
+
+The client stays not-for-release until a fresh independent review of these fixes is
+recorded.
+
 ## History
 
 On 14 December 2026 the overnight build left this ADR Proposed, because a change to the
