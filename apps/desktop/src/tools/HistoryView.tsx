@@ -569,15 +569,31 @@ function sendToItems(
       },
     });
   }
-  const rowTargets: Array<[string, string, ((row: HistoryRow) => void) | undefined]> = [
+  return [...items, ...rowSendItems(props, view.row, "")];
+}
+
+/** The tools that take a whole exchange by its history row. */
+function rowSendItems(
+  props: {
+    onSendToAccess?: (row: HistoryRow) => void;
+    onSendToIntruder?: (row: HistoryRow) => void;
+    onSendToScanner?: (row: HistoryRow) => void;
+    onSendToSequencer?: (row: HistoryRow) => void;
+    onSendToOrganizer?: (row: HistoryRow) => void;
+  },
+  row: HistoryRow,
+  prefix: string,
+): MenuItem[] {
+  const targets: Array<[string, string, ((row: HistoryRow) => void) | undefined]> = [
     ["intruder", "Intruder", props.onSendToIntruder],
     ["access", "Access", props.onSendToAccess],
     ["sequencer", "Sequencer", props.onSendToSequencer],
     ["scanner", "Scanner", props.onSendToScanner],
     ["organizer", "Organizer", props.onSendToOrganizer],
   ];
-  for (const [id, label, send] of rowTargets) {
-    if (send !== undefined) items.push({ id, label, onSelect: () => send(view.row) });
+  const items: MenuItem[] = [];
+  for (const [id, label, send] of targets) {
+    if (send !== undefined) items.push({ id, label: prefix + label, onSelect: () => send(row) });
   }
   return items;
 }
@@ -840,12 +856,12 @@ export function HistoryView(props: {
     setQuery(build(NO_FILTERS) as HistoryQuery);
   };
 
-  const sendToRepeater = async () => {
-    if (detail === null) return;
+  const sendToRepeater = async (exchangeId: number | undefined = detail?.row.id) => {
+    if (exchangeId === undefined) return;
     setSending(true);
     setError(null);
     try {
-      const tab = await repeaterFromExchange(projectId, detail.row.id);
+      const tab = await repeaterFromExchange(projectId, exchangeId);
       if (mounted.current) props.onSendToRepeater(tab);
     } catch (err: unknown) {
       if (mounted.current) setError(formatError(err));
@@ -1069,6 +1085,16 @@ export function HistoryView(props: {
                 selectedId={selected === null ? null : String(selected)}
                 onSelect={(id) => setSelected(Number(id))}
                 onNearEnd={loadMore}
+                rowMenu={(row) => [
+                  {
+                    id: "repeater",
+                    label: "Send to Repeater",
+                    disabled: sending,
+                    disabledReason: "A send to Repeater is already running.",
+                    onSelect: () => void sendToRepeater(row.id),
+                  },
+                  ...rowSendItems(props, row, "Send to "),
+                ]}
                 empty={
                   loading ? undefined : (
                     <EmptyState

@@ -391,6 +391,29 @@ describe("HistoryView", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(tab));
   });
 
+  it("sends a row from its context menu, by keyboard, without opening it first", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null });
+    vi.mocked(historyExchange).mockResolvedValue(VIEW);
+    const onSend = vi.fn();
+    const onIntruder = vi.fn();
+    render(<HistoryView projectId="p1" onSendToRepeater={onSend} onSendToIntruder={onIntruder} />);
+    await screen.findByText("/item/3");
+    const table = screen.getByRole("region", { name: "Captured exchanges" });
+    table.focus();
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    fireEvent.keyDown(table, { key: "F10", shiftKey: true });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Send to Intruder" }));
+    expect(onIntruder).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
+
+    const tab = { id: 6, position: 0, title: "GET", scheme: "https" as const, host: "shop.example.test", port: 443, version: "http1" as const, request: "GET / HTTP/1.1\r\n\r\n", update_length: false, last_exchange: null };
+    vi.mocked(repeaterFromExchange).mockResolvedValue(tab);
+    fireEvent.keyDown(table, { key: "ContextMenu" });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Enter" });
+    await waitFor(() => expect(repeaterFromExchange).toHaveBeenCalledWith("p1", 2));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(tab));
+  });
+
   it("saves a comment, highlight and tags, and shows them in the list", async () => {
     setup();
     fireEvent.click(await screen.findByText("/item/3"));

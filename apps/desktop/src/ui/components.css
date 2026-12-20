@@ -23,6 +23,14 @@
   z-index: 40;
 }
 
+/* A row's menu (Shift+F10, the Menu key or right-click), placed at a point. */
+.menu-context {
+  margin: 0;
+  max-width: 240px;
+  position: fixed;
+  right: auto;
+}
+
 .menu-item {
   align-items: center;
   border-radius: var(--radius-sm);

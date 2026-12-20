@@ -13,13 +13,14 @@ export type ShortcutId =
   | "settings"
   | "back"
   | "sheet"
-  | "close";
+  | "close"
+  | "rowmenu";
 
 export interface Shortcut {
   id: ShortcutId;
   keys: string[];
   label: string;
-  group: "Navigation" | "Panels" | "Help";
+  group: "Navigation" | "Panels" | "Tables" | "Help";
   /** Works while typing in a text field. */
   inFields?: boolean;
 }
@@ -31,6 +32,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "back", keys: ["Alt ←"], label: "Go back to the previous tool", group: "Navigation" },
   { id: "kiro", keys: ["Ctrl L"], label: "Open or close Kiro", group: "Panels", inFields: true },
   { id: "close", keys: ["Esc"], label: "Close the open dialog, menu or panel", group: "Panels", inFields: true },
+  { id: "rowmenu", keys: ["Shift F10", "Menu"], label: "Actions for the selected row (HTTP history, Logger)", group: "Tables" },
   { id: "sheet", keys: ["Ctrl /", "F1"], label: "Show keyboard shortcuts", group: "Help", inFields: true },
 ];
 
@@ -91,7 +93,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
       if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
     };
   }, []);
-  const groups = ["Navigation", "Panels", "Help"] as const;
+  const groups = ["Navigation", "Panels", "Tables", "Help"] as const;
   return (
     <div
       className="palette-backdrop"

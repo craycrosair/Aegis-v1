@@ -10,6 +10,7 @@ import { agentBridgeStatus, appInfo } from "../api";
 import { CommandPalette } from "./CommandPalette";
 import { KiroResize } from "./KiroResize";
 import { MenuButton } from "./Menu";
+import { VirtualTable } from "../tools/VirtualTable";
 import {
   DEFAULT_PREFERENCES,
   KIRO_WIDTH_MAX,
@@ -175,6 +176,71 @@ describe("MenuButton", () => {
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("row context menu", () => {
+  type Row = { id: number; path: string };
+  const rows: Row[] = [
+    { id: 1, path: "/a" },
+    { id: 2, path: "/b" },
+  ];
+
+  function Table(props: { ran: string[]; selected: string[] }) {
+    return (
+      <VirtualTable<Row>
+        label="Captured exchanges"
+        columns={[{ key: "path", header: "Path", render: (r) => r.path }]}
+        rows={rows}
+        rowId={(r) => String(r.id)}
+        selectedId={props.selected.at(-1) ?? null}
+        onSelect={(id) => props.selected.push(id)}
+        rowMenu={(r) => [
+          { id: "rep", label: "Send to Repeater", onSelect: () => props.ran.push(`rep:${r.id}`) },
+          { id: "off", label: "Send to Nowhere", disabled: true, disabledReason: "No", onSelect: () => props.ran.push("off") },
+          { id: "int", label: "Send to Intruder", onSelect: () => props.ran.push(`int:${r.id}`) },
+        ]}
+      />
+    );
+  }
+
+  it("opens with Shift+F10 on the selected row, runs an item and returns focus to the table", () => {
+    const ran: string[] = [];
+    const selected: string[] = ["2"];
+    render(<Table ran={ran} selected={selected} />);
+    const table = screen.getByRole("region", { name: "Captured exchanges" });
+    table.focus();
+    fireEvent.keyDown(table, { key: "F10", shiftKey: true });
+    const menu = screen.getByRole("menu", { name: /Actions for the selected row/ });
+    expect(document.activeElement?.textContent).toBe("Send to Repeater");
+    // Down skips the disabled item; the table behind does not move.
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Send to Intruder");
+    expect(selected).toEqual(["2"]);
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(ran).toEqual(["int:2"]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(table);
+  });
+
+  it("opens from the Menu key and a right-click, and Escape closes without running anything", () => {
+    const ran: string[] = [];
+    const selected: string[] = [];
+    render(<Table ran={ran} selected={selected} />);
+    const table = screen.getByRole("region", { name: "Captured exchanges" });
+    table.focus();
+    // No selection yet: the Menu key selects the first row.
+    fireEvent.keyDown(table, { key: "ContextMenu" });
+    expect(selected).toEqual(["1"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(table);
+
+    const second = screen.getByText("/b").closest("tr") as HTMLElement;
+    fireEvent.contextMenu(second, { clientX: 40, clientY: 50 });
+    expect(selected.at(-1)).toBe("2");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Send to Repeater" }));
+    expect(ran).toEqual(["rep:2"]);
   });
 });
 
