@@ -1148,6 +1148,68 @@ pub(crate) async fn history_export_save(
     write_export(path, text).await.map(Some)
 }
 
+async fn ask_open_path(
+    app: &tauri::AppHandle,
+    filter: (&'static str, &'static [&'static str]),
+) -> Result<Option<std::path::PathBuf>, AegisError> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let chosen = rfd::FileDialog::new()
+            .set_title("Open project archive")
+            .add_filter(filter.0, filter.1)
+            .pick_file();
+        let _ = tx.send(chosen);
+    })
+    .map_err(|_| save_error(ErrorCode::Internal, "the open dialog could not open"))?;
+    rx.await
+        .map_err(|_| save_error(ErrorCode::Internal, "the open dialog closed unexpectedly"))
+}
+
+/// Seals the project into an encrypted archive (ADR-0041) at a place the
+/// operator chooses. Returns the path written, or `None` when cancelled.
+#[tauri::command]
+pub(crate) async fn project_export_archive(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    passphrase: String,
+) -> Result<Option<String>, AegisError> {
+    let passphrase = aegis_core::Zeroizing::new(passphrase);
+    let name = aegis.project_detail(&id)?.project.name;
+    let file_name = format!("{}.{}", file_slug(&name), aegis_core::ARCHIVE_EXTENSION);
+    let Some(path) = ask_save_path(
+        &app,
+        file_name,
+        ("Aegis project archive", &[aegis_core::ARCHIVE_EXTENSION]),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    aegis.project_export(&id, path.clone(), passphrase).await?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Adds the project in an encrypted archive the operator chooses as a new
+/// project (ADR-0041). Returns `None` when cancelled.
+#[tauri::command]
+pub(crate) async fn project_import_archive(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    passphrase: String,
+) -> Result<Option<Project>, AegisError> {
+    let passphrase = aegis_core::Zeroizing::new(passphrase);
+    let Some(path) = ask_open_path(
+        &app,
+        ("Aegis project archive", &[aegis_core::ARCHIVE_EXTENSION]),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    aegis.project_import(path, passphrase).await.map(Some)
+}
+
 /// The project's summary (name, settings, scope and how many exchanges are
 /// recorded), read without reopening it, so a running proxy keeps its handle.
 #[tauri::command]

@@ -24,7 +24,7 @@ use crate::{
     project_db::ProjectDb,
 };
 
-const MAX_PROJECT_NAME_CHARS: usize = 100;
+pub(crate) const MAX_PROJECT_NAME_CHARS: usize = 100;
 
 /// Actor recorded in the application audit log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +200,7 @@ impl Store {
         run_check_pragma(&conn, "PRAGMA quick_check")?;
         verify_audit_log_conn(&conn, root)?;
         finish_deletions(&conn, &projects_dir)?;
+        crate::archive::clear_staging(&projects_dir)?;
 
         Ok(Self {
             _lock: lock,
@@ -209,7 +210,11 @@ impl Store {
         })
     }
 
-    fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+    pub(crate) fn projects_dir(&self) -> &Path {
+        &self.projects_dir
+    }
+
+    pub(crate) fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
         self.conn.lock().map_err(|_| StoreError::Database)
     }
 
@@ -541,7 +546,7 @@ fn verify_project_row(conn: &Connection, expected_id: &ProjectId) -> Result<(), 
     Ok(())
 }
 
-fn validate_project_name(name: &str) -> Result<String, StoreError> {
+pub(crate) fn validate_project_name(name: &str) -> Result<String, StoreError> {
     let trimmed = name.trim();
     let count = trimmed.chars().count();
     if count == 0 || count > MAX_PROJECT_NAME_CHARS || trimmed.chars().any(char::is_control) {

@@ -38,6 +38,8 @@
     "allow-history-tags",
     "allow-ws-messages",
     "allow-history-export-save",
+    "allow-project-export-archive",
+    "allow-project-import-archive",
     "allow-scan-report-save",
     "allow-project-summary",
     "allow-window-theme",

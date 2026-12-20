@@ -15,7 +15,7 @@ use crate::error::{StoreError, map_sqlite_err};
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) const APP_SCHEMA_VERSION: i32 = 2;
-pub(crate) const PROJECT_SCHEMA_VERSION: i32 = 13;
+pub const PROJECT_SCHEMA_VERSION: i32 = 13;
 
 pub(crate) const APP_MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/app_0001.sql")),

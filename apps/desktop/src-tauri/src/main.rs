@@ -112,6 +112,8 @@ fn main() -> ExitCode {
             commands::history_tags,
             commands::ws_messages,
             commands::history_export_save,
+            commands::project_export_archive,
+            commands::project_import_archive,
             commands::scan_report_save,
             commands::project_summary,
             commands::window_theme,

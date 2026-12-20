@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
+import { ProjectArchive } from "./ProjectArchive";
 
 interface ProjectsViewProps {
   projectsState: LoadState<Project[]>;
@@ -13,6 +14,7 @@ interface ProjectsViewProps {
   onOpen: (id: ProjectId) => Promise<void>;
   onRestore: (id: ProjectId) => Promise<void>;
   onDelete: (id: ProjectId, confirmName: string) => Promise<void>;
+  onImported: (project: Project) => void;
 }
 
 export function ProjectsView({
@@ -23,6 +25,7 @@ export function ProjectsView({
   onOpen,
   onRestore,
   onDelete,
+  onImported,
 }: ProjectsViewProps) {
   const mountedRef = useRef(true);
 
@@ -321,6 +324,14 @@ export function ProjectsView({
             </div>
           ))}
       </section>
+
+      {projectsState.status === "ready" && (
+        <ProjectArchive
+          projects={projectsState.data}
+          currentProjectId={currentProjectId}
+          onImported={onImported}
+        />
+      )}
     </div>
   );
 }

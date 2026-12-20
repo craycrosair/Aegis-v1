@@ -12,16 +12,22 @@
 //! This crate never installs trust anywhere. The dedicated browser profiles
 //! that trust the CA belong to the browser launcher.
 
+mod archive;
 mod authority;
 mod keyring;
 mod seal;
 mod store;
 
+pub use archive::{
+    ARCHIVE_MAGIC, ArchiveError, FRAME as ARCHIVE_FRAME, MAX_MANIFEST, open_archive, seal_archive,
+};
 pub use authority::{CertificateAuthority, Leaf, LeafName};
 pub use keyring::{
     CallbackKeyring, Keyring, KeyringError, MemoryKeyring, ProviderKeyring, SecretServiceKeyring,
 };
 pub use store::{CaInfo, CaStore, MIN_PASSPHRASE_CHARS, Protection};
+/// Secrets passed to this crate's functions are held in this wrapper.
+pub use zeroize::Zeroizing;
 
 /// Why a CA operation failed. Messages hold no key material.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

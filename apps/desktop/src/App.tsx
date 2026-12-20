@@ -530,6 +530,14 @@ function AppShell({ initial }: AppProps) {
     );
   }, []);
 
+  const handleImportedProject = useCallback((imported: Project) => {
+    setProjectsState((prev) =>
+      prev.status === "ready"
+        ? { status: "ready", data: sortProjects([...prev.data.filter((p) => p.id !== imported.id), imported]) }
+        : { status: "ready", data: [imported] },
+    );
+  }, []);
+
   const handleOnboardingCreate = useCallback(
     async (name: string): Promise<ProjectId> => {
       const created = await projectCreate(name);
@@ -1320,6 +1328,7 @@ function AppShell({ initial }: AppProps) {
             onOpen={(id) => openAndRestore(id, "target")}
             onRestore={(id) => handleArchiveProject(id, false)}
             onDelete={handleDeleteProject}
+            onImported={handleImportedProject}
           />
         );
       case "settings":

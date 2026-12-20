@@ -7,6 +7,7 @@
 
 mod access;
 mod ai;
+mod archive;
 mod browsers;
 mod capture;
 mod crawl;
@@ -46,6 +47,8 @@ use aegis_model::{
 use aegis_scope::{Destination, Host, Scope, validate_rule};
 use aegis_store::{AuditActor, AuditEvent, AuditOutcome, ProjectDb, Store, StoreError};
 
+pub use aegis_ca::Zeroizing;
+pub use archive::ARCHIVE_EXTENSION;
 pub use policy::ProjectPolicy;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

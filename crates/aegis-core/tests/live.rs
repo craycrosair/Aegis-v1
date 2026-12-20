@@ -3033,3 +3033,68 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
     assert!(finding.detail.contains("`url`"), "{}", finding.detail);
     assert!(!findings.iter().any(|f| f.kind == "command-injection-oob"));
 }
+
+/// ADR-0041: a project exported to an encrypted archive comes back as a new
+/// project with its data; a wrong passphrase or a damaged file creates
+/// nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_closed() {
+    use aegis_ca::Zeroizing;
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("acme").unwrap().id;
+    aegis.add_rule(&id, &lab("app.acme.test")).unwrap();
+    let pass = || Zeroizing::new("correct horse battery".to_owned());
+    let file = out.path().join("acme.aegis-project");
+
+    assert_eq!(
+        aegis
+            .project_export(&id, file.clone(), Zeroizing::new("short".to_owned()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    aegis
+        .project_export(&id, file.clone(), pass())
+        .await
+        .unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"AEGISAR1"));
+    // Sealed: the scope rule's host is not readable in the file.
+    assert!(!bytes.windows(13).any(|w| w == b"app.acme.test"));
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // Nothing but the archive is left beside it.
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1);
+
+    let before = aegis.projects().unwrap().len();
+    let wrong = aegis
+        .project_import(
+            file.clone(),
+            Zeroizing::new("wrong horse battery".to_owned()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(wrong.code, ErrorCode::InvalidInput);
+    assert!(wrong.message.contains("passphrase"), "{}", wrong.message);
+    let mut damaged = bytes.clone();
+    let at = damaged.len() - 30;
+    damaged[at] ^= 0x40;
+    let damaged_file = out.path().join("damaged.aegis-project");
+    std::fs::write(&damaged_file, &damaged).unwrap();
+    assert!(aegis.project_import(damaged_file, pass()).await.is_err());
+    assert_eq!(aegis.projects().unwrap().len(), before);
+
+    let imported = aegis.project_import(file, pass()).await.unwrap();
+    assert_ne!(imported.id, id);
+    assert_eq!(imported.name, "acme (2)");
+    let detail = aegis.project_detail(&imported.id).unwrap();
+    assert_eq!(detail.rules.len(), 1);
+    assert_eq!(detail.rules[0].rule.host, "app.acme.test");
+    assert_eq!(aegis.projects().unwrap().len(), before + 1);
+}

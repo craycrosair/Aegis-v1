@@ -76,6 +76,22 @@ export function projectLastOpened(): Promise<ProjectId | null> {
   return invoke<ProjectId | null>("project_last_opened");
 }
 
+
+/**
+ * Seals a project into an encrypted archive (ADR-0041) at a place chosen in
+ * the save dialog. Resolves to the path written, or null when cancelled.
+ */
+export function projectExportArchive(id: ProjectId, passphrase: string): Promise<string | null> {
+  return invoke<string | null>("project_export_archive", { id, passphrase });
+}
+
+/**
+ * Adds the project in an encrypted archive chosen in the open dialog as a
+ * new project. Resolves to it, or null when cancelled.
+ */
+export function projectImportArchive(passphrase: string): Promise<Project | null> {
+  return invoke<Project | null>("project_import_archive", { passphrase });
+}
 export function projectCreate(name: string): Promise<Project> {
   return invoke<Project>("project_create", { name });
 }

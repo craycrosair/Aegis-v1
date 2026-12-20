@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{
     fmt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
 
@@ -267,6 +267,10 @@ impl ProjectDb {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
         }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     #[must_use]
