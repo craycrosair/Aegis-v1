@@ -368,6 +368,18 @@ impl ProjectDb {
         Ok(())
     }
 
+    /// One exchange's history row, without reading its messages or bodies.
+    pub fn exchange_entry(&self, id: i64) -> Result<HistoryEntry, StoreError> {
+        let reader = self.lock_reader()?;
+        let sql = format!("SELECT {HISTORY_COLUMNS} FROM exchange e WHERE e.id = ?1");
+        let raw = reader
+            .query_row(&sql, [id], RawHistoryRow::from_row)
+            .optional()
+            .map_err(map_sqlite_err)?
+            .ok_or(StoreError::NotFound)?;
+        raw.into_history_entry()
+    }
+
     /// Everything stored for one exchange.
     pub fn exchange_detail(&self, id: i64) -> Result<ExchangeDetail, StoreError> {
         let reader = self.lock_reader()?;

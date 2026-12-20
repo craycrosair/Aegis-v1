@@ -100,6 +100,12 @@ fn attempt_first_then_completed_with_bodies() {
         .unwrap();
     let done = db.exchange_detail(id).unwrap();
     assert_eq!(done.entry.status, Some(200));
+    // The row alone, without its bodies, reads the same.
+    assert_eq!(db.exchange_entry(id).unwrap(), done.entry);
+    assert!(matches!(
+        db.exchange_entry(id + 1000),
+        Err(aegis_store::StoreError::NotFound)
+    ));
     assert_eq!(done.entry.duration_ms, Some(12));
     let body = done.response_body.unwrap();
     assert_eq!(body.data, big);

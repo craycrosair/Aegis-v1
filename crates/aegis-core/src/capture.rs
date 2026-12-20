@@ -77,25 +77,22 @@ impl Recorder for StoreRecorder {
                 .cloned();
             db.complete_exchange(id, &captured_response(response))?;
             if let Some(head) = set_cookie_head
-                && let Ok(detail) = db.exchange_detail(id)
-                && detail.entry.source == ExchangeSource::Proxy
-                && detail.entry.in_scope
+                && let Ok(entry) = db.exchange_entry(id)
+                && entry.source == ExchangeSource::Proxy
+                && entry.in_scope
                 && let Ok(rules) = db.session_rules()
                 && rules.iter().any(|r| {
                     r.enabled
                         && r.use_cookie_jar
-                        && aegis_proxy::session::rule_matches_host(
-                            &r.host_pattern,
-                            &detail.entry.host,
-                        )
+                        && aegis_proxy::session::rule_matches_host(&r.host_pattern, &entry.host)
                 })
             {
                 crate::session::record_set_cookies(
                     db,
                     &head,
-                    detail.entry.scheme,
-                    &detail.entry.host,
-                    &detail.entry.path,
+                    entry.scheme,
+                    &entry.host,
+                    &entry.path,
                 );
             }
             Ok(())

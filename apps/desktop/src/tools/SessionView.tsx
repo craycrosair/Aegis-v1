@@ -36,7 +36,7 @@ const SESSION_TABS: Array<{ id: SessionTab; label: string }> = [
   { id: "cookies", label: "Cookie jar" },
 ];
 
-const EXTRACTOR_PLACEHOLDERS: Record<MacroExtractSource, string> = {
+const EXTRACTOR_HINTS: Record<MacroExtractSource, string> = {
   input_field: "csrf_token",
   header: "X-CSRF-Token",
   body_regex: 'name="csrf"\\s+value="([^"]+)"',
@@ -993,7 +993,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
                             className="text-input mono"
                             aria-label={`Step ${sIdx + 1} extractor ${eIdx + 1} pattern`}
                             value={ex.pattern}
-                            placeholder={EXTRACTOR_PLACEHOLDERS[ex.source]}
+                            placeholder={EXTRACTOR_HINTS[ex.source]}
                             spellCheck={false}
                             onChange={(e) => {
                               const steps = [...macroDraft.steps];
