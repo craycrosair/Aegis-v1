@@ -254,7 +254,7 @@ pub async fn open(
             .open(policy, &prepared.destination, Alpn::Http1, &cancel)
             .await
             .map_err(|e| e.to_string())?;
-        let remote = opened.connected.ip().to_string();
+        let remote = (opened.connected.ip().to_string(), opened.upstream.clone());
         let mut stream = opened.stream;
         stream
             .write_all(&prepared.wire)
@@ -315,7 +315,8 @@ pub async fn open(
             exchange_id,
             RecordedResponse {
                 duration_ms: Some(duration_ms),
-                remote_ip: Some(remote),
+                remote_ip: Some(remote.0),
+                upstream: remote.1,
                 http_version: Some("HTTP/1.1".to_owned()),
                 status: Some(head.status),
                 head: Some(head.raw.clone()),

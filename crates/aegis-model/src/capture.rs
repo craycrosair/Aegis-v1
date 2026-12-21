@@ -162,6 +162,9 @@ pub struct HistoryRow {
     pub host: String,
     pub port: u16,
     pub remote_ip: Option<String>,
+    /// The upstream proxy that carried it, by name; absent for a direct
+    /// connection (ADR-0044).
+    pub upstream: Option<String>,
     pub http_version: String,
     pub method: String,
     pub path: String,

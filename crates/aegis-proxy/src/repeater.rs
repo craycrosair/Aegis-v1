@@ -373,7 +373,7 @@ pub async fn send_as(
             .open(policy, &prepared.destination, alpn, cancel)
             .await
             .map_err(|e| describe(&e))?;
-        let remote = opened.connected.ip().to_string();
+        let remote = (opened.connected.ip().to_string(), opened.upstream.clone());
         let result = match &prepared.h2 {
             None => send_h1(opened.stream, &prepared).await,
             Some(h2) => {
@@ -401,7 +401,8 @@ pub async fn send_as(
     let recorded = match &outcome {
         Ok((got, remote)) => RecordedResponse {
             duration_ms: Some(duration_ms),
-            remote_ip: Some(remote.clone()),
+            remote_ip: Some(remote.0.clone()),
+            upstream: remote.1.clone(),
             http_version: Some(got.received.http_version.clone()),
             status: Some(got.received.status),
             mime: mime_of(got.content_type.as_deref()),

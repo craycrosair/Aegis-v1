@@ -53,6 +53,7 @@ pub(crate) async fn serve<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let connected = opened.connected;
+    let via = opened.upstream.clone();
     let upstream = h2::client::Builder::new()
         .max_header_list_size(MAX_HEADER_LIST)
         .initial_window_size(STREAM_WINDOW)
@@ -88,6 +89,7 @@ pub(crate) async fn serve<S>(
                         shared: shared.clone(),
                         origin: origin.clone(),
                         connected,
+                        via: via.clone(),
                         sender: sender.clone(),
                         cancel: cancel.clone(),
                         held_ms: crate::record::HoldClock::default(),
@@ -105,6 +107,8 @@ struct Stream {
     shared: Arc<Shared>,
     origin: Destination,
     connected: SocketAddr,
+    /// The upstream proxy the connection goes through (ADR-0044).
+    via: Option<String>,
     sender: SendRequest<Bytes>,
     cancel: CancellationToken,
     /// Time this stream's exchange waited in Intercept for the operator.
@@ -516,6 +520,7 @@ impl Stream {
         let response_head = edit::h2_response_text(&rparts, &[]);
         let mut recorded = RecordedResponse {
             remote_ip: Some(self.connected.ip().to_string()),
+            upstream: self.via.clone(),
             http_version: Some("HTTP/2".to_owned()),
             status: Some(rparts.status.as_u16()),
             mime: mime_of(

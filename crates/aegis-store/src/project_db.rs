@@ -26,10 +26,10 @@ pub(crate) const HISTORY_COLUMNS: &str = "e.id, coalesce(e.tool, e.source), e.re
     e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error, e.note, \
     (e.original_request IS NOT NULL OR e.original_response IS NOT NULL), e.comment, e.highlight, \
     (SELECT group_concat(tag, char(31)) FROM \
-        (SELECT tag FROM exchange_tag WHERE exchange_id = e.id ORDER BY tag)), e.hold_ms";
+        (SELECT tag FROM exchange_tag WHERE exchange_id = e.id ORDER BY tag)), e.hold_ms, e.upstream";
 
 /// Columns in [`HISTORY_COLUMNS`]; a query that selects more reads them from here on.
-pub(crate) const HISTORY_COLUMN_COUNT: usize = 24;
+pub(crate) const HISTORY_COLUMN_COUNT: usize = 25;
 
 /// Origin of a recorded HTTP exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +229,8 @@ pub struct HistoryEntry {
     pub tags: Vec<String>,
     /// Time held in Intercept for the operator, part of `duration_ms`.
     pub hold_ms: Option<i64>,
+    /// The upstream proxy that carried it, by name (ADR-0044).
+    pub upstream: Option<String>,
 }
 
 /// A page of history entries plus an optional cursor for the next page.
@@ -980,6 +982,7 @@ pub(crate) struct RawHistoryRow {
     highlight: Option<String>,
     tags: Option<String>,
     hold_ms: Option<i64>,
+    upstream: Option<String>,
 }
 
 impl RawHistoryRow {
@@ -1009,6 +1012,7 @@ impl RawHistoryRow {
             highlight: row.get(21)?,
             tags: row.get(22)?,
             hold_ms: row.get(23)?,
+            upstream: row.get(24)?,
         })
     }
 
@@ -1060,6 +1064,7 @@ impl RawHistoryRow {
                 .map(|t| t.split('\u{1f}').map(str::to_owned).collect())
                 .unwrap_or_default(),
             hold_ms: self.hold_ms,
+            upstream: self.upstream,
         })
     }
 }

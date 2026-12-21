@@ -407,10 +407,12 @@ async fn raw(
         }
     };
     let remote = opened.connected.ip().to_string();
+    let via = opened.upstream.clone();
     let (up, down) = tunnel::bridge(browser, opened.stream, cancel).await;
     let mut response = failed(String::new(), started);
     response.error = None;
     response.remote_ip = Some(remote);
+    response.upstream = via;
     response.note = Some(format!("{note}; {up} bytes sent, {down} bytes received"));
     if let Err(e) = shared.recorder.complete(id, response).await {
         shared.report(e.to_string());
