@@ -328,7 +328,10 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
           </Hint>
           <SplitPane
             direction="row"
+            id="intercept.queue"
             initial={38}
+            min={20}
+            max={70}
             label="Resize the held list"
             a={
               <div className="panel">

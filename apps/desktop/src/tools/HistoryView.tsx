@@ -28,6 +28,7 @@ import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
+import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
@@ -1075,7 +1076,9 @@ export function HistoryView(props: {
       )}
       <div className="ws-body">
         <SplitPane
-          direction="column"
+          direction="auto"
+          rowFrom={SIDE_BY_SIDE.masterDetail}
+          id={logger ? "logger.detail" : "history.detail"}
           initial={50}
           label="Resize the history table"
           a={
@@ -1122,12 +1125,11 @@ export function HistoryView(props: {
             </div>
           }
           b={
-            detail === null ? (
+            // With nothing selected the table takes the whole pane.
+            selected === null ? null : detail === null ? (
               <div className="panel">
-                <p className="muted panel-pad">
-                  {selected === null
-                    ? "Select an exchange to see it."
-                    : "Loading…"}
+                <p className="muted panel-pad" role="status">
+                  Loading the exchange…
                 </p>
               </div>
             ) : (

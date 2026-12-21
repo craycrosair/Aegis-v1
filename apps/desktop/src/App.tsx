@@ -46,6 +46,7 @@ import { ruleUrl } from "./ui/target";
 import {
   projectNav,
   rememberProjectNav,
+  resetLayout,
   setPreference,
   usePreferences,
 } from "./ui/preferences";
@@ -88,6 +89,7 @@ import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
+import { layoutFor } from "./ui/layout";
 import { StartView } from "./views/StartView";
 
 export type ViewId = ToolView | "setup";
@@ -1041,6 +1043,20 @@ function AppShell({ initial }: AppProps) {
       section: "Actions",
       keywords: "hints help beginner guided",
     },
+    {
+      id: "action:layout",
+      label: "Reset layout",
+      icon: "sidebar",
+      section: "Actions",
+      keywords: "panels splitters sizes columns widths default restore",
+    },
+    {
+      id: "action:rail",
+      label: prefs.railCollapsed ? "Show tool names" : "Show tool icons only",
+      icon: "sidebar",
+      section: "Actions",
+      keywords: "rail sidebar collapse expand tool bar",
+    },
     ...activeProjects.map((p) => ({
       id: `project:${p.id}`,
       label: p.name,
@@ -1134,6 +1150,10 @@ function AppShell({ initial }: AppProps) {
         else if (value === "density")
           setPreference("density", prefs.density === "compact" ? "comfortable" : "compact");
         else if (value === "guidance") setPreference("guidance", !prefs.guidance);
+        else if (value === "layout") {
+          resetLayout();
+          notify("ok", "Panel sizes and table columns are back to their defaults.");
+        } else if (value === "rail") setPreference("railCollapsed", !prefs.railCollapsed);
         return;
     }
   };
@@ -1500,7 +1520,11 @@ function AppShell({ initial }: AppProps) {
       : "Kiro (Ctrl+L)";
 
   return (
-    <div className="app-shell" data-kiro={kiroOpen ? "open" : "closed"}>
+    <div
+      className="app-shell"
+      data-kiro={kiroOpen ? "open" : "closed"}
+      data-rail={prefs.railCollapsed ? "icons" : "labels"}
+    >
       <header className="topbar">
         <div className="brand">
           <KiroMascot mood="idle" size={26} />
@@ -1631,7 +1655,8 @@ function AppShell({ initial }: AppProps) {
         </div>
       </header>
 
-      <nav className="tabbar" aria-label="Tools">
+      <div className="rail">
+      <nav className="rail-tools" aria-label="Tools" aria-orientation="vertical">
         {tools.map((tab, index) => (
           <Fragment key={tab.view}>
             {tab.group === true && (
@@ -1663,8 +1688,9 @@ function AppShell({ initial }: AppProps) {
                 const enabled = tools.filter((t) => !t.disabled);
                 const at = enabled.findIndex((t) => t.view === tab.view);
                 let next: (typeof tools)[number] | undefined;
-                if (e.key === "ArrowRight") next = enabled[(at + 1) % enabled.length];
-                else if (e.key === "ArrowLeft") next = enabled[(at - 1 + enabled.length) % enabled.length];
+                if (e.key === "ArrowDown" || e.key === "ArrowRight") next = enabled[(at + 1) % enabled.length];
+                else if (e.key === "ArrowUp" || e.key === "ArrowLeft")
+                  next = enabled[(at - 1 + enabled.length) % enabled.length];
                 else if (e.key === "Home") next = enabled[0];
                 else if (e.key === "End") next = enabled[enabled.length - 1];
                 else return;
@@ -1681,11 +1707,25 @@ function AppShell({ initial }: AppProps) {
           </Fragment>
         ))}
       </nav>
+        <div className="rail-foot">
+          <button
+            type="button"
+            className="tool-tab"
+            aria-pressed={prefs.railCollapsed}
+            title={prefs.railCollapsed ? "Show tool names" : "Show icons only"}
+            onClick={() => setPreference("railCollapsed", !prefs.railCollapsed)}
+          >
+            <Icon name="sidebar" />
+            <span className="nav-text">{prefs.railCollapsed ? "Show tool names" : "Icons only"}</span>
+          </button>
+        </div>
+      </div>
 
       <main
         ref={mainRef}
         tabIndex={-1}
         className="main-pane"
+        data-layout={layoutFor(activeView, activeView === "proxy" ? proxyTab : activeView === "target" ? targetTab : undefined)}
         data-ws={workspace || proxyLayout ? "true" : undefined}
       >
         {startupError !== null && (

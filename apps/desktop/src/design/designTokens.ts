@@ -35,7 +35,8 @@ function declarations(body: string): Array<[string, string]> {
 }
 
 /**
- * One CSS value as a token. A lone `var(--x)` becomes an alias to `x` in
+ * One CSS value as a token. A value that only names another custom property
+ * becomes an alias to it in
  * `aliasGroup`; anything the format has no type for (shadows, translucent
  * fills that mix in another token) stays a plain CSS string.
  */

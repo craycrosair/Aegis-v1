@@ -17,6 +17,7 @@ import { formatBytes, parsePort, restoreLineEndings } from "./text";
 import { EnvironmentsPanel } from "./EnvironmentsPanel";
 import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
+import { SIDE_BY_SIDE } from "../ui/layout";
 
 const SAVE_DELAY_MS = 800;
 
@@ -574,7 +575,9 @@ export function RepeaterView(props: {
             <p className="field-hint ws-alert">The port must be a number from 1 to 65535.</p>
           )}
           <SplitPane
-            direction="row"
+            direction="auto"
+            rowFrom={SIDE_BY_SIDE.editorPair}
+            id="repeater.request"
             initial={50}
             label="Resize the request editor"
             a={

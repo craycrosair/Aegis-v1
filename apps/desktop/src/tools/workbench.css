@@ -679,7 +679,7 @@ tr.selected td { background: var(--accent-dim); }
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
 }
 
-@media (max-width: 960px) {
+@container work (max-width: 959px) {
   .organizer-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -982,7 +982,7 @@ tr.selected td { background: var(--accent-dim); }
   grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
 }
 
-@media (max-width: 960px) {
+@container work (max-width: 959px) {
   .collab-grid {
     grid-template-columns: minmax(0, 1fr);
   }
