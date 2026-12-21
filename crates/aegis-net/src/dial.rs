@@ -6,7 +6,7 @@
 
 use std::{io, net::IpAddr, net::SocketAddr, time::Duration};
 
-use aegis_scope::AuthorizedTarget;
+use aegis_scope::{AuthorizedTarget, Lease};
 use tokio::net::TcpStream;
 
 use crate::guard::{Guarded, guarded};
@@ -75,6 +75,51 @@ pub(crate) async fn connect_tunnel(
                     return Err(io::Error::other("connected to an unexpected address"));
                 }
                 let _ = stream.set_nodelay(true);
+                return Ok((stream, address));
+            }
+            Ok(Err(e)) => last = e,
+            Err(_) => last = io::Error::from(io::ErrorKind::TimedOut),
+        }
+    }
+    Err(last)
+}
+
+/// Connects to an upstream proxy's checked addresses (ADR-0044). The caller
+/// has checked every address with `upstream::check`; this takes addresses,
+/// never a name. For scoped traffic the attempt, and every read and write on
+/// the stream returned, happen only while the target's lease holds; an
+/// out-of-scope tunnel has no lease, as with [`connect_tunnel`].
+pub(crate) async fn connect_upstream(
+    addresses: &[SocketAddr],
+    lease: Option<&Lease>,
+    per_address: Duration,
+) -> io::Result<(Box<dyn crate::Stream>, SocketAddr)> {
+    let mut last = io::Error::new(io::ErrorKind::NotConnected, "no address");
+    for &address in addresses {
+        let outcome = match lease {
+            Some(lease) => {
+                match tokio::time::timeout(per_address, guarded(lease, TcpStream::connect(address)))
+                    .await
+                {
+                    Ok(Ok(result)) => Ok(result),
+                    // Withdrawn: try no further address.
+                    Ok(Err(_)) => return Err(crate::guard::refused()),
+                    Err(elapsed) => Err(elapsed),
+                }
+            }
+            None => tokio::time::timeout(per_address, TcpStream::connect(address)).await,
+        };
+        match outcome {
+            Ok(Ok(stream)) => {
+                let peer = stream.peer_addr()?;
+                if (peer.ip().to_canonical(), peer.port()) != (address.ip(), address.port()) {
+                    return Err(io::Error::other("connected to an unexpected address"));
+                }
+                let _ = stream.set_nodelay(true);
+                let stream: Box<dyn crate::Stream> = match lease {
+                    Some(lease) => Box::new(Guarded::new(stream, lease.clone())),
+                    None => Box::new(stream),
+                };
                 return Ok((stream, address));
             }
             Ok(Err(e)) => last = e,

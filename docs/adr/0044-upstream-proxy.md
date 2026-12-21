@@ -1,7 +1,7 @@
 # ADR-0044: Upstream proxy (B4)
 
-Status: **Proposed** (21 December 2026). Not built. Decision points 1 to 6 below
-need an answer before any code; points 1 and 5 touch security invariants.
+Status: **Accepted** (21 December 2026), with decisions 1, 5 and 6 settled as
+written below. Independent review before release.
 
 ## Context
 
@@ -29,7 +29,7 @@ What must not change:
 THREAT_MODEL §6 item 6 already notes the risk: "With an upstream proxy, Aegis
 cannot pin DNS resolution."
 
-## Decision (proposed)
+## Decision
 
 1. **Aegis still resolves and checks the target; the upstream is told the
    checked address.** The target name is resolved by Aegis as today, every
@@ -112,10 +112,14 @@ cannot pin DNS resolution."
   resolution; the remaining risk is that the upstream sees target addresses,
   ports, timing and, for plain HTTP, content.
 
-## Open points for the owner
+## Settled
 
-- Decision 1: is "Aegis resolves, the upstream relays to a checked address"
-  acceptable for 0.12.0, with remote DNS left out?
-- Decision 5: refuse clear-text proxy credentials to a non-loopback upstream
-  unless acknowledged per upstream?
-- Decision 6: leave service calls (Aelo models, Collaborator) out for now?
+- Decision 1: Aegis resolves and checks scope; the upstream connects to that
+  exact address. Resolution by the upstream is not in 0.12.0; a target that
+  Aegis cannot resolve fails with a typed error that says so.
+- Decision 5: clear-text credentials to an upstream that is not on loopback are
+  refused unless the operator ticks the box for that upstream, which shows a
+  plain warning. Credentials live in the keyring only, never in exports or
+  archives.
+- Decision 6: Aelo's model calls and the Collaborator poll keep their own
+  settings. The upstream settings screen says so.
