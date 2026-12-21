@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import {
   crawlCancel,
+  crawlProgress,
   crawlRun,
   historyExchange,
   scanActive,
@@ -21,6 +22,7 @@ import {
 } from "../api";
 import type { ActiveScanProgress } from "../bindings/ActiveScanProgress";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
+import type { CrawlProgress } from "../bindings/CrawlProgress";
 import type { CrawlReport } from "../bindings/CrawlReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
@@ -216,6 +218,19 @@ export function hostRoot(h: ScanHost): string {
 /** The most pages and the deepest link depth a host scan's crawl may take. */
 export const HOST_MAX_PAGES = 300;
 export const HOST_MAX_DEPTH = 10;
+
+/** A running host-scan crawl, in the engine's counts; no time estimate. */
+export function crawlLine(root: string, p: CrawlProgress | null): string {
+  const after = " The active scan starts when the crawl ends.";
+  if (p === null) return `Crawling ${root}. Pages are recorded in history as they are fetched.${after}`;
+  const parts = [
+    `${p.pages_fetched} of at most ${p.max_pages} ${p.max_pages === 1 ? "page" : "pages"} fetched`,
+    `${p.queued} ${p.queued === 1 ? "link" : "links"} waiting`,
+  ];
+  if (p.failed > 0) parts.push(`${p.failed} failed or refused by scope`);
+  const now = p.current === "" ? "" : ` Now fetching ${p.current}.`;
+  return `Crawling ${root}: ${parts.join(", ")}.${now}${after}`;
+}
 
 /** What a host scan's crawl did, and whether the active scan follows. */
 export function crawlSummary(root: string, c: CrawlReport, stopped: boolean): string {
@@ -438,6 +453,7 @@ export function ScannerView(props: {
     null,
   );
   const crawlStopped = useRef(false);
+  const [crawlNow, setCrawlNow] = useState<CrawlProgress | null>(null);
   const pagesNumber = /^\d+$/.test(hostPages.trim()) ? Number(hostPages.trim()) : NaN;
   const depthNumber = /^\d+$/.test(hostDepth.trim()) ? Number(hostDepth.trim()) : NaN;
   const pagesProblem =
@@ -586,6 +602,7 @@ export function ScannerView(props: {
       const root = hostRoot(h);
       crawlStopped.current = false;
       setBusy(true);
+      setCrawlNow(null);
       setCrawling(true);
       setError(null);
       setReport(null);
@@ -610,6 +627,28 @@ export function ScannerView(props: {
     },
     [props.projectId, pagesNumber, depthNumber, runActive],
   );
+
+  // While the crawl runs, ask the engine how far it has got, at the same
+  // pace as an active scan's progress.
+  useEffect(() => {
+    if (!crawling) return;
+    let cancelled = false;
+    const ask = () => {
+      crawlProgress(props.projectId).then(
+        (p) => {
+          if (!cancelled) setCrawlNow(p);
+        },
+        () => {
+          // A missed read leaves the last counts; the summary at the end is the record.
+        },
+      );
+    };
+    const timer = window.setInterval(ask, PROGRESS_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [crawling, props.projectId]);
 
   const stopCrawl = useCallback(() => {
     crawlStopped.current = true;
@@ -1015,8 +1054,7 @@ export function ScannerView(props: {
 
       {crawling && (
         <div className="scanner-progress" role="status">
-          Crawling {hostQueued === null ? "" : visibleText(hostRoot(hostQueued))}. Pages are recorded
-          in history as they are fetched; the active scan starts when the crawl ends.
+          {visibleText(crawlLine(hostQueued === null ? "" : hostRoot(hostQueued), crawlNow))}
         </div>
       )}
 

@@ -65,6 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "organizer_items",
         "organizer_add",
         "crawl_cancel",
+        "crawl_progress",
         "crawl_run",
         "sequencer_cancel",
         "sequencer_run",

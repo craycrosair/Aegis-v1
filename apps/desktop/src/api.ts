@@ -26,6 +26,7 @@ import type { ScanOobState } from "./bindings/ScanOobState";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
+import type { CrawlProgress } from "./bindings/CrawlProgress";
 import type { CrawlReport } from "./bindings/CrawlReport";
 import type { OrganizerItem } from "./bindings/OrganizerItem";
 import type { OrganizerState } from "./bindings/OrganizerState";
@@ -642,6 +643,11 @@ export function crawlRun(
 /** Cancels this project's running crawl. */
 export function crawlCancel(id: ProjectId): Promise<void> {
   return invoke<void>("crawl_cancel", { id });
+}
+
+/** How far this project's running crawl has got, or null when none is running. */
+export function crawlProgress(id: ProjectId): Promise<CrawlProgress | null> {
+  return invoke<CrawlProgress | null>("crawl_progress", { id });
 }
 
 /** Saves an exchange to the Organizer worklist. */

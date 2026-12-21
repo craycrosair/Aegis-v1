@@ -126,6 +126,9 @@ struct Inner {
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running crawl's cancel handle, per project.
     crawl_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// A running crawl's progress, per project, with the number of the run it
+    /// belongs to, so a crawl that a newer one replaced clears only its own.
+    crawl_progress: Mutex<HashMap<ProjectId, (u64, aegis_model::CrawlProgress)>>,
     /// A running interactive session macro's cancel handle, per project.
     macro_cancels: Mutex<HashMap<ProjectId, (u64, aegis_net::CancellationToken)>>,
     /// What each session rule's last login refresh left, so concurrent
@@ -279,6 +282,7 @@ impl Aegis {
                     scan_progress: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
+                    crawl_progress: Mutex::default(),
                     macro_cancels: Mutex::default(),
                     rule_sessions: Mutex::default(),
                     ws_replays: ws::WsReplays::default(),

@@ -1185,6 +1185,25 @@ pub struct ActiveScanProgress {
     pub paused: bool,
 }
 
+/// How far a running crawl has got, as the engine counts it. No estimate:
+/// only what has happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct CrawlProgress {
+    /// Pages fetched and recorded so far.
+    pub pages_fetched: u32,
+    /// The most pages this crawl fetches.
+    pub max_pages: u32,
+    /// Fetches that failed or that the scope refused; the crawl goes on.
+    pub failed: u32,
+    /// New same-origin links found so far.
+    pub links_found: u32,
+    /// Links waiting to be fetched.
+    pub queued: u32,
+    /// The URL being fetched now. Target text: show it as text.
+    pub current: String,
+}
+
 /// Whether an active scan started now would place Collaborator payloads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
