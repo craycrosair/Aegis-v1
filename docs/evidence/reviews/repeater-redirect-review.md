@@ -89,3 +89,21 @@ touch it).
 - Info: with the cookie setting unticked, a redirect that clears a cookie (for example a
   logout) is not applied either, so the recorded cookie still goes on a same-host hop.
   That is how the setting is described; noted so it is not mistaken for a bug.
+
+## Re-check of R-1 (`f7a824a` on `claude/project-thread-m3x86k`)
+
+Reviewed 21 Dec 2026, read-only. **R-1 is fixed. Repeater "Follow redirect" is
+releasable with no open finding from this review.**
+
+- `next_hop` now keeps the recorded `Cookie` header only when the host is the same **and**
+  the hop is not https to http (`keep_cookies = same_host && !downgrade`). On a downgrade
+  the whole header goes, as `Authorization` already did. Cookies the redirect itself sets
+  still pass `cookie_applies`, so a `Secure` one never goes to http and a plain one may, as
+  in a browser. An http to https upgrade keeps the recorded cookies.
+- Session handling cannot put them back: the cookie jar adds a cookie only through
+  `cookie_matches`, which takes the scheme of the hop and leaves `Secure` cookies off an
+  http request.
+- Tests: `a_downgrade_to_http_on_the_same_host_sends_no_cookie_or_credentials` (recorded
+  cookie gone, `Secure` redirect cookie gone, plain redirect cookie kept, nothing with the
+  setting unticked) and `an_upgrade_to_https_on_the_same_host_keeps_cookies_but_not_
+  credentials`. Here: `redirect` unit tests 11 passed, the live redirect test passed.
