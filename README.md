@@ -4,13 +4,15 @@ A local-first desktop platform for **authorised** web application security
 testing on Debian and Kali Linux, with a Claude Code (MCP) integration that runs
 under human approval.
 
-> **Status: 0.11.0.** Core proxy (HTTP/1.1 and
-> HTTP/2), intercept (requests, responses and WebSocket messages), match-and-replace,
-> history search, Repeater with environments, WebSocket history and replay, Access
-> testing, Session handling (cookie jar, login macros, rules), Intruder,
-> passive/active Scanner, Collaborator (out-of-band callbacks with `aegis-oob`),
-> Crawl, Sequencer, Organizer, HAR/Burp XML interop, encrypted project archives,
-> and Aelo / MCP (`aegis_status` & contract v1) are implemented.
+> **Status: 0.12.0 (in preparation).** Core proxy (HTTP/1.1 and HTTP/2) with optional
+> upstream proxies, intercept (requests, responses and WebSocket messages),
+> match-and-replace, history search, Repeater with environments, WebSocket history and
+> replay, Access testing, Session handling (cookie jar, login macros, rules), Intruder,
+> passive/active Scanner with insertion points and one issue per root cause, Collaborator
+> (out-of-band callbacks with `aegis-oob`), Crawl, Sequencer, Organizer, HAR/Burp XML
+> interop, encrypted project archives, and Aelo (your own models, or your own agents
+> such as Claude Code in a sandbox) / MCP (`aegis_status` & contract v1) are implemented.
+> The package needs glibc 2.39 or later: Kali rolling or Debian 13, not Debian 12.
 > Full Kali operator acceptance (A1 / R-xx) and native `aegis-desktop` packaging
 > remain pending.
 

@@ -4,6 +4,12 @@ Kept by the integrator as work is merged into `claude/project-thread-765j5h`. Ea
 the commit it came from. Nothing here has been opened in a real window until `VALIDATION.md`
 says so.
 
+## Supported systems
+
+The 0.12.0 package is built on Ubuntu 24.04 and needs glibc 2.39 or later (`libc6 (>= 2.39)`):
+it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubblewrap` and
+`passt` for the agent sandbox.
+
 ## Since 0.11.0 (`8856ba7`)
 
 ### Name
@@ -207,6 +213,9 @@ says so.
   planted. Both reviewed: **releasable**. (`b1df85c`, `ad5d763`)
 
 ### Packaging
+
+- Version 0.12.0 in the Cargo workspace, `tauri.conf.json`, `package.json` and the Debian
+  changelog (pre-release check B-2). (Integrator)
 
 - `aegis-oob`'s libraries now count towards the package's dependencies too. (Integrator)
 
