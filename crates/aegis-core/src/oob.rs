@@ -681,15 +681,36 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
         host: entry.host,
         port: Some(entry.port),
         path: entry.path,
-        point: payload.point.clone().map(|name| aegis_model::ScanPoint {
-            kind: aegis_model::ScanPointKind::Param,
-            name,
-        }),
+        point: payload.point.as_deref().map(point_of_label),
         exchange_id: Some(exchange_id),
         evidence: Some(visible(
             &callback.detail.chars().take(500).collect::<String>(),
         )),
     }))
+}
+
+/// The issue point of a planted payload, from the label the scanner stored
+/// with it (`Point::label` in aegis-proxy): a parameter's bare name, or the
+/// kind of input then its name.
+fn point_of_label(label: &str) -> aegis_model::ScanPoint {
+    use aegis_model::{ScanPoint, ScanPointKind};
+    for (prefix, kind) in [
+        ("header ", ScanPointKind::Header),
+        ("cookie ", ScanPointKind::Cookie),
+        ("JSON value ", ScanPointKind::Json),
+        ("path segment ", ScanPointKind::PathSegment),
+    ] {
+        if let Some(name) = label.strip_prefix(prefix) {
+            return ScanPoint {
+                kind,
+                name: name.to_owned(),
+            };
+        }
+    }
+    ScanPoint {
+        kind: ScanPointKind::Param,
+        name: label.to_owned(),
+    }
 }
 
 /// Shows characters that change how text reads without being seen as

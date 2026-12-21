@@ -8,14 +8,14 @@ use std::sync::PoisonError;
 
 use aegis_http::decode_content;
 use aegis_model::{
-    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, ScanOccurrence, ScanPoint,
-    ScanPointKind, Scheme,
+    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints, ScanIssue,
+    ScanOccurrence, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes, insertion_points,
-    oob_values, passive_scan, with_value,
+    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
+    insertion_points_for, oob_values, passive_scan, with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding};
 
@@ -211,8 +211,11 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
+        points: Option<ScanInsertionPoints>,
     ) -> Result<ActiveScanReport> {
-        let result = self.scan_active_inner(id, exchange_ids).await;
+        let result = self
+            .scan_active_inner(id, exchange_ids, points.unwrap_or_default())
+            .await;
         self.audited("scan_active", Some(id), result)
     }
 
@@ -220,6 +223,7 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
+        which: ScanInsertionPoints,
     ) -> Result<ActiveScanReport> {
         // A user-named selection is probed at its own method; a broad scan is
         // held to idempotent GETs.
@@ -347,9 +351,20 @@ impl Aegis {
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
         'outer: for base in &bases {
-            let mut probes = active_probes(&base.request, &mut seq);
+            let points = insertion_points_for(&base.request, &which);
+            let mut probes = active_probes_at(&base.request, &points, &mut seq);
+            // The scope is read again for each request before any of its
+            // probes is built into a send: a request the scope no longer
+            // admits is skipped whole (each probe is still checked when sent).
+            if let Some(reason) = self.scope_refuses(&db, base) {
+                tally.refused = tally
+                    .refused
+                    .saturating_add(u32::try_from(probes.len()).unwrap_or(u32::MAX));
+                tally.error(format!("refused by scope: {reason}"));
+                continue;
+            }
             if let Some(domain) = &oob_domain {
-                for point in insertion_points(&base.request) {
+                for point in &points {
                     for (check, _) in oob_values("") {
                         if sent + probes.len() >= MAX_ACTIVE_REQUESTS {
                             break;
@@ -359,7 +374,7 @@ impl Aegis {
                             domain.clone(),
                             base.exchange_id,
                             check.kind(),
-                            point.name.clone(),
+                            point.label(),
                         );
                         let host = blocking(move || {
                             crate::oob::plant(&db, &domain, exchange_id, kind, &name)
@@ -373,8 +388,9 @@ impl Aegis {
                         planted += 1;
                         probes.push(ActiveProbe {
                             check,
-                            point: point.name.clone(),
-                            request: with_value(&base.request, &point, &value),
+                            point: point.label(),
+                            target: point.scan_point(),
+                            request: with_value(&base.request, point, &value),
                             marker: String::new(),
                         });
                     }
@@ -467,10 +483,7 @@ impl Aegis {
                         host: base.host.clone(),
                         port: Some(base.port),
                         path: base.path.clone(),
-                        point: Some(ScanPoint {
-                            kind: ScanPointKind::Param,
-                            name: probe.point.clone(),
-                        }),
+                        point: Some(probe.target.clone()),
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
                     });
@@ -498,6 +511,25 @@ impl Aegis {
         let mut report = tally.into_report(exchanges, findings);
         report.oob_planted = planted;
         Ok(report)
+    }
+
+    /// Why the scope, read now, refuses a request the scan is about to
+    /// probe, if it does.
+    fn scope_refuses(&self, db: &aegis_store::ProjectDb, base: &Base) -> Option<String> {
+        let scheme = match base.scheme {
+            Scheme::Http => "http",
+            Scheme::Https => "https",
+        };
+        let url = format!("{scheme}://{}:{}{}", base.host, base.port, base.path);
+        let destination = match aegis_scope::Destination::parse(&url) {
+            Ok(d) => d,
+            Err(e) => return Some(format!("{url} is not a valid address ({e})")),
+        };
+        let scope = match self.inner().and_then(|inner| inner.scope(db)) {
+            Ok(scope) => scope,
+            Err(e) => return Some(e.message),
+        };
+        scope.admit(&destination).err().map(|e| e.to_string())
     }
 
     /// Every finding the project holds, worst first.

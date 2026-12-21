@@ -101,6 +101,7 @@ only; none of it has been seen in a real window yet.
 | Evidence from a target cannot reorder or hide text in the Scanner, the HTML and XML reports or the Burp issues export (control, bidi and zero-width characters shown as escapes) | `report.rs` `hidden_characters_in_evidence_are_shown_not_obeyed`; `interop.rs` `burp_issues_xml_has_burps_shape`; `ScannerView.test.tsx` | Passes |
 | A database error or system file the page already showed is not reported as caused by the probe | `active.rs` `an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe` | Passes |
 | Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
+| C2 insertion points: parameters, JSON values, cookies, headers and path segments chosen per scan; payloads encoded for each place; `Host` and framing headers never touched; the scope read again for each request before its probes | `active.rs` `c2_points_cover_headers_cookies_json_and_path_but_never_routing`, `c2_payloads_keep_each_part_of_the_request_well_formed`; `live.rs` `active_scan_probes_the_insertion_points_chosen`, `active_scan_probes_a_selected_post_but_not_a_broad_scan`; `ScannerView.test.tsx` | Passes |
 
 ## Independent reviews
 

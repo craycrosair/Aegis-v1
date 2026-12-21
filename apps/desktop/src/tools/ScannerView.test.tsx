@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   historyExchange,
@@ -16,7 +16,14 @@ import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
-import { ScannerView, activeSummary, issueOrigin, issuePlace, seenText } from "./ScannerView";
+import {
+  DEFAULT_POINTS,
+  ScannerView,
+  activeSummary,
+  issueOrigin,
+  issuePlace,
+  seenText,
+} from "./ScannerView";
 
 vi.mock("../api", () => ({
   historyExchange: vi.fn(() => new Promise(() => {})),
@@ -148,7 +155,7 @@ describe("ScannerView", () => {
       "POST https://lab.test/login",
     );
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42]));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS));
     await screen.findByText("Active scan of 1 request: 3 answered, 4 refused by scope.");
     expect(screen.getByText("refused by scope: lab.test")).toBeTruthy();
   });
@@ -165,7 +172,7 @@ describe("ScannerView", () => {
     render(<ScannerView projectId="p1" />);
     await waitFor(() => expect(scanFindings).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined, DEFAULT_POINTS));
     await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
   });
 
@@ -219,6 +226,30 @@ describe("ScannerView", () => {
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 42));
     fireEvent.click(screen.getByRole("button", { name: "#43" }));
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 43));
+  });
+});
+
+describe("ScannerView insertion points", () => {
+  it("sends the places chosen and holds the scan when none is", async () => {
+    vi.mocked(scanActive).mockResolvedValue(report({ answered: 1 }));
+    render(<ScannerView projectId="p1" seed={{ row, nonce: 3 }} />);
+    const group = screen.getByRole("group", { name: "Where active scans place payloads" });
+    fireEvent.click(within(group).getByRole("checkbox", { name: "Cookies" }));
+    fireEvent.click(within(group).getByRole("checkbox", { name: "Path segments" }));
+    fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
+    await waitFor(() =>
+      expect(scanActive).toHaveBeenCalledWith("p1", [42], {
+        ...DEFAULT_POINTS,
+        cookies: true,
+        path_segments: true,
+      }),
+    );
+    for (const name of ["Parameters", "JSON values", "Cookies", "Path segments"]) {
+      fireEvent.click(within(group).getByRole("checkbox", { name }));
+    }
+    expect(screen.getByText("Choose at least one place for payloads.")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Active scan this request" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
   });
 });
 
