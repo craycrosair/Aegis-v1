@@ -116,6 +116,10 @@ struct Inner {
     /// Each running active scan's pause switch: true holds it before its
     /// next probe.
     scan_pauses: Mutex<HashMap<ProjectId, tokio::sync::watch::Sender<bool>>>,
+    /// Each running active scan's progress, counted as it goes; the window
+    /// reads it when it asks, so a fast scan sends it nothing it did not ask
+    /// for.
+    scan_progress: Mutex<HashMap<ProjectId, aegis_model::ActiveScanProgress>>,
     /// A running Sequencer collection's cancel handle, per project.
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running crawl's cancel handle, per project.
@@ -259,6 +263,7 @@ impl Aegis {
                     intruder_cancels: Mutex::default(),
                     scan_cancels: Mutex::default(),
                     scan_pauses: Mutex::default(),
+                    scan_progress: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
                     macro_cancels: Mutex::default(),

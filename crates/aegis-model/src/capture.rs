@@ -1139,6 +1139,32 @@ pub struct ActiveScanReport {
     pub oob_planted: u32,
 }
 
+/// How far a running active scan has got, counted by the engine as it goes.
+/// No estimate: only what has happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ActiveScanProgress {
+    /// Recorded requests this scan probes.
+    pub requests: u32,
+    /// The request being probed now, counted from 1; 0 before the first.
+    pub request: u32,
+    /// That request's method and URL as recorded. Target text: show it as text.
+    pub target: String,
+    /// Probes handed to the scope gate so far.
+    pub sent: u32,
+    /// Probes the target answered.
+    pub answered: u32,
+    /// Probes the scope refused, with every probe of a request it refused
+    /// before any was sent.
+    pub refused: u32,
+    /// Probes sent that failed (connection, TLS, timeout, invalid).
+    pub failed: u32,
+    /// Findings this scan has raised so far, before they are stored.
+    pub hits: u32,
+    /// The scan is paused and sends nothing until resumed.
+    pub paused: bool,
+}
+
 /// One reason probes failed, and how many failed for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

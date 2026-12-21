@@ -64,6 +64,9 @@ says so.
   `migrations/down/project_0016.sql` goes back to 15, checked byte for byte against schema 15). The Burp issues export leaves dismissed
   issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
   with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator)
+- A running active scan shows its progress: which request of how many, probes sent, answered,
+  refused and failed, and findings so far, all counted by the engine; no time estimate. The window
+  asks twice a second while a scan runs. (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)

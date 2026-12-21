@@ -8,8 +8,8 @@ use std::sync::PoisonError;
 
 use aegis_http::decode_content;
 use aegis_model::{
-    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, ScanTier, Scheme,
+    ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
+    ScanIssue, ScanOccurrence, ScanTier, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
@@ -50,6 +50,16 @@ struct Base {
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
+}
+
+/// The first word of a request: its method.
+fn first_word(request: &[u8]) -> String {
+    let end = request
+        .iter()
+        .position(|b| b.is_ascii_whitespace())
+        .unwrap_or(request.len())
+        .min(16);
+    String::from_utf8_lossy(&request[..end]).into_owned()
 }
 
 /// One place and check an active scan re-tests.
@@ -215,6 +225,26 @@ impl Aegis {
             })
     }
 
+    /// How far this project's running active scan has got, or `None` when
+    /// none is running.
+    #[must_use]
+    pub fn scan_progress(&self, id: &ProjectId) -> Option<ActiveScanProgress> {
+        let inner = self.inner().ok()?;
+        let mut progress = inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()?;
+        progress.paused = inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|switch| *switch.borrow());
+        Some(progress)
+    }
+
     /// Actively probes the chosen recorded requests (or recent history when
     /// none is named): for each insertion point it sends crafted values
     /// through the scope gate as Scanner, reads the answer, and records a
@@ -365,6 +395,44 @@ impl Aegis {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.clone(), pause_switch);
+        inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                id.clone(),
+                ActiveScanProgress {
+                    requests: u32::try_from(bases.len()).unwrap_or(u32::MAX),
+                    request: 0,
+                    target: String::new(),
+                    sent: 0,
+                    answered: 0,
+                    refused: 0,
+                    failed: 0,
+                    hits: 0,
+                    paused: false,
+                },
+            );
+        // Copies the engine's own counts into the progress the window reads.
+        let progress = |update: &dyn Fn(&mut ActiveScanProgress)| {
+            if let Some(p) = inner
+                .scan_progress
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(id)
+            {
+                update(p);
+            }
+        };
+        let counts = |tally: &Tally, sent: usize, hits: usize| {
+            progress(&|p: &mut ActiveScanProgress| {
+                p.sent = u32::try_from(sent).unwrap_or(u32::MAX);
+                p.answered = tally.answered;
+                p.refused = tally.refused;
+                p.failed = tally.failed;
+                p.hits = u32::try_from(hits).unwrap_or(u32::MAX);
+            });
+        };
 
         let mut findings = Vec::new();
         let mut seq: u64 = 0;
@@ -379,7 +447,22 @@ impl Aegis {
         // when every one was answered and none raised a finding there.
         let mut retests: std::collections::HashMap<String, Retest> =
             std::collections::HashMap::new();
-        'outer: for base in &bases {
+        'outer: for (n, base) in bases.iter().enumerate() {
+            let target = format!(
+                "{} {}://{}:{}{}",
+                first_word(&base.request),
+                match base.scheme {
+                    Scheme::Http => "http",
+                    Scheme::Https => "https",
+                },
+                base.host,
+                base.port,
+                base.path
+            );
+            progress(&|p: &mut ActiveScanProgress| {
+                p.request = u32::try_from(n + 1).unwrap_or(u32::MAX);
+                p.target.clone_from(&target);
+            });
             let points = insertion_points_for(&base.request, &which);
             let mut probes = active_probes_at(&base.request, &points, tier, &mut seq);
             // The scope is read again for each request before any of its
@@ -390,6 +473,7 @@ impl Aegis {
                     .refused
                     .saturating_add(u32::try_from(probes.len()).unwrap_or(u32::MAX));
                 tally.error(format!("refused by scope: {reason}"));
+                counts(&tally, sent, findings.len());
                 continue;
             }
             for probe in &probes {
@@ -447,6 +531,7 @@ impl Aegis {
                 }
             }
             for probe in probes {
+                counts(&tally, sent, findings.len());
                 // Held here while paused: nothing is sent until it resumes
                 // or is stopped.
                 while *paused.borrow_and_update() {
@@ -551,6 +636,11 @@ impl Aegis {
             .remove(id);
         inner
             .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        inner
+            .scan_progress
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
