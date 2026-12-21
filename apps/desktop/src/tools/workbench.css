@@ -1326,3 +1326,4 @@ del.diff-removed {
   .scan-progress-dot { background: CanvasText; }
   .issue-state-tag { border-color: CanvasText; color: CanvasText; }
 }
+.comparer-hint { margin: 0; padding: var(--space-3) 0; }

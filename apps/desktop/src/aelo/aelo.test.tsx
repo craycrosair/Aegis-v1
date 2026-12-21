@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentShare,
@@ -21,6 +21,7 @@ import { AiModelsManager } from "./AiModelsManager";
 import { AeloFocusProvider, useReportFocus } from "./context";
 import { AeloPanel, splitFences } from "./AeloPanel";
 import { AeloChatProvider, useWatchedChat } from "./useAeloChat";
+import { keyboardProblems } from "../test/keyboardAudit";
 
 vi.mock("../api", () => ({
   agentShare: vi.fn(),
@@ -182,7 +183,7 @@ describe("AeloPanel", () => {
       agents: [], active: "c1",
     });
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
-    expect(await screen.findByText("Cloud is off for this project")).toBeTruthy();
+    expect(await screen.findByText(/^Cloud models are off for this project, so this one will not be asked\./)).toBeTruthy();
   });
 
   it("turns on cloud and agent sharing for the project from the options", async () => {
@@ -288,6 +289,49 @@ describe("AeloPanel", () => {
     fireEvent.change(picker, { target: { value: "agent:claude-code" } });
     await waitFor(() => expect(aiSetActive).toHaveBeenCalledWith("agent:claude-code"));
     expect(await screen.findByText("Claude Code · your agent, in its sandbox")).toBeTruthy();
+  });
+
+  it("says each agent's state in words, keeps the unverified warning in view, and frames Aegis's notices", async () => {
+    const agents = [
+      { key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true },
+      { key: "antigravity", name: "Antigravity", path: "/usr/bin/agy", setup: "", verified: false },
+      { key: "codex", name: "Codex", path: null, setup: "Install Codex and sign in to it.", verified: false },
+    ];
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents, active: "agent:antigravity" });
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat(
+        [
+          {
+            id: 3,
+            role: "notice",
+            author: null,
+            text: "Antigravity has no modes Aegis can set, so it decides for itself when to ask before using its own tools.",
+            at: 1,
+            action: null,
+          },
+        ],
+        { agent: "Antigravity" },
+      ),
+    );
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    // Under the picker, in words, not only inside the option's label.
+    expect(await screen.findByText("Antigravity is not yet verified with Aegis.")).toBeTruthy();
+    const notice = await screen.findByText(/has no modes Aegis can set/);
+    expect(notice.closest(".aelo-notice-text")).not.toBeNull();
+    expect(screen.getByText("Antigravity is running in its sandbox")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Antigravity" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
+    const list = await screen.findByRole("list", { name: "Your agents" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".aelo-agent-state")?.textContent)).toEqual([
+      "Found",
+      "Not yet verified with Aegis",
+      "Not installed",
+    ]);
+    expect(within(rows[1] as HTMLElement).getByText(/no recorded session with this agent/)).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getByText("Install Codex and sign in to it.")).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("labels a hosted agent's words with its name and stops it", async () => {

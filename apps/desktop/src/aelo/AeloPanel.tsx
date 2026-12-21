@@ -192,7 +192,12 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
   if (entry.role === "notice") {
     return (
       <li className="aelo-entry aelo-notice">
-        {entry.text !== "" && <EntryText text={entry.text} />}
+        {entry.text !== "" && (
+          <div className="aelo-notice-text">
+            <Icon name="info" size={14} />
+            <EntryText text={entry.text} />
+          </div>
+        )}
         {entry.action !== null && (
           <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
         )}
@@ -251,6 +256,13 @@ function activeAgent(settings: AiSettings | null): HostedAgent | null {
   const active = settings?.active ?? null;
   if (active === null || !active.startsWith(AGENT_PREFIX)) return null;
   return settings?.agents.find((a) => a.key === active.slice(AGENT_PREFIX.length)) ?? null;
+}
+
+/** What the panel says about an agent it found, or did not. */
+function agentState(agent: HostedAgent): { label: string; tone: "muted" | "caution" | "ok" } {
+  if (agent.path === null) return { label: "Not installed", tone: "muted" };
+  if (!agent.verified) return { label: "Not yet verified with Aegis", tone: "caution" };
+  return { label: "Found", tone: "ok" };
 }
 
 function agentOptionLabel(agent: HostedAgent): string {
@@ -436,7 +448,7 @@ export function AeloPanel(props: {
           <h3 className="aelo-section-title">Models</h3>
           <AiModelsManager compact onChange={setSettings} />
           <h3 className="aelo-section-title">Your agents</h3>
-          <p className="muted aelo-toggle-desc">
+          <p className="aelo-agent-note">
             Coding agents you installed and signed in to yourself can answer here instead of a model. Each runs in a
             sandbox that shows it a copy of its own settings and a private working folder. It can reach the internet
             but not other services on this computer, and it sees this project only through Aegis, with secrets
@@ -445,19 +457,31 @@ export function AeloPanel(props: {
           </p>
           {settings !== null && settings.agents.length > 0 && (
             <ul className="aelo-agents" aria-label="Your agents">
-              {settings.agents.map((a) => (
-                <li key={a.key}>
-                  <span className="aelo-toggle-label">{a.name}</span>{" "}
-                  <span className="muted">
-                    {a.path === null
-                      ? "not installed"
-                      : a.verified
-                        ? "found"
-                        : "found, not yet verified with Aegis"}
-                  </span>
-                  {a.path === null && <p className="muted aelo-toggle-desc">{a.setup}</p>}
-                </li>
-              ))}
+              {settings.agents.map((a) => {
+                const state = agentState(a);
+                return (
+                  <li key={a.key} className="aelo-agent-row">
+                    <span className="aelo-agent-row-head">
+                      <Icon name="agent" size={16} />
+                      <span className="aelo-toggle-label">{a.name}</span>
+                      <span className={`aelo-agent-state is-${state.tone}`}>
+                        {state.tone === "caution" && <Icon name="alert" size={12} />}
+                        {state.label}
+                      </span>
+                    </span>
+                    {a.path === null ? (
+                      <p className="aelo-agent-note">{a.setup}</p>
+                    ) : (
+                      !a.verified && (
+                        <p className="aelo-agent-note">
+                          Aegis has no recorded session with this agent in its tests yet, so it may not start or
+                          answer as expected. The sandbox and your approvals apply all the same.
+                        </p>
+                      )
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           <h3 className="aelo-section-title">This project</h3>
@@ -560,12 +584,13 @@ export function AeloPanel(props: {
                 {agent !== null && running !== null && projectId !== null && (
                   <button
                     type="button"
-                    className="btn btn-sm btn-ghost"
+                    className="btn btn-sm aelo-cancel"
+                    title={`Asks ${running} to stop this turn; its waiting permission requests end. It stays running for your next message.`}
                     onClick={() => {
                       aiChatCancel(projectId).then((c) => mounted.current && setChat(c), fail);
                     }}
                   >
-                    Cancel
+                    Cancel this turn
                   </button>
                 )}
               </li>
@@ -613,23 +638,35 @@ export function AeloPanel(props: {
                     </optgroup>
                   )}
                 </select>
-                {active !== null && !active.local && chat?.cloud_allowed !== true && (
-                  <span className="aelo-warn">Cloud is off for this project</span>
-                )}
-                {agent !== null && !agent.verified && (
-                  <span className="aelo-warn">Not yet verified with Aegis</span>
-                )}
-                {running !== null && projectId !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => {
-                      aiAgentStop(projectId).then((c) => mounted.current && setChat(c), fail);
-                    }}
-                  >
-                    Stop {running}
-                  </button>
-                )}
+              </div>
+            )}
+            {settings !== null && active !== null && !active.local && chat?.cloud_allowed !== true && (
+              <p className="aelo-warn">
+                <Icon name="alert" size={13} />
+                <span>Cloud models are off for this project, so this one will not be asked. Turn on Allow cloud models in Models and access.</span>
+              </p>
+            )}
+            {agent !== null && !agent.verified && (
+              <p className="aelo-warn">
+                <Icon name="alert" size={13} />
+                <span>{agent.name} is not yet verified with Aegis.</span>
+              </p>
+            )}
+            {running !== null && projectId !== null && (
+              <div className="aelo-running">
+                <span className="aelo-running-dot" aria-hidden="true" />
+                <span className="aelo-running-text">{visibleText(running)} is running in its sandbox</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  title={`Ends ${running} and its sandbox, and puts project sharing back as it was. Your next message starts it again.`}
+                  onClick={() => {
+                    aiAgentStop(projectId).then((c) => mounted.current && setChat(c), fail);
+                  }}
+                >
+                  <Icon name="stop" size={12} />
+                  Stop {running}
+                </button>
               </div>
             )}
             <label className="sr-only" htmlFor={`${ids}-input`}>

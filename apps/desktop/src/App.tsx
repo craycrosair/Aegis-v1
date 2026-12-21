@@ -53,6 +53,7 @@ import {
   usePreferences,
 } from "./ui/preferences";
 import { matchShortcut, ShortcutSheet, shortcutKeys } from "./ui/shortcuts";
+import { markWhatsNewSeen, shouldShowWhatsNew, WhatsNewSheet } from "./ui/WhatsNew";
 import { notify, ToastRegion } from "./ui/toast";
 import {
   AccessView,
@@ -277,6 +278,8 @@ function AppShell({ initial }: AppProps) {
     select?: number;
   } | null>(null);
   const [aeloOpen, setAeloOpen] = useState(false);
+  // "What's new", once after an upgrade (ui/WhatsNew.tsx decides).
+  const [whatsNew, setWhatsNew] = useState<"undecided" | "show" | "hidden">("undecided");
   const viewport = useViewport();
   const mainRef = useRef<HTMLElement>(null);
   const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
@@ -342,6 +345,11 @@ function AppShell({ initial }: AppProps) {
   const [currentProjectState, setCurrentProjectState] =
     useState<CurrentProjectState>({ status: "none" });
   const [startupError, setStartupError] = useState<string | null>(null);
+
+  // Decided once, when the version and the project list are both known.
+  if (whatsNew === "undecided" && appInfoState.status === "ready" && projectsState.status === "ready") {
+    setWhatsNew(shouldShowWhatsNew(appInfoState.data.version, projectsState.data.length > 0) ? "show" : "hidden");
+  }
   const [repeaterIncoming, setRepeaterIncoming] =
     useState<RepeaterTabView | null>(null);
   const [proxyPoll, setProxyPoll] = useState<{
@@ -1947,6 +1955,14 @@ function AppShell({ initial }: AppProps) {
         />
       )}
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
+      {whatsNew === "show" && !paletteOpen && !sheetOpen && (
+        <WhatsNewSheet
+          onClose={() => {
+            markWhatsNewSeen();
+            setWhatsNew("hidden");
+          }}
+        />
+      )}
       <ToastRegion />
     </div>
   );
