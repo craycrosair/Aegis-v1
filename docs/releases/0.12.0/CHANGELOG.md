@@ -67,6 +67,10 @@ says so.
 - A running active scan shows its progress: which request of how many, probes sent, answered,
   refused and failed, and findings so far, all counted by the engine; no time estimate. The window
   asks twice a second while a scan runs. (Scanner and Collaborator)
+- Passive checks: a password in the URL; a private IP address in a response header or in page
+  text outside code and examples; an authenticated response that may be cached; stylesheets
+  loaded over HTTP on an HTTPS page. A directory listing no longer counts twice. (Scanner and
+  Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)

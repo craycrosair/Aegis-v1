@@ -111,6 +111,142 @@ fn body_lower(body: &[u8]) -> String {
     String::from_utf8_lossy(&body[..end]).to_ascii_lowercase()
 }
 
+/// Query-parameter names that carry a password.
+const URL_PASSWORD_NAMES: &[&str] = &["password", "passwd", "passphrase"];
+
+/// Cookie names, or parts of names, that mark a session or login cookie, so a
+/// request carrying one looks authenticated. Analytics and preference cookies
+/// do not match.
+const SESSION_COOKIE_PARTS: &[&str] = &["session", "sess", "auth", "token", "jwt", "login"];
+const SESSION_COOKIE_NAMES: &[&str] = &["sid", "jsessionid", "phpsessid", "connect.sid"];
+
+/// True when the request carries an Authorization header or a cookie named
+/// like a session or login cookie.
+fn looks_authenticated(request_head: &[u8]) -> bool {
+    if header(request_head, "authorization").is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    headers(request_head, "cookie").iter().any(|line| {
+        line.split(';').any(|pair| {
+            let name = pair
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            !name.is_empty()
+                && (SESSION_COOKIE_NAMES.contains(&name.as_str())
+                    || SESSION_COOKIE_PARTS.iter().any(|part| name.contains(part)))
+        })
+    })
+}
+
+/// A private (RFC 1918) IPv4 address in `text`, standing alone: not part of a
+/// longer dotted number such as a version string, and every octet in range.
+fn private_ipv4(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit()
+            || (i > 0 && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.'))
+        {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+            end += 1;
+        }
+        let candidate = text[i..end].trim_end_matches('.');
+        // A letter, digit or hyphen right after means it is part of a name.
+        let next = bytes.get(i + candidate.len()).copied();
+        let joined = next.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+        let octets: Vec<&str> = candidate.split('.').collect();
+        if !joined
+            && octets.len() == 4
+            && octets
+                .iter()
+                .all(|o| !o.is_empty() && o.len() <= 3 && !(o.len() > 1 && o.starts_with('0')))
+        {
+            let n: Vec<u16> = octets.iter().filter_map(|o| o.parse().ok()).collect();
+            if n.len() == 4 && n.iter().all(|&v| v <= 255) {
+                let private = n[0] == 10
+                    || (n[0] == 172 && (16..=31).contains(&n[1]))
+                    || (n[0] == 192 && n[1] == 168);
+                if private {
+                    return Some(candidate.to_owned());
+                }
+            }
+        }
+        i = end.max(i + 1);
+    }
+    None
+}
+
+/// The text of an HTML page without what sits in `<pre>`, `<code>`, `<kbd>`,
+/// `<samp>` and `<textarea>` elements, where documentation and examples put
+/// addresses on purpose. `lower` is the page in lower case.
+fn outside_examples(lower: &str) -> String {
+    let mut out = String::with_capacity(lower.len());
+    let mut rest = lower;
+    'scan: loop {
+        let next = ["<pre", "<code", "<kbd", "<samp", "<textarea"]
+            .iter()
+            .filter_map(|tag| rest.find(tag).map(|at| (at, *tag)))
+            .min_by_key(|(at, _)| *at);
+        let Some((at, tag)) = next else {
+            out.push_str(rest);
+            break 'scan;
+        };
+        out.push_str(&rest[..at]);
+        let close = format!("</{}", &tag[1..]);
+        match rest[at..].find(&close) {
+            Some(end) => rest = &rest[at + end + close.len()..],
+            None => break 'scan,
+        }
+    }
+    out
+}
+
+/// True when the host is itself a loopback or private address, or a name that
+/// only a local network resolves: there a private address in a response tells
+/// nothing new.
+fn host_is_local(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    if h == "localhost"
+        || h.ends_with(".localhost")
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+        || h.ends_with(".lan")
+    {
+        return true;
+    }
+    match h
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+    {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        Err(_) => false,
+    }
+}
+
+/// Response headers that name the server's own network place, where a
+/// private address is a disclosure rather than page content.
+const ADDRESS_HEADERS: &[&str] = &[
+    "x-backend-server",
+    "x-server",
+    "x-host",
+    "x-forwarded-for",
+    "x-real-ip",
+    "via",
+    "location",
+    "content-location",
+    "x-upstream",
+    "x-served-by",
+];
+
 /// True when `prefix` appears in `text` followed by at least `min` characters
 /// that all satisfy `ok` — used to match a credential by its fixed prefix and
 /// the shape of the random part, without echoing the value.
@@ -470,7 +606,12 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         ));
     }
 
-    if ok && html && (body.contains("<title>index of /") || body.contains(">index of /")) {
+    if ok
+        && html
+        && (body.contains("<title>index of /")
+            || body.contains(">index of /")
+            || (body.contains("index of /") && body.contains("parent directory")))
+    {
         out.push(finding(
             "directory-listing",
             ScanSeverity::Low,
@@ -558,35 +699,29 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         }
     }
 
-    if ob.https && html && (body.contains("src=\"http://") || body.contains("src='http://")) {
-        out.push(finding(
-            "mixed-content",
-            ScanSeverity::Low,
-            ScanConfidence::Firm,
-            "Active mixed content on an HTTPS page",
-            "The HTTPS page loaded a subresource (a script, image or frame) over plain HTTP \
-             through an src of http://, which a network attacker can tamper with and which \
-             browsers may block.",
-            "Load every subresource over HTTPS; use https:// URLs for scripts, images and \
-             frames.",
-            None,
-        ));
-    }
-
-    if body.contains("<title>index of /")
-        || (body.contains("index of /") && body.contains("parent directory"))
-    {
-        out.push(finding(
-            "directory-listing",
-            ScanSeverity::Low,
-            ScanConfidence::Firm,
-            "Directory listing exposed",
-            "The response looks like an automatic directory index, which reveals file names \
-             and the folder layout that are usually not meant to be browsed.",
-            "Turn off automatic directory listing (for example Options -Indexes on Apache) and \
-             serve an index file instead.",
-            None,
-        ));
+    if ob.https && html {
+        let by_src = body.contains("src=\"http://") || body.contains("src='http://");
+        let stylesheet = stylesheet_over_http(&body);
+        if by_src || stylesheet {
+            out.push(finding(
+                "mixed-content",
+                ScanSeverity::Low,
+                ScanConfidence::Firm,
+                "Mixed content on an HTTPS page",
+                "The HTTPS page loaded a script, stylesheet, image or frame over plain HTTP, \
+                 which a network attacker can tamper with and which browsers may block.",
+                "Load every subresource over HTTPS; use https:// URLs for scripts, \
+                 stylesheets, images and frames.",
+                Some(
+                    if stylesheet && !by_src {
+                        "a stylesheet link with an http:// href"
+                    } else {
+                        "an src of http://"
+                    }
+                    .to_owned(),
+                ),
+            ));
+        }
     }
 
     if let Some(target) = request_target(ob.request_head)
@@ -613,7 +748,120 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         );
     }
 
+    if let Some(target) = request_target(ob.request_head)
+        && let Some((_, query)) = target.split_once('?')
+        && let Some(name) = query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            let key = key.trim().to_ascii_lowercase();
+            (URL_PASSWORD_NAMES.contains(&key.as_str()) && !value.trim().is_empty()).then_some(key)
+        })
+    {
+        out.push(
+            finding(
+                "password-in-url",
+                ScanSeverity::High,
+                ScanConfidence::Firm,
+                "Password in the URL",
+                "A query parameter named like a password carried a value in the URL, where it is \
+                 kept in browser history, server and proxy logs, and may be sent to other sites \
+                 in the Referer header.",
+                "Send passwords only in the body of a POST over HTTPS, never in the URL.",
+                Some(format!("query parameter `{name}`")),
+            )
+            .at(ScanPointKind::Param, &name),
+        );
+    }
+
+    if !host_is_local(ob.host) {
+        let in_header = ADDRESS_HEADERS.iter().find_map(|name| {
+            headers(ob.response_head, name)
+                .iter()
+                .find_map(|v| private_ipv4(v))
+                .map(|ip| (*name, ip))
+        });
+        if let Some((name, ip)) = in_header {
+            out.push(
+                finding(
+                    "private-ip-disclosure",
+                    ScanSeverity::Low,
+                    ScanConfidence::Firm,
+                    "Private IP address disclosed",
+                    "A response header named a private (internal) network address, which tells \
+                     an attacker about the network behind the site.",
+                    "Remove internal addresses from response headers, or rewrite them at the \
+                     proxy or load balancer.",
+                    Some(format!("{name}: {ip}")),
+                )
+                .at(ScanPointKind::Header, name),
+            );
+        } else {
+            let text = if html {
+                outside_examples(&body)
+            } else {
+                body.clone()
+            };
+            if let Some(ip) = private_ipv4(&text) {
+                out.push(finding(
+                    "private-ip-disclosure",
+                    ScanSeverity::Info,
+                    ScanConfidence::Tentative,
+                    "Private IP address disclosed",
+                    "The response body held a private (internal) network address outside code \
+                     and example blocks, which can tell an attacker about the network behind \
+                     the site. It may be harmless text; check the context.",
+                    "Remove internal addresses from responses sent to clients.",
+                    Some(format!("body: {ip}")),
+                ));
+            }
+        }
+    }
+
+    if ok && looks_authenticated(ob.request_head) && (html || is_json(ob.response_head)) {
+        let cache = header(ob.response_head, "cache-control")
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let kept_private = cache
+            .split(',')
+            .any(|p| matches!(p.trim(), "no-store" | "private"));
+        if !kept_private {
+            out.push(finding(
+                "cacheable-authenticated-response",
+                ScanSeverity::Low,
+                ScanConfidence::Tentative,
+                "Authenticated response may be cached",
+                "A response to a request that carried credentials (an Authorization header or a \
+                 session cookie) set neither Cache-Control: no-store nor private, so a shared \
+                 cache or the browser's disk cache may keep one user's page and show it to \
+                 someone else.",
+                "Send Cache-Control: no-store on responses that hold a user's own data.",
+                Some(if cache.is_empty() {
+                    "no Cache-Control".to_owned()
+                } else {
+                    format!("Cache-Control: {cache}")
+                }),
+            ));
+        }
+    }
+
     out
+}
+
+/// True when the response is JSON.
+fn is_json(head: &[u8]) -> bool {
+    header(head, "content-type").is_some_and(|v| {
+        let v = v.to_ascii_lowercase();
+        v.contains("application/json") || v.contains("+json")
+    })
+}
+
+/// True when the page links a stylesheet over plain HTTP.
+fn stylesheet_over_http(lower: &str) -> bool {
+    lower.match_indices("<link").any(|(at, _)| {
+        let tag = &lower[at..];
+        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+        tag.contains("stylesheet")
+            && (tag.contains("href=\"http://") || tag.contains("href='http://"))
+    })
 }
 
 #[cfg(test)]
@@ -917,5 +1165,206 @@ mod tests {
             ..with_token
         };
         assert!(!kinds(&scan(&ordinary)).contains(&"session-token-in-url"));
+    }
+
+    fn with_request<'a>(
+        https: bool,
+        host: &'a str,
+        request: &'a [u8],
+        head: &'a [u8],
+        body: &'a [u8],
+    ) -> Observed<'a> {
+        Observed {
+            https,
+            host,
+            path: "/",
+            status: Some(200),
+            request_head: request,
+            response_head: head,
+            response_body: body,
+        }
+    }
+
+    #[test]
+    fn a_password_in_the_url_is_high_and_names_the_parameter() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let req = b"GET /login?user=amy&Password=hunter2 HTTP/1.1\r\nHost: lab.test\r\n\r\n";
+        let found = scan(&with_request(true, "lab.test", req, head, b"{}"));
+        let hit = found.iter().find(|f| f.kind == "password-in-url").unwrap();
+        assert_eq!(hit.severity, ScanSeverity::High);
+        assert_eq!(hit.point.as_ref().unwrap().name, "password");
+        // The value is never copied into the evidence.
+        assert!(!hit.evidence.as_ref().unwrap().contains("hunter2"));
+        // An empty value, or a name that only looks similar, is not flagged.
+        for target in [
+            "/login?password=",
+            "/x?pwd=/home",
+            "/x?pass=1",
+            "/x?passwordless=1",
+        ] {
+            let req = format!("GET {target} HTTP/1.1\r\nHost: lab.test\r\n\r\n");
+            assert!(
+                !kinds(&scan(&with_request(
+                    true,
+                    "lab.test",
+                    req.as_bytes(),
+                    head,
+                    b"{}"
+                )))
+                .contains(&"password-in-url"),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn private_addresses_are_found_in_headers_and_bodies_but_not_in_examples() {
+        let req = b"GET / HTTP/1.1\r\nHost: shop.example\r\n\r\n";
+        let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        // In a header: Low, firm, about that header.
+        let head = b"HTTP/1.1 302 Found\r\nLocation: http://10.20.30.40:8080/app\r\n\r\n";
+        let found = scan(&with_request(true, "shop.example", req, head, b""));
+        let hit = found
+            .iter()
+            .find(|f| f.kind == "private-ip-disclosure")
+            .unwrap();
+        assert_eq!(hit.severity, ScanSeverity::Low);
+        assert_eq!(hit.confidence, ScanConfidence::Firm);
+        assert_eq!(hit.point.as_ref().unwrap().name, "location");
+        assert_eq!(hit.evidence.as_deref(), Some("location: 10.20.30.40"));
+        // In page text: Info, tentative.
+        let body = b"<p>Upstream 192.168.1.20 timed out</p>";
+        let found = scan(&with_request(true, "shop.example", req, html, body));
+        let hit = found
+            .iter()
+            .find(|f| f.kind == "private-ip-disclosure")
+            .unwrap();
+        assert_eq!(
+            (hit.severity, hit.confidence),
+            (ScanSeverity::Info, ScanConfidence::Tentative)
+        );
+        // Not in code or example blocks, not as part of a version or a name,
+        // not when out of range, and not public addresses.
+        for body in [
+            &b"<pre>ssh admin@10.0.0.5</pre><code>172.16.0.1</code>"[..],
+            b"<p>Version 10.0.0.12.4 and 1.10.0.1</p>",
+            b"<p>host-10.0.0.5-a and 192.168.1.300</p>",
+            b"<p>8.8.8.8 and 172.32.0.1 and 11.0.0.1</p>",
+        ] {
+            let found = scan(&with_request(true, "shop.example", req, html, body));
+            assert!(
+                !kinds(&found).contains(&"private-ip-disclosure"),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        // A site that is itself on a private or local address tells nothing new.
+        for host in ["192.168.1.5", "127.0.0.1", "intranet.local", "localhost"] {
+            let found = scan(&with_request(true, host, req, head, b""));
+            assert!(!kinds(&found).contains(&"private-ip-disclosure"), "{host}");
+        }
+    }
+
+    #[test]
+    fn only_responses_that_look_authenticated_are_checked_for_caching() {
+        let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let bearer = b"GET /me HTTP/1.1\r\nHost: shop.example\r\nAuthorization: Bearer abc\r\n\r\n";
+        let found = scan(&with_request(true, "shop.example", bearer, json, b"{}"));
+        let hit = found
+            .iter()
+            .find(|f| f.kind == "cacheable-authenticated-response")
+            .unwrap();
+        assert_eq!(
+            (hit.severity, hit.confidence),
+            (ScanSeverity::Low, ScanConfidence::Tentative)
+        );
+        assert_eq!(hit.evidence.as_deref(), Some("no Cache-Control"));
+        let session =
+            b"GET /me HTTP/1.1\r\nHost: shop.example\r\nCookie: _ga=1; PHPSESSID=x\r\n\r\n";
+        assert!(
+            kinds(&scan(&with_request(
+                true,
+                "shop.example",
+                session,
+                json,
+                b"{}"
+            )))
+            .contains(&"cacheable-authenticated-response")
+        );
+        // no-store or private is enough.
+        for cc in ["no-store", "private, max-age=60", "no-cache, no-store"] {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: {cc}\r\n\r\n"
+            );
+            assert!(
+                !kinds(&scan(&with_request(
+                    true,
+                    "shop.example",
+                    bearer,
+                    head.as_bytes(),
+                    b"{}"
+                )))
+                .contains(&"cacheable-authenticated-response"),
+                "{cc}"
+            );
+        }
+        // Analytics cookies alone, an image, or an error do not count.
+        let analytics =
+            b"GET /me HTTP/1.1\r\nHost: shop.example\r\nCookie: _ga=1; theme=dark\r\n\r\n";
+        assert!(
+            !kinds(&scan(&with_request(
+                true,
+                "shop.example",
+                analytics,
+                json,
+                b"{}"
+            )))
+            .contains(&"cacheable-authenticated-response")
+        );
+        let image = b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n";
+        assert!(
+            !kinds(&scan(&with_request(
+                true,
+                "shop.example",
+                bearer,
+                image,
+                b"x"
+            )))
+            .contains(&"cacheable-authenticated-response")
+        );
+        let mut denied = with_request(true, "shop.example", bearer, json, b"{}");
+        denied.status = Some(401);
+        assert!(!kinds(&scan(&denied)).contains(&"cacheable-authenticated-response"));
+    }
+
+    #[test]
+    fn a_stylesheet_over_http_is_mixed_content() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let css = br#"<link rel="stylesheet" href="http://cdn.example/a.css">"#;
+        let found = scan(&ob(true, head, css));
+        let hit = found.iter().find(|f| f.kind == "mixed-content").unwrap();
+        assert_eq!(
+            hit.evidence.as_deref(),
+            Some("a stylesheet link with an http:// href")
+        );
+        // A plain link to another page, or the same page over HTTP, is not.
+        let link =
+            br#"<a href="http://other.example/">x</a><link rel="canonical" href="http://x/">"#;
+        assert!(!kinds(&scan(&ob(true, head, link))).contains(&"mixed-content"));
+        assert!(!kinds(&scan(&ob(false, head, css))).contains(&"mixed-content"));
+    }
+
+    #[test]
+    fn a_directory_listing_is_one_finding() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let body = b"<html><title>Index of /files</title><a>Parent Directory</a></html>";
+        let found = scan(&ob(true, head, body));
+        assert_eq!(
+            found
+                .iter()
+                .filter(|f| f.kind == "directory-listing")
+                .count(),
+            1
+        );
     }
 }
