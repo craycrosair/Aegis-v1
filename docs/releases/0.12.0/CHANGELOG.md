@@ -63,7 +63,9 @@ says so.
   an issue; its sightings are kept either way. Reports state both. Project schema 16 (additive;
   `migrations/down/project_0016.sql` goes back to 15, checked byte for byte against schema 15). The Burp issues export leaves dismissed
   issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
-  with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator)
+  with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator) **Not releasable yet:** the
+  independent reviewer found that a firewall block page, 429 or 503 could count as clean (S-1);
+  the fix is with the Scanner and Collaborator agent.
 - A running active scan shows its progress: which request of how many, probes sent, answered,
   refused and failed, and findings so far, all counted by the engine; no time estimate. The window
   asks twice a second while a scan runs. (Scanner and Collaborator)
@@ -106,6 +108,11 @@ says so.
 - The Scanner and Collaborator views say plainly when there is nothing yet, when something
   failed and when a scan or poll is still running. Tests now pin an issue's identity across
   rescans. (`13be750`, `84cea91`)
+
+- New passive checks, reading recorded traffic only: a password in a URL query (named, never
+  echoed), private IP addresses in response headers or page text, and cacheable answers to
+  authenticated requests; mixed content now covers stylesheets; a directory listing is reported
+  once. (`eb5b259`)
 
 ### Collaborator
 
