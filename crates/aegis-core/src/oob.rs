@@ -699,6 +699,7 @@ fn point_of_label(label: &str) -> aegis_model::ScanPoint {
         ("cookie ", ScanPointKind::Cookie),
         ("JSON value ", ScanPointKind::Json),
         ("path segment ", ScanPointKind::PathSegment),
+        ("XML value ", ScanPointKind::Xml),
     ] {
         if let Some(name) = label.strip_prefix(prefix) {
             return ScanPoint {

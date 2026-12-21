@@ -3,4 +3,4 @@
 /**
  * What kind of input or response part an issue is tied to.
  */
-export type ScanPointKind = "param" | "header" | "cookie" | "json" | "path_segment";
+export type ScanPointKind = "param" | "header" | "cookie" | "json" | "path_segment" | "xml";

@@ -1204,7 +1204,11 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     let exchange_id = history[0].id;
 
     // A broad scan leaves the POST alone, so it finds nothing.
-    let broad = aegis.scan_active(&id, None, None).await.unwrap().findings;
+    let broad = aegis
+        .scan_active(&id, None, None, None)
+        .await
+        .unwrap()
+        .findings;
     assert!(
         broad.iter().all(|f| f.kind != "reflected-input"),
         "broad scan should not probe the POST, got {broad:?}"
@@ -1212,7 +1216,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
 
     // Naming the exchange probes it at its own method and finds the reflection.
     let found = aegis
-        .scan_active(&id, Some(vec![exchange_id]), None)
+        .scan_active(&id, Some(vec![exchange_id]), None, None)
         .await
         .unwrap();
     assert_eq!(found.exchanges, 1);
@@ -1231,7 +1235,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     let rules = aegis.project_detail(&id).unwrap().rules;
     aegis.remove_rule(&id, rules[0].id).unwrap();
     let refused = aegis
-        .scan_active(&id, Some(vec![exchange_id]), None)
+        .scan_active(&id, Some(vec![exchange_id]), None, None)
         .await
         .unwrap();
     assert_eq!(refused.answered, 0, "{refused:?}");
@@ -1346,7 +1350,7 @@ async fn active_scan_probes_the_insertion_points_chosen() {
 
     // The default: parameters and JSON values only.
     let first = aegis
-        .scan_active(&id, Some(vec![exchange_id]), None)
+        .scan_active(&id, Some(vec![exchange_id]), None, None)
         .await
         .unwrap();
     let kinds = |r: &aegis_model::ActiveScanReport| {
@@ -1368,12 +1372,13 @@ async fn active_scan_probes_the_insertion_points_chosen() {
     let every = ScanInsertionPoints {
         params: true,
         json: true,
+        xml: true,
         cookies: true,
         headers: true,
         path_segments: true,
     };
     let all = aegis
-        .scan_active(&id, Some(vec![exchange_id]), Some(every))
+        .scan_active(&id, Some(vec![exchange_id]), Some(every), None)
         .await
         .unwrap();
     assert_eq!(all.failed, 0, "{all:?}");
@@ -1396,6 +1401,157 @@ async fn active_scan_probes_the_insertion_points_chosen() {
     );
 }
 
+/// A lab origin that reads one value from whichever body it is sent (an XML
+/// `<name>` element, a multipart `title` field or a JSON `n` value) and puts
+/// it in the page unescaped.
+async fn echo_bodies_origin() -> u16 {
+    fn xml_text(body: &str) -> Option<String> {
+        let start = body.find("<name>")? + "<name>".len();
+        let end = body[start..].find("</name>")? + start;
+        Some(
+            body[start..end]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&"),
+        )
+    }
+    fn multipart_title(body: &str) -> Option<String> {
+        let at = body.find("name=\"title\"\r\n\r\n")? + "name=\"title\"\r\n\r\n".len();
+        let end = body[at..].find("\r\n--")? + at;
+        Some(body[at..end].to_owned())
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let (_, body) = req.split_once("\r\n\r\n").unwrap_or((&req, ""));
+                let value = xml_text(body)
+                    .or_else(|| multipart_title(body))
+                    .or_else(|| {
+                        serde_json::from_str::<serde_json::Value>(body).ok().map(
+                            |v| match &v["n"] {
+                                serde_json::Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            },
+                        )
+                    })
+                    .unwrap_or_default();
+                let page = format!("<html><body>{value}</body></html>");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// C2: XML values, multipart fields and JSON numbers are insertion points,
+/// and the light tier sends fewer probes than the thorough one, all to the
+/// recorded in-scope host.
+#[tokio::test]
+async fn active_scan_reaches_xml_multipart_and_json_numbers_at_each_tier() {
+    use aegis_model::{ScanPointKind, ScanTier};
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = echo_bodies_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let post = |path: &str, kind: &str, body: &str| {
+        format!(
+            "POST http://lab.test:{port}{path} HTTP/1.1\r\nHost: lab.test:{port}\r\n\
+             Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let multipart =
+        "--B1\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nhi\r\n--B1--\r\n";
+    for (path, kind, body, shows) in [
+        (
+            "/xml",
+            "application/xml",
+            "<order><name>amy</name></order>",
+            "amy",
+        ),
+        ("/form", "multipart/form-data; boundary=B1", multipart, "hi"),
+        ("/json", "application/json", "{\"n\":7}", "7"),
+    ] {
+        let answer = through(proxy, post(path, kind, body)).await;
+        assert!(
+            answer.contains(&format!("<body>{shows}</body>")),
+            "{answer}"
+        );
+    }
+    let ids: Vec<i64> = completed(&aegis, &id, 3)
+        .await
+        .iter()
+        .map(|r| r.id)
+        .collect();
+
+    let light = aegis
+        .scan_active(&id, Some(ids.clone()), None, Some(ScanTier::Light))
+        .await
+        .unwrap();
+    assert_eq!(light.failed, 0, "{light:?}");
+    let mut found: Vec<_> = light
+        .findings
+        .iter()
+        .filter(|f| f.kind == "reflected-input")
+        .filter_map(|f| {
+            f.point
+                .as_ref()
+                .map(|p| (p.kind, p.name.clone(), f.path.clone()))
+        })
+        .collect();
+    found.sort_by_key(|(kind, name, _)| (format!("{kind:?}"), name.clone()));
+    assert_eq!(
+        found,
+        [
+            (ScanPointKind::Json, "$.n".to_owned(), "/json".to_owned()),
+            (ScanPointKind::Param, "title".to_owned(), "/form".to_owned()),
+            (
+                ScanPointKind::Xml,
+                "/order/name".to_owned(),
+                "/xml".to_owned()
+            ),
+        ],
+        "{light:?}"
+    );
+
+    let thorough = aegis
+        .scan_active(&id, Some(ids), None, Some(ScanTier::Thorough))
+        .await
+        .unwrap();
+    assert_eq!(thorough.failed, 0, "{thorough:?}");
+    assert!(
+        thorough.answered > light.answered,
+        "light {} thorough {}",
+        light.answered,
+        thorough.answered
+    );
+    // Every probe went to the in-scope host it was recorded against.
+    let rows = rows(&aegis, &id, HistoryQuery::default()).await;
+    assert!(
+        rows.iter().all(|r| r.host == "lab.test" && r.port == port),
+        "{rows:?}"
+    );
+}
+
 #[tokio::test]
 async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     let dir = tempfile::tempdir().unwrap();
@@ -1411,7 +1567,11 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(answer.contains("You searched for hello"), "{answer}");
     completed(&aegis, &id, 1).await;
 
-    let found = aegis.scan_active(&id, None, None).await.unwrap().findings;
+    let found = aegis
+        .scan_active(&id, None, None, None)
+        .await
+        .unwrap()
+        .findings;
     let reflected = found.iter().find(|f| f.kind == "reflected-input");
     assert!(
         reflected.is_some(),
@@ -1422,7 +1582,11 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(reflected.exchange_id.is_some());
 
     // A second active scan does not duplicate the finding.
-    let again = aegis.scan_active(&id, None, None).await.unwrap().findings;
+    let again = aegis
+        .scan_active(&id, None, None, None)
+        .await
+        .unwrap()
+        .findings;
     assert_eq!(
         again.iter().filter(|f| f.kind == "reflected-input").count(),
         1
@@ -1455,7 +1619,11 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
     }
     completed(&aegis, &id, 5).await;
 
-    let first = aegis.scan_active(&id, None, None).await.unwrap().findings;
+    let first = aegis
+        .scan_active(&id, None, None, None)
+        .await
+        .unwrap()
+        .findings;
     let xss: Vec<_> = first
         .iter()
         .filter(|f| f.kind == "reflected-input")
@@ -1482,7 +1650,11 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
     );
 
     // A rescan keeps the same issue and the same occurrences.
-    let again = aegis.scan_active(&id, None, None).await.unwrap().findings;
+    let again = aegis
+        .scan_active(&id, None, None, None)
+        .await
+        .unwrap()
+        .findings;
     let xss_again: Vec<_> = again
         .iter()
         .filter(|f| f.kind == "reflected-input")
@@ -1536,7 +1708,7 @@ async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
 
     let scanner = aegis.clone();
     let scan_id = id.clone();
-    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None, None).await });
     tokio::time::sleep(Duration::from_millis(400)).await;
     aegis.scan_cancel(&id);
     let report = tokio::time::timeout(Duration::from_secs(10), run)
@@ -1561,7 +1733,7 @@ async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
 
     // Cancelling with no scan running is harmless, and a new scan runs to the end.
     aegis.scan_cancel(&id);
-    let full = aegis.scan_active(&id, None, None).await.unwrap();
+    let full = aegis.scan_active(&id, None, None, None).await.unwrap();
     assert!(!full.cancelled);
 }
 
@@ -1583,7 +1755,7 @@ async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
 
     let scanner = aegis.clone();
     let scan_id = id.clone();
-    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None, None).await });
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(aegis.scan_pause(&id, true));
     // The probe in flight finishes; then nothing more is sent.
@@ -1607,7 +1779,7 @@ async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
     // Stopped while paused, it ends at once.
     let scanner = aegis.clone();
     let scan_id = id.clone();
-    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None, None).await });
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(aegis.scan_pause(&id, true));
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -3825,7 +3997,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
 
     // Off: a scan plants nothing.
     let off = aegis
-        .scan_active(&id, Some(vec![base.exchange_id]), None)
+        .scan_active(&id, Some(vec![base.exchange_id]), None, None)
         .await
         .unwrap();
     assert_eq!(off.oob_planted, 0);
@@ -3844,7 +4016,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         .unwrap();
     seen.lock().unwrap().clear();
     let on = aegis
-        .scan_active(&id, Some(vec![base.exchange_id]), None)
+        .scan_active(&id, Some(vec![base.exchange_id]), None, None)
         .await
         .unwrap();
     // One parameter, two out-of-band checks.

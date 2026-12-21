@@ -9,7 +9,7 @@ use std::sync::PoisonError;
 use aegis_http::decode_content;
 use aegis_model::{
     ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, Scheme,
+    ScanOccurrence, ScanTier, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
@@ -212,9 +212,15 @@ impl Aegis {
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
         points: Option<ScanInsertionPoints>,
+        tier: Option<ScanTier>,
     ) -> Result<ActiveScanReport> {
         let result = self
-            .scan_active_inner(id, exchange_ids, points.unwrap_or_default())
+            .scan_active_inner(
+                id,
+                exchange_ids,
+                points.unwrap_or_default(),
+                tier.unwrap_or_default(),
+            )
             .await;
         self.audited("scan_active", Some(id), result)
     }
@@ -224,6 +230,7 @@ impl Aegis {
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
         which: ScanInsertionPoints,
+        tier: ScanTier,
     ) -> Result<ActiveScanReport> {
         // A user-named selection is probed at its own method; a broad scan is
         // held to idempotent GETs.
@@ -352,7 +359,7 @@ impl Aegis {
         let mut planted: u32 = 0;
         'outer: for base in &bases {
             let points = insertion_points_for(&base.request, &which);
-            let mut probes = active_probes_at(&base.request, &points, &mut seq);
+            let mut probes = active_probes_at(&base.request, &points, tier, &mut seq);
             // The scope is read again for each request before any of its
             // probes is built into a send: a request the scope no longer
             // admits is skipped whole (each probe is still checked when sent).

@@ -30,7 +30,7 @@ CREATE TABLE scan_issue (
     port         INTEGER CHECK (port BETWEEN 1 AND 65535),
     -- Without the query string; empty for an issue about the whole origin.
     path         TEXT NOT NULL,
-    point_kind   TEXT CHECK (point_kind IN ('param', 'header', 'cookie', 'json', 'path_segment')),
+    point_kind   TEXT CHECK (point_kind IN ('param', 'header', 'cookie', 'json', 'path_segment', 'xml')),
     point_name   TEXT,
     exchange_id  INTEGER REFERENCES exchange (id) ON DELETE SET NULL,
     evidence     TEXT,

@@ -18,6 +18,7 @@ import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
+import type { ScanTier } from "../bindings/ScanTier";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -40,6 +41,7 @@ const POINT_WORDS: Record<NonNullable<ScanIssue["point"]>["kind"], string> = {
   cookie: "cookie",
   json: "JSON value",
   path_segment: "path segment",
+  xml: "XML value",
 };
 
 /** The origin of an issue as a URL prefix, or just the host when it is not known. */
@@ -126,6 +128,7 @@ function Occurrences(props: {
 export const DEFAULT_POINTS: ScanInsertionPoints = {
   params: true,
   json: true,
+  xml: true,
   cookies: false,
   headers: false,
   path_segments: false,
@@ -134,9 +137,25 @@ export const DEFAULT_POINTS: ScanInsertionPoints = {
 const POINT_CHOICES: Array<{ key: keyof ScanInsertionPoints; label: string }> = [
   { key: "params", label: "Parameters" },
   { key: "json", label: "JSON values" },
+  { key: "xml", label: "XML values" },
   { key: "cookies", label: "Cookies" },
   { key: "headers", label: "Headers" },
   { key: "path_segments", label: "Path segments" },
+];
+
+/** How many payloads each place gets, with what each tier sends. */
+const TIER_CHOICES: Array<{ value: ScanTier; label: string; hint: string }> = [
+  {
+    value: "light",
+    label: "Light",
+    hint: "Reflection, database errors, redirects and header injection only: the fewest requests.",
+  },
+  { value: "normal", label: "Normal", hint: "Every check, one payload each." },
+  {
+    value: "thorough",
+    label: "Thorough",
+    hint: "Every check, plus more database-error payloads and a Windows traversal path.",
+  },
 ];
 
 /** A request sent here from history, waiting for the user to pick a scan. */
@@ -223,6 +242,7 @@ export function ScannerView(props: {
   const [paused, setPaused] = useState(false);
   const [points, setPoints] = useState<ScanInsertionPoints>(DEFAULT_POINTS);
   const noPoints = !Object.values(points).some(Boolean);
+  const [tier, setTier] = useState<ScanTier>("normal");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -266,7 +286,7 @@ export function ScannerView(props: {
       setError(null);
       setReport(null);
       try {
-        const r = await scanActive(props.projectId, ids, points);
+        const r = await scanActive(props.projectId, ids, points, tier);
         setFindings(r.findings);
         setReport(r);
       } catch (e) {
@@ -277,7 +297,7 @@ export function ScannerView(props: {
         setPaused(false);
       }
     },
-    [props.projectId, points],
+    [props.projectId, points, tier],
   );
 
   const stopActive = useCallback(() => {
@@ -406,6 +426,26 @@ export function ScannerView(props: {
         ))}
         {noPoints && <span className="field-error">Choose at least one place for payloads.</span>}
       </fieldset>
+
+      <label className="scanner-tier">
+        <span>Active scan depth</span>
+        <select
+          className="select-input"
+          value={tier}
+          disabled={busy}
+          aria-describedby="scanner-tier-hint"
+          onChange={(e) => setTier(e.target.value as ScanTier)}
+        >
+          {TIER_CHOICES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <span id="scanner-tier-hint" className="field-hint">
+          {TIER_CHOICES.find((t) => t.value === tier)?.hint}
+        </span>
+      </label>
 
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={() => void runScan()} disabled={busy}>
