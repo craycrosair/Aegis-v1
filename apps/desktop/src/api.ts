@@ -21,6 +21,8 @@ import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
 import type { ActiveScanProgress } from "./bindings/ActiveScanProgress";
+import type { ScanIssueType } from "./bindings/ScanIssueType";
+import type { ScanOobState } from "./bindings/ScanOobState";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -379,6 +381,16 @@ export function scanActive(
  */
 export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
+}
+
+/** What each kind of scanner finding is: background, usual fix and CWE. */
+export function scanIssueTypes(): Promise<ScanIssueType[]> {
+  return invoke<ScanIssueType[]>("scan_issue_types");
+}
+
+/** Whether an active scan started now would place Collaborator payloads, and why not. */
+export function scanOobState(id: ProjectId): Promise<ScanOobState> {
+  return invoke<ScanOobState>("scan_oob_state", { id });
 }
 
 /**
@@ -769,6 +781,16 @@ export function aiChatClear(id: ProjectId): Promise<ChatView> {
 /** The hidden values a Repeater send of `tab` would fill in, never the values. */
 export function aiReferencesDescribe(id: ProjectId, tab: RepeaterTabView): Promise<AiFilledSecret[]> {
   return invoke<AiFilledSecret[]>("ai_references_describe", { id, tab });
+}
+
+/** Asks the project's hosted agent to stop its current turn. */
+export function aiChatCancel(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_cancel", { id });
+}
+
+/** Ends the project's hosted agent and its sandbox. */
+export function aiAgentStop(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_agent_stop", { id });
 }
 
 /** Resolves when the chat changes after `revision`, or after about 25 seconds. */

@@ -24,6 +24,7 @@ mod h2;
 mod intercept;
 mod intruder;
 mod io;
+mod issue_types;
 mod listener;
 mod passive;
 mod record;
@@ -66,6 +67,7 @@ pub use intruder::{
     MAX_RULES_PER_SET, Plan as IntruderPlan, PlanError as IntruderError, Rule as PayloadRule,
     SetSpec, Source as PayloadSource, Template as IntruderTemplate,
 };
+pub use issue_types::{ISSUE_TYPES, IssueType, cwe_url, issue_type};
 pub use passive::{
     Finding as PassiveFinding, MAX_PASSIVE_BODY, Observed as PassiveObserved, scan as passive_scan,
 };

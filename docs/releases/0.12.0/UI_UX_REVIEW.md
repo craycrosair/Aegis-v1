@@ -178,6 +178,55 @@ under Xvfb.
 Found and passed to the Proxy owner: History lists the proxy's traffic only, so a file brought in
 with History's own Import traffic does not show in History afterwards; it shows in Logger.
 
+## Scanner: live progress and what became of an issue
+
+Seen in the window on 48re2n 7baf58b (live progress e2b8c78, review fixes S-1 to S-4), with an
+active scan of the "UI review" project's 240 recorded GET requests against the local lab server.
+Screenshots: `ui-review/night/scanner-progress-1280x720.png` and
+`ui-review/night/scanner-states-1280x720.png`.
+
+- **Running scan:** one card under the actions, in place of two lines of text. It says the state
+  (running, paused or stopping, with a green or amber mark), where the scan is in its list
+  ("Request 34 of 240"), a bar of the requests finished, the counts as the engine reports them
+  (probes sent, answered, refused by scope, failed, findings so far; refused and failed turn amber
+  when not zero) and the request being probed, as text with hidden characters escaped. Nothing
+  estimates time. The counts change twice a second, so only the state sentence is a live region;
+  the bar's text carries the whole line of counts for a screen reader that asks.
+- **Finished scan:** the summary takes the same card, marked Finished or Stopped, and counts
+  probes, not requests: "Active scan of 240 requests: 520 probes answered." It used to say
+  "520 answered", which read as more answers than requests.
+- **While it runs**, the empty list no longer repeats what the card says.
+- **What became of an issue:** a quiet tag beside the title in the list ("Dismissed", "Not found in
+  last scan"), never a severity colour, and a dismissed row is one step dimmer. In the finding,
+  the state is a framed line with its tag, date, what it means and Dismiss or Reopen on the right;
+  an open issue carries an Open tag and "Found and not set aside." "Not found in last scan" still says that it
+  is that scan's view only.
+- **List beside a finding:** at 1280 px the list squeezed six columns into 700 px and the issue
+  names were cut to a word. With a finding open the list keeps Severity, Issue and Where; origin,
+  sightings and confidence are in the finding.
+- Empty-state headings lose their full stops, as elsewhere.
+
+## Non-printing characters in the message editor (review A-3)
+
+The shared message editor (Repeater, Intercept, Intruder positions, Sequencer) and the read-only
+message view (History, Logger, Site map, Scanner evidence and the other `HttpView` panes) drew
+bidirectional overrides and zero-width characters as the browser renders them, so
+`GET /file`, U+202E, `gpj.exe` could read as a path ending in `exe.jpg`.
+
+- The editor's bar has a "¶" toggle, on by default. While the text is not being edited, each
+  hidden character shows as its `\u{…}` code (the escape Aelo's cards use), on an amber ground.
+  Focusing the text opens it for editing as it is; leaving it shows the codes again. When the text
+  holds any, the toggle reads "¶ 2 non-printing" in amber in every mode, so they are never
+  hidden without notice. Pretty view follows the toggle; Hex already shows bytes.
+- The read-only view always shows the codes.
+- Display only: the text area keeps the exact text, and what is sent, saved or copied from the
+  data is unchanged (tested: the value and `onChange` carry the original characters).
+- Screen readers: the coded view is named "…, non-printing characters shown as codes"; the toggle
+  names the count.
+- Screenshots: `ui-review/night/editor-nonprinting-1280x720.png` (codes) and
+  `editor-nonprinting-editing-1280x720.png` (editing, the override reorders the line; the count
+  stays on the toggle).
+
 ## WebKitGTK behaviour found
 
 Both seen on WebKitGTK 2.52.6 with software rendering under Xvfb:

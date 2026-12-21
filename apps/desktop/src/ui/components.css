@@ -729,6 +729,19 @@
   resize: vertical;
 }
 
+/* A hidden character drawn as its code (MarkedText): plain to see, never mistaken for text. */
+.np-char {
+  background-color: var(--caution-bg);
+  border-radius: 2px;
+  color: var(--caution-text);
+  padding: 0 1px;
+}
+
+/* The editor holds hidden characters: the count on its toggle says so in every mode. */
+.msg-editor-np {
+  color: var(--caution-text);
+}
+
 .msg-editor-fill .msg-editor-text,
 .msg-editor-fill .msg-editor-view {
   flex: 1;
@@ -742,4 +755,8 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+@media (forced-colors: active) {
+  .np-char { background: Mark; color: MarkText; forced-color-adjust: none; }
 }

@@ -686,6 +686,7 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
         evidence: Some(visible(
             &callback.detail.chars().take(500).collect::<String>(),
         )),
+        evidence_exchange_id: None,
     }))
 }
 
@@ -924,6 +925,24 @@ impl Aegis {
     /// passes its checks; scans then plant payloads under it.
     pub(crate) fn oob_scan_domain(&self, id: &ProjectId) -> Option<String> {
         self.oob_ready(id).ok().map(|(_, s, _)| s.payload_domain)
+    }
+
+    /// Whether an active scan started now would plant Collaborator payloads,
+    /// by the same check the scan makes, and why not when it would not.
+    #[must_use]
+    pub fn scan_oob_state(&self, id: &ProjectId) -> aegis_model::ScanOobState {
+        match self.oob_ready(id) {
+            Ok((_, settings, _)) => aegis_model::ScanOobState {
+                on: true,
+                payload_domain: Some(settings.payload_domain),
+                reason: None,
+            },
+            Err(e) => aegis_model::ScanOobState {
+                on: false,
+                payload_domain: None,
+                reason: Some(e.message),
+            },
+        }
     }
 
     /// The project's out-of-band client settings.

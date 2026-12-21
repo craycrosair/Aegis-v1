@@ -16,27 +16,27 @@ use aegis_model::{
     ChatContext, ChatEntry, ChatRole, ChatView, CrawlReport, EnvVariable, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, ExtractedVar, HeldDecision,
     HeldDetail, HeldDirection, HeldItem, Highlight, HistoryImportReport, HistoryPage, HistoryQuery,
-    HistoryRow, HistorySource, HostKind, ImportPreview, ImportedProject, ImportedRequest,
-    IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource,
-    MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget, MatchTestResult,
-    MessageView, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
-    OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet, PayloadSource,
-    Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RedirectFollow,
+    HistoryRow, HistorySource, HostKind, HostedAgent, ImportPreview, ImportedProject,
+    ImportedRequest, IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport, IntruderRow,
+    MacroExtractSource, MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget,
+    MatchTestResult, MessageView, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol,
+    OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet,
+    PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RedirectFollow,
     RepeaterFollowed, RepeaterHop, RepeaterRedirect, RepeaterResponse, RepeaterResult,
     RepeaterSettings, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanError,
-    ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity,
-    ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
-    SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap,
-    SiteMapEntry, TagCount, TokenAnalysis, TokenSource, UpstreamCredentialChange,
-    UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput,
-    UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage, WsMessageView,
-    WsReplayMessage, WsReplayView,
+    ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanPoint,
+    ScanPointKind, ScanSeverity, ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
+    SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    UpstreamCredentialChange, UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy,
+    UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage,
+    WsMessageView, WsReplayMessage, WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 130], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 133], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -76,6 +76,8 @@ fn generate_bindings() -> Result<[(&'static str, String); 130], ts_rs::ExportErr
             ActiveScanReport::export_to_string(&cfg)?,
         ),
         ("ScanError.ts", ScanError::export_to_string(&cfg)?),
+        ("ScanIssueType.ts", ScanIssueType::export_to_string(&cfg)?),
+        ("ScanOobState.ts", ScanOobState::export_to_string(&cfg)?),
         ("OrganizerState.ts", OrganizerState::export_to_string(&cfg)?),
         ("OrganizerItem.ts", OrganizerItem::export_to_string(&cfg)?),
         ("TokenSource.ts", TokenSource::export_to_string(&cfg)?),
@@ -104,6 +106,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 130], ts_rs::ExportErr
         ("AiModelInput.ts", AiModelInput::export_to_string(&cfg)?),
         ("AiProviderKind.ts", AiProviderKind::export_to_string(&cfg)?),
         ("AiSettings.ts", AiSettings::export_to_string(&cfg)?),
+        ("HostedAgent.ts", HostedAgent::export_to_string(&cfg)?),
         ("ChatContext.ts", ChatContext::export_to_string(&cfg)?),
         ("ChatEntry.ts", ChatEntry::export_to_string(&cfg)?),
         ("ChatRole.ts", ChatRole::export_to_string(&cfg)?),

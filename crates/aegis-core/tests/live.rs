@@ -1891,6 +1891,108 @@ async fn a_block_rate_limit_or_outage_is_not_a_clean_retest() {
     }
 }
 
+/// An active finding keeps the probe exchange whose answer showed it: the
+/// exact request sent and the response, readable from history. A rescan
+/// points at its own new probe, on the same issue and sighting.
+#[tokio::test]
+async fn an_active_finding_keeps_the_probe_that_showed_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("q"));
+    let port = switchable_reflect_origin(which).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/find?q=one")).await;
+    let base = completed(&aegis, &id, 1).await[0].id;
+    let first = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let issue = first
+        .findings
+        .iter()
+        .find(|f| f.kind == "reflected-input")
+        .unwrap()
+        .clone();
+    assert_eq!(issue.exchange_id, Some(base));
+    let probe = issue.evidence_exchange_id.expect("the probe is kept");
+    assert_ne!(probe, base);
+    assert!(!issue.evidence_deleted);
+    // The probe's own request carried the payload, and its answer shows it
+    // unencoded; the recorded request did neither.
+    let view = aegis.exchange(&id, probe).unwrap();
+    assert!(
+        view.request.head.contains("%22%27%3C%3E"),
+        "{}",
+        view.request.head
+    );
+    let body = view.response.unwrap().body.unwrap().raw;
+    assert!(body.contains("\"'<>"), "{body}");
+    let recorded = aegis.exchange(&id, base).unwrap();
+    assert!(!recorded.request.head.contains("%3C"));
+    let occ = aegis.scan_occurrences(&id, issue.id).await.unwrap();
+    assert_eq!(occ[0].evidence_exchange_id, Some(probe));
+
+    let again = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let issue2 = again.findings.iter().find(|f| f.id == issue.id).unwrap();
+    let probe2 = issue2.evidence_exchange_id.unwrap();
+    assert!(probe2 > probe, "the newest probe is kept");
+    assert_eq!(issue2.occurrences, 1);
+    assert!(
+        aegis.exchange(&id, probe).is_ok(),
+        "the older probe stays in history"
+    );
+}
+
+/// Review P-1: a password in a recorded URL is hidden in every report and
+/// in the issue detail; the recorded exchange keeps it for the tester.
+#[tokio::test]
+async fn reports_hide_a_password_from_a_recorded_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("user"));
+    let port = switchable_reflect_origin(which).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/login?user=a&password=Hunter2SecretXyz")).await;
+    completed(&aegis, &id, 1).await;
+    let found = aegis.scan_passive(&id, None).await.unwrap();
+    let issue = found.iter().find(|f| f.kind == "password-in-url").unwrap();
+    let secret = "Hunter2SecretXyz";
+    for format in ["html", "xml", "burp-issues"] {
+        let text = aegis
+            .scan_report(&id, "lab".into(), format.into(), true)
+            .await
+            .unwrap();
+        assert!(!text.contains(secret), "{format}: {text}");
+        assert!(text.contains("password=[hidden]"), "{format}: {text}");
+        if format == "burp-issues" {
+            // The exported request is base64: decode it to look.
+            use base64::Engine as _;
+            let start = text.find("base64=\"true\"><![CDATA[").unwrap() + 23;
+            let end = start + text[start..].find("]]>").unwrap();
+            let request = base64::engine::general_purpose::STANDARD
+                .decode(&text[start..end])
+                .unwrap();
+            let request = String::from_utf8_lossy(&request);
+            assert!(
+                request.starts_with("GET /login?user=a&password=[hidden] "),
+                "{request}"
+            );
+            assert!(!request.contains(secret));
+        }
+    }
+    let occurrences = aegis.scan_occurrences(&id, issue.id).await.unwrap();
+    assert!(occurrences.iter().all(|o| !o.target.contains(secret)));
+    assert!(occurrences[0].target.ends_with("password=[hidden]"));
+    // History still holds the real request for the tester.
+    let rows = rows(&aegis, &id, HistoryQuery::default()).await;
+    assert!(rows.iter().any(|r| r.path.contains(secret)));
+}
+
 /// The Burp issues export leaves dismissed issues out unless asked, and keeps
 /// a "not found in last scan" issue with its state as the first line of its
 /// detail, since Burp's format has no field for either.
@@ -4332,6 +4434,18 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         .await
         .unwrap();
     assert_eq!(off.oob_planted, 0);
+    // The scan setup says so, with the engine's reason.
+    let state = aegis.scan_oob_state(&id);
+    assert!(!state.on);
+    assert_eq!(state.payload_domain, None);
+    assert!(
+        state
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("off for this project"),
+        "{state:?}"
+    );
 
     aegis
         .oob_settings_set(
@@ -4345,6 +4459,10 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         )
         .await
         .unwrap();
+    let state = aegis.scan_oob_state(&id);
+    assert!(state.on, "{state:?}");
+    assert_eq!(state.payload_domain.as_deref(), Some("cb.example.org"));
+    assert_eq!(state.reason, None);
     seen.lock().unwrap().clear();
     let on = aegis
         .scan_active(&id, Some(vec![base.exchange_id]), None, None)

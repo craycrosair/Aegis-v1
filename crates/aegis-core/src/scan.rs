@@ -4,12 +4,12 @@
 //! issues their responses reveal. It sends nothing, so it needs no scope gate;
 //! the active scanner, which does send, lives elsewhere.
 
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use aegis_http::decode_content;
 use aegis_model::{
     ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
-    ScanIssue, ScanOccurrence, ScanTier, Scheme,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
@@ -87,6 +87,84 @@ fn first_word(request: &[u8]) -> String {
         .unwrap_or(request.len())
         .min(16);
     String::from_utf8_lossy(&request[..end]).into_owned()
+}
+
+/// A request target as reports and the issue detail show it: the values of
+/// query parameters named like secrets (password, token, key and the like),
+/// and any value shaped like a known kind of credential, replaced with
+/// `[hidden]`. The recorded exchange keeps the real target (review P-1).
+pub(crate) fn mask_target(target: &str) -> String {
+    let mut vault = aegis_redact::Vault::new();
+    let redacted = aegis_redact::redact_url(target, None, &mut vault);
+    let mut out = String::with_capacity(redacted.len());
+    let mut rest = redacted.as_str();
+    while let Some(at) = rest.find(aegis_redact::REFERENCE_START) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        match tail.find("}}").map(|end| &tail[..end + 2]) {
+            Some(reference) if aegis_redact::is_reference(reference) => {
+                out.push_str("[hidden]");
+                rest = &tail[reference.len()..];
+            }
+            _ => {
+                out.push_str(aegis_redact::REFERENCE_START);
+                rest = &tail[aegis_redact::REFERENCE_START.len()..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A request with its first line's target masked as [`mask_target`] does;
+/// the rest is unchanged.
+pub(crate) fn mask_request_line(request: &[u8]) -> Vec<u8> {
+    let end = request
+        .iter()
+        .position(|&b| b == b'\n')
+        .unwrap_or(request.len());
+    let Ok(line) = std::str::from_utf8(&request[..end]) else {
+        return request.to_vec();
+    };
+    let mut parts = line.splitn(3, ' ');
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return request.to_vec();
+    };
+    let rest = parts.next();
+    let mut out = format!("{method} {}", mask_target(target)).into_bytes();
+    if let Some(rest) = rest {
+        out.push(b' ');
+        out.extend_from_slice(rest.as_bytes());
+    }
+    out.extend_from_slice(&request[end..]);
+    out
+}
+
+/// A running active scan's entries in the engine: dropped on every way out
+/// of the scan, so a scan that ends with an error leaves no running state.
+struct ScanRun {
+    inner: Arc<crate::Inner>,
+    id: ProjectId,
+}
+
+impl Drop for ScanRun {
+    fn drop(&mut self) {
+        self.inner
+            .scan_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        self.inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        self.inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
 }
 
 /// One place and check an active scan re-tests.
@@ -210,6 +288,7 @@ impl Aegis {
                         point: f.point,
                         exchange_id: Some(ex),
                         evidence: f.evidence.as_deref().map(visible),
+                        evidence_exchange_id: None,
                     });
                 }
             }
@@ -441,6 +520,12 @@ impl Aegis {
                     paused: false,
                 },
             );
+        // From here every way out of the scan, an error included, takes its
+        // cancel handle, pause switch and progress away (review P-5).
+        let run = ScanRun {
+            inner: inner.clone(),
+            id: id.clone(),
+        };
         // Copies the engine's own counts into the progress the window reads.
         let progress = |update: &dyn Fn(&mut ActiveScanProgress)| {
             if let Some(p) = inner
@@ -658,26 +743,13 @@ impl Aegis {
                         point: Some(probe.target.clone()),
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
+                        evidence_exchange_id: Some(got.exchange_id),
                     });
                 }
             }
         }
 
-        inner
-            .scan_cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
-        inner
-            .scan_pauses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
-        inner
-            .scan_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+        drop(run);
 
         let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
         let clean: Vec<ScanPlace> = retests
@@ -715,6 +787,22 @@ impl Aegis {
         scope.admit(&destination).err().map(|e| e.to_string())
     }
 
+    /// What each kind of finding is: background, usual fix and CWE.
+    #[must_use]
+    pub fn scan_issue_types(&self) -> Vec<ScanIssueType> {
+        aegis_proxy::ISSUE_TYPES
+            .iter()
+            .map(|t| ScanIssueType {
+                kind: t.kind.to_owned(),
+                name: t.name.to_owned(),
+                background: t.background.to_owned(),
+                remediation: t.remediation.to_owned(),
+                cwe: t.cwe,
+                cwe_url: t.cwe.map(aegis_proxy::cwe_url),
+            })
+            .collect()
+    }
+
     /// Every finding the project holds, worst first.
     pub async fn scan_findings(&self, id: &ProjectId) -> Result<Vec<ScanIssue>> {
         let this = self.clone();
@@ -730,12 +818,16 @@ impl Aegis {
     ) -> Result<Vec<ScanOccurrence>> {
         let this = self.clone();
         let owned = id.clone();
-        blocking(move || {
+        let mut occurrences = blocking(move || {
             this.db(&owned)?
                 .scan_occurrences(issue_id)
                 .map_err(from_store)
         })
-        .await
+        .await?;
+        for o in &mut occurrences {
+            o.target = mask_target(&o.target);
+        }
+        Ok(occurrences)
     }
 
     /// Dismisses an issue (dismissed true) or reopens it; reopening also
@@ -855,5 +947,72 @@ mod tally_tests {
         assert!(retest_refusal(Some(404), 429).is_some());
         // Nothing recorded to compare with: never a re-test.
         assert!(retest_refusal(None, 200).is_some());
+    }
+
+    /// Review P-5: every way out of an active scan, an error included, takes
+    /// its progress, pause switch and cancel handle away.
+    #[test]
+    fn a_scan_that_ends_any_way_leaves_no_running_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = Aegis::open_with(
+            dir.path(),
+            Arc::new(aegis_ca::MemoryKeyring::default()),
+            Err("no network in this test".to_owned()),
+        );
+        let id = aegis.create_project("p").unwrap().id;
+        let inner = aegis.inner().unwrap().clone();
+        {
+            inner
+                .scan_cancels
+                .lock()
+                .unwrap()
+                .insert(id.clone(), CancellationToken::new());
+            inner
+                .scan_pauses
+                .lock()
+                .unwrap()
+                .insert(id.clone(), tokio::sync::watch::channel(false).0);
+            inner.scan_progress.lock().unwrap().insert(
+                id.clone(),
+                ActiveScanProgress {
+                    requests: 1,
+                    request: 1,
+                    target: String::new(),
+                    sent: 0,
+                    answered: 0,
+                    refused: 0,
+                    failed: 0,
+                    hits: 0,
+                    paused: false,
+                },
+            );
+            let _run = ScanRun {
+                inner: inner.clone(),
+                id: id.clone(),
+            };
+            assert!(aegis.scan_progress(&id).is_some());
+            // Leaving this block stands for any return, an early error too.
+        }
+        assert!(aegis.scan_progress(&id).is_none());
+        assert!(!aegis.scan_pause(&id, true));
+        assert!(!inner.scan_cancels.lock().unwrap().contains_key(&id));
+    }
+
+    /// Review P-1: secrets in a query string never reach a report.
+    #[test]
+    fn secret_query_values_are_hidden_from_shown_targets() {
+        assert_eq!(
+            mask_target("/login?user=a&password=Hunter2SecretXyz"),
+            "/login?user=a&password=[hidden]"
+        );
+        assert_eq!(
+            mask_target("/api?q=shoes&api_key=abc123&page=2"),
+            "/api?q=shoes&api_key=[hidden]&page=2"
+        );
+        assert_eq!(mask_target("/plain?q=1"), "/plain?q=1");
+        assert_eq!(
+            mask_request_line(b"GET /login?password=Hunter2 HTTP/1.1\r\nHost: x\r\n\r\n"),
+            b"GET /login?password=[hidden] HTTP/1.1\r\nHost: x\r\n\r\n".to_vec()
+        );
     }
 }

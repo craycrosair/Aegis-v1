@@ -7,7 +7,9 @@ import {
   scanActive,
   scanFindings,
   scanIssueDismiss,
+  scanIssueTypes,
   scanOccurrences,
+  scanOobState,
   scanCancel,
   scanPassive,
   scanPause,
@@ -15,6 +17,8 @@ import {
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
+import type { ExchangeView } from "../bindings/ExchangeView";
+import { findMark } from "../ui/HttpView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
@@ -22,9 +26,11 @@ import {
   DEFAULT_POINTS,
   ScannerView,
   activeSummary,
+  evidenceMark,
   issueOrigin,
   issuePlace,
   issueState,
+  oobLine,
   progressLine,
   seenText,
 } from "./ScannerView";
@@ -36,6 +42,8 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanIssueTypes: vi.fn(() => Promise.resolve([])),
+  scanOobState: vi.fn(() => Promise.resolve({ on: false, payload_domain: null, reason: "off" })),
   scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
@@ -92,6 +100,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     last_seen_at: 0,
     retest_clean_at: null,
     dismissed_at: null,
+    evidence_exchange_id: null,
+    evidence_deleted: false,
     ...over,
   };
 }
@@ -108,6 +118,8 @@ function occurrence(over: Partial<ScanOccurrence>): ScanOccurrence {
     evidence: null,
     first_seen_at: 0,
     last_seen_at: 0,
+    evidence_exchange_id: null,
+    evidence_deleted: false,
     ...over,
   };
 }
@@ -135,7 +147,7 @@ afterEach(() => {
 describe("activeSummary", () => {
   it("counts answered, refused and failed probes", () => {
     expect(activeSummary(report({ answered: 5, refused: 2, failed: 1 }))).toBe(
-      "Active scan of 1 request: 5 answered, 2 refused by scope, 1 failed.",
+      "Active scan of 1 request: 5 probes answered, 2 refused by scope, 1 failed.",
     );
   });
   it("says when nothing was probed", () => {
@@ -145,12 +157,12 @@ describe("activeSummary", () => {
   });
   it("says when the scan stopped early", () => {
     expect(activeSummary(report({ exchanges: 3, answered: 9, truncated: true }))).toBe(
-      "Active scan of 3 requests: 9 answered. Stopped at the probe limit.",
+      "Active scan of 3 requests: 9 probes answered. Stopped at the probe limit.",
     );
   });
   it("says Collaborator payloads were planted and where their findings come from", () => {
     expect(activeSummary(report({ answered: 4, oob_planted: 2 }))).toBe(
-      "Active scan of 1 request: 4 answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
+      "Active scan of 1 request: 4 probes answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
     );
   });
 });
@@ -166,7 +178,7 @@ describe("ScannerView", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
     await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "normal"));
-    await screen.findByText("Active scan of 1 request: 3 answered, 4 refused by scope.");
+    await screen.findByText("Active scan of 1 request: 3 probes answered, 4 refused by scope.");
     expect(screen.getByText("refused by scope: lab.test")).toBeTruthy();
   });
 
@@ -300,7 +312,7 @@ describe("ScannerView pause", () => {
     await waitFor(() => expect(scanCancel).toHaveBeenCalledWith("p1"));
     // Until the engine answers, the screen says it is stopping, not scanning.
     expect(await screen.findByText("Stopping…")).toBeTruthy();
-    expect(screen.getByText(/nothing new is sent/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Nothing new is sent");
     expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
     finish(report({ cancelled: true, answered: 2 }));
     expect(await screen.findByText(/Stopped before it finished/)).toBeTruthy();
@@ -314,20 +326,20 @@ describe("ScannerView states", () => {
       .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
       .mockResolvedValueOnce([]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText("The findings could not be loaded.")).toBeTruthy();
+    expect(await screen.findByText("The findings could not be loaded")).toBeTruthy();
     expect(screen.getByText(/database is locked/)).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    expect(await screen.findByText("No findings yet")).toBeTruthy();
   });
 
   it("says a finished scan found nothing rather than that none has run", async () => {
     vi.mocked(scanFindings).mockResolvedValue([]);
     vi.mocked(scanPassive).mockResolvedValue([]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    expect(await screen.findByText("No findings yet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Scan history" }));
-    expect(await screen.findByText("That scan found nothing.")).toBeTruthy();
+    expect(await screen.findByText("That scan found nothing")).toBeTruthy();
     expect(screen.getByText(/passive checks found no issue/)).toBeTruthy();
   });
 
@@ -350,14 +362,14 @@ describe("ScannerView issue state", () => {
       .mockResolvedValueOnce([notFound, issue({ id: 6, title: "Other", severity: "low" })])
       .mockResolvedValueOnce([{ ...notFound, retest_clean_at: null }, issue({ id: 6, title: "Other", severity: "low" })]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText(/· Not found in last scan/)).toBeTruthy();
+    expect(await screen.findByText("Not found in last scan")).toBeTruthy();
     expect(screen.queryByText(/fixed/i)).toBeNull();
     fireEvent.click(screen.getByText("Input reflected"));
     const state = screen.getByRole("group", { name: "What became of this issue" });
     expect(state.textContent).toContain("every probe was answered");
     fireEvent.click(within(state).getByRole("button", { name: "Reopen" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, false));
-    await waitFor(() => expect(screen.queryByText(/· Not found in last scan/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Not found in last scan")).toBeNull());
     fireEvent.click(within(screen.getByRole("group", { name: "What became of this issue" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, true));
   });
@@ -437,7 +449,14 @@ describe("ScannerView progress", () => {
       render(<ScannerView projectId="p1" />);
       fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
       await vi.advanceTimersByTimeAsync(600);
-      expect(await screen.findByText(/Request 2 of 3 · 41 probes sent/)).toBeTruthy();
+      expect(await screen.findByText("Request 2 of 3")).toBeTruthy();
+      // The bar counts requests finished; its text is the whole line of counts.
+      const bar = screen.getByRole("progressbar", { name: "Requests probed" });
+      expect(bar.getAttribute("aria-valuenow")).toBe("1");
+      expect(bar.getAttribute("aria-valuetext")).toBe(progressLine(counts));
+      expect(within(screen.getByRole("region", { name: "Active scan" })).getByText("41")).toBeTruthy();
+      // Only the state sentence is live: counts that change twice a second would flood a screen reader.
+      expect(screen.getByRole("status").textContent).toContain("Active scan running");
       // Target text is shown as text: a hidden character comes out escaped.
       expect(screen.getByText(/GET http:\/\/lab\.test\/s\?q=1\\u\{202E\}/)).toBeTruthy();
       const asked = vi.mocked(scanProgress).mock.calls.length;
@@ -447,7 +466,7 @@ describe("ScannerView progress", () => {
       expect(more).toBeGreaterThanOrEqual(3);
       expect(more).toBeLessThanOrEqual(5);
       finish(report({ answered: 41 }));
-      await waitFor(() => expect(screen.queryByText(/probes sent:/)).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
       const done = vi.mocked(scanProgress).mock.calls.length;
       await vi.advanceTimersByTimeAsync(2000);
       expect(vi.mocked(scanProgress).mock.calls.length).toBe(done);
@@ -471,5 +490,187 @@ describe("issue wording", () => {
     expect(seenText(issue({ occurrences: 1000, occurrences_dropped: 5 }))).toBe(
       "1005 times (1000 kept)",
     );
+  });
+});
+
+function view(id: number, request: string, responseBody: string | null): ExchangeView {
+  return {
+    row: { ...row, id },
+    request: { head: request, body: null },
+    response:
+      responseBody === null
+        ? null
+        : {
+            head: "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n",
+            body: {
+              size: responseBody.length,
+              truncated: false,
+              stored: true,
+              raw: responseBody,
+              raw_shortened: false,
+              decoded: null,
+              decoded_shortened: false,
+              decode_problem: null,
+              binary: false,
+            },
+          },
+    original_request: null,
+    original_response: null,
+  };
+}
+
+describe("ScannerView probe evidence", () => {
+  it("marks the first line of the evidence, or the name it quotes", () => {
+    expect(evidenceMark(null)).toBeUndefined();
+    expect(evidenceMark("ab")).toBeUndefined();
+    expect(evidenceMark("\n  <b>x</b> came back  \nmore")).toBe("<b>x</b> came back");
+    expect(evidenceMark("query parameter `token` in the URL")).toBe("token");
+    expect(evidenceMark("x".repeat(300))).toHaveLength(200);
+  });
+
+  it("finds the mark without case and ignores needles under three characters", () => {
+    expect(findMark("Server: APACHE", "apache")).toEqual([8, 14]);
+    expect(findMark("abc", "ab")).toBeNull();
+    expect(findMark("abc", "xyz")).toBeNull();
+  });
+
+  it("shows the probe that showed the finding, response first, with the evidence marked", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      issue({ evidence_exchange_id: 77, evidence: "\"'<>" }),
+    ]);
+    vi.mocked(historyExchange).mockImplementation((_p, id) =>
+      Promise.resolve(
+        id === 77
+          ? view(77, "GET /s?q=%22%27%3C%3E HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "<p>\"'<></p>")
+          : view(42, "GET /s?q=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "<p>1</p>"),
+      ),
+    );
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(await screen.findByText("Probe that showed it")).toBeTruthy();
+    expect(screen.getByText("Recorded request")).toBeTruthy();
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 77));
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 42));
+    const probe = await screen.findByLabelText("Response of exchange #77");
+    const marks = probe.querySelectorAll("mark.http-mark");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.textContent).toBe("\"'<>");
+    // The recorded request is not marked when a probe is shown.
+    const recorded = await screen.findByLabelText("Request of exchange #42");
+    expect(recorded.querySelectorAll("mark")).toHaveLength(0);
+  });
+
+  it("says the probe's exchange was deleted and still shows the recorded request", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({ evidence_deleted: true })]);
+    vi.mocked(historyExchange).mockResolvedValue(
+      view(42, "GET /s?q=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", null),
+    );
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(
+      await screen.findByText(
+        "The probe's exchange was deleted from history. Scan again to see a new one.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Recorded request")).toBeTruthy();
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 42));
+    expect(historyExchange).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls the exchange plainly Exchange when there is no probe", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({ evidence: "Server: Apache/2.4" })]);
+    vi.mocked(historyExchange).mockResolvedValue(
+      view(42, "GET /s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "Server: Apache/2.4 here"),
+    );
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(await screen.findByText("Exchange")).toBeTruthy();
+    expect(screen.queryByText("Probe that showed it")).toBeNull();
+  });
+});
+
+describe("ScannerView issue catalogue", () => {
+  it("says what this kind of issue is, with its usual fix and CWE as text", async () => {
+    vi.mocked(scanIssueTypes).mockResolvedValue([
+      {
+        kind: "reflected-input",
+        name: "Input returned in response (reflected)",
+        background: "Input sent in the request came back unescaped.",
+        remediation: "Encode output for the place it is written.",
+        cwe: 79,
+        cwe_url: "https://cwe.mitre.org/data/definitions/79.html",
+      },
+    ]);
+    vi.mocked(scanFindings).mockResolvedValue([issue({})]);
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(await screen.findByText("About this kind of issue")).toBeTruthy();
+    expect(screen.getByText("Input returned in response (reflected)")).toBeTruthy();
+    expect(screen.getByText("Input sent in the request came back unescaped.")).toBeTruthy();
+    expect(screen.getByText("Usual fix: Encode output for the place it is written.")).toBeTruthy();
+    expect(screen.getByText("· CWE-79")).toBeTruthy();
+    // The CWE is text, never a link out of the app.
+    expect(screen.queryByRole("link", { name: /CWE/ })).toBeNull();
+    expect(scanIssueTypes).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the section out for a kind the catalogue lacks and says when it could not be read", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({})]);
+    vi.mocked(scanIssueTypes).mockResolvedValue([]);
+    const first = render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    await screen.findByText("What to do");
+    expect(screen.queryByText("About this kind of issue")).toBeNull();
+    first.unmount();
+
+    vi.mocked(scanIssueTypes).mockRejectedValue({ code: "internal", message: "x" });
+    render(<ScannerView projectId="p1" />);
+    const again = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(again, { key: "ArrowDown" });
+    expect(
+      await screen.findByText("The description of this kind of issue could not be read."),
+    ).toBeTruthy();
+  });
+});
+
+describe("ScannerView out-of-band checks", () => {
+  it("words the engine's state and reason", () => {
+    expect(oobLine({ on: true, payload_domain: "cb.example.org", reason: null })).toContain(
+      "Out-of-band checks are on: each place chosen also gets a blind SSRF URL and a blind command injection lookup under cb.example.org.",
+    );
+    expect(
+      oobLine({
+        on: false,
+        payload_domain: null,
+        reason: "the out-of-band client is off for this project; turn it on in Collaborator settings",
+      }),
+    ).toBe(
+      "Out-of-band checks are off: the out-of-band client is off for this project; turn it on in Collaborator settings. Active scans place no Collaborator payloads.",
+    );
+    expect(oobLine("error")).toBe("Whether out-of-band checks are on could not be read.");
+  });
+
+  it("says in the scan setup whether payloads will be planted and reads it again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(scanOobState).mockResolvedValue({
+        on: false,
+        payload_domain: null,
+        reason: "the out-of-band client is off for this project; turn it on in Collaborator settings",
+      });
+      render(<ScannerView projectId="p1" />);
+      expect(await screen.findByText(/Out-of-band checks are off: the out-of-band client is off/)).toBeTruthy();
+      vi.mocked(scanOobState).mockResolvedValue({ on: true, payload_domain: "cb.example.org", reason: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await screen.findByText(/Out-of-band checks are on: .* under cb\.example\.org\./)).toBeTruthy();
+      expect(scanOobState).toHaveBeenCalledWith("p1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

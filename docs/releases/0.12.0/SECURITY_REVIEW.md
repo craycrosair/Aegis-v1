@@ -90,6 +90,7 @@ found N-1 to N-5. All are addressed:
 | N-3 Low: serializer and template encodings | `\u` escapes (Go and Python style), numeric HTML entities, `&apos;`, double percent-encoding | `known.rs` `serializer_and_template_encodings_are_found` |
 | N-4 Low: ADR overstated the guarantee | ADR-0042 item 8 and Known limits now say exactly what is looked for and what is not | ADR text |
 | N-5 Info: Repeater fill had no list; some invisible characters | Repeater lists, before Send, each hidden value a tab will fill (reference, field, origin), or why Send would be refused (`ai_references_describe`); `visibleText` also shows soft hyphen, Hangul fillers, variation selectors and other characters fonts draw as nothing | `tools.test.tsx` `lists the hidden values a tab's Send will fill in, by reference only` and `visibleText`; the N-1 test checks the engine list |
+| N-6 Low (second re-check): one response fills the vault; restart does not clear it | One message may add at most 512 new values; a larger one is withheld on its own with a labelled marker and adds nothing, however often it is read; priming takes the newest exchanges first and stops at 8,192 values, so a restart clears a full vault; the marker, chat notice and ADR say so | `one_oversized_response_is_withheld_alone_and_survives_a_restart` (the reviewer's 16,500-field case, then a restart on the same data); `one_message_with_too_many_values_is_withheld_alone`; `learning_ahead_of_reads_stops_at_half_the_vault` |
 
 ### Limits (also in ADR-0042)
 
@@ -97,8 +98,10 @@ Pattern matching misses a secret with an ordinary name and no recognisable shape
 has never been seen elsewhere, a pair inside an opaque encoding whose value has never
 been seen, a form name encoded twice, and secrets in a body cut before the name that
 marks it. Hiding by value finds the listed encodings only, skips values under 4
-characters and covers the newest 500 exchanges plus new ones. Past 16,384 hidden values
-in a session, nothing more is shown to models or agents until a restart. Search timing still depends on how many rows it drops. Equal
+characters and covers the newest 500 exchanges (up to 8,192 values) plus new ones. One
+message with more than 512 values to hide is shown to models and agents only as a
+marker. Past 16,384 hidden values in a session, nothing more is shown to models or
+agents until a restart, which clears it. Search timing still depends on how many rows it drops. Equal
 values from one origin share a reference. Redaction lowers exposure; the approval and
 scope gates remain the controls.
 
@@ -148,6 +151,42 @@ Claude and chat with Claude Code, agy or other agents from the panel, is a separ
 design (agent host); it starts programs from Aegis, which the current invariants forbid
 (`clippy.toml` bans `Command::new`), so it is proposed for the owner's decision before
 any code.
+
+## 6b. Aelo hosts the operator's own agents (F-13, ADR-0043)
+
+The owner's ask, to chat with Claude Code, agy or another agent from the panel, is built
+as ADR-0043, accepted by the coordinator under the owner's delegation, with conditions.
+The independent review of `dfb3f51`, `180a5fd` and `f5a0544`
+(`docs/evidence/reviews/ADR-0043-agenthost-review.md`) found the host not releasable;
+the response follows the table. Re-review of all three commits and the fixes is due.
+
+| Control | Where | Test |
+|---|---|---|
+| Only catalogue agents start, by absolute path, fixed arguments, no shell, no `npx`, no installs | `aegis-agenthost/src/catalog.rs`, `sandbox.rs` | `catalog.rs` unit tests; `check-boundaries.py` allows starting an agent only in `sandbox.rs` and `session.rs` |
+| bubblewrap sandbox: the agent sees private copies of its settings, its real sign-in files, its narrowed install, a private working folder and the socket folder (read-only), not the rest of home, not Aegis's data, not `/run/user`; own network namespace with outbound access only (pasta); environment rebuilt from an allowlist; process group, network helper and private folder ended on Stop, on quit and when the agent exits; no unsandboxed fallback | `sandbox.rs`; `session.rs` `stop`; engine shutdown | `tests/sandbox.rs` and `aegis-core/tests/hosted.rs` in the real sandbox |
+| ACP v1 pinned; no file system or terminal offered; unknown requests refused | `session.rs` | `tests/conformance.rs` |
+| The agent's own tool use waits for an "Allow once" card showing the whole input; "always allow" is never offered; an agent that decides on its own is moved to a mode that asks (session modes or a mode session option), or not started; an agent without modes is named as such in the panel | `session.rs` `ensure_asking`; `aegis-core/src/ai/hosted.rs` | `recorded_claude_adapter_is_moved_out_of_its_deciding_mode` (the real adapter starts in "auto"), `an_agent_whose_modes_are_a_session_option_is_moved_to_asking`, `an_agent_that_cannot_be_made_to_ask_is_not_started`, `hosted.rs` |
+| The agent reads the project only through `aegis-mcp`, through the redaction boundary, and proposes only through cards | `hosted.rs` (bridge given in `session/new`) | ADR-0042 tests |
+| The operator's message to the agent passes the same redaction as for models | `converse_hosted` | engine wiring; same pass as `converse` |
+
+Response to the review (each test fails on the code that was reviewed; the probes were
+run on `92eeebf` with the new stand-in agent to show it):
+
+| Finding | Fix | Test |
+|---|---|---|
+| H-1 writable settings folders | Settings folders are private folders Aegis owns, emptied at start and end; settings files are copied in, never written back; only sign-in files are real and read-write; links not followed | `tests/sandbox.rs` (on the reviewed code a write to `settings.json` and a new `hooks.json` reached the real folder; now neither does, and the sign-in file is still written); `private_state_copies_settings_and_leaves_links_out`; `hosted.rs` (`state_marker` now false) |
+| H-2 npm prefix in home exposes home | Install narrowed to the program file or npm package folder, interpreter by its own install; binds at or above home, around Aegis's data or the operator's keys refused with a message | `an_npm_prefix_of_home_binds_only_the_package`, `an_install_that_cannot_be_narrowed_is_refused`, `the_install_is_narrowed_to_the_package`; `tests/sandbox.rs` reads `~/.ssh`, the CA key, `aegis.db` and another home file: all unreachable |
+| M-1 writable socket folder | Socket folder and `aegis-mcp` bound read-only (the file, not its folder) | `tests/sandbox.rs`: connect works, unlink and a new file fail (both succeeded on the reviewed code) |
+| M-2 host network | `--unshare-net` plus pasta, outbound and DNS only, no gateway mapping, no ports; `passt` in Depends; fails closed | `tests/sandbox.rs`: host loopback TCP, the gateway and an abstract socket unreachable (loopback and abstract were reachable on the reviewed code) |
+| M-3 modes | Mode session options handled like modes, changes watched both ways; ADR says the sandbox contains the agent's own tools and `aegis-mcp` approvals guard Aegis; panel names an agent without modes | `a_mode_change_reported_as_a_session_option_is_reported` (re-recorded Claude adapter transcript), `an_agent_whose_modes_are_a_session_option_is_moved_to_asking`, `an_agent_without_modes_says_so`, `hosted.rs` |
+| L-1 card cut at 4,000 characters | Whole title and input shown, scrollable; over 64 KiB refused | `the_card_shows_the_whole_tool_input_and_refuses_one_too_large_to_show` |
+| L-2 unbounded queue | 1 MiB lines, 32 queued, 32 events; a reply keeps 256 KiB | a compile-time bound in `rpc.rs` (64 MiB at most waiting); `requests_get_their_own_answers_and_overlong_lines_close` |
+| I-1 test passes without bubblewrap; exit leaves sharing | Tests skip with a reason only without `bwrap` or `pasta` installed, fail otherwise; an agent that exits is tidied up and sharing goes back | `an_agent_that_ends_on_its_own_gives_sharing_back` |
+
+Limits: the agent reaches the internet (it must reach its provider), so whatever it
+reads, already redacted, reaches its provider; settings changed inside Aegis last one
+session; Antigravity and Codex are labelled "not yet verified with Aegis" until a real
+handshake is recorded (`VALIDATION.md`).
 
 ## 7. Not verified in a real window
 

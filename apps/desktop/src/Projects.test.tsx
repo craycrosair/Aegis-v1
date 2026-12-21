@@ -46,6 +46,8 @@ vi.mock("./api", () => ({
   sessionCookies: vi.fn(() => Promise.resolve([])),
   sessionMacros: vi.fn(() => Promise.resolve([])),
   sessionRules: vi.fn(() => Promise.resolve([])),
+  scanIssueTypes: vi.fn(() => Promise.resolve([])),
+  scanOobState: vi.fn(() => Promise.resolve({ on: false, payload_domain: null, reason: "off" })),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanClear: vi.fn(() => Promise.resolve()),
@@ -112,7 +114,7 @@ vi.mock("./api", () => ({
   scopeCheck: vi.fn(),
   agentShared: vi.fn(() => Promise.resolve(null)),
   agentShare: vi.fn(() => Promise.resolve(null)),
-  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
+  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], agents: [], active: null })),
   aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false, revision: 1, pending: 0 })),
   aiChatWatch: vi.fn(() => new Promise(() => undefined)),
 }));

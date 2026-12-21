@@ -40,7 +40,7 @@ pub(crate) const PROJECT_MIGRATIONS: &[(i32, &str)] = &[
     (15, include_str!("../migrations/project_0015.sql")),
     (16, include_str!("../migrations/project_0016.sql")),
     (17, include_str!("../migrations/project_0017.sql")),
-    // 18 is the scanner's, landing separately.
+    (18, include_str!("../migrations/project_0018.sql")),
     (19, include_str!("../migrations/project_0019.sql")),
     (20, include_str!("../migrations/project_0020.sql")),
 ];

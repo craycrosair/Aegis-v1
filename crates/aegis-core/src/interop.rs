@@ -1135,16 +1135,31 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         );
         let _ = writeln!(out, "    <severity>{severity}</severity>");
         let _ = writeln!(out, "    <confidence>{confidence}</confidence>");
+        // The background and remediation background describe the kind of
+        // issue; what was seen here goes in the detail fields below.
+        let about = aegis_proxy::issue_type(&f.kind);
         let _ = writeln!(
             out,
             "    <issueBackground>{}</issueBackground>",
-            cdata(&visible(&f.detail))
+            cdata(&visible(about.map_or(f.detail.as_str(), |t| t.background)))
         );
         let _ = writeln!(
             out,
             "    <remediationBackground>{}</remediationBackground>",
-            cdata(&visible(&f.remediation))
+            cdata(&visible(
+                about.map_or(f.remediation.as_str(), |t| t.remediation)
+            ))
         );
+        if let Some(cwe) = about.and_then(|t| t.cwe) {
+            let _ = writeln!(
+                out,
+                "    <vulnerabilityClassifications>{}</vulnerabilityClassifications>",
+                cdata(&format!(
+                    "<ul><li><a href=\"{}\">CWE-{cwe}</a></li></ul>",
+                    aegis_proxy::cwe_url(cwe)
+                ))
+            );
+        }
         // Burp's format has no field for what became of an issue, so the
         // state leads the detail in one plain line.
         let mut detail = String::new();
@@ -1162,6 +1177,9 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
                 crate::report::format_utc(at)
             );
         }
+        if about.is_some() {
+            let _ = writeln!(detail, "{}", f.detail);
+        }
         match &f.evidence {
             Some(ev) => {
                 let _ = write!(detail, "Aegis check: {}. Evidence: {ev}", f.kind);
@@ -1177,7 +1195,7 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
             if total == 1 { "" } else { "s" }
         );
         for o in it.occurrences.iter().take(BURP_OCCURRENCES) {
-            let _ = write!(detail, "\n- {}", o.target);
+            let _ = write!(detail, "\n- {}", crate::scan::mask_target(&o.target));
             if let Some(ex) = o.exchange_id {
                 let _ = write!(detail, " (exchange {ex})");
             }
@@ -1191,7 +1209,15 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
             "    <issueDetail>{}</issueDetail>",
             cdata(&visible(&detail))
         );
+        if about.is_some() {
+            let _ = writeln!(
+                out,
+                "    <remediationDetail>{}</remediationDetail>",
+                cdata(&visible(&f.remediation))
+            );
+        }
         if let Some(req) = &it.request {
+            let req = &crate::scan::mask_request_line(req);
             out.push_str("    <requestresponse>\n");
             let _ = writeln!(
                 out,
@@ -1791,6 +1817,8 @@ mod tests {
             last_seen_at: 0,
             retest_clean_at: None,
             dismissed_at: None,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         };
         let seen = |target: &str| aegis_model::ScanOccurrence {
             id: 1,
@@ -1803,6 +1831,8 @@ mod tests {
             evidence: None,
             first_seen_at: 0,
             last_seen_at: 0,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         };
         let xml = write_burp_issues(
             &[IssueEvidence {
@@ -1823,6 +1853,11 @@ mod tests {
         assert!(xml.contains("<confidence>Firm</confidence>"));
         assert!(xml.contains("<name>Input reflected &lt;unencoded&gt;</name>"));
         assert!(xml.contains("<request method=\"GET\" base64=\"true\">"));
+        // The kind's background, its CWE, and what was seen here apart.
+        assert!(xml.contains("<issueBackground><![CDATA[A value from the request is written"));
+        assert!(xml.contains("https://cwe.mitre.org/data/definitions/79.html\">CWE-79</a>"));
+        assert!(xml.contains("<issueDetail><![CDATA[d\nAegis check: reflected-input."));
+        assert!(xml.contains("<remediationDetail><![CDATA[r]]></remediationDetail>"));
         // One issue, its two sightings listed, hidden characters shown.
         assert_eq!(xml.matches("<issue>").count(), 1);
         assert!(xml.contains("<location><![CDATA[/s [parameter q]]]></location>"));

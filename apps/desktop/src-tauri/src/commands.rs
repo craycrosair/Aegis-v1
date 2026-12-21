@@ -17,8 +17,8 @@ use aegis_model::{
     MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
     ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
-    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanTier, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
     UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
     UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
@@ -601,6 +601,24 @@ pub(crate) async fn ai_references_describe(
     run(aegis, move |a| a.ai_references_describe(&id, &tab)).await
 }
 
+/// Asks the project's hosted agent to stop its current turn.
+#[tauri::command]
+pub(crate) async fn ai_chat_cancel(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    aegis.ai_chat_cancel(&id).await
+}
+
+/// Ends the project's hosted agent and its sandbox.
+#[tauri::command]
+pub(crate) async fn ai_agent_stop(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    run(aegis, move |a| a.ai_agent_stop(&id)).await
+}
+
 /// Waits for the chat to change after `revision` (about 25 seconds at most)
 /// and returns it. The window keeps one open, so approval cards appear as
 /// they are proposed, with no polling.
@@ -754,6 +772,23 @@ pub(crate) async fn scan_pause(
     paused: bool,
 ) -> Result<bool, AegisError> {
     Ok(aegis.scan_pause(&id, paused))
+}
+
+/// What each kind of scanner finding is: background, usual fix and CWE.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_types(
+    aegis: State<'_, Aegis>,
+) -> Result<Vec<ScanIssueType>, AegisError> {
+    Ok(aegis.scan_issue_types())
+}
+
+/// Whether an active scan started now would place Collaborator payloads.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_oob_state(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ScanOobState, AegisError> {
+    Ok(aegis.scan_oob_state(&id))
 }
 
 /// How far this project's running active scan has got, or `None` when none

@@ -46,6 +46,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{Aegis, Result, error};
 
+mod hosted;
+
 const SETTINGS_FILE: &str = "ai.json";
 const MAX_MODELS: usize = 50;
 const MAX_MESSAGE_CHARS: usize = 20_000;
@@ -134,6 +136,12 @@ enum Plan {
     Rule {
         rule: ScopeRuleInput,
     },
+    /// A hosted agent's own tool, once; the reply waits in `permissions`.
+    AgentTool {
+        agent: &'static str,
+        /// The tool's input as the agent sent it, as JSON text.
+        raw: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -188,6 +196,15 @@ pub(crate) struct AiState {
     shared: Mutex<Option<ProjectId>>,
     /// Wakes `ai_chat_watch` callers after any chat changed.
     changed: tokio::sync::Notify,
+    /// The operator's agents running per project (ADR-0043).
+    hosted: Mutex<HashMap<ProjectId, hosted::Hosted>>,
+    /// Their tool requests waiting on cards.
+    permissions: hosted::Permissions,
+    /// Where `aegis-mcp` and the agent socket are, once the window knows.
+    bridge: Mutex<Option<hosted::Bridge>>,
+    /// Where agents are looked for and whose home they get; the process's
+    /// own unless set.
+    agent_env: Mutex<Option<hosted::AgentEnv>>,
 }
 
 impl std::fmt::Debug for AiState {
@@ -216,6 +233,10 @@ impl AiState {
             next_id: Mutex::new(1),
             shared: Mutex::default(),
             changed: tokio::sync::Notify::new(),
+            hosted: Mutex::default(),
+            permissions: Mutex::default(),
+            bridge: Mutex::default(),
+            agent_env: Mutex::default(),
         }
     }
 
@@ -281,7 +302,9 @@ impl AiState {
 
     fn view(&self, project: &ProjectId) -> ChatView {
         let cloud_allowed = self.cloud_allowed(project);
+        let agent = self.running_agent(project);
         self.read_chat(project, |chat| ChatView {
+            agent,
             entries: chat.entries.clone(),
             busy: chat.busy,
             cloud_allowed,
@@ -429,6 +452,10 @@ fn digest(
             field("request", tab.request.as_bytes());
         }
         Plan::Rule { rule } => field("rule", format!("{rule:?}").as_bytes()),
+        Plan::AgentTool { agent, raw } => {
+            field("agent", agent.as_bytes());
+            field("tool_input", raw.as_bytes());
+        }
     }
     field("scope_revision", &scope_revision.to_be_bytes());
     field("expires_at", &expires_at.to_be_bytes());
@@ -540,6 +567,7 @@ impl Tools {
                 chat.entries.push(ChatEntry {
                     id,
                     role: ChatRole::Notice,
+                    author: None,
                     text,
                     at: now_ms(),
                     action: None,
@@ -846,6 +874,21 @@ impl Tools {
         plan: Plan,
         filled: &[Filled],
     ) -> Result<u32> {
+        self.propose_with(kind, title, detail, note, plan, filled, None)
+    }
+
+    /// As [`Tools::propose`], with the proposing agent's own name.
+    #[allow(clippy::too_many_arguments)]
+    fn propose_with(
+        &self,
+        kind: AiActionKind,
+        title: String,
+        detail: String,
+        note: String,
+        plan: Plan,
+        filled: &[Filled],
+        author_name: Option<&str>,
+    ) -> Result<u32> {
         let state = self.state()?;
         let scope_revision = self.aegis.ai_sweep(&self.project)?;
         let id = state.id();
@@ -899,6 +942,7 @@ impl Tools {
             chat.entries.push(ChatEntry {
                 id: entry,
                 role,
+                author: author_name.map(str::to_owned),
                 text: note,
                 at: now_ms(),
                 action: Some(action),
@@ -1174,14 +1218,15 @@ impl Aegis {
     // ---- Model settings -------------------------------------------------------
 
     pub fn ai_settings(&self) -> Result<AiSettings> {
-        let stored = self
-            .ai()?
+        let state = self.ai()?;
+        let stored = state
             .stored
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Ok(AiSettings {
             models: stored.models.iter().map(StoredModel::view).collect(),
+            agents: hosted::agents_view(&state.agent_env()),
             active: stored.active,
         })
     }
@@ -1335,8 +1380,19 @@ impl Aegis {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        if !stored.models.iter().any(|m| m.id == id) {
-            return Err(error(ErrorCode::NotFound, "that model no longer exists"));
+        match hosted::from_active(id) {
+            Some(known) => {
+                if state.agent_env().find(known.program).is_none() {
+                    return Err(error(
+                        ErrorCode::NotFound,
+                        format!("{} is not installed. {}", known.name, known.setup),
+                    ));
+                }
+            }
+            None if !stored.models.iter().any(|m| m.id == id) => {
+                return Err(error(ErrorCode::NotFound, "that model no longer exists"));
+            }
+            None => {}
         }
         stored.active = Some(id.to_owned());
         state.save(&stored)?;
@@ -1445,7 +1501,13 @@ impl Aegis {
         let Some(newest) = rows.iter().map(|r| r.id).max() else {
             return;
         };
-        for row in rows.iter().rev() {
+        // Newest first, and only up to the vault's learning limit, so a new
+        // session never starts full (re-check N-6): what is left out is
+        // learned when it is read.
+        for row in &rows {
+            if !state.with_vault(project, |v| v.may_learn()) {
+                break;
+            }
             let Ok(view) = self.exchange(project, row.id) else {
                 continue;
             };
@@ -1479,6 +1541,7 @@ impl Aegis {
                 chat.entries.push(ChatEntry {
                     id,
                     role: ChatRole::Notice,
+                    author: None,
                     text: format!(
                         "Aegis has hidden {} different values from this project's traffic in this session, \
                          the most it keeps. So that none of them can come back into view, nothing more is sent \
@@ -1609,6 +1672,8 @@ impl Aegis {
             }
             expired
         });
+        let ids: Vec<u32> = expired.iter().map(|(id, _)| *id).collect();
+        state.drop_permissions(project, Some(&ids));
         for _ in &expired {
             self.audit(
                 crate::AuditActor::Operator,
@@ -1668,6 +1733,7 @@ impl Aegis {
 
     pub fn ai_chat_clear(&self, project: &ProjectId) -> Result<ChatView> {
         let state = self.ai()?;
+        state.drop_permissions(project, None);
         state.with_chat(project, |chat| {
             let generation = chat.generation + 1;
             let revision = chat.revision;
@@ -1744,6 +1810,7 @@ impl Aegis {
             chat.entries.push(ChatEntry {
                 id,
                 role: ChatRole::User,
+                author: None,
                 text: text.clone(),
                 at: now_ms(),
                 action: None,
@@ -1800,6 +1867,16 @@ impl Aegis {
     /// model and records the answer.
     async fn converse(&self, project: &ProjectId, message: String) -> Result<ChatView> {
         let state = self.ai()?;
+        let agent = state
+            .stored
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active
+            .as_deref()
+            .and_then(hosted::from_active);
+        if let Some(known) = agent {
+            return self.converse_hosted(project, known, message).await;
+        }
         let (model, cloud_allowed) = {
             let stored = state.stored.lock().unwrap_or_else(PoisonError::into_inner);
             let model = stored
@@ -1818,6 +1895,7 @@ impl Aegis {
                 chat.entries.push(ChatEntry {
                     id,
                     role: ChatRole::Notice,
+                    author: None,
                     text,
                     at: now_ms(),
                     action: None,
@@ -1917,6 +1995,7 @@ impl Aegis {
                 chat.entries.push(ChatEntry {
                     id: notice_id,
                     role: ChatRole::Notice,
+                    author: None,
                     text: format!(
                         "{} cannot use tools, so Aelo answered without reading the project. For full use, choose a model that supports tool calling.",
                         model.name
@@ -1933,6 +2012,7 @@ impl Aegis {
             chat.entries.push(ChatEntry {
                 id,
                 role,
+                author: None,
                 text,
                 at: now_ms(),
                 action: None,
@@ -2038,6 +2118,34 @@ impl Aegis {
             },
         );
         let (plan, author) = decided?;
+        if matches!(plan, Plan::AgentTool { .. }) {
+            let waiting = state
+                .permissions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&(project.clone(), action_id));
+            let outcome = match waiting {
+                Some(w) => {
+                    let choice = if approve { w.allow_once } else { w.reject_once };
+                    let _ = w.reply.send(choice);
+                    if approve {
+                        "Allowed once."
+                    } else {
+                        "Rejected."
+                    }
+                }
+                None => "The agent was no longer waiting; nothing was allowed.",
+            };
+            state.with_chat(project, |chat| {
+                if let Some(action) = chat.action_mut(action_id) {
+                    if approve {
+                        action.state = AiActionState::Done;
+                    }
+                    action.outcome = Some(outcome.to_owned());
+                }
+            });
+            return Ok(state.view(project));
+        }
         if !approve {
             return Ok(state.view(project));
         }
@@ -2099,6 +2207,12 @@ impl Aegis {
                     }
                 }
             }
+            Plan::AgentTool { .. } => (
+                AiActionState::Failed,
+                "Not a request or a rule".to_owned(),
+                None,
+                String::new(),
+            ),
             Plan::Rule { rule } => {
                 let aegis = self.clone();
                 let owned = project.clone();

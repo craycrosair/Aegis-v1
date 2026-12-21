@@ -482,6 +482,8 @@ impl Aegis {
             cancelled += 1;
         }
         inner.ws_replays.close_all();
+        // Hosted agents and their sandboxes end with the engine (ADR-0043).
+        self.ai_agents_stop_all();
         let running = {
             let _one_at_a_time = inner.proxy_ops.lock().await;
             inner

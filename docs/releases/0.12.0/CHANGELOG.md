@@ -40,6 +40,10 @@ says so.
   Aelo. Forced colours are recorded as not verified. (`be41651`, Design)
 
 - Empty, loading and error states read true on every tab. (`f698193`, Design)
+- Scanner shows a live progress card, issue state tags and a compact list beside an open finding.
+  (`81c1058`, Design)
+- The message editor and viewer can show non-printing characters (bidi, zero-width, control)
+  as codes, so a spoofed request can be spotted (review A-3). (`a6d0013`, Design)
 
 ### Scanner
 
@@ -75,11 +79,30 @@ says so.
   text outside code and examples; an authenticated response that may be cached; stylesheets
   loaded over HTTP on an HTTPS page. A directory listing no longer counts twice. (Scanner and
   Collaborator)
+- An active finding keeps the probe that showed it: the Scanner's issue detail shows that probe's
+  response first, with the evidence marked, above the recorded request. A rescan keeps the newer
+  probe; the older one stays in history. If the probe is deleted from history, the detail says so
+  instead of pointing at nothing. Project schema 18 (additive; `migrations/down/project_0018.sql`
+  goes back to 17, checked against schema 17 table by table). (Scanner and Collaborator)
+- The Scanner's issue detail says what each kind of finding is: its name, background, usual fix
+  and CWE number, from the same catalogue the reports use. The CWE is shown as text, not as a
+  link out of the app. (Scanner and Collaborator)
+- The Scanner's setup says whether an active scan will place Collaborator payloads (blind SSRF and
+  blind command injection), by the same check the scan makes, and why not when it will not. It
+  reads this again every few seconds, so a change in the Collaborator tab shows. (Scanner and
+  Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names
   holding `;` are read whole; XML namespace declarations are not insertion points. (Scanner and
   Collaborator)
+- Reports and the issue detail hide secret query values (passwords, tokens, keys) as `[hidden]`;
+  the recorded exchange keeps them. Password in the URL is Medium and skips words such as reset;
+  anti-forgery cookies no longer count as a login; version strings and listed address ranges are
+  not private-address disclosures; a scan that ends with an error no longer leaves its progress
+  showing. Each finding kind now has a background, usual remediation and CWE where clear, in the
+  reports and the Burp export. (`1b62e26`, `2e9d1e4`, Scanner and Collaborator) The re-check of
+  P-1 to P-5 and migration 18 passed: the new passive checks are **releasable**.
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -100,6 +123,11 @@ says so.
   `~/.local/state/aegis/logs/`; TLS failures read as sentences. Fixes F-11. (`53adf1a`,
   `bf4ea64`)
 - A race in WebSocket replay's close is fixed. (`759c5c6`)
+- Imported traffic shows in HTTP history, flagged "imported", and the Dashboard counts it.
+  (`523c2cf`)
+- Upstream proxy changes are audited, and editing an upstream's host or kind asks for its
+  password again (review U-1, U-2). Import reads only a regular file, checked without opening it
+  (review A-2). (`4b4085d`, `11880ef`)
 - Aegis's own connections set TCP_NODELAY: a new intercepted HTTPS connection on loopback went
   from a median 43.9 ms to 2.95 ms. Latency through the proxy (p50, p95, p99) is in
   `PERFORMANCE.md`. (`c152231`)
@@ -119,8 +147,8 @@ says so.
 - New passive checks, reading recorded traffic only: a password in a URL query (named, never
   echoed), private IP addresses in response headers or page text, and cacheable answers to
   authenticated requests; mixed content now covers stylesheets; a directory listing is reported
-  once. (`eb5b259`) **Not releasable yet:** the reviewer found that reports print the password
-  from a URL (P-1) and three Lows; fixes with the Scanner and Collaborator agent.
+  once. (`eb5b259`) The reviewer's P-1 (reports printed the password from a URL) and three Lows
+  are fixed and re-checked.
 
 ### Collaborator
 
@@ -135,6 +163,14 @@ says so.
 
 ### Aelo, agents and approvals
 
+- Aelo can host the operator's own installed agents (Claude Code and Gemini CLI; Codex and
+  Antigravity listed as not yet verified) over the Agent Client Protocol, each with its own
+  sign-in, in a bubblewrap sandbox with its own network namespace (`pasta`); agents reach Aegis
+  only through `aegis-mcp`, redacted, scope-gated and approved. The package now depends on
+  `bubblewrap` and `passt`. The independent review found two sandbox escapes; both were fixed and
+  the re-review passed: **releasable**, with one Low open (KNOWN_GAPS SEC-12). Rest of F-13.
+  (`dfb3f51`, `180a5fd`, `f5a0544`, `24ee815`, Trust and Aelo)
+
 - One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
   credential headers, cookies, query values, form, JSON, multipart and XML bodies, URL
   passwords and known token shapes are masked before anything reaches Aelo or an MCP agent;
@@ -146,7 +182,8 @@ says so.
   direction-changing characters; the search limit applies after hiding; when the vault is full
   every answer is withheld instead of forgetting values; Repeater lists the hidden values a send
   will fill. The re-check passed: **releasable**. One Low remains (a full vault stays full after a
-  restart, KNOWN_GAPS SEC-8). (`69d5428`, `5b0cfd1`, `92eeebf`)
+  restart), since fixed: one message adds at most 512 values and a larger one is withheld on its
+  own (`b0729db`, re-checked). (`69d5428`, `5b0cfd1`, `92eeebf`)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)

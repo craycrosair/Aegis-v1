@@ -9,7 +9,9 @@ import {
   scanClear,
   scanFindings,
   scanIssueDismiss,
+  scanIssueTypes,
   scanOccurrences,
+  scanOobState,
   scanPassive,
   scanPause,
   scanProgress,
@@ -23,6 +25,8 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
 import type { ScanTier } from "../bindings/ScanTier";
 import type { ScanIssue } from "../bindings/ScanIssue";
+import type { ScanIssueType } from "../bindings/ScanIssueType";
+import type { ScanOobState } from "../bindings/ScanOobState";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
@@ -83,7 +87,7 @@ function Occurrences(props: {
   projectId: ProjectId;
   issue: ScanIssue;
   chosen: number | null;
-  onChoose: (exchangeId: number | null) => void;
+  onChoose: (occurrence: ScanOccurrence) => void;
 }) {
   const { projectId, issue, onChoose } = props;
   const [state, setState] = useState<
@@ -126,7 +130,7 @@ function Occurrences(props: {
             className="btn btn-sm"
             aria-pressed={props.chosen === o.exchange_id && o.exchange_id !== null}
             disabled={o.exchange_id === null}
-            onClick={() => onChoose(o.exchange_id)}
+            onClick={() => onChoose(o)}
           >
             {o.exchange_id === null ? "Exchange deleted" : `#${o.exchange_id}`}
           </button>{" "}
@@ -183,7 +187,7 @@ export interface ScannerSeed {
 
 /** One line saying what an active scan did, so a scan that sent nothing is visible. */
 export function activeSummary(r: ActiveScanReport): string {
-  const parts = [`${r.answered} answered`];
+  const parts = [r.answered === 1 ? "1 probe answered" : `${r.answered} probes answered`];
   if (r.refused > 0) parts.push(`${r.refused} refused by scope`);
   if (r.failed > 0) parts.push(`${r.failed} failed`);
   const what = r.exchanges === 1 ? "1 request" : `${r.exchanges} requests`;
@@ -198,8 +202,26 @@ export function activeSummary(r: ActiveScanReport): string {
   return line;
 }
 
+/** The findings columns kept while a finding is open beside the list. */
+const COMPACT_KEYS = new Set(["sev", "issue", "path"]);
+
 /** How often the window asks a running active scan how far it has got. */
 export const PROGRESS_MS = 500;
+
+/** How often the setup re-reads whether out-of-band checks are on. A local read. */
+export const OOB_STATE_MS = 5_000;
+
+/**
+ * Says whether an active scan started now places Collaborator payloads, as
+ * the engine decides it, and why not when it does not.
+ */
+export function oobLine(state: ScanOobState | "error"): string {
+  if (state === "error") return "Whether out-of-band checks are on could not be read.";
+  if (state.on) {
+    return `Out-of-band checks are on: each place chosen also gets a blind SSRF URL and a blind command injection lookup under ${state.payload_domain ?? "the payload domain"}. A callback becomes a finding when Collaborator polls, also after the scan has ended.`;
+  }
+  return `Out-of-band checks are off: ${state.reason ?? "Collaborator is not set up"}. Active scans place no Collaborator payloads.`;
+}
 
 /** One line of a running scan's counts, all as the engine counted them. */
 export function progressLine(p: ActiveScanProgress): string {
@@ -212,12 +234,156 @@ export function progressLine(p: ActiveScanProgress): string {
   return `${where} · ${sent}: ${parts.join(", ")} · ${hits}`;
 }
 
+/**
+ * A running active scan, as the engine counts it: where it is in its list of
+ * requests, what it has sent and what came back. Counts only; nothing here is
+ * an estimate of time. The counts change twice a second, so only the state
+ * sentence is a live region; a screen reader reads the counts on request.
+ */
+function ScanProgressPanel(props: { progress: ActiveScanProgress | null; paused: boolean; stopping: boolean }) {
+  const { progress, paused, stopping } = props;
+  const state = stopping ? "Stopping" : paused ? "Paused" : "Active scan running";
+  const note = stopping
+    ? "Nothing new is sent; the request in flight finishes first."
+    : paused
+      ? "Nothing is sent until you resume or stop."
+      : "Its findings and a summary appear when it finishes.";
+  const done = progress === null ? 0 : Math.max(0, progress.request - 1);
+  const total = progress?.requests ?? 0;
+  const stats: [string, number, boolean][] =
+    progress === null
+      ? []
+      : [
+          ["Probes sent", progress.sent, false],
+          ["Answered", progress.answered, false],
+          ["Refused by scope", progress.refused, progress.refused > 0],
+          ["Failed", progress.failed, progress.failed > 0],
+          ["Findings so far", progress.hits, false],
+        ];
+  return (
+    <section className="scan-progress" aria-label="Active scan">
+      <div className="scan-progress-head">
+        <span className={`scan-progress-dot${paused || stopping ? " is-held" : ""}`} aria-hidden="true" />
+        <p className="scan-progress-state" role="status">
+          <strong>{state}.</strong> <span className="muted">{note}</span>
+        </p>
+        {progress !== null && (
+          <span className="scan-progress-where mono">
+            {progress.request === 0 ? `${total} to probe` : `Request ${progress.request} of ${total}`}
+          </span>
+        )}
+      </div>
+      {progress !== null && total > 0 && (
+        <div
+          className="scan-progress-bar"
+          role="progressbar"
+          aria-label="Requests probed"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={done}
+          aria-valuetext={progressLine(progress)}
+        >
+          <span className="scan-progress-fill" style={{ width: `${(done / total) * 100}%` }} />
+        </div>
+      )}
+      {progress !== null && (
+        <>
+          <dl className="scan-progress-stats">
+            {stats.map(([label, n, warn]) => (
+              <div key={label} className={warn ? "is-caution" : undefined}>
+                <dt>{label}</dt>
+                <dd className="mono">{n}</dd>
+              </div>
+            ))}
+          </dl>
+          {progress.target !== "" && (
+            <p className="scan-progress-target">
+              <span className="muted">Now probing</span>{" "}
+              <span className="mono" title={visibleText(progress.target)}>
+                {visibleText(progress.target)}
+              </span>
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** What became of an issue, as a tag beside its title. */
+function IssueStateTag({ issue }: { issue: ScanIssue }) {
+  const state = issueState(issue);
+  if (state === null) return null;
+  return (
+    <span className={`issue-state-tag${issue.dismissed_at !== null ? " is-dismissed" : " is-clean"}`}>{state}</span>
+  );
+}
+
+/**
+ * The part of an evidence text to mark in an exchange: its first line,
+ * without the "query parameter" style wording the checks put around a name.
+ */
+export function evidenceMark(evidence: string | null): string | undefined {
+  if (evidence === null) return undefined;
+  const first = evidence.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  const quoted = /`([^`]+)`/.exec(first);
+  const text = quoted?.[1] ?? first;
+  return text.length >= 3 ? text.slice(0, 200) : undefined;
+}
+
+/**
+ * What this kind of finding is in general: its background, the usual fix and
+ * its CWE, shown as text. Nothing is shown for a kind the catalogue lacks.
+ */
+function IssueTypeAbout({
+  kind,
+  types,
+}: {
+  kind: string;
+  types: Map<string, ScanIssueType> | "error" | null;
+}) {
+  if (types === null) return null;
+  if (types === "error") {
+    return (
+      <>
+        <dt>About this kind of issue</dt>
+        <dd className="muted">The description of this kind of issue could not be read.</dd>
+      </>
+    );
+  }
+  const t = types.get(kind);
+  if (t === undefined) return null;
+  return (
+    <>
+      <dt>About this kind of issue</dt>
+      <dd>
+        <p>
+          <strong>{t.name}</strong>
+          {t.cwe !== null && <span className="muted"> · CWE-{t.cwe}</span>}
+        </p>
+        <p>{t.background}</p>
+        <p>Usual fix: {t.remediation}</p>
+      </dd>
+    </>
+  );
+}
+
 /** The exchange a finding was found in, shown beside the finding. */
-function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exchangeId: number }) {
+function FindingEvidence({
+  projectId,
+  exchangeId,
+  highlight,
+  initialTab = "ev-request",
+}: {
+  projectId: ProjectId;
+  exchangeId: number;
+  highlight?: string;
+  initialTab?: "ev-request" | "ev-response";
+}) {
   const [state, setState] = useState<
     { id: number; view: ExchangeView } | { id: number; error: string } | null
   >(null);
-  const [tab, setTab] = useState("ev-request");
+  const [tab, setTab] = useState<string>(initialTab);
   useEffect(() => {
     let cancelled = false;
     historyExchange(projectId, exchangeId).then(
@@ -250,9 +416,17 @@ function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exch
       <Tabs label={`Exchange #${exchangeId}`} active={active} onChange={setTab} tabs={tabs} />
       <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`}>
         {active === "ev-request" ? (
-          <HttpView raw={messageText(view.request)} label={`Request of exchange #${exchangeId}`} />
+          <HttpView
+            raw={messageText(view.request)}
+            label={`Request of exchange #${exchangeId}`}
+            highlight={highlight}
+          />
         ) : view.response !== null ? (
-          <HttpView raw={messageText(view.response)} label={`Response of exchange #${exchangeId}`} />
+          <HttpView
+            raw={messageText(view.response)}
+            label={`Response of exchange #${exchangeId}`}
+            highlight={highlight}
+          />
         ) : null}
       </div>
     </div>
@@ -266,8 +440,14 @@ export function ScannerView(props: {
 }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  // The occurrence whose exchange the detail shows; the issue's strongest by default.
-  const [chosen, setChosen] = useState<{ issue: number; exchange: number | null } | null>(null);
+  // The occurrence whose exchanges the detail shows; the issue's strongest by default.
+  const [chosen, setChosen] = useState<{
+    issue: number;
+    exchange: number | null;
+    evidence: number | null;
+    evidenceDeleted: boolean;
+    text: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -345,6 +525,48 @@ export function ScannerView(props: {
     },
     [props.projectId, points, tier],
   );
+
+  // Whether an active scan would plant Collaborator payloads. Collaborator's
+  // settings can change in its own tab while this view stays mounted, so
+  // the engine is asked again now and then.
+  const [oobState, setOobState] = useState<ScanOobState | "error" | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      scanOobState(props.projectId).then(
+        (s) => {
+          if (!cancelled) setOobState(s);
+        },
+        () => {
+          if (!cancelled) setOobState("error");
+        },
+      );
+    };
+    read();
+    const timer = window.setInterval(read, OOB_STATE_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [props.projectId]);
+
+  // What each kind of finding is, from the engine's catalogue. Read once;
+  // it does not change while the app runs.
+  const [issueTypes, setIssueTypes] = useState<Map<string, ScanIssueType> | "error" | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    scanIssueTypes().then(
+      (types) => {
+        if (!cancelled) setIssueTypes(new Map(types.map((t) => [t.kind, t])));
+      },
+      () => {
+        if (!cancelled) setIssueTypes("error");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // While an active scan runs, ask the engine how far it has got. Asking at
   // a fixed pace means a fast scan never floods the window.
@@ -430,8 +652,11 @@ export function ScannerView(props: {
   );
   const dismissedCount = findings.filter((f) => f.dismissed_at !== null).length;
   const open = findings.find((f) => f.id === selected) ?? null;
-  const shownExchange =
-    open === null ? null : chosen !== null && chosen.issue === open.id ? chosen.exchange : open.exchange_id;
+  const picked = open !== null && chosen !== null && chosen.issue === open.id ? chosen : null;
+  const shownExchange = open === null ? null : picked !== null ? picked.exchange : open.exchange_id;
+  const shownProbe = open === null ? null : picked !== null ? picked.evidence : open.evidence_exchange_id;
+  const probeDeleted = open === null ? false : picked !== null ? picked.evidenceDeleted : open.evidence_deleted;
+  const shownMark = evidenceMark(open === null ? null : picked !== null ? picked.text : open.evidence);
   // Dismissed issues last, then highest severity first; the engine's order
   // is kept within a level.
   const sorted = [...findings].sort(
@@ -450,16 +675,11 @@ export function ScannerView(props: {
       key: "issue",
       header: "Issue",
       clip: true,
-      render: (f) => {
-        const state = issueState(f);
-        return state === null ? (
-          f.title
-        ) : (
-          <>
-            {f.title} <span className="muted">· {state}</span>
-          </>
-        );
-      },
+      render: (f) => (
+        <>
+          {f.title} <IssueStateTag issue={f} />
+        </>
+      ),
     },
     { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => issueOrigin(f) },
     { key: "path", header: "Where", width: "22%", mono: true, clip: true, render: (f) => visibleText(issuePlace(f)) },
@@ -548,6 +768,12 @@ export function ScannerView(props: {
           {TIER_CHOICES.find((t) => t.value === tier)?.hint}
         </span>
       </label>
+
+      {oobState !== null && (
+        <p className="field-hint scanner-oob">
+          {visibleText(oobLine(oobState))}
+        </p>
+      )}
 
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={() => void runScan()} disabled={busy}>
@@ -647,23 +873,7 @@ export function ScannerView(props: {
         </span>
       </div>
 
-      {active && (
-        <div className="scanner-progress" role="status">
-          <p className="muted">
-            {stopping
-              ? "Stopping: nothing new is sent; the request in flight finishes first."
-              : paused
-                ? "Paused: nothing is sent until you resume or stop."
-                : "Active scan running. Its findings and a summary appear when it finishes."}
-          </p>
-          {progress !== null && (
-            <>
-              <p>{progressLine(progress)}</p>
-              {progress.target !== "" && <p className="mono wrap muted">{visibleText(progress.target)}</p>}
-            </>
-          )}
-        </div>
-      )}
+      {active && <ScanProgressPanel progress={progress} paused={paused} stopping={stopping} />}
 
       {error !== null && (
         <div className="notice notice-error ws-alert" role="status">
@@ -683,12 +893,17 @@ export function ScannerView(props: {
         </div>
       )}
 
-      {report !== null && (
-        <div
-          className={`notice ws-alert ${report.failed + report.refused > 0 ? "notice-caution" : ""}`}
-          role="status"
-        >
-          <p>{activeSummary(report)}</p>
+      {report !== null && !active && (
+        <section className="scan-progress" aria-label="Last active scan">
+          <div className="scan-progress-head">
+            <span
+              className={`scan-progress-dot ${report.failed + report.refused > 0 || report.cancelled ? "is-held" : "is-done"}`}
+              aria-hidden="true"
+            />
+            <p className="scan-progress-state" role="status">
+              <strong>{report.cancelled ? "Stopped" : "Finished"}.</strong> {activeSummary(report)}
+            </p>
+          </div>
           {report.errors.length > 0 && (
             <ul className="scanner-errors">
               {report.errors.map((e) => (
@@ -698,14 +913,14 @@ export function ScannerView(props: {
               ))}
             </ul>
           )}
-        </div>
+        </section>
       )}
 
       {findings.length === 0 ? (
         loadError !== null && !loaded ? (
           <EmptyState
             icon="list"
-            title="The findings could not be loaded."
+            title="The findings could not be loaded"
             level={2}
             actions={
               <button type="button" className="btn" onClick={load}>
@@ -719,22 +934,22 @@ export function ScannerView(props: {
           <EmptyState icon="list" title="Loading…" level={2}>
             Reading this project's findings.
           </EmptyState>
-        ) : busy ? (
+        ) : busy && active ? null : busy ? (
           <EmptyState icon="list" aelo="focused" title="Scanning…" level={2}>
             Findings appear here when the scan finishes.
           </EmptyState>
         ) : lastScan === "passive" ? (
-          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing" level={2}>
             The passive checks found no issue in the traffic they read. Capture more traffic in
             Proxy to give them more to read.
           </EmptyState>
         ) : lastScan === "active" ? (
-          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
-            No probe showed an issue. The summary above says how many requests were answered,
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing" level={2}>
+            No probe showed an issue. The summary above says how many probes were answered,
             refused or failed.
           </EmptyState>
         ) : (
-          <EmptyState icon="list" aelo="focused" title="No findings yet." level={2}>
+          <EmptyState icon="list" aelo="focused" title="No findings yet" level={2}>
             Capture traffic in Proxy, then scan history. You can also send a single request here
             with Send to Scanner.
           </EmptyState>
@@ -744,9 +959,12 @@ export function ScannerView(props: {
           <div className="scanner-list">
             <DataTable
               label="Findings"
-              columns={columns}
+              // Beside an open finding the list keeps what tells issues apart;
+              // origin, sightings and confidence are in the finding itself.
+              columns={open === null ? columns : columns.filter((c) => COMPACT_KEYS.has(c.key))}
               rows={sorted}
               rowId={(f) => String(f.id)}
+              rowClass={(f) => (f.dismissed_at !== null ? "row-dismissed" : undefined)}
               selectedId={selected === null ? null : String(selected)}
               onSelect={(id) => setSelected(Number(id))}
             />
@@ -760,27 +978,38 @@ export function ScannerView(props: {
                 confidence · seen {seenText(open)}
               </p>
               <div className="scanner-issue-state" role="group" aria-label="What became of this issue">
-                {open.dismissed_at !== null ? (
-                  <span>Dismissed {formatTime(open.dismissed_at).slice(0, 16)}.</span>
-                ) : open.retest_clean_at !== null ? (
-                  <span>
-                    Not found in last scan ({formatTime(open.retest_clean_at).slice(0, 16)}): an active
-                    scan sent this check to this place again, every probe was answered, and none
-                    showed it. That scan's view only; the issue and its sightings are kept.
-                  </span>
-                ) : (
-                  <span>Open.</span>
-                )}{" "}
-                {open.dismissed_at === null && (
-                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, true)}>
-                    Dismiss
-                  </button>
-                )}
-                {(open.dismissed_at !== null || open.retest_clean_at !== null) && (
-                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, false)}>
-                    Reopen
-                  </button>
-                )}
+                <p>
+                  {open.dismissed_at !== null ? (
+                    <>
+                      <IssueStateTag issue={open} />{" "}
+                      <span className="muted">{formatTime(open.dismissed_at).slice(0, 16)}.</span> You set it
+                      aside; the HTML and XML reports still list it, marked as dismissed.
+                    </>
+                  ) : open.retest_clean_at !== null ? (
+                    <>
+                      <IssueStateTag issue={open} />{" "}
+                      <span className="muted">{formatTime(open.retest_clean_at).slice(0, 16)}.</span> An active
+                      scan sent this check to this place again, every probe was answered, and none showed it.
+                      That scan&apos;s view only; the issue and its sightings are kept.
+                    </>
+                  ) : (
+                    <>
+                      <span className="issue-state-tag is-open">Open</span> Found and not set aside.
+                    </>
+                  )}
+                </p>
+                <span className="scanner-issue-actions">
+                  {open.dismissed_at === null && (
+                    <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, true)}>
+                      Dismiss
+                    </button>
+                  )}
+                  {(open.dismissed_at !== null || open.retest_clean_at !== null) && (
+                    <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, false)}>
+                      Reopen
+                    </button>
+                  )}
+                </span>
               </div>
               <dl>
                 <dt>Where</dt>
@@ -797,21 +1026,57 @@ export function ScannerView(props: {
                 )}
                 <dt>What to do</dt>
                 <dd>{visibleText(open.remediation)}</dd>
+                <IssueTypeAbout kind={open.kind} types={issueTypes} />
                 <dt>Occurrences</dt>
                 <dd>
                   <Occurrences
                     projectId={props.projectId}
                     issue={open}
                     chosen={shownExchange}
-                    onChoose={(exchange) => setChosen({ issue: open.id, exchange })}
+                    onChoose={(o) =>
+                      setChosen({
+                        issue: open.id,
+                        exchange: o.exchange_id,
+                        evidence: o.evidence_exchange_id,
+                        evidenceDeleted: o.evidence_deleted,
+                        text: o.evidence,
+                      })
+                    }
                   />
                 </dd>
-                <dt>Exchange</dt>
+                {shownProbe !== null && (
+                  <>
+                    <dt>Probe that showed it</dt>
+                    <dd>
+                      <FindingEvidence
+                        key={`probe-${shownProbe}`}
+                        projectId={props.projectId}
+                        exchangeId={shownProbe}
+                        highlight={shownMark}
+                        initialTab="ev-response"
+                      />
+                    </dd>
+                  </>
+                )}
+                {shownProbe === null && probeDeleted && (
+                  <>
+                    <dt>Probe that showed it</dt>
+                    <dd className="muted">
+                      The probe's exchange was deleted from history. Scan again to see a new one.
+                    </dd>
+                  </>
+                )}
+                <dt>{shownProbe !== null || probeDeleted ? "Recorded request" : "Exchange"}</dt>
                 <dd>
                   {shownExchange === null ? (
                     <span className="muted">This finding is not tied to one exchange.</span>
                   ) : (
-                    <FindingEvidence projectId={props.projectId} exchangeId={shownExchange} />
+                    <FindingEvidence
+                      key={`base-${shownExchange}`}
+                      projectId={props.projectId}
+                      exchangeId={shownExchange}
+                      highlight={shownProbe === null && !probeDeleted ? shownMark : undefined}
+                    />
                   )}
                 </dd>
               </dl>
