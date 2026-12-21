@@ -5,9 +5,8 @@ X11, VMware, a lab of your own on this machine). Every step stays on this machin
 services on `127.0.0.1`, and nothing is sent to a host you do not own. Results go in the "0.12.0 on
 Kali" column of `VALIDATION.md` and in its findings table.
 
-Each section says what 0.11.0 did, what to do, and what you should see. "Not yet releasable" marks
-work that was still under independent review when this list was written; test it if it is in your
-build, and note what you saw.
+Each section says what to do and what you should see. Everything listed here passed independent
+review and is marked releasable in `VALIDATION.md` at `1380e55`.
 
 ## Before you start
 
@@ -35,8 +34,8 @@ build, and note what you saw.
 
 Export HAR and Export Burp XML (History), Export HTML, XML and Burp issues (Scanner), and Import
 traffic each open the desktop's own dialog. Cancel says nothing. Saving into a read-only folder
-(`mkdir ro && chmod 555 ro`) gives one plain sentence. Archive import is not part of this check: it
-is not yet releasable (review A-1).
+(`mkdir ro && chmod 555 ro`) gives one plain sentence. Projects > Save archive and Choose archive
+open dialogs too (archive import is checked under "New in 0.12.0").
 
 **F-03: Chromium and Firefox reach loopback targets through Aegis**
 
@@ -101,6 +100,11 @@ Approve it: it is sent and recorded.
 
 Add your local model (Ollama on this machine) in Aelo's options and ask about the project's traffic.
 Expected: an answer, or a sentence saying what to fix (for example that Ollama is not running).
+Your own agents in Aelo are checked under "New in 0.12.0".
+
+If you keep a cloud model, edit its base URL to another address without typing its key again
+(review K-1). Expected: Aegis does not keep the stored key for the new address; it asks for the key
+before that model is used.
 
 **F-15: Dashboard and History agree**
 
@@ -108,6 +112,23 @@ While a page loads repeatedly through the proxy, compare Dashboard's "recorded" 
 exchange count. Expected: the same number once traffic stops.
 
 ## New in 0.12.0
+
+**Chat with your own agent in Aelo** (releasable)
+
+1. Install Claude Code and its ACP adapter, or Gemini CLI, and sign in to it in a terminal. Aelo >
+   Models and access > Your agents lists it as Found; Antigravity and Codex show "Not yet verified
+   with Aegis", and an agent that is not installed shows "Not installed" with its setup steps.
+2. Pick the agent in Aelo's picker and ask it about the project. Expected: its answers are labelled
+   with its name, and a line says it is running in its sandbox. If it has no modes Aegis can set, a
+   framed notice says it decides for itself when to ask before using its own tools.
+3. Ask it to read an exchange with a password in its body (the F-01 request). Expected: it sees a
+   reference, not the value.
+4. When it asks to use one of its own tools, a card asks you; Allow once runs it inside the sandbox.
+   When it proposes a request, nothing is sent until you approve the card.
+5. Press Cancel this turn while it works: the turn stops and the agent stays running. Press Stop:
+   the agent and its sandbox end, and the next message starts it again.
+6. Quit Aegis and use the agent in a terminal: its sign-in is as you left it (Aegis gave it a copy
+   and wrote nothing back).
 
 **Upstream proxy** (releasable)
 
@@ -126,19 +147,30 @@ exchange count. Expected: the same number once traffic stops.
    its sightings are kept.
 3. Export Burp issues: dismissed issues are left out unless "Include dismissed issues" is ticked.
 
-**Scanner: live progress and new passive checks** (not yet releasable)
+**Scanner: live progress and new passive checks** (releasable)
 
 During an active scan, the card under the actions shows "Request n of N", a bar, the probe counts and
 the request being probed; Pause, Resume and Stop act at once. A URL such as
 `http://127.0.0.1:8000/?password=Lab-Pass-42` loaded through the proxy gives a "password in the URL" finding naming the
 parameter, not the value.
 
-**Aelo hosting your own agent** (not yet releasable when written)
+**Scan this host** (releasable)
 
-With Claude Code and its ACP adapter installed and signed in: Aelo > Models and access lists it as
-Found; Antigravity and Codex show "Not yet verified with Aegis". Pick Claude Code in the picker, ask
-it about the project, approve one of its tool uses on the card, then press Stop. Expected: its
-answers are labelled with its name; Stop ends it and says so.
+1. In Target > Site map, select the in-scope host `http://127.0.0.1:8000` at the top of the tree and
+   choose Scan this host. Set the page limit and link depth, and start.
+2. Expected: the Scanner crawls the host within scope, then runs the active scan on exactly the
+   requests the crawl recorded, with the places and depth chosen; the progress card shows each part.
+3. Start it again and press Stop during the crawl: no active scan runs.
+4. With a scope that admits only a folder of the host (say `/app`), the summary says nothing was
+   fetched and why (known gap SEC-14).
+
+**Archive import** (releasable)
+
+1. Give a project an upstream proxy, a match-and-replace rule and a session rule, and save it as an
+   archive (Projects > Save as archive).
+2. Add it back with Choose archive. Expected: before the project opens, Aegis lists what came with
+   it, each upstream with its host and port; the match-and-replace, upstream and session rules and
+   the Collaborator setting are off until you turn them on; scope is as saved.
 
 **Keyboard and display**
 

@@ -20,20 +20,32 @@ export const WHATS_NEW: { release: string; items: WhatsNewItem[]; fixed: string 
   release: "0.12",
   items: [
     {
+      title: "Chat with your own agents in Aelo",
+      text: "Pick Claude Code or Gemini CLI in Aelo's picker and it answers in the panel, signed in with its own account, in a sandbox. It sees the project only through Aegis, with secrets hidden, and nothing it proposes runs until you approve it. Antigravity and Codex are listed as not yet verified with Aegis.",
+    },
+    {
       title: "Secrets stay out of Aelo and agents",
-      text: "Passwords, tokens, cookies and keys in request and response bodies now reach Aelo and connected agents as references, not values. Detection is by pattern and can miss a secret with an ordinary name; Aelo's options show what they would see.",
+      text: "Passwords, tokens, cookies and keys in request and response bodies reach Aelo and agents as references, not values. Detection is by pattern and can miss a secret with an ordinary name; Aelo's options show what they would see.",
+    },
+    {
+      title: "Scan this host",
+      text: "Select an in-scope host in the Target site map and choose Scan this host: the Scanner crawls it within scope, then audits exactly what the crawl found. A running scan shows how far it has got, and you can pause or stop it.",
+    },
+    {
+      title: "One finding per issue and place",
+      text: "Scanner lists each problem once, with every sighting under it. Dismiss and reopen issues; a clean re-test marks one Not found in last scan, never fixed. New passive checks find a password in a URL, private addresses in responses and signed-in pages a cache may keep.",
     },
     {
       title: "Upstream proxies",
       text: "Send a project's traffic through an HTTP, HTTPS or SOCKS5 proxy you choose, by host, in Settings > Upstream proxies. Aegis checks the scope itself first, and passwords stay in the desktop keyring.",
     },
     {
-      title: "One finding per issue and place",
-      text: "Scanner lists each problem once, with every sighting under it. You can dismiss and reopen an issue, and an active scan that re-tests a place without a sign of it marks it Not found in last scan. Nothing is ever called fixed.",
+      title: "Collaborator",
+      text: "The poll address can be written as aegis-oob prints it, with its own port beside your lab's, and callbacks are polled the whole time a project is open.",
     },
     {
-      title: "Collaborator takes your poll address as it is",
-      text: "The poll address can be written as aegis-oob prints it, with http:// or https:// and a port of its own beside your lab's.",
+      title: "Safer archive import",
+      text: "An imported project's match-and-replace, upstream and session rules and its Collaborator setting arrive turned off, and Aegis lists what came with it before it opens.",
     },
     {
       title: "Text size",
