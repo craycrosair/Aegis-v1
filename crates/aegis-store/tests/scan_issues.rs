@@ -14,6 +14,8 @@ const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
 const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
 const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
 const DOWN_17: &str = include_str!("../migrations/down/project_0017.sql");
+const DOWN_19: &str = include_str!("../migrations/down/project_0019.sql");
+const DOWN_20: &str = include_str!("../migrations/down/project_0020.sql");
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -284,6 +286,8 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_20).unwrap();
+        raw.execute_batch(DOWN_19).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
@@ -342,6 +346,8 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_20).unwrap();
+        raw.execute_batch(DOWN_19).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
@@ -552,6 +558,8 @@ fn down_migration_to_15_keeps_every_issue() {
         db.scan_issue_set_dismissed(id, true).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_20).unwrap();
+    raw.execute_batch(DOWN_19).unwrap();
     raw.execute_batch(DOWN_17).unwrap();
     raw.execute_batch(DOWN_16).unwrap();
     let version: i32 = raw

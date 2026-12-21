@@ -8,14 +8,22 @@ import {
   envSetActive,
   historyExchange,
   repeaterDelete,
+  repeaterFollow,
   repeaterSave,
   repeaterSend,
+  repeaterSettings,
+  repeaterSettingsSet,
   repeaterTabs,
 } from "../api";
 import type { AiFilledSecret } from "../bindings/AiFilledSecret";
 import type { Environments } from "../bindings/Environments";
 import type { ProjectId } from "../bindings/ProjectId";
+import type { RedirectFollow } from "../bindings/RedirectFollow";
+import type { RepeaterHop } from "../bindings/RepeaterHop";
+import type { RepeaterRedirect } from "../bindings/RepeaterRedirect";
+import type { RepeaterResponse } from "../bindings/RepeaterResponse";
 import type { RepeaterResult } from "../bindings/RepeaterResult";
+import type { RepeaterSettings } from "../bindings/RepeaterSettings";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { RepeaterVersion } from "../bindings/RepeaterVersion";
 import type { Scheme } from "../bindings/Scheme";
@@ -32,9 +40,47 @@ import { MessageEditor } from "../ui/MessageEditor";
 
 const SAVE_DELAY_MS = 800;
 
+/** One send of a tab: the operator's own, or a redirect followed after it. */
+interface Step {
+  exchangeId: number;
+  method: string | null;
+  url: string | null;
+  /** The request as sent, for a redirect followed (the tab shows the first). */
+  request: string | null;
+  response: RepeaterResponse | null;
+  error: string | null;
+  ms: number;
+}
+
+function hopStep(hop: RepeaterHop): Step {
+  return {
+    exchangeId: hop.exchange_id,
+    method: hop.method,
+    url: hop.url,
+    request: hop.request,
+    response: hop.response,
+    error: hop.error,
+    ms: hop.duration_ms,
+  };
+}
+
+const FOLLOW_LABELS: Record<RedirectFollow, string> = {
+  never: "When I press Follow",
+  same_host: "On their own, same host",
+  in_scope: "On their own, in scope",
+};
+
 /** What the response pane shows for a tab. */
 type Shown =
-  | { kind: "result"; result: RepeaterResult }
+  | {
+      kind: "result";
+      result: RepeaterResult;
+      /** The send and each redirect followed after it, in order. */
+      steps: Step[];
+      selected: number;
+      redirect: RepeaterRedirect | null;
+      note: string | null;
+    }
   | { kind: "stored"; text: string; status: number | null; ms: number | null }
   | { kind: "error"; message: string };
 
@@ -149,6 +195,8 @@ export function RepeaterView(props: {
   const [envs, setEnvs] = useState<Environments>({ active: null, environments: [] });
   const [showEnvs, setShowEnvs] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [following, setFollowing] = useState<number | null>(null);
+  const [redirects, setRedirects] = useState<RepeaterSettings | null>(null);
   const mounted = useRef(true);
   const saveTimers = useRef(new Map<number, number>());
   /** The text as loaded, to restore CRLF line ends in bodies after edits. */
@@ -187,6 +235,29 @@ export function RepeaterView(props: {
       },
     );
   }, [projectId]);
+
+  useEffect(() => {
+    repeaterSettings(projectId).then(
+      (r) => {
+        if (mounted.current) setRedirects(r);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  }, [projectId]);
+
+  const changeRedirects = (next: RepeaterSettings) => {
+    setError(null);
+    repeaterSettingsSet(projectId, next).then(
+      (r) => {
+        if (mounted.current) setRedirects(r);
+      },
+      (err: unknown) => {
+        if (mounted.current) setError(formatError(err));
+      },
+    );
+  };
 
   const chooseEnvironment = (value: string) => {
     setError(null);
@@ -354,13 +425,66 @@ export function RepeaterView(props: {
           ) ?? null,
       );
       setActive((a) => (a === localId ? realId : a));
-      setShown((s) => ({ ...s, [realId]: { kind: "result", result } }));
+      const steps: Step[] = [
+        {
+          exchangeId: result.exchange_id,
+          method: null,
+          url: null,
+          request: null,
+          response: result.response,
+          error: result.error,
+          ms: result.duration_ms,
+        },
+        ...result.hops.map(hopStep),
+      ];
+      setShown((s) => ({
+        ...s,
+        [realId]: {
+          kind: "result",
+          result,
+          steps,
+          selected: steps.length - 1,
+          redirect: result.redirect,
+          note: result.follow_note,
+        },
+      }));
     } catch (err: unknown) {
       if (mounted.current) {
         setShown((s) => ({ ...s, [localId]: { kind: "error", message: formatError(err) } }));
       }
     } finally {
       if (mounted.current) setSending(null);
+    }
+  };
+
+  const follow = async (tabId: number, redirect: RepeaterRedirect) => {
+    setFollowing(tabId);
+    try {
+      const followed = await repeaterFollow(projectId, redirect.from_exchange);
+      if (!mounted.current) return;
+      setShown((s) => {
+        const was = s[tabId];
+        if (was?.kind !== "result") return s;
+        const steps = [...was.steps, hopStep(followed.hop)];
+        return {
+          ...s,
+          [tabId]: {
+            ...was,
+            steps,
+            selected: steps.length - 1,
+            redirect: followed.redirect,
+            note: followed.follow_note,
+          },
+        };
+      });
+    } catch (err: unknown) {
+      if (!mounted.current) return;
+      setShown((s) => {
+        const was = s[tabId];
+        return was?.kind === "result" ? { ...s, [tabId]: { ...was, note: formatError(err) } } : s;
+      });
+    } finally {
+      if (mounted.current) setFollowing(null);
     }
   };
 
@@ -404,27 +528,82 @@ export function RepeaterView(props: {
         </>
       );
     }
-    const { result } = current;
-    if (result.response === null) {
+    const { result, steps, selected, redirect, note } = current;
+    const step = steps[selected] ?? steps[0];
+    const first = selected === 0;
+    const tabId = tab?.id ?? 0;
+    const chain =
+      steps.length > 1 ? (
+        <div className="tabs panel-pad" role="group" aria-label="Redirects followed">
+          {steps.map((s, i) => (
+            <button
+              key={s.exchangeId}
+              type="button"
+              className="tab"
+              aria-pressed={i === selected}
+              onClick={() =>
+                setShown((all) => ({ ...all, [tabId]: { ...current, selected: i } }))
+              }
+            >
+              {i === 0 ? "Sent" : `Redirect ${i}`}: {s.response?.status ?? "no response"}
+            </button>
+          ))}
+        </div>
+      ) : null;
+    const offer =
+      redirect !== null && selected === steps.length - 1 ? (
+        <div className="panel-pad">
+          <p className="muted">
+            It redirects to <code>{redirect.url}</code> with {redirect.method}
+            {redirect.in_scope ? "." : ", which the scope does not allow, so it is not sent."}
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={following !== null || !redirect.in_scope}
+            onClick={() => void follow(tabId, redirect)}
+          >
+            {following === tabId ? "Following…" : "Follow redirect"}
+          </button>
+        </div>
+      ) : null;
+    const noteLine = note !== null ? <p className="muted panel-pad">{note}</p> : null;
+    const sentRequest =
+      step?.request != null ? (
+        <details className="panel-pad">
+          <summary>
+            Request sent: {step.method} {step.url}
+          </summary>
+          <HttpView raw={step.request.replace(/\r\n/g, "\n")} label="Request sent" />
+        </details>
+      ) : null;
+    if (step === undefined || step.response === null) {
       return (
         <>
+          {chain}
+          {sentRequest}
           <div className="notice notice-error ws-alert" role="alert">
             <span className="status-mark status-mark-error" aria-hidden="true" />
-            <span>{result.error ?? "No response was received."}</span>
+            <span>{step?.error ?? "No response was received."}</span>
           </div>
-          {unsetNotice(result.variables_unset)}
+          {first && unsetNotice(result.variables_unset)}
+          {noteLine}
         </>
       );
     }
-    const r = result.response;
+    const r = step.response;
     return (
       <>
+        {chain}
+        {sentRequest}
         <p className="muted panel-pad" role="status">
-          {r.http_version} {r.status} · {result.duration_ms} ms · body {formatBytes(r.body_size)}
+          {r.http_version} {r.status} · {step.ms} ms · body {formatBytes(r.body_size)}
           {r.body_truncated ? " (only the start was kept)" : ""}
-          {result.variables_used.length > 0 ? ` · variables: ${result.variables_used.join(", ")}` : ""}
+          {first && result.variables_used.length > 0 ? ` · variables: ${result.variables_used.join(", ")}` : ""}
         </p>
-        {unsetNotice(result.variables_unset)}
+        {first && unsetNotice(result.variables_unset)}
+        {offer}
+        {noteLine}
         <HttpView raw={r.text.replace(/\r\n/g, "\n")} label="Response" />
       </>
     );
@@ -474,6 +653,32 @@ export function RepeaterView(props: {
               </option>
             ))}
           </select>
+        </label>
+        <label className="toolbar-field">
+          Follow redirects
+          <select
+            className="select-input"
+            value={redirects?.follow ?? "never"}
+            disabled={redirects === null}
+            onChange={(e) =>
+              redirects !== null && changeRedirects({ ...redirects, follow: e.target.value as RedirectFollow })
+            }
+          >
+            {(Object.keys(FOLLOW_LABELS) as RedirectFollow[]).map((f) => (
+              <option key={f} value={f}>
+                {FOLLOW_LABELS[f]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="checkbox-label" title="Cookies a redirect sets go with the next request it leads to.">
+          <input
+            type="checkbox"
+            checked={redirects?.cookies ?? false}
+            disabled={redirects === null}
+            onChange={(e) => redirects !== null && changeRedirects({ ...redirects, cookies: e.target.checked })}
+          />
+          Send cookies redirects set
         </label>
         <button
           type="button"

@@ -126,6 +126,11 @@ accept (loopback) ─► read first request line (bounded)
   return an async stream whose every poll runs under the lease. `send` stays for
   tool traffic (GET, HEAD, OPTIONS, buffered, redirects inside); the proxy writes
   exact bytes and reads responses with `aegis-http`, and never follows redirects.
+  Repeater follows one as a new send of its own (`aegis-core/src/redirect.rs`):
+  the next request is built from the exchange as recorded, then checked against
+  the scope and paced like any send; on its own only as `repeater_settings`
+  allows (never by default, same host, or in scope) and at most
+  `project.max_redirects` hops after one send.
 - **Tunnels** hold no lease. On each scope revision the proxy closes tunnels whose
   host the new scope would include (decision D4).
 - **Upstream proxies** (ADR-0044) are a second hop inside `aegis-net`, not a
@@ -208,7 +213,7 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `match_rule` | project | Proxy match-and-replace rules (migration `project_0006`): at most 100, in order, each on or off, aimed at the request or response head or body, matched literally or as a regular expression (pattern at most 4 KiB, replacement at most 16 KiB, comment at most 200 characters). Saved as a whole list. The proxy applies them before Intercept; history keeps the message as it was before the rules and notes that rules changed it. |
 | `scan_finding` | project | Passive scan findings (migration `project_0008`): one row per kind of issue at a host and path (re-scanning updates in place), each with a severity (info/low/medium/high), a confidence (tentative/firm/certain), title, detail, remediation, evidence and the exchange it came from (`ON DELETE SET NULL`). |
 | `scan_issue`, `scan_occurrence` | project | Scan findings by logical issue (migration `project_0014`): one `scan_issue` per check, origin, path without query string (none for origin-wide checks) and input, each sighting a `scan_occurrence` with its exchange, target and evidence; `scan_finding` is still written for the way back to schema 13. `scan_issue.retest_clean_at` and `dismissed_at` (migration `project_0016`): "not found in last scan", set only by an active scan that re-tested that exact place and check with every probe answered, and the tester's dismissal. |
-| `intercept_settings`, `repeater_tab` | project | Intercept on or off for requests and responses; saved Repeater tabs |
+| `intercept_settings`, `repeater_tab`, `repeater_settings` | project | Intercept on or off for requests and responses; saved Repeater tabs; when Repeater follows redirects on its own and whether cookies they set go with the next hop (migration `project_0020`) |
 
 Each project has one write and one read-only connection. Deleting a project
 moves its folder aside, removes the row, then removes the files; an interrupted

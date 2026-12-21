@@ -362,6 +362,102 @@ pub struct RepeaterResult {
     /// `{{name}}` markers left as written because the active environment (or
     /// no environment) sets no such variable.
     pub variables_unset: Vec<String>,
+    /// Redirects Repeater followed on its own after this send, in order, as
+    /// the project's Repeater settings allow.
+    pub hops: Vec<RepeaterHop>,
+    /// The redirect the last response asks for, offered to follow by hand.
+    pub redirect: Option<RepeaterRedirect>,
+    /// Why a redirect was not followed on its own, or cannot be followed.
+    pub follow_note: Option<String>,
+}
+
+/// One redirect Repeater followed: a send of its own, recorded in history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct RepeaterHop {
+    #[ts(type = "number")]
+    pub exchange_id: i64,
+    #[ts(type = "number")]
+    pub duration_ms: i64,
+    pub method: String,
+    pub url: String,
+    /// The request as sent, as display text.
+    pub request: String,
+    pub response: Option<RepeaterResponse>,
+    /// Why no response was received, when none was.
+    pub error: Option<String>,
+}
+
+/// Where a redirect response points, worked out without sending anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct RepeaterRedirect {
+    /// The exchange whose response asks for the redirect.
+    #[ts(type = "number")]
+    pub from_exchange: i64,
+    pub status: u16,
+    pub method: String,
+    pub url: String,
+    /// The same host name as the request it answers.
+    pub same_host: bool,
+    /// The scope allows the URL by name; its addresses are checked when it is
+    /// sent.
+    pub in_scope: bool,
+}
+
+/// What following one redirect by hand gave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct RepeaterFollowed {
+    pub hop: RepeaterHop,
+    /// The redirect this hop's response asks for, if any.
+    pub redirect: Option<RepeaterRedirect>,
+    /// Why that redirect cannot be followed, when it cannot.
+    pub follow_note: Option<String>,
+}
+
+/// When Repeater follows a redirect on its own after a send.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RedirectFollow {
+    /// Only when the operator presses Follow.
+    #[default]
+    Never,
+    /// When the redirect stays on the same host name.
+    SameHost,
+    /// When the scope allows where it points.
+    InScope,
+}
+
+impl RedirectFollow {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::SameHost => "same_host",
+            Self::InScope => "in_scope",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "never" => Some(Self::Never),
+            "same_host" => Some(Self::SameHost),
+            "in_scope" => Some(Self::InScope),
+            _ => None,
+        }
+    }
+}
+
+/// A project's Repeater settings. The hop limit is the project's
+/// `max_redirects`, set in Request limits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct RepeaterSettings {
+    pub follow: RedirectFollow,
+    /// Cookies a redirect sets go with the next hop.
+    pub cookies: bool,
 }
 
 /// One environment variable. A secret value is masked in the editor until the

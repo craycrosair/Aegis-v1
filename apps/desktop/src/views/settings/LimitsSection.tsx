@@ -13,6 +13,7 @@ interface LimitsSectionProps {
 
 interface LimitFieldErrors {
   rate?: string;
+  redirects?: string;
   timeout?: string;
 }
 
@@ -77,6 +78,7 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
 
   const [ratePerSecText, setRatePerSecText] = useState(String(detail.settings.rate_per_sec));
   const [timeoutSecsText, setTimeoutSecsText] = useState(String(detail.settings.timeout_secs));
+  const [redirectsText, setRedirectsText] = useState(String(detail.settings.max_redirects));
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<LimitFieldErrors>({});
@@ -90,6 +92,8 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
 
     const rateTrimmed = ratePerSecText.trim();
     const timeoutTrimmed = timeoutSecsText.trim();
+    const redirectsTrimmed = redirectsText.trim();
+    const redirects = Number(redirectsTrimmed);
 
     const rate = Number(rateTrimmed);
     const timeout = Number(timeoutTrimmed);
@@ -102,7 +106,11 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
       nextErrors.timeout = "Enter a whole number from 1 to 300.";
     }
 
-    if (nextErrors.rate !== undefined || nextErrors.timeout !== undefined) {
+    if (redirectsTrimmed === "" || !Number.isInteger(redirects) || redirects < 0 || redirects > 20) {
+      nextErrors.redirects = "Enter a whole number from 0 to 20.";
+    }
+
+    if (Object.values(nextErrors).some((v) => v !== undefined)) {
       setFieldErrors(nextErrors);
       setSettingsError("Enter valid numbers for all request limits.");
       return;
@@ -112,8 +120,7 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
     try {
       await onSaveSettings(projectId, {
         rate_per_sec: rate,
-        // Kept as stored: nothing in this build follows redirects.
-        max_redirects: detail.settings.max_redirects,
+        max_redirects: redirects,
         timeout_secs: timeout,
       });
       if (!mountedRef.current) return;
@@ -131,8 +138,9 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
   return (
     <div className="settings-stack">
       <p className="muted">
-        These limits apply to this project&apos;s requests. No tool follows redirects: each
-        records a redirect as the server sent it.
+        These limits apply to this project&apos;s requests. Only Repeater follows redirects,
+        when you press Follow redirect or as its own setting allows; every other tool records a
+        redirect as the server sent it.
       </p>
 
       <form
@@ -163,6 +171,25 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
               setSettingsSaved(false);
               if (fieldErrors.rate !== undefined) {
                 setFieldErrors((prev) => ({ ...prev, rate: undefined }));
+              }
+            }}
+          />
+
+          <LimitField
+            id="settings-redirects"
+            label="Redirects Repeater follows on its own"
+            rangeHint="0–20"
+            help="After one send, Repeater follows at most this many redirects by itself, when its Follow redirects setting allows any. Each is a request of its own, checked against the scope and paced like any other. Follow redirect still sends one more on each press."
+            step="1"
+            min="0"
+            max="20"
+            value={redirectsText}
+            error={fieldErrors.redirects}
+            onChange={(value) => {
+              setRedirectsText(value);
+              setSettingsSaved(false);
+              if (fieldErrors.redirects !== undefined) {
+                setFieldErrors((prev) => ({ ...prev, redirects: undefined }));
               }
             }}
           />

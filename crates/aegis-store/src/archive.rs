@@ -158,8 +158,9 @@ impl Store {
     /// Imports a staged project database as a new project named `name` (or
     /// `name (2)` and so on when the name is taken). The file is checked
     /// first (ADR-0041 rule 4), gets a new id and is migrated to this build's
-    /// schema; match-and-replace, upstream and session rules and the
-    /// Collaborator setting arrive turned off (rule 6). On any failure
+    /// schema; match-and-replace, upstream and session rules, the
+    /// Collaborator setting and Repeater's redirect following arrive turned
+    /// off (rule 6). On any failure
     /// nothing is left behind.
     pub fn import_project(&self, staged: Staged, name: &str) -> Result<Project, StoreError> {
         let base = validate_project_name(name)?;
@@ -200,6 +201,7 @@ impl Store {
                      UPDATE upstream_proxy SET has_credentials = 0;
                      UPDATE session_rule SET enabled = 0;
                      UPDATE oob_settings SET enabled = 0;
+                     UPDATE repeater_settings SET follow = 'never', cookies = 0;
                      COMMIT;",
                 )
                 .map_err(map_sqlite_err)?;

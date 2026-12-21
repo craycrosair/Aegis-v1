@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use aegis_model::{
-    HostKind, MatchRule, MatchTarget, RuleAction, ScopeRuleInput, SessionRule, UpstreamHostMatch,
-    UpstreamKind, UpstreamProxyInput, UpstreamRuleInput,
+    HostKind, MatchRule, MatchTarget, RedirectFollow, RepeaterSettings, RuleAction, ScopeRuleInput,
+    SessionRule, UpstreamHostMatch, UpstreamKind, UpstreamProxyInput, UpstreamRuleInput,
 };
 use aegis_store::{OobSettings, Store, StoreError};
 
@@ -78,6 +78,11 @@ fn exported(store: &Store, name: &str) -> aegis_store::Staged {
         validity: None,
     })
     .unwrap();
+    db.set_repeater_settings(RepeaterSettings {
+        follow: RedirectFollow::InScope,
+        cookies: true,
+    })
+    .unwrap();
     let staged = store.stage().unwrap();
     db.snapshot_to(staged.path()).unwrap();
     staged
@@ -118,6 +123,7 @@ fn a_snapshot_imports_as_a_new_project_with_its_data() {
     let sessions = db.session_rules().unwrap();
     assert_eq!(sessions[0].name, "Use the jar");
     assert!(!sessions[0].enabled);
+    assert_eq!(db.repeater_settings().unwrap(), RepeaterSettings::default());
     // The project it came from is untouched.
     let source = store.open_project(&original.id).unwrap();
     assert!(source.oob_settings().unwrap().enabled);
@@ -125,6 +131,10 @@ fn a_snapshot_imports_as_a_new_project_with_its_data() {
     assert!(source.upstream_settings().unwrap().rules[0].enabled);
     assert!(source.upstream_settings().unwrap().proxies[0].has_credentials);
     assert!(source.session_rules().unwrap()[0].enabled);
+    assert_eq!(
+        source.repeater_settings().unwrap().follow,
+        RedirectFollow::InScope
+    );
     // No staging file is left behind.
     assert_eq!(project_dirs(dir.path()), 2);
 }

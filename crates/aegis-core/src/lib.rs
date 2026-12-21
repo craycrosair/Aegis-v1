@@ -19,6 +19,7 @@ mod live;
 mod oob;
 mod organizer;
 mod policy;
+mod redirect;
 mod report;
 mod scan;
 mod sequencer;

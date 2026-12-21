@@ -140,9 +140,13 @@ describe("Request limits", () => {
     const props = setup();
     open("Request limits");
     fireEvent.change(screen.getByLabelText(/Requests per second/), { target: { value: "2.5" } });
+    fireEvent.change(screen.getByLabelText(/Redirects Repeater follows/), { target: { value: "21" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(props.onSaveSettings).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Redirects Repeater follows/), { target: { value: "3" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText("Settings saved.");
-    expect(props.onSaveSettings).toHaveBeenCalledWith("p1", { rate_per_sec: 2.5, max_redirects: 5, timeout_secs: 30 });
+    expect(props.onSaveSettings).toHaveBeenCalledWith("p1", { rate_per_sec: 2.5, max_redirects: 3, timeout_secs: 30 });
     vi.mocked(props.onSaveSettings).mockRejectedValueOnce({ code: "invalid", message: "refused" });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText("refused (invalid)");
@@ -151,12 +155,15 @@ describe("Request limits", () => {
 });
 
 describe("Request limits wording", () => {
-  it("says which traffic each limit applies to, and offers no redirect limit nothing uses", () => {
+  it("says which traffic each limit applies to, and that only Repeater follows redirects", () => {
     setup();
     open("Request limits");
     expect(screen.queryByText(/no feature sends requests/)).toBeNull();
-    expect(screen.queryByLabelText(/Maximum redirects/)).toBeNull();
-    expect(screen.getByText(/No tool follows redirects/)).toBeTruthy();
+    expect(screen.getByText(/Only Repeater follows redirects/)).toBeTruthy();
+    const redirects = screen.getByLabelText(/Redirects Repeater follows on its own/);
+    const redirectHelp =
+      document.getElementById(redirects.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    expect(redirectHelp).toContain("checked against the scope and paced");
     const rate = screen.getByLabelText(/Requests per second/);
     const help = document.getElementById(rate.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
     expect(help).toContain("Intruder, the active scanner");
