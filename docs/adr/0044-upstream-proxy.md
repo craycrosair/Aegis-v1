@@ -1,0 +1,121 @@
+# ADR-0044: Upstream proxy (B4)
+
+Status: **Proposed** (21 December 2026). Not built. Decision points 1 to 6 below
+need an answer before any code; points 1 and 5 touch security invariants.
+
+## Context
+
+Pentesters often have to send their traffic through another proxy: a corporate
+egress proxy, a jump host's SOCKS port over SSH, a client's VPN gateway, or Burp or
+mitmproxy chained behind Aegis. Burp and Caido both offer an upstream proxy with
+per-host rules. Aegis has none (BURP_REPLACEMENT_INTEGRATION row 22; work package
+B4, "needs an ADR (new dial path)").
+
+What must not change:
+
+- **ADR-0003.** `aegis-net` is the only crate that dials or resolves. Names are
+  resolved once; every address is classified (private, loopback, link-local,
+  excluded ranges, Aegis's own listeners) before a socket connects to a checked
+  address, with SNI set to the name.
+- **SEC-1.** Every connect, read and write of scoped traffic happens under the
+  project's lease; a scope change stops traffic already running.
+- **TLS to targets** is verified end to end against the target's name, with the
+  system roots (ADR-0012, ADR-0015).
+- **Exact bytes.** The proxy and Repeater write the request as written; nothing
+  between Aegis and the target may rewrite it.
+- **Secrets** live in the OS keyring, never in a project database, an export, an
+  archive or a log.
+
+THREAT_MODEL §6 item 6 already notes the risk: "With an upstream proxy, Aegis
+cannot pin DNS resolution."
+
+## Decision (proposed)
+
+1. **Aegis still resolves and checks the target; the upstream is told the
+   checked address.** The target name is resolved by Aegis as today, every
+   address is classified and checked against scope, and the upstream is asked to
+   connect to that IP literal (`CONNECT 203.0.113.7:443`, SOCKS5 address type
+   IPv4/IPv6). SNI and `Host` still carry the name, and TLS is still verified
+   against the name. The upstream only relays bytes. This keeps ADR-0003 whole.
+   *Cost:* a target that only the upstream's network can resolve (internal DNS
+   behind a corporate proxy) does not work in this version; the error says so.
+   *Alternative, not proposed for 0.12.0:* let the upstream resolve the name
+   ("remote DNS"). That gives up address classification, excluded CIDR ranges
+   and the private-address rule for that traffic, and allows DNS rebinding
+   through the upstream. If wanted later, it would be a per-rule opt-in, refused
+   for rules that allow private addresses, with its own review.
+
+2. **The upstream is its own kind of destination.** It is not a target and is
+   never in scope. It is configured by the operator, resolved once and pinned,
+   and refused if it is unspecified, link-local, multicast or one of Aegis's own
+   listeners (so Aegis can never chain to itself). Loopback and private
+   addresses are allowed, since a local SSH SOCKS port or an office proxy is the
+   usual case. The connection to it is made by `aegis-net`'s dialer under the
+   target's lease, so a scope change still stops it.
+
+3. **Protocols:** HTTP proxy (CONNECT over plain TCP), HTTPS proxy (CONNECT
+   inside TLS to the proxy, verified against the system roots and the proxy's
+   name), and SOCKS5 (RFC 1928, no authentication or username and password per
+   RFC 1929). Not supported: SOCKS4/4a, SOCKS5 UDP or BIND, NTLM, Kerberos,
+   PAC files, and proxy settings read from the environment. Written in
+   `aegis-net` with no new dependency (both handshakes are small and bounded:
+   the CONNECT answer is read up to 8 KiB, 2xx only, no body; SOCKS replies are
+   fixed-size).
+
+4. **Every target connection is a tunnel, plain HTTP too.** For `http://`
+   targets Aegis also sends CONNECT and writes the exact request bytes through
+   the tunnel, rather than handing the upstream an absolute-form request it
+   could rewrite, cache or redirect. *Cost:* upstreams that allow CONNECT to port
+   443 only (the Squid default) refuse plain-HTTP targets; the error names that.
+
+5. **Credentials** for an upstream are kept in the OS keyring (one entry per
+   upstream, per project), never in the database, history, exports or archives,
+   and never logged. Sending them in clear text (HTTP proxy `Basic`, SOCKS5
+   username and password) to an upstream that is not on loopback is refused
+   unless that upstream is marked "accept clear-text credentials" by the
+   operator, with the reason shown beside the switch. HTTPS proxies carry them
+   inside TLS.
+
+6. **What goes through it:** per-host rules decide, for all traffic to targets:
+   the proxy (intercepted, plain HTTP and out-of-scope tunnels alike),
+   Repeater, Intruder, the scanner, Crawl, Sequencer, WebSocket replay and
+   session macros. Service calls (Aelo's model endpoints, the Collaborator
+   poll) do not use it in this version; they keep their own settings.
+
+7. **Rules.** Per project, an ordered list, first match wins: a host pattern
+   (exact host, `*.example.com`, or any host), an optional port, and an action
+   (through upstream *N*, or direct). No match means direct. Rules run after the
+   scope decision and can never widen scope. History records which upstream
+   carried each exchange.
+
+8. **Errors** are typed and shown as sentences, like `TlsFailure`: the upstream
+   cannot be reached; it asked for credentials (407, or SOCKS method 0xFF); the
+   credentials were refused; it refused the target (403 to CONNECT, SOCKS reply
+   0x02 or 0x05); it cannot reach the target; TLS to the upstream failed; it
+   answered with something that is not a proxy reply. The raw reply goes to the
+   debug log only.
+
+9. **Storage.** Migration `project_0017` (0016 is the scanner's) adds `upstream_proxy`
+   (name, kind, host, port, the clear-text acknowledgement, at most 10) and
+   `upstream_rule` (ordered, at most 100), additive with a down migration.
+   Archives (ADR-0041) carry the settings and not the credentials; the importer
+   says the credentials have to be entered again.
+
+## Consequences
+
+- One new dial path inside `aegis-net` (`dial::connect_upstream`, under the
+  lease) and a new `Upstream` authorisation type built only by `aegis-net` from
+  the operator's settings. `aegis-proxy` and the tools gain nothing that dials.
+  `check-boundaries.py` gets a test that no other crate builds an `Upstream`.
+- Independent review before release (work package E3 covers new egress paths).
+- THREAT_MODEL §6 item 6 is replaced: with decision 1, Aegis still pins
+  resolution; the remaining risk is that the upstream sees target addresses,
+  ports, timing and, for plain HTTP, content.
+
+## Open points for the owner
+
+- Decision 1: is "Aegis resolves, the upstream relays to a checked address"
+  acceptable for 0.12.0, with remote DNS left out?
+- Decision 5: refuse clear-text proxy credentials to a non-loopback upstream
+  unless acknowledged per upstream?
+- Decision 6: leave service calls (Aelo models, Collaborator) out for now?

@@ -813,3 +813,170 @@ async fn match_and_replace_changes_both_ways_and_history_keeps_the_original() {
     );
     assert!(String::from_utf8_lossy(second_request.original.as_ref().unwrap()).contains("Firefox"));
 }
+
+// ---- Measurement (ignored): docs/releases/0.12.0/PERFORMANCE.md -------------
+
+/// p50, p95 and p99 of `samples`, in microseconds.
+fn percentiles(mut samples: Vec<Duration>) -> (u128, u128, u128) {
+    samples.sort();
+    let at = |p: f64| {
+        let i = ((samples.len() as f64 - 1.0) * p).round() as usize;
+        samples[i].as_micros()
+    };
+    (at(0.50), at(0.95), at(0.99))
+}
+
+/// One GET on an open connection, timed to the last body byte.
+#[allow(clippy::unwrap_used, reason = "test helper: a failed write fails the measurement")]
+async fn timed_get<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
+    request: &str,
+) -> Duration {
+    let started = std::time::Instant::now();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let (head, _) = read_response(stream).await;
+    let took = started.elapsed();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    took
+}
+
+/// Time the proxy adds to a request on loopback, against the same request
+/// sent straight to the origin: plain HTTP and intercepted HTTPS, on one
+/// kept-alive connection and on a new connection each time. Interception
+/// off, so nothing waits for the operator; history kept in memory. The
+/// client turns Nagle's algorithm off, as Chromium, Firefox and curl do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement, run by hand for PERFORMANCE.md"]
+#[allow(clippy::print_stdout, clippy::too_many_lines)]
+async fn measure_added_latency() {
+    const N: usize = 2_000;
+    let origins = Origins::new();
+    let body = "x".repeat(4096);
+    let plain = {
+        let body = body.clone();
+        h1_origin(None, move |_| ok(&body, &["Content-Type: text/html"])).await
+    };
+    let secure = {
+        let body = body.clone();
+        h1_origin(Some(origins.tls("a.test", &[b"http/1.1"])), move |_| {
+            ok(&body, &["Content-Type: text/html"])
+        })
+        .await
+    };
+    let running = start(&origins, &["a.test"], true).await;
+    let proxy = running.proxy.address();
+    let origin_root = origins.ca.root_der().to_vec();
+    let report = |label: &str, direct: Vec<Duration>, proxied: Vec<Duration>| {
+        let (d50, d95, d99) = percentiles(direct);
+        let (p50, p95, p99) = percentiles(proxied);
+        println!(
+            "{label}: direct p50 {d50} µs p95 {d95} µs p99 {d99} µs | via Aegis p50 {p50} µs \
+             p95 {p95} µs p99 {p99} µs | added p50 {} µs p95 {} µs p99 {} µs",
+            p50.saturating_sub(d50),
+            p95.saturating_sub(d95),
+            p99.saturating_sub(d99)
+        );
+    };
+
+    // Plain HTTP, kept alive.
+    let port = plain.port;
+    let direct_req = format!("GET /p HTTP/1.1\r\nHost: a.test:{port}\r\n\r\n");
+    let proxy_req = format!("GET http://a.test:{port}/p HTTP/1.1\r\nHost: a.test:{port}\r\n\r\n");
+    let mut direct = Vec::with_capacity(N);
+    let mut stream = dial_nodelay(([127, 0, 0, 1], port).into()).await;
+    for _ in 0..N {
+        direct.push(timed_get(&mut stream, &direct_req).await);
+    }
+    let mut proxied = Vec::with_capacity(N);
+    let mut stream = dial_nodelay(proxy).await;
+    for _ in 0..N {
+        proxied.push(timed_get(&mut stream, &proxy_req).await);
+    }
+    report("HTTP, keep-alive", direct, proxied);
+
+    // Plain HTTP, a new connection each time.
+    let close_direct =
+        format!("GET /p HTTP/1.1\r\nHost: a.test:{port}\r\nConnection: close\r\n\r\n");
+    let close_proxy = format!(
+        "GET http://a.test:{port}/p HTTP/1.1\r\nHost: a.test:{port}\r\nConnection: close\r\n\r\n"
+    );
+    let mut direct = Vec::with_capacity(N / 4);
+    for _ in 0..N / 4 {
+        let started = std::time::Instant::now();
+        let mut stream = dial_nodelay(([127, 0, 0, 1], port).into()).await;
+        stream.write_all(close_direct.as_bytes()).await.unwrap();
+        let (head, _) = read_response(&mut stream).await;
+        assert!(head.starts_with("HTTP/1.1 200"));
+        direct.push(started.elapsed());
+    }
+    let mut proxied = Vec::with_capacity(N / 4);
+    for _ in 0..N / 4 {
+        let started = std::time::Instant::now();
+        let mut stream = dial_nodelay(proxy).await;
+        stream.write_all(close_proxy.as_bytes()).await.unwrap();
+        let (head, _) = read_response(&mut stream).await;
+        assert!(head.starts_with("HTTP/1.1 200"));
+        proxied.push(started.elapsed());
+    }
+    report("HTTP, new connection each", direct, proxied);
+
+    // HTTPS intercepted, kept alive.
+    let port = secure.port;
+    let authority = format!("a.test:{port}");
+    let req = format!("GET /s HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+    let mut direct = Vec::with_capacity(N);
+    let mut tls = tls_via(
+        dial_nodelay(([127, 0, 0, 1], port).into()).await,
+        &origin_root,
+        "a.test",
+        &[b"http/1.1"],
+    )
+    .await
+    .unwrap();
+    for _ in 0..N {
+        direct.push(timed_get(&mut tls, &req).await);
+    }
+    let (tunnel, answer) = connect_nodelay(proxy, &authority).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let mut tls = tls_via(tunnel, running.ca.root_der(), "a.test", &[b"http/1.1"])
+        .await
+        .unwrap();
+    let mut proxied = Vec::with_capacity(N);
+    for _ in 0..N {
+        proxied.push(timed_get(&mut tls, &req).await);
+    }
+    report("HTTPS intercepted, keep-alive", direct, proxied);
+
+    // HTTPS intercepted, a new connection and handshake each time.
+    let close_req = format!("GET /s HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    let mut direct = Vec::with_capacity(N / 4);
+    for _ in 0..N / 4 {
+        let started = std::time::Instant::now();
+        let mut tls = tls_via(
+            dial_nodelay(([127, 0, 0, 1], port).into()).await,
+            &origin_root,
+            "a.test",
+            &[b"http/1.1"],
+        )
+        .await
+        .unwrap();
+        tls.write_all(close_req.as_bytes()).await.unwrap();
+        let (head, _) = read_response(&mut tls).await;
+        assert!(head.starts_with("HTTP/1.1 200"));
+        direct.push(started.elapsed());
+    }
+    let mut proxied = Vec::with_capacity(N / 4);
+    for _ in 0..N / 4 {
+        let started = std::time::Instant::now();
+        let (tunnel, answer) = connect_nodelay(proxy, &authority).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let mut tls = tls_via(tunnel, running.ca.root_der(), "a.test", &[b"http/1.1"])
+            .await
+            .unwrap();
+        tls.write_all(close_req.as_bytes()).await.unwrap();
+        let (head, _) = read_response(&mut tls).await;
+        assert!(head.starts_with("HTTP/1.1 200"));
+        proxied.push(started.elapsed());
+    }
+    report("HTTPS intercepted, new connection each", direct, proxied);
+}
