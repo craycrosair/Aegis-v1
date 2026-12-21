@@ -28,6 +28,7 @@ import type { ChatEntry } from "../bindings/ChatEntry";
 import type { ProjectId } from "../bindings/ProjectId";
 import { visibleText } from "../tools/text";
 import { Icon } from "../ui/Icon";
+import { SandboxCheck } from "./SandboxCheck";
 import { AiModelsManager } from "./AiModelsManager";
 import { useReadFocus } from "./context";
 import { AeloMascot } from "./AeloMascot";
@@ -460,6 +461,7 @@ export function AeloPanel(props: {
               ))}
             </ul>
           )}
+          <SandboxCheck />
           <h3 className="aelo-section-title">This project</h3>
           {projectId === null ? (
             <p className="muted">Open a project to set what Aelo and outside agents may use.</p>

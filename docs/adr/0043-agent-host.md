@@ -172,6 +172,15 @@ client never sees the credential.
    real-sandbox tests are skipped, with a printed reason, only where `bwrap` or `pasta`
    is not installed; where they are installed but cannot run, the tests fail.
 
+9. **Sandbox check.** Aelo's options ("Your agents") has a Check the sandbox button. It
+   really runs each step: bubblewrap and pasta are present, a sandbox starts with
+   `/usr/bin/true` in it, and a second sandbox gets its own network from pasta and reads
+   its own routing table (nothing contacts the internet). A failed step shows what
+   happened and the fix in plain words, read from the kernel's settings where one is the
+   cause (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`,
+   `kernel.apparmor_restrict_unprivileged_userns`). Aegis never changes a system setting
+   itself; the fix is the operator's.
+
 ## Known limits
 
 - A turn's last streamed words can reach the chat just after the turn ends; the window

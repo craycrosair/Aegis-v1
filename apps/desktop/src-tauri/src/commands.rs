@@ -16,9 +16,9 @@ use aegis_model::{
     HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport,
     MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
-    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
-    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, SandboxStep,
+    ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
     UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
     UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
@@ -580,6 +580,14 @@ pub(crate) async fn ai_chat_cancel(
     id: ProjectId,
 ) -> Result<ChatView, AegisError> {
     aegis.ai_chat_cancel(&id).await
+}
+
+/// Checks that the sandbox for the operator's own agents works here.
+#[tauri::command]
+pub(crate) async fn ai_agent_sandbox_check(
+    aegis: State<'_, Aegis>,
+) -> Result<Vec<SandboxStep>, AegisError> {
+    aegis.ai_agent_sandbox_check().await
 }
 
 /// Ends the project's hosted agent and its sandbox.

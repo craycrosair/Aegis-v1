@@ -7,6 +7,7 @@ import {
   agentShared,
   aiActionDecide,
   aiAgentStop,
+  aiAgentSandboxCheck,
   aiChatGet,
   aiChatSend,
   aiChatWatch,
@@ -27,6 +28,7 @@ vi.mock("../api", () => ({
   agentShared: vi.fn(),
   aiActionDecide: vi.fn(),
   aiAgentStop: vi.fn(),
+  aiAgentSandboxCheck: vi.fn(),
   aiChatCancel: vi.fn(),
   aiChatClear: vi.fn(),
   aiChatGet: vi.fn(),
@@ -323,6 +325,36 @@ describe("preparing redaction (re-check W-2)", () => {
     const bar = screen.getByLabelText("Preparing redaction") as HTMLProgressElement;
     expect(bar.value).toBe(150);
     expect(bar.max).toBe(4000);
+  });
+});
+
+describe("the sandbox check", () => {
+  it("runs the check and shows the failing step and its fix", async () => {
+    vi.mocked(aiAgentSandboxCheck).mockResolvedValue([
+      { label: "bubblewrap is installed", state: "passed", detail: null, fix: null },
+      { label: "pasta is installed", state: "failed", detail: "/usr/bin/pasta is missing.", fix: "Install it with: sudo apt install passt" },
+      { label: "A sandbox starts", state: "passed", detail: null, fix: null },
+      { label: "The sandbox gets its own network", state: "not_run", detail: null, fix: null },
+    ]);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    await screen.findByLabelText("Message Aelo");
+    fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check the sandbox" }));
+    expect(await screen.findByText("Install it with: sudo apt install passt")).toBeTruthy();
+    expect(screen.getByText(/does not work on this computer yet/)).toBeTruthy();
+    expect(screen.getByText("Not run")).toBeTruthy();
+    expect(aiAgentSandboxCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when every step passed", async () => {
+    vi.mocked(aiAgentSandboxCheck).mockResolvedValue([
+      { label: "bubblewrap is installed", state: "passed", detail: null, fix: null },
+    ]);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    await screen.findByLabelText("Message Aelo");
+    fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check the sandbox" }));
+    expect(await screen.findByText("The sandbox works on this computer.")).toBeTruthy();
   });
 });
 

@@ -72,6 +72,31 @@ pub struct HostedAgent {
     pub verified: bool,
 }
 
+/// Where one step of the agent sandbox check ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxStepState {
+    Passed,
+    Failed,
+    /// An earlier step failed, so this one could not be tried.
+    NotRun,
+}
+
+/// One step of the check that the sandbox for the operator's own agents
+/// works on this computer (ADR-0043). Each step really runs; none changes
+/// a system setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct SandboxStep {
+    /// What the step checks, as the operator reads it.
+    pub label: String,
+    pub state: SandboxStepState,
+    /// What happened, when it failed.
+    pub detail: Option<String>,
+    /// What the operator can do about it, in plain words.
+    pub fix: Option<String>,
+}
+
 /// Every model and agent, and which one Aelo uses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

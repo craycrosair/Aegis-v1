@@ -291,3 +291,29 @@ async fn an_agent_that_ends_on_its_own_gives_sharing_back() {
     let state = s.aegis.ai_settings().unwrap();
     assert!(state.agents.iter().any(|a| a.key == "claude-code"));
 }
+
+/// The sandbox check really runs: on a machine where the sandbox works,
+/// every step passes, and it changes nothing it was not given.
+#[tokio::test]
+async fn the_sandbox_check_runs_every_step() {
+    let Some(s) = setup().await else { return };
+    let steps = s.aegis.ai_agent_sandbox_check().await.unwrap();
+    let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "bubblewrap is installed",
+            "pasta is installed",
+            "A sandbox starts",
+            "The sandbox gets its own network"
+        ]
+    );
+    for step in &steps {
+        assert_eq!(
+            step.state,
+            aegis_model::SandboxStepState::Passed,
+            "{step:?}"
+        );
+        assert!(step.fix.is_none());
+    }
+}
