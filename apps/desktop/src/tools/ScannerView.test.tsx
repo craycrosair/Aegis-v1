@@ -7,6 +7,7 @@ import {
   scanActive,
   scanFindings,
   scanIssueDismiss,
+  scanIssueTypes,
   scanOccurrences,
   scanCancel,
   scanPassive,
@@ -39,6 +40,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanIssueTypes: vi.fn(() => Promise.resolve([])),
   scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
@@ -577,5 +579,51 @@ describe("ScannerView probe evidence", () => {
     fireEvent.keyDown(table, { key: "ArrowDown" });
     expect(await screen.findByText("Exchange")).toBeTruthy();
     expect(screen.queryByText("Probe that showed it")).toBeNull();
+  });
+});
+
+describe("ScannerView issue catalogue", () => {
+  it("says what this kind of issue is, with its usual fix and CWE as text", async () => {
+    vi.mocked(scanIssueTypes).mockResolvedValue([
+      {
+        kind: "reflected-input",
+        name: "Input returned in response (reflected)",
+        background: "Input sent in the request came back unescaped.",
+        remediation: "Encode output for the place it is written.",
+        cwe: 79,
+        cwe_url: "https://cwe.mitre.org/data/definitions/79.html",
+      },
+    ]);
+    vi.mocked(scanFindings).mockResolvedValue([issue({})]);
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    expect(await screen.findByText("About this kind of issue")).toBeTruthy();
+    expect(screen.getByText("Input returned in response (reflected)")).toBeTruthy();
+    expect(screen.getByText("Input sent in the request came back unescaped.")).toBeTruthy();
+    expect(screen.getByText("Usual fix: Encode output for the place it is written.")).toBeTruthy();
+    expect(screen.getByText("· CWE-79")).toBeTruthy();
+    // The CWE is text, never a link out of the app.
+    expect(screen.queryByRole("link", { name: /CWE/ })).toBeNull();
+    expect(scanIssueTypes).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the section out for a kind the catalogue lacks and says when it could not be read", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({})]);
+    vi.mocked(scanIssueTypes).mockResolvedValue([]);
+    const first = render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    await screen.findByText("What to do");
+    expect(screen.queryByText("About this kind of issue")).toBeNull();
+    first.unmount();
+
+    vi.mocked(scanIssueTypes).mockRejectedValue({ code: "internal", message: "x" });
+    render(<ScannerView projectId="p1" />);
+    const again = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.keyDown(again, { key: "ArrowDown" });
+    expect(
+      await screen.findByText("The description of this kind of issue could not be read."),
+    ).toBeTruthy();
   });
 });

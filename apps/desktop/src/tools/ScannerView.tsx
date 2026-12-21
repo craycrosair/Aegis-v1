@@ -9,6 +9,7 @@ import {
   scanClear,
   scanFindings,
   scanIssueDismiss,
+  scanIssueTypes,
   scanOccurrences,
   scanPassive,
   scanPause,
@@ -23,6 +24,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
 import type { ScanTier } from "../bindings/ScanTier";
 import type { ScanIssue } from "../bindings/ScanIssue";
+import type { ScanIssueType } from "../bindings/ScanIssueType";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
@@ -224,6 +226,43 @@ export function evidenceMark(evidence: string | null): string | undefined {
   return text.length >= 3 ? text.slice(0, 200) : undefined;
 }
 
+/**
+ * What this kind of finding is in general: its background, the usual fix and
+ * its CWE, shown as text. Nothing is shown for a kind the catalogue lacks.
+ */
+function IssueTypeAbout({
+  kind,
+  types,
+}: {
+  kind: string;
+  types: Map<string, ScanIssueType> | "error" | null;
+}) {
+  if (types === null) return null;
+  if (types === "error") {
+    return (
+      <>
+        <dt>About this kind of issue</dt>
+        <dd className="muted">The description of this kind of issue could not be read.</dd>
+      </>
+    );
+  }
+  const t = types.get(kind);
+  if (t === undefined) return null;
+  return (
+    <>
+      <dt>About this kind of issue</dt>
+      <dd>
+        <p>
+          <strong>{t.name}</strong>
+          {t.cwe !== null && <span className="muted"> · CWE-{t.cwe}</span>}
+        </p>
+        <p>{t.background}</p>
+        <p>Usual fix: {t.remediation}</p>
+      </dd>
+    </>
+  );
+}
+
 /** The exchange a finding was found in, shown beside the finding. */
 function FindingEvidence({
   projectId,
@@ -381,6 +420,24 @@ export function ScannerView(props: {
     },
     [props.projectId, points, tier],
   );
+
+  // What each kind of finding is, from the engine's catalogue. Read once;
+  // it does not change while the app runs.
+  const [issueTypes, setIssueTypes] = useState<Map<string, ScanIssueType> | "error" | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    scanIssueTypes().then(
+      (types) => {
+        if (!cancelled) setIssueTypes(new Map(types.map((t) => [t.kind, t])));
+      },
+      () => {
+        if (!cancelled) setIssueTypes("error");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // While an active scan runs, ask the engine how far it has got. Asking at
   // a fixed pace means a fast scan never floods the window.
@@ -836,6 +893,7 @@ export function ScannerView(props: {
                 )}
                 <dt>What to do</dt>
                 <dd>{visibleText(open.remediation)}</dd>
+                <IssueTypeAbout kind={open.kind} types={issueTypes} />
                 <dt>Occurrences</dt>
                 <dd>
                   <Occurrences
