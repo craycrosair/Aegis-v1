@@ -193,7 +193,11 @@ pub(crate) fn io_message(action: &str, path: &Path, e: &io::Error) -> (ErrorCode
     match e.kind() {
         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => (
             ErrorCode::PermissionDenied,
-            format!("Aegis is not allowed to {action} {name}. Choose a folder you can write to."),
+            if action == "save" {
+                format!("Aegis is not allowed to save {name}. Choose a folder you can write to.")
+            } else {
+                format!("Aegis is not allowed to {action} {name}. Check the file's permissions.")
+            },
         ),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => (
             ErrorCode::LimitExceeded,

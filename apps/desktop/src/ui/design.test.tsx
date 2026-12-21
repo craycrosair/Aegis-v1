@@ -122,6 +122,8 @@ describe("shortcuts", () => {
   it("maps the documented keys", () => {
     expect(matchShortcut(key("k", { ctrlKey: true }))).toEqual({ id: "palette" });
     expect(matchShortcut(key("l", { ctrlKey: true }))).toEqual({ id: "kiro" });
+    expect(matchShortcut(key("q", { ctrlKey: true }))).toEqual({ id: "quit" });
+    expect(matchShortcut(key("Q", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(matchShortcut(key("3", { ctrlKey: true }))).toEqual({ id: "tool", index: 2 });
     expect(matchShortcut(key(",", { ctrlKey: true }))).toEqual({ id: "settings" });
     expect(matchShortcut(key("/", { ctrlKey: true }))).toEqual({ id: "sheet" });

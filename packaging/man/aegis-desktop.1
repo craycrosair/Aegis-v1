@@ -5,6 +5,7 @@
 aegis-desktop \- local-first workbench for authorised web security testing
 .SH SYNOPSIS
 .B aegis-desktop
+[\fB\-h\fR | \fB\-\-help\fR | \fB\-V\fR | \fB\-\-version\fR]
 .SH DESCRIPTION
 .B aegis-desktop
 opens the Aegis window. Aegis records and changes the HTTP, HTTPS and
@@ -16,6 +17,19 @@ rules decide which hosts Aegis may contact; nothing outside the scope receives
 traffic.
 .PP
 Use Aegis only against systems you have explicit permission to test.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print a short help and exit without opening a window.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit without opening a window.
+.PP
+Any other option is refused with exit status 2.
+.SH SIGNALS
+SIGTERM, SIGINT and SIGHUP end Aegis the same way as closing its window or
+pressing Ctrl+Q: the agent socket is removed, running tool jobs are cancelled,
+anything held in Intercept is passed on unchanged and the proxy stops.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/aegis
@@ -27,6 +41,15 @@ may use this folder at a time.
 The socket
 .BR aegis-mcp (1)
 connects to while the window is open.
+.TP
+.I $XDG_STATE_HOME/aegis/logs/aegis.log
+The log of the current run (\fI~/.local/state/aegis/logs\fR when
+XDG_STATE_HOME is unset), readable by its owner only; the previous run's log
+is kept as \fIaegis.log.1\fR. It holds events and error kinds, never request
+or response content, keys or passphrases.
+.SH EXIT STATUS
+0 on a normal exit, 1 when the window could not start, 2 for an unknown
+option.
 .SH SEE ALSO
 .BR aegis-mcp (1),
 .BR aegis-oob (1)
