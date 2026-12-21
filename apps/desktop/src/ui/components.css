@@ -47,6 +47,8 @@
 .menu-item.is-active,
 .menu-item:focus {
   background: var(--bg-active);
+  /* A fill alone is too faint a focus mark on a raised surface: add an edge. */
+  box-shadow: inset 2px 0 0 var(--border-focus);
   outline: none;
 }
 
@@ -173,9 +175,12 @@
   z-index: 5;
 }
 
-.aelo-resize:hover,
-.aelo-resize:focus-visible {
+.aelo-resize:hover {
   background: var(--accent-dim);
+}
+
+.aelo-resize:focus-visible {
+  background: var(--border-focus);
   outline: none;
 }
 

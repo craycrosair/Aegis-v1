@@ -9,6 +9,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { SiteMap } from "../bindings/SiteMap";
 import type { SiteMapEntry } from "../bindings/SiteMapEntry";
+import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { ExchangeDetail, type ComparerItem } from "./HistoryView";
 import "./workbench.css";
@@ -116,45 +117,65 @@ export function matchesFilter(e: SiteMapEntry, filter: string, scopeOnly: boolea
   return `${origin(e)}${e.path}`.toLowerCase().includes(f) || e.method.toLowerCase() === f;
 }
 
+/** Keys of the nodes shown, in reading order: what the arrow keys walk. */
+export function shownKeys(nodes: SiteNode[], open: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  const walk = (list: SiteNode[]) => {
+    for (const n of list) {
+      out.push(n.key);
+      if (open.has(n.key)) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 function TreeBranch(props: {
   node: SiteNode;
   depth: number;
   open: ReadonlySet<string>;
   selected: string | null;
+  /** The one node Tab reaches; the arrow keys move it. */
+  stop: string | null;
   onToggle: (key: string) => void;
   onSelect: (node: SiteNode) => void;
+  onFocusNode: (key: string) => void;
 }) {
   const { node } = props;
   const expanded = props.open.has(node.key);
   const hasChildren = node.children.length > 0;
+  const requests = `${node.total} ${node.total === 1 ? "request" : "requests"}`;
   return (
-    <li>
+    <li
+      role="treeitem"
+      data-key={node.key}
+      aria-label={`${node.label}, ${requests}`}
+      aria-level={props.depth + 1}
+      aria-expanded={hasChildren ? expanded : undefined}
+      aria-selected={props.selected === node.key}
+      tabIndex={props.stop === node.key ? 0 : -1}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) props.onFocusNode(node.key);
+      }}
+      onClick={(e) => {
+        // Clicks inside a child branch belong to that branch.
+        const target = e.target as Element;
+        if (target.closest('[role="treeitem"]') !== e.currentTarget) return;
+        if (hasChildren && target.closest(".sitemap-toggle") !== null) props.onToggle(node.key);
+        else props.onSelect(node);
+      }}
+    >
       <div className={`sitemap-row${props.selected === node.key ? " selected" : ""}${node.inScope ? "" : " out-of-scope"}`}>
-        {hasChildren ? (
-          <button
-            type="button"
-            className="sitemap-toggle"
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${node.label}`}
-            onClick={() => props.onToggle(node.key)}
-          >
-            {expanded ? "▾" : "▸"}
-          </button>
-        ) : (
-          <span className="sitemap-toggle" aria-hidden="true" />
-        )}
-        <button
-          type="button"
-          className="sitemap-label mono"
-          aria-pressed={props.selected === node.key}
-          onClick={() => props.onSelect(node)}
-        >
-          {node.label}
-        </button>
-        <span className="muted mono sitemap-count">{node.total}</span>
+        <span className="sitemap-toggle" aria-hidden="true">
+          {hasChildren ? (expanded ? "▾" : "▸") : ""}
+        </span>
+        <span className="sitemap-label mono">{node.label}</span>
+        <span className="muted mono sitemap-count" aria-hidden="true">
+          {node.total}
+        </span>
       </div>
       {hasChildren && expanded && (
-        <ul className="sitemap-tree">
+        <ul className="sitemap-tree" role="group">
           {node.children.map((c) => (
             <TreeBranch key={c.key} {...props} node={c} depth={props.depth + 1} />
           ))}
@@ -181,6 +202,7 @@ export function SiteMapView(props: {
   const [scopeOnly, setScopeOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExchangeView | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -316,6 +338,19 @@ export function SiteMapView(props: {
     );
   }
 
+  const openShown: ReadonlySet<string> = filtering ? new Set([...open, ...collectKeys(tree)]) : open;
+  const keys = shownKeys(tree, openShown);
+  const stop =
+    focusKey !== null && keys.includes(focusKey)
+      ? focusKey
+      : selected !== null && keys.includes(selected)
+        ? selected
+        : (keys[0] ?? null);
+  const selectNode = (node: SiteNode) => {
+    setSelected(node.key === selected ? null : node.key);
+    setDetail(null);
+  };
+
   const branch = (
     <div className="panel sitemap-panel">
       <div className="sitemap-tools">
@@ -353,19 +388,61 @@ export function SiteMapView(props: {
       {tree.length === 0 ? (
         <p className="muted">{filtering ? "Nothing matches the filter." : "Nothing to show."}</p>
       ) : (
-        <ul className="sitemap-tree sitemap-root" aria-label="Site map">
+        <ul
+          className="sitemap-tree sitemap-root"
+          role="tree"
+          aria-label="Site map"
+          onKeyDown={(e) => {
+            const at = stop === null ? -1 : keys.indexOf(stop);
+            const node = stop === null ? null : findNode(tree, stop);
+            if (node === null) return;
+            const focusOn = (key: string | undefined) => {
+              if (key === undefined) return;
+              e.currentTarget.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+            };
+            const branches = node.children.length > 0;
+            switch (e.key) {
+              case "ArrowDown":
+                focusOn(keys[at + 1]);
+                break;
+              case "ArrowUp":
+                focusOn(keys[at - 1]);
+                break;
+              case "Home":
+                focusOn(keys[0]);
+                break;
+              case "End":
+                focusOn(keys[keys.length - 1]);
+                break;
+              case "ArrowRight":
+                if (branches && !openShown.has(node.key)) toggle(node.key);
+                else if (branches) focusOn(node.children[0]?.key);
+                break;
+              case "ArrowLeft":
+                if (branches && openShown.has(node.key) && !filtering) toggle(node.key);
+                else focusOn(parentKey(tree, node.key) ?? undefined);
+                break;
+              case "Enter":
+              case " ":
+                selectNode(node);
+                break;
+              default:
+                return;
+            }
+            e.preventDefault();
+          }}
+        >
           {tree.map((n) => (
             <TreeBranch
               key={n.key}
               node={n}
               depth={0}
-              open={filtering ? new Set([...open, ...collectKeys(tree)]) : open}
+              open={openShown}
               selected={selected}
+              stop={stop}
               onToggle={toggle}
-              onSelect={(node) => {
-                setSelected(node.key === selected ? null : node.key);
-                setDetail(null);
-              }}
+              onSelect={selectNode}
+              onFocusNode={setFocusKey}
             />
           ))}
         </ul>
@@ -374,6 +451,7 @@ export function SiteMapView(props: {
   );
 
   const shown = rows.slice(0, MAX_TABLE_ROWS);
+  const activeEndpoint = detail === null ? undefined : shown.find((e) => e.latest_id === detail.row.id);
   const table = (
     <div className="panel">
       <div className="panel-head">
@@ -381,45 +459,17 @@ export function SiteMapView(props: {
         {rows.length === 1 ? "endpoint" : "endpoints"}
         {rows.length > MAX_TABLE_ROWS ? `, first ${MAX_TABLE_ROWS} shown` : ""}
       </div>
-      <div className="table-wrap sitemap-table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Method</th>
-              <th scope="col">URL</th>
-              <th scope="col">Requests</th>
-              <th scope="col">Last status</th>
-              <th scope="col">Type</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((e) => {
-              const id = `${origin(e)} ${e.method} ${e.path}`;
-              const active = detail !== null && detail.row.id === e.latest_id;
-              return (
-                <tr key={id} className={active ? "selected" : undefined}>
-                  <td className="mono">{e.method}</td>
-                  <td className="mono sitemap-url">
-                    <button
-                      type="button"
-                      className="link-btn"
-                      aria-label={`Show the latest ${e.method} ${origin(e)}${e.path}`}
-                      onClick={() => showExchange(e)}
-                    >
-                      {origin(e)}
-                      {e.path}
-                      {e.with_query > 0 ? " ?…" : ""}
-                    </button>
-                  </td>
-                  <td className="mono">{e.count}</td>
-                  <td className="mono">{e.latest_status ?? "—"}</td>
-                  <td className="mono muted">{e.latest_mime ?? ""}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label={selectedNode === null ? "All endpoints" : `Endpoints under ${selectedNode.label}`}
+        columns={ENDPOINT_COLUMNS}
+        rows={shown}
+        rowId={endpointKey}
+        selectedId={activeEndpoint === undefined ? null : endpointKey(activeEndpoint)}
+        onSelect={(id) => {
+          const entry = shown.find((e) => endpointKey(e) === id);
+          if (entry !== undefined) showExchange(entry);
+        }}
+      />
     </div>
   );
 
@@ -470,6 +520,41 @@ export function SiteMapView(props: {
       }
     />
   );
+}
+
+function endpointKey(e: SiteMapEntry): string {
+  return `${origin(e)} ${e.method} ${e.path}`;
+}
+
+/** One tab stop; the arrow keys move the selection and show that endpoint's latest exchange. */
+const ENDPOINT_COLUMNS: Column<SiteMapEntry>[] = [
+  { key: "method", header: "Method", width: "84px", mono: true, render: (e) => e.method },
+  {
+    key: "url",
+    header: "URL",
+    clip: true,
+    mono: true,
+    render: (e) => `${origin(e)}${e.path}${e.with_query > 0 ? " ?…" : ""}`,
+  },
+  { key: "count", header: "Requests", width: "84px", numeric: true, mono: true, render: (e) => e.count },
+  { key: "status", header: "Last status", width: "96px", mono: true, render: (e) => e.latest_status ?? "—" },
+  {
+    key: "type",
+    header: "Type",
+    width: "160px",
+    clip: true,
+    mono: true,
+    render: (e) => <span className="muted">{e.latest_mime ?? ""}</span>,
+  },
+];
+
+function parentKey(nodes: SiteNode[], key: string, parent: string | null = null): string | null {
+  for (const n of nodes) {
+    if (n.key === key) return parent;
+    const found = parentKey(n.children, key, n.key);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 function collectKeys(nodes: SiteNode[]): string[] {
