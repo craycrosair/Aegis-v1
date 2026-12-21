@@ -105,3 +105,27 @@ are skipped, not edited.
   passed, 0 failed.
 - Scratch tests (not committed; tree restored): the S-1 reproduction in
   `aegis-core/tests/live.rs`, and the insertion-point probes in an `aegis-proxy` test.
+
+## Re-check of S-1 to S-4 at `7baf58b` (2026-12-21)
+
+- Reviewed: `7baf58b` on `claude/project-thread-48re2n` ("scanner: fix review findings
+  S-1 to S-4").
+
+**Verdict: releasable.** All four are fixed; one residual limit for S-1 is noted below.
+
+| Finding | Status | Evidence |
+|---------|--------|----------|
+| S-1 Medium | Fixed | A probe counts toward "Not found in last scan" only when its status is in the same class as the recorded exchange's, and never when it is 401, 403, 407, 429 or 5xx unless the recorded exchange got that same status; an exchange with no recorded response never counts. Each refused re-test is noted in the scan's errors. My reproduction now leaves the issue unmarked for 403, 429 and 503. |
+| S-2 Low | Fixed | A body with `Transfer-Encoding` other than `identity` offers no body, multipart, JSON or XML points; query and other points stay. |
+| S-3 Low | Fixed | Disposition parameters are parsed with quoted strings and backslash escapes; `filename` and `filename*` both mark a file part; `name="a;b"` and `name="q\"x"` are read whole. |
+| S-4 Info | Fixed | `xmlns` and `xmlns:*` attributes are no longer points. |
+
+**Residual (Info).** A WAF that answers a blocked probe with status 200 and a block page
+still passes the status test: with every probe answered "200 Request blocked", my
+reproduction marked the issue "Not found in last scan". Comparing the response to the
+recorded one (length, or the absence of the recorded page's distinctive text) would
+close it; until then, the export's sentence "every probe was answered without a sign of
+it" is true but can mislead, and the case belongs in the Scanner's known limits.
+
+Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `7baf58b`: 666
+passed, 0 failed. Scratch test not committed.
