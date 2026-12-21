@@ -34,6 +34,13 @@ says so.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
 
+### Collaborator
+
+- The poll address is taken in the form `aegis-oob` prints it, and the scope check on it now
+  looks at the port, so a poll server on another port of an in-scope host is accepted. ADR-0038
+  fourth amendment. Fixes F-05. **Collaborator is not for release** until the independent
+  re-check of this change is recorded. (`96b9d35`, Scanner and Collaborator)
+
 ### Packaging
 
 - Manual pages for `aegis-desktop`, `aegis-mcp` and `aegis-oob`, and a package description

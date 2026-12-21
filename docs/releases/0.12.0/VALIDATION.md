@@ -13,6 +13,7 @@ records the result here.
 |---|---|---|---|---|---|
 | 21 Dec 2026 | `4826e68` | 538 passed, 0 failed, 5 ignored | 524 passed | 19 of 20 exit 0 | `test-netns.sh` cannot run in the cloud workspace (no network namespaces); exact commands in `IMPLEMENTATION_PLAN.md` |
 | 21 Dec 2026 | merge of scanner `da262c0` and design `addc0a1` on `60b7d4e` | 558 passed, 0 failed, 5 ignored | 548 passed in 34 files | 19 of 20 exit 0 | Same commands; `test-netns.sh` again not runnable here. No merge conflicts |
+| 21 Dec 2026 | `96b9d35` (scanner F-05, fast-forward from `4e35ee3`) | 563 passed, 0 failed, 5 ignored | 550 passed in 34 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
 
 ## Package checks
 
@@ -40,7 +41,7 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
-| F-05 Collaborator ports and schemes | | | Open |
+| F-05 Collaborator ports and schemes | `adversarial.rs`, `live.rs`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check and Kali pending |
 | F-06 scope wording | | | Open |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
@@ -85,4 +86,4 @@ export formats beyond the failed dialogs; other window sizes and accelerated gra
 | Subject | Reviewer | Status |
 |---|---|---|
 | Redaction boundary (F-01) | To be started when it lands | Not started |
-| Collaborator address model (F-05): port-aware poll scope check | Independent re-check when the commit lands. Collaborator is not for release until it passes | Not started |
+| Collaborator address model (F-05): port-aware poll scope check | Reviewer thread "Collaborator client security review", sent `96b9d35` on 21 Dec 2026. Collaborator is not for release until it passes | In progress |
