@@ -112,6 +112,9 @@ struct Inner {
     intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running active scan's cancel handle, per project.
     scan_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// Each running active scan's pause switch: true holds it before its
+    /// next probe.
+    scan_pauses: Mutex<HashMap<ProjectId, tokio::sync::watch::Sender<bool>>>,
     /// A running Sequencer collection's cancel handle, per project.
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running crawl's cancel handle, per project.
@@ -254,6 +257,7 @@ impl Aegis {
                     ai: ai::AiState::new(data_dir, ai_keyring),
                     intruder_cancels: Mutex::default(),
                     scan_cancels: Mutex::default(),
+                    scan_pauses: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
                     macro_cancels: Mutex::default(),

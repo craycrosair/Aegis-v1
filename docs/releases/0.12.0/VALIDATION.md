@@ -40,7 +40,7 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
-| F-05 Collaborator ports and schemes | | | Open |
+| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check and Kali pending; not for release |
 | F-06 scope wording | | | Open |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
@@ -79,6 +79,21 @@ column is filled from the owner's next hand test; until then the cloud gate is t
 Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organizer; session
 handling, macros and cookie jar; theme controls; WebSocket intercept (blocked by F-03); import and
 export formats beyond the failed dialogs; other window sizes and accelerated graphics.
+
+### Scanner and Collaborator checks beyond the findings
+
+Work the 0.12.0 plan gave the Scanner and Collaborator agent besides F-05 and F-10. Cloud tests
+only; none of it has been seen in a real window yet.
+
+| Check | Cloud test | Status |
+|---|---|---|
+| An issue keeps its identity and its occurrences across rescans and a reopen | `scan_issues.rs` `rescans_keep_identity_and_the_strongest_sighting`; `live.rs` `one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans` | Passes |
+| The 0.11.0 findings survive the upgrade; the way back to schema 13 loses none | `scan_issues.rs` `findings_from_0_11_are_imported_once_and_grouped`, `down_migration_to_13_loses_no_finding` | Passes |
+| Active scan stop sends nothing more | `live.rs` `stopping_an_active_scan_sends_nothing_more_and_says_it_stopped` | Passes |
+| Active scan pause holds every probe until resumed, and a paused scan stops at once (new in 0.12.0: Pause and Resume beside Stop) | `live.rs` `a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped`; `ScannerView.test.tsx` | Passes |
+| Evidence from a target cannot reorder or hide text in the Scanner, the HTML and XML reports or the Burp issues export (control, bidi and zero-width characters shown as escapes) | `report.rs` `hidden_characters_in_evidence_are_shown_not_obeyed`; `interop.rs` `burp_issues_xml_has_burps_shape`; `ScannerView.test.tsx` | Passes |
+| A database error or system file the page already showed is not reported as caused by the probe | `active.rs` `an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe` | Passes |
+| Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
 
 ## Independent reviews
 

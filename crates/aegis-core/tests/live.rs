@@ -1412,6 +1412,61 @@ async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
 }
 
 #[tokio::test]
+async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = slow_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/p?a=1&b=2")).await;
+    completed(&aegis, &id, 1).await;
+
+    // No scan running: nothing to pause.
+    assert!(!aegis.scan_pause(&id, true));
+
+    let scanner = aegis.clone();
+    let scan_id = id.clone();
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(aegis.scan_pause(&id, true));
+    // The probe in flight finishes; then nothing more is sent.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let held = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(rows_len(&aegis, &id, HistoryQuery::default()).await, held);
+    assert!(!run.is_finished());
+
+    // Resumed, it sends again and runs to the end.
+    assert!(aegis.scan_pause(&id, false));
+    let report = tokio::time::timeout(Duration::from_secs(20), run)
+        .await
+        .expect("a resumed scan finishes")
+        .unwrap()
+        .unwrap();
+    assert!(!report.cancelled, "{report:?}");
+    assert!(rows_len(&aegis, &id, HistoryQuery::default()).await > held);
+    assert!(!aegis.scan_pause(&id, true), "the finished scan is gone");
+
+    // Stopped while paused, it ends at once.
+    let scanner = aegis.clone();
+    let scan_id = id.clone();
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(aegis.scan_pause(&id, true));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    aegis.scan_cancel(&id);
+    let report = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("a paused scan stops at once")
+        .unwrap()
+        .unwrap();
+    assert!(report.cancelled, "{report:?}");
+}
+
+#[tokio::test]
 async fn passive_scan_reports_the_issues_a_response_reveals() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());

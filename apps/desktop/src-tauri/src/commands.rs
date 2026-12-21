@@ -676,6 +676,17 @@ pub(crate) async fn scan_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Resul
     Ok(())
 }
 
+/// Pauses (true) or resumes (false) this project's running active scan.
+/// Returns whether a scan was running.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_pause(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    paused: bool,
+) -> Result<bool, AegisError> {
+    Ok(aegis.scan_pause(&id, paused))
+}
+
 /// Sends the request many times, takes a token from each response, and
 /// measures how much the tokens vary.
 #[tauri::command(rename_all = "snake_case")]
