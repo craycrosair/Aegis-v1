@@ -392,6 +392,11 @@ export function projectSummary(id: ProjectId): Promise<ProjectDetail> {
   return invoke<ProjectDetail>("project_summary", { id });
 }
 
+/** Sets the window's page zoom for the text size (a factor, 0.9 to 2). */
+export function windowZoom(factor: number): Promise<void> {
+  return invoke<void>("window_zoom", { factor });
+}
+
 /** Paints the native window behind the page in the theme's background. */
 export function windowTheme(theme: "night" | "day"): Promise<void> {
   return invoke<void>("window_theme", { theme });

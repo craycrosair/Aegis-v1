@@ -107,7 +107,7 @@
   background: var(--bg-raised);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
-  max-height: calc(100vh - 14vh - var(--space-4));
+  max-height: calc(86 * var(--vh) - var(--space-4));
   max-width: 560px;
   overflow: auto;
   padding: var(--space-4) var(--space-5);
@@ -288,24 +288,14 @@
 
 .engagement-chip.is-live { color: var(--text-primary); }
 
+/* A still dot: the word beside it says the engagement is live, and a pulse
+   would pull the eye for the whole session. */
 .engagement-chip.is-live .engagement-dot {
-  animation: engagement-live 2.4s var(--ease) infinite;
   background: var(--status-ok);
 }
 
-@keyframes engagement-live {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .engagement-chip.is-live .engagement-dot { animation: none; }
-}
-
-@media (max-width: 1279px) {
-  .engagement-chip span:last-child { display: none; }
-  .engagement-chip.is-warn span:last-child { display: inline; }
-}
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .engagement-chip span:last-child { display: none; }
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .engagement-chip.is-warn span:last-child { display: inline; }
 
 /* ---------- Start screen promises ----------
    The three rules the engine enforces, stated before the first project. */
@@ -647,9 +637,9 @@
   padding-top: var(--space-4);
 }
 
-@container work (max-width: 959px) {
-  .setup-body { grid-template-columns: 1fr; }
-}
+/* Content area under 960 px (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] .setup-body { grid-template-columns: 1fr; }
+
 
 @media (forced-colors: active) {
   .setup-step[aria-current="step"] { outline: 2px solid Highlight; }

@@ -30,6 +30,8 @@ export interface Preferences {
   density: Density;
   /** The Guidance layer: hints and concept notes beside the tools. */
   guidance: boolean;
+  /** Text and controls scaled to this percentage (WCAG 1.4.4), one of TEXT_SIZES. */
+  textSize: number;
   kiroWidth: number;
   /** The tool bar's order, as tool ids; tools it does not name keep their default place. */
   toolOrder: string[];
@@ -45,6 +47,15 @@ export interface Preferences {
 }
 
 export const STORAGE_KEY = "aegis.ui.v1";
+/** The text sizes offered, in percent. 200 is the WCAG 1.4.4 bar. */
+export const TEXT_SIZES = [90, 100, 110, 125, 150, 175, 200] as const;
+
+/** The next size up (step 1) or down (step -1), staying within TEXT_SIZES. */
+export function stepTextSize(size: number, step: 1 | -1): number {
+  const i = TEXT_SIZES.indexOf(size as (typeof TEXT_SIZES)[number]);
+  const from = i < 0 ? TEXT_SIZES.indexOf(100) : i;
+  return TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, Math.max(0, from + step))] ?? 100;
+}
 export const KIRO_WIDTH_MIN = 320;
 export const KIRO_WIDTH_MAX = 720;
 /** How many projects keep their remembered place. The oldest is dropped first. */
@@ -54,6 +65,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "night",
   density: "compact",
   guidance: true,
+  textSize: 100,
   kiroWidth: 400,
   toolOrder: [],
   hiddenTools: [],
@@ -168,6 +180,7 @@ export function parsePreferences(raw: string | null): Preferences {
     theme: data.theme === "day" || data.theme === "system" ? data.theme : "night",
     density: data.density === "comfortable" ? "comfortable" : "compact",
     guidance: typeof data.guidance === "boolean" ? data.guidance : DEFAULT_PREFERENCES.guidance,
+    textSize: TEXT_SIZES.includes(data.textSize as never) ? (data.textSize as number) : DEFAULT_PREFERENCES.textSize,
     kiroWidth:
       typeof data.kiroWidth === "number" && Number.isFinite(data.kiroWidth)
         ? clampWidth(data.kiroWidth)
@@ -225,12 +238,18 @@ export function resolveTheme(theme: ThemePreference): ResolvedTheme {
   return theme;
 }
 
-/** Puts the theme and density on the root element, where tokens.css reads them. */
+/**
+ * Puts the theme, density and text size on the root element. tokens.css reads
+ * the first two; windowTheme.ts follows the text size into the window's page
+ * zoom (CSS zoom on the page leaves container queries and viewport units
+ * unscaled on WebKitGTK).
+ */
 export function applyPreferences(prefs: Preferences = current): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.dataset.theme = resolveTheme(prefs.theme);
   root.dataset.density = prefs.density;
+  root.dataset.textSize = String(prefs.textSize);
   root.style.setProperty("--kiro-panel-width", `${prefs.kiroWidth}px`);
 }
 

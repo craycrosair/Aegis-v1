@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { windowTheme } from "./api";
+import { windowTheme, windowZoom } from "./api";
 
 type Theme = "night" | "day";
 
@@ -30,5 +30,28 @@ export function followWindowTheme(
   apply();
   const observer = new MutationObserver(apply);
   observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+
+/**
+ * Keeps the window's page zoom at the text size the operator chose (Settings,
+ * Ctrl + and Ctrl -), following `data-text-size` on the root element, which
+ * ui/preferences.ts writes in percent. Returns a function that stops following.
+ */
+export function followTextSize(
+  root: HTMLElement = document.documentElement,
+  zoom: (factor: number) => Promise<void> = windowZoom,
+): () => void {
+  let last: number | null = null;
+  const apply = () => {
+    const percent = Number(root.dataset.textSize ?? "100");
+    const factor = Number.isFinite(percent) && percent > 0 ? percent / 100 : 1;
+    if (factor === last) return;
+    last = factor;
+    zoom(factor).catch(() => undefined);
+  };
+  apply();
+  const observer = new MutationObserver(apply);
+  observer.observe(root, { attributes: true, attributeFilter: ["data-text-size"] });
   return () => observer.disconnect();
 }

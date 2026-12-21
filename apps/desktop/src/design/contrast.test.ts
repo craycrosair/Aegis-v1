@@ -87,6 +87,7 @@ function pairs(): Array<[string, string, number]> {
   list.push(["--text-on-accent", "--accent", 4.5]);
   list.push(["--text-on-accent", "--accent-hover", 4.5]);
   list.push(["--caution-text", "--caution-bg", 4.5]);
+  list.push(["--text-on-caution", "--caution", 4.5]);
   list.push(["--text-error", "--bg-error", 4.5]);
   for (const sev of SEVERITIES) {
     for (const bg of ["--bg-surface", "--bg-raised", "--bg-selected", "--bg-hover", `--sev-${sev}-bg`]) {

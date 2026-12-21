@@ -45,6 +45,7 @@
     "allow-scan-report-save",
     "allow-project-summary",
     "allow-window-theme",
+    "allow-window-zoom",
     "allow-oob-settings",
     "allow-oob-settings-set",
     "allow-oob-payload-new",

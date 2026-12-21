@@ -6,10 +6,9 @@
   grid-area: kiro;
   background: var(--bg-sidebar);
   border-left: 1px solid var(--border);
-  box-shadow: -1px 0 0 var(--kiro-edge);
   display: flex;
   flex-direction: column;
-  max-width: 50vw;
+  max-width: calc(50 * var(--vw));
   min-height: 0;
   width: var(--kiro-panel-width);
 }
@@ -21,10 +20,6 @@
   flex-shrink: 0;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-}
-
-.kiro-head .kiro-mascot {
-  filter: drop-shadow(0 0 8px var(--kiro-halo-lg));
 }
 
 .kiro-head-text {
@@ -163,16 +158,12 @@
   max-width: 300px;
 }
 
-.kiro-empty .kiro-mascot {
-  filter: drop-shadow(0 0 18px var(--kiro-halo-sm));
-}
-
 /* Action cards */
 
 .kiro-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--kiro-sheen);
+  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   display: flex;
@@ -180,6 +171,10 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-3);
+}
+
+.kiro-card[data-state="pending"] {
+  border-left-color: var(--caution);
 }
 
 .kiro-card[data-state="done"] {
@@ -193,7 +188,8 @@
 
 .kiro-card-head {
   align-items: center;
-  color: var(--accent-text);
+  /* Cyan is for what can be pressed; the card's heading is a label. */
+  color: var(--text-secondary);
   display: flex;
   font-size: var(--text-sm);
   font-weight: 600;
@@ -219,6 +215,16 @@
 .kiro-card-rejected {
   border-color: var(--border-error);
   color: var(--text-error);
+}
+
+/* Expired: nothing to decide any more, so the card steps back. */
+.kiro-card[data-state="expired"] {
+  border-left-color: var(--status-muted);
+}
+
+.kiro-card-expired {
+  border-color: var(--border-strong);
+  color: var(--status-muted);
 }
 
 .kiro-card-title {
@@ -312,9 +318,9 @@
 }
 
 .kiro-input:focus-visible {
-  border-color: var(--kiro-sheen);
-  box-shadow: var(--kiro-glow);
-  outline: none;
+  border-color: var(--border-focus);
+  outline: 2px solid var(--border-focus);
+  outline-offset: -1px;
 }
 
 .kiro-composer-bar {
@@ -403,8 +409,7 @@
 }
 
 .kiro-model-row[data-active="true"] {
-  border-color: var(--kiro-sheen);
-  box-shadow: var(--kiro-glow);
+  border-color: var(--accent-text);
 }
 
 .kiro-model-text {

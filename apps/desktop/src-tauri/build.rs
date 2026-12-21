@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "scan_report_save",
         "project_summary",
         "window_theme",
+        "window_zoom",
         "oob_settings",
         "oob_settings_set",
         "oob_payload_new",

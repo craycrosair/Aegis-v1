@@ -104,7 +104,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
-  max-height: 60vh;
+  max-height: calc(60 * var(--vh));
   overflow: auto;
 }
 
@@ -269,7 +269,7 @@ del.diff-removed {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-height: 50vh;
+  max-height: calc(50 * var(--vh));
   overflow: auto;
   padding: var(--space-3);
 }
@@ -488,6 +488,26 @@ tr.selected td { background: var(--accent-dim); }
 }
 
 /* Intruder: a request template, payload sets and the results table. */
+.intruder-columns,
+.intruder-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.intruder-columns {
+  margin-top: var(--space-4);
+}
+/* Choices with a few short options stay as wide as their words. */
+.intruder-view select.text-input {
+  max-width: 22rem;
+}
+/* Content area from 1600 px (layout.ts useWorkWidth). */
+.main-pane:is([data-work="wide"], [data-work="xl"]) .intruder-columns {
+  align-items: start;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
 .intruder-target {
   display: flex;
   flex-wrap: wrap;
@@ -514,6 +534,9 @@ tr.selected td { background: var(--accent-dim); }
   display: flex;
   gap: var(--space-4);
   flex-wrap: wrap;
+}
+.intruder-grep > .form-field {
+  flex: 1 1 14rem;
 }
 .intruder-grep-opts {
   display: flex;
@@ -554,7 +577,6 @@ tr.selected td { background: var(--accent-dim); }
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4);
   height: 100%;
   box-sizing: border-box;
 }
@@ -679,16 +701,16 @@ tr.selected td { background: var(--accent-dim); }
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
 }
 
-@container work (max-width: 959px) {
-  .organizer-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* Content area under 960 px (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] .organizer-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
+
 
 .organizer-list {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  max-height: 70vh;
+  max-height: calc(70 * var(--vh));
   min-width: 0;
   overflow: auto;
 }
@@ -898,7 +920,7 @@ tr.selected td { background: var(--accent-dim); }
 .socket-table {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  max-height: 40vh;
+  max-height: calc(40 * var(--vh));
   overflow: auto;
 }
 
@@ -915,7 +937,7 @@ tr.selected td { background: var(--accent-dim); }
 }
 
 .socket-detail .code-block {
-  max-height: 40vh;
+  max-height: calc(40 * var(--vh));
   overflow: auto;
   white-space: pre-wrap;
 }
@@ -982,11 +1004,11 @@ tr.selected td { background: var(--accent-dim); }
   grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
 }
 
-@container work (max-width: 959px) {
-  .collab-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* Content area under 960 px (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] .collab-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
+
 
 .collab-side {
   display: flex;
@@ -1061,7 +1083,7 @@ tr.selected td { background: var(--accent-dim); }
 .collab-list {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  max-height: 40vh;
+  max-height: calc(40 * var(--vh));
   overflow: auto;
 }
 
@@ -1122,7 +1144,7 @@ tr.selected td { background: var(--accent-dim); }
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
-  max-height: 60vh;
+  max-height: calc(60 * var(--vh));
   overflow: auto;
   padding: var(--space-2);
   position: absolute;
