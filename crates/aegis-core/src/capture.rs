@@ -199,6 +199,7 @@ fn captured_response(r: RecordedResponse) -> CapturedResponse {
     };
     CapturedResponse {
         duration_ms: r.duration_ms,
+        hold_ms: r.hold_ms,
         remote_ip: r.remote_ip,
         http_version: r.http_version,
         status: r.status,
@@ -316,6 +317,7 @@ pub(crate) fn row(e: HistoryEntry) -> HistoryRow {
         source: source(e.source),
         started_at: e.started_at,
         duration_ms: e.duration_ms,
+        hold_ms: e.hold_ms,
         scheme: e.scheme,
         host: e.host,
         port: e.port,

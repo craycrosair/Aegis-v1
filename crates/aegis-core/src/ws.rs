@@ -56,6 +56,11 @@ impl WsReplays {
     pub(crate) fn forget(&self, id: &ProjectId) {
         self.lock().retain(|_, s| s.project != *id);
     }
+
+    /// Closes every replay, at shutdown.
+    pub(crate) fn close_all(&self) {
+        self.lock().clear();
+    }
 }
 
 fn replay_view(replay: u64, source: i64, r: &WsReplay) -> WsReplayView {

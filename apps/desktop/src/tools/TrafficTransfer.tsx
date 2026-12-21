@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { formatError } from "../App";
-import { historyExportSave, historyImport, type TrafficFormat } from "../api";
+import { historyExportSave, historyImportPick, type TrafficFormat } from "../api";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
 import type { ProjectId } from "../bindings/ProjectId";
 
-/** Largest traffic file read, the same as the engine's limit. */
-export const MAX_TRAFFIC_BYTES = 256 * 1024 * 1024;
 
 /** One line on what an import recorded. */
 export function importSummary(r: HistoryImportReport): string {
@@ -30,32 +28,28 @@ export function TrafficTransfer(props: {
   shownIds: number[];
   onImported: () => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
 
-  const readFile = async (file: File | undefined) => {
+  // The engine opens the file chooser, reads the file and records it, so the
+  // import does not depend on the web view's file input (F-02).
+  const importFile = async () => {
     setMessage(null);
     setProblem(null);
     setWarnings([]);
-    if (file === undefined) return;
-    if (file.size > MAX_TRAFFIC_BYTES) {
-      setProblem("The file is larger than 256 MB.");
-      return;
-    }
     setBusy(true);
     try {
-      const report = await historyImport(props.projectId, await file.text());
+      const report = await historyImportPick(props.projectId);
+      if (report === null) return;
       setMessage(importSummary(report));
       setWarnings(report.warnings);
       if (report.imported > 0) props.onImported();
     } catch (err: unknown) {
-      setProblem(`${file.name} was not imported: ${formatError(err)}`);
+      setProblem(`Nothing was imported: ${formatError(err)}`);
     } finally {
       setBusy(false);
-      if (input.current !== null) input.current.value = "";
     }
   };
 
@@ -83,21 +77,12 @@ export function TrafficTransfer(props: {
 
   return (
     <div className="traffic-transfer" role="group" aria-label="Import and export traffic">
-      <input
-        ref={input}
-        type="file"
-        className="sr-only"
-        id={`traffic-file-${props.projectId}`}
-        accept=".har,.json,.xml,application/json,application/xml,text/xml"
-        aria-label="Import a HAR or Burp XML file"
-        onChange={(e) => void readFile(e.target.files?.[0])}
-      />
       <button
         type="button"
         className="btn btn-sm"
         disabled={busy}
         title="Record a HAR or Burp saved-items file in history. Nothing is sent."
-        onClick={() => input.current?.click()}
+        onClick={() => void importFile()}
       >
         Import traffic
       </button>

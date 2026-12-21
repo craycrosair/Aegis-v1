@@ -133,3 +133,35 @@ payload hosts are reached by targets on any port.
 C4, with this amendment, may ship. P-1 and P-2 can be recorded in
 `docs/security/KNOWN_GAPS.md` beside the relay note, or P-1 tightened as
 described.
+
+## Addendum, 2026-12-21: the fixes for P-1 and P-2 (`2538ede`)
+
+Checked `2538ede` on `claude/project-thread-48re2n`. The fixes are correct,
+tested, and loosen nothing. Every new check is added with a logical OR, so a
+poll that was refused before is still refused.
+
+- **P-1 fixed.** An include rule naming any loopback address or range, IPv4,
+  `::1` or IPv4-mapped, or `localhost` or a name below it, now refuses a poll on
+  its port, whichever loopback form the poll uses
+  (`Scope::names_loopback_on_port`). This applies at save time and at dial time.
+  The earlier probes now give these results with `127.0.0.1:8000` in scope:
+  - `127.0.0.2:8000`, `[::1]:8000`, `localhost:8000` and
+    `[0:0:0:0:0:0:0:1]:8000` are refused.
+  - With `127.0.0.1:80` in scope, `http://[::1]` (port 80) is refused too.
+  - Other ports still work.
+- **P-2 fixed.** Save now resolves the poll name through
+  `Egress::service_check`, which runs the same endpoint checks and the same
+  refusal hook as a poll without connecting. A name that resolves into a
+  covered range is refused at Save. Each poll still checks the addresses it
+  dials.
+- **Mutations caught.** Removing the loopback rule fails
+  `every_loopback_address_and_localhost_count_as_one_host_on_a_covered_port`
+  and the live lab test. Removing the Save check fails two live tests.
+- **Workspace tests:** 553 passed, 0 failed (excluding `aegis-desktop`).
+- **One narrow case remains.** A lab named in scope only by an ordinary name
+  (`juice.test:8000`, mapped to 127.0.0.1 by `/etc/hosts`) does not stop a
+  poll written as `127.0.0.1:8000`, because scope names are not resolved. As
+  before, such a program receives one nonce request and nothing usable, so this
+  stays an Info note for KNOWN_GAPS.
+
+The verdict stands: PASS.

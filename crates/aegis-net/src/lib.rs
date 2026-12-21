@@ -45,7 +45,7 @@ use tokio::{
 };
 pub use tokio_util::sync::CancellationToken;
 
-pub use error::NetError;
+pub use error::{NetError, TlsFailure};
 pub use service::{
     EndpointError, RefuseAddress, ServiceCall, ServiceMethod, ServiceReply, check_addresses,
 };

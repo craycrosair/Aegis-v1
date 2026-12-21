@@ -114,6 +114,7 @@ function row(id: number, over: Partial<HistoryRow> = {}): HistoryRow {
     source: "proxy",
     started_at: 1_700_000_000_000 + id,
     duration_ms: 12,
+    hold_ms: null,
     scheme: "https",
     host: "shop.example.test",
     port: 443,
@@ -444,7 +445,7 @@ describe("HistoryView", () => {
   };
 
   function setup() {
-    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null });
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null, total: null });
     vi.mocked(historyExchange).mockResolvedValue(VIEW);
     const onSend = vi.fn();
     render(
@@ -483,7 +484,7 @@ describe("HistoryView", () => {
   });
 
   it("sends a row from its context menu, by keyboard, without opening it first", async () => {
-    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null });
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2), row(1)], next: null, total: null });
     vi.mocked(historyExchange).mockResolvedValue(VIEW);
     const onSend = vi.fn();
     const onIntruder = vi.fn();
@@ -890,7 +891,7 @@ describe("tool screens accessibility", () => {
   }
 
   it("names every control on History, Repeater, Intercept and Proxy", async () => {
-    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(1)], next: null });
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(1)], next: null, total: null });
     vi.mocked(repeaterTabs).mockResolvedValue([]);
     vi.mocked(interceptList).mockResolvedValue([]);
     vi.mocked(caStatus).mockResolvedValue({ state: "missing", protection: null, fingerprint: null, subject: null, not_before: null, not_after: null, root_pem: null });

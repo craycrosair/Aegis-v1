@@ -9,7 +9,7 @@ mod support;
 use std::{sync::atomic::Ordering, time::Duration};
 
 use aegis_model::{HostKind, ProjectId, RuleAction};
-use aegis_net::{CancellationToken, Egress, NetError};
+use aegis_net::{CancellationToken, Egress, NetError, TlsFailure};
 use aegis_scope::Denied;
 use support::*;
 
@@ -220,36 +220,46 @@ async fn bad_certificates_are_rejected_and_nothing_is_sent() {
         (
             "wrong name",
             authority.certificate(&["other.test"]),
-            "NotValidForName",
+            TlsFailure::NameMismatch,
         ),
         // A certificate for the address does not stand in for the name.
         (
             "address only",
             authority.certificate(&["127.0.0.1"]),
-            "NotValidForName",
+            TlsFailure::NameMismatch,
         ),
-        ("expired", authority.expired(&["secure.test"]), "Expired"),
+        (
+            "expired",
+            authority.expired(&["secure.test"]),
+            TlsFailure::Expired,
+        ),
         (
             "untrusted",
             stranger.certificate(&["secure.test"]),
-            "UnknownIssuer",
+            TlsFailure::UntrustedIssuer,
         ),
         (
             "forged",
             impostor.certificate(&["secure.test"]),
-            "BadSignature",
+            TlsFailure::BadSignature,
         ),
     ] {
         let (result, server) = https_attempt(&authority, certificate, "secure.test").await;
         let Err(NetError::Tls(reason)) = result else {
             panic!("{case}: expected a TLS error, got {result:?}");
         };
-        let normalised = reason.to_lowercase().replace([' ', '-'], "");
-        assert!(
-            normalised.contains(&expected.to_lowercase())
-                || (expected == "NotValidForName" && normalised.contains("notvalid")),
-            "{case}: {reason}"
-        );
+        assert_eq!(reason, expected, "{case}");
+        // F-11: what people read is a sentence, not the TLS library's text.
+        let shown = NetError::Tls(reason).to_string();
+        assert!(shown.starts_with("the server"), "{case}: {shown}");
+        for raw in [
+            "UnknownIssuer",
+            "NotValidForName",
+            "BadSignature",
+            "invalid peer",
+        ] {
+            assert!(!shown.contains(raw), "{case}: {shown}");
+        }
         assert!(server.requests().is_empty(), "{case}: a request was sent");
     }
 }

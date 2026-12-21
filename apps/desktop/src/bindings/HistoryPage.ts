@@ -5,4 +5,10 @@ export type HistoryPage = { rows: Array<HistoryRow>,
 /**
  * Pass back to get the next page; absent on the last page.
  */
-next: string | null, };
+next: string | null, 
+/**
+ * How many exchanges match the query, counted in the same read as
+ * `rows`. Given on the first page only; the Dashboard and History both
+ * show this number, so they cannot disagree (F-15).
+ */
+total: number | null, };

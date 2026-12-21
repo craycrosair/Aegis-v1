@@ -17,7 +17,8 @@ export type ShortcutId =
   | "close"
   | "rowmenu"
   | "run"
-  | "change";
+  | "change"
+  | "quit";
 
 export interface Shortcut {
   id: ShortcutId;
@@ -40,6 +41,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "rowmenu", keys: ["Shift F10", "Menu"], label: "Actions for the selected row (HTTP history, Logger)", group: "Tables" },
   { id: "textsize", keys: ["Ctrl +", "Ctrl -", "Ctrl 0"], label: "Larger text, smaller text, or back to 100%", group: "Panels", inFields: true },
   { id: "sheet", keys: ["Ctrl /", "F1"], label: "Show keyboard shortcuts", group: "Help", inFields: true },
+  { id: "quit", keys: ["Ctrl Q"], label: "Quit Aegis: stops the proxy and passes on anything held in Intercept", group: "Navigation", inFields: true },
 ];
 
 export function shortcutKeys(id: ShortcutId): string {
@@ -59,7 +61,7 @@ export function isTextField(target: EventTarget | null): boolean {
 }
 
 export type ShortcutAction =
-  | { id: "palette" | "kiro" | "settings" | "back" | "sheet" | "bigger" | "smaller" | "actualSize" }
+  | { id: "palette" | "kiro" | "settings" | "back" | "sheet" | "quit" | "bigger" | "smaller" | "actualSize" }
   | { id: "tool"; index: number };
 
 /** Maps a key press to a shortcut, or null when it is not one. */
@@ -81,6 +83,7 @@ export function matchShortcut(event: {
   const key = event.key.toLowerCase();
   if (!event.shiftKey && key === "k") return { id: "palette" };
   if (!event.shiftKey && key === "l") return { id: "kiro" };
+  if (!event.shiftKey && key === "q") return { id: "quit" };
   if (key === "/" || key === "?") return { id: "sheet" };
   // Text size, as in a browser; Ctrl + is Ctrl Shift = on many layouts.
   if (key === "=" || key === "+") return { id: "bigger" };

@@ -6,7 +6,18 @@ import type { Scheme } from "./Scheme";
 /**
  * One row of the history table.
  */
-export type HistoryRow = { id: number, source: HistorySource, started_at: number, duration_ms: number | null, scheme: Scheme, host: string, port: number, remote_ip: string | null, http_version: string, method: string, path: string, status: number | null, mime: string | null, request_size: number, response_size: number | null, in_scope: boolean, error: string | null, note: string | null, edited: boolean, 
+export type HistoryRow = { id: number, source: HistorySource, started_at: number, 
+/**
+ * Total time, from the first byte received to the last passed on,
+ * including any time held in Intercept.
+ */
+duration_ms: number | null, 
+/**
+ * Time the exchange waited in Intercept for the operator (request and
+ * response together); absent when it was never held. The server's own
+ * time is `duration_ms - hold_ms` (F-09).
+ */
+hold_ms: number | null, scheme: Scheme, host: string, port: number, remote_ip: string | null, http_version: string, method: string, path: string, status: number | null, mime: string | null, request_size: number, response_size: number | null, in_scope: boolean, error: string | null, note: string | null, edited: boolean, 
 /**
  * The operator's own comment.
  */

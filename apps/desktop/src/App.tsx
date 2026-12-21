@@ -19,6 +19,7 @@ import {
   proxyStart,
   proxyStatus,
   proxyStop,
+  appQuit,
   scopeAddRule,
   scopeRemoveRule,
   DEFAULT_PROXY_PORT,
@@ -939,6 +940,9 @@ function AppShell({ initial }: AppProps) {
           if (next !== size) setPreference("textSize", next);
           break;
         }
+        case "quit":
+          void appQuit();
+          break;
         case "tool": {
           const tool = toolsRef.current[action.index];
           if (tool !== undefined && !tool.disabled) {

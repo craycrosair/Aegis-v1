@@ -4,10 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { importSummary, TrafficTransfer } from "./TrafficTransfer";
 
-const historyImport = vi.fn();
+const historyImportPick = vi.fn();
 const historyExportSave = vi.fn();
 vi.mock("../api", () => ({
-  historyImport: (...a: unknown[]) => historyImport(...a),
+  historyImportPick: (...a: unknown[]) => historyImportPick(...a),
   historyExportSave: (...a: unknown[]) => historyExportSave(...a),
 }));
 
@@ -37,28 +37,40 @@ describe("importSummary", () => {
 describe("TrafficTransfer", () => {
   afterEach(cleanup);
   beforeEach(() => {
-    historyImport.mockReset();
+    historyImportPick.mockReset();
     historyExportSave.mockReset();
   });
 
-  it("imports a chosen file and reports the result and warnings", async () => {
-    historyImport.mockResolvedValue(report({ skipped: 1, warnings: ["Entry 3 is not http."] }));
+  it("asks the engine to pick and import a file, then reports the result and warnings", async () => {
+    historyImportPick.mockResolvedValue(report({ skipped: 1, warnings: ["Entry 3 is not http."] }));
     const onImported = vi.fn();
     render(<TrafficTransfer projectId="p1" shownIds={[]} onImported={onImported} />);
-    const file = new File(['{"log":{"entries":[]}}'], "t.har", { type: "application/json" });
-    fireEvent.change(screen.getByLabelText("Import a HAR or Burp XML file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Import traffic" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Imported 2 exchanges"));
-    expect(historyImport).toHaveBeenCalledWith("p1", '{"log":{"entries":[]}}');
+    expect(historyImportPick).toHaveBeenCalledWith("p1");
     expect(screen.getByText("Entry 3 is not http.")).toBeTruthy();
     expect(onImported).toHaveBeenCalledTimes(1);
   });
 
-  it("shows an import the engine refused", async () => {
-    historyImport.mockRejectedValue({ code: "invalid_input", message: "not a HAR file" });
+  it("says nothing when the open dialog is cancelled", async () => {
+    historyImportPick.mockResolvedValue(null);
     render(<TrafficTransfer projectId="p1" shownIds={[]} onImported={vi.fn()} />);
-    const file = new File(["x"], "bad.har");
-    fireEvent.change(screen.getByLabelText("Import a HAR or Burp XML file"), { target: { files: [file] } });
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("bad.har was not imported"));
+    fireEvent.click(screen.getByRole("button", { name: "Import traffic" }));
+    await waitFor(() => expect(historyImportPick).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows why an import failed", async () => {
+    historyImportPick.mockRejectedValue({
+      code: "permission_denied",
+      message: "Aegis is not allowed to open bad.har. Check the file's permissions.",
+    });
+    render(<TrafficTransfer projectId="p1" shownIds={[]} onImported={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Import traffic" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("Nothing was imported: "),
+    );
+    expect(screen.getByRole("status").textContent).toContain("not allowed to open bad.har");
   });
 
   it("saves the rows shown where the operator chooses, and says where", async () => {

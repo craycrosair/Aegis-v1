@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 117] = [
+const ALLOWED_PERMISSIONS: [&str; 119] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     "allow-project-list",
@@ -43,6 +43,8 @@ const ALLOWED_PERMISSIONS: [&str; 117] = [
     "allow-history-tags",
     "allow-ws-messages",
     "allow-history-export-save",
+    "allow-history-import-pick",
+    "allow-app-quit",
     "allow-project-export-archive",
     "allow-project-import-archive",
     "allow-scan-report-save",
