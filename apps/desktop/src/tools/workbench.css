@@ -575,6 +575,12 @@ del.diff-removed {
   gap: var(--space-3);
   flex-wrap: wrap;
 }
+.scanner-issue-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
 .scanner-tier {
   display: flex;
   align-items: center;

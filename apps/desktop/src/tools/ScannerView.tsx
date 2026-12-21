@@ -8,6 +8,7 @@ import {
   scanCancel,
   scanClear,
   scanFindings,
+  scanIssueDismiss,
   scanOccurrences,
   scanPassive,
   scanPause,
@@ -26,7 +27,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
-import { visibleText } from "./text";
+import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
 const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
@@ -62,6 +63,17 @@ export function seenText(f: ScanIssue): string {
   const total = f.occurrences + f.occurrences_dropped;
   const times = total === 1 ? "once" : `${total} times`;
   return f.occurrences_dropped > 0 ? `${times} (${f.occurrences} kept)` : times;
+}
+
+/**
+ * What became of an issue after it was found, or null while it is open:
+ * dismissed by the tester, or not found when an active scan re-tested its
+ * place. Never "fixed": a clean re-test shows only what that scan saw.
+ */
+export function issueState(f: ScanIssue): string | null {
+  if (f.dismissed_at !== null) return "Dismissed";
+  if (f.retest_clean_at !== null) return "Not found in last scan";
+  return null;
 }
 
 /** Every sighting of the open issue; picking one shows its exchange. */
@@ -255,6 +267,7 @@ export function ScannerView(props: {
   const [stopping, setStopping] = useState(false);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [burpDismissed, setBurpDismissed] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
 
@@ -340,7 +353,12 @@ export function ScannerView(props: {
       setSaved(null);
       try {
         const name = props.projectName ?? "project";
-        const path = await scanReportSave(props.projectId, name, format);
+        const path = await scanReportSave(
+          props.projectId,
+          name,
+          format,
+          format === "burp-issues" && burpDismissed,
+        );
         if (path !== null) setSaved(`Saved the report to ${path}`);
       } catch (e) {
         setError(formatError(e));
@@ -348,7 +366,7 @@ export function ScannerView(props: {
         setBusy(false);
       }
     },
-    [props.projectId, props.projectName],
+    [props.projectId, props.projectName, burpDismissed],
   );
 
   const clear = useCallback(async () => {
@@ -365,19 +383,43 @@ export function ScannerView(props: {
     }
   }, [props.projectId]);
 
+  // Dismissed issues are counted apart, so the severity counts are what is open.
   const counts = SEVERITY_ORDER.map(
-    (s) => [s, findings.filter((f) => f.severity === s).length] as const,
+    (s) => [s, findings.filter((f) => f.severity === s && f.dismissed_at === null).length] as const,
   );
+  const dismissedCount = findings.filter((f) => f.dismissed_at !== null).length;
   const open = findings.find((f) => f.id === selected) ?? null;
   const shownExchange =
     open === null ? null : chosen !== null && chosen.issue === open.id ? chosen.exchange : open.exchange_id;
-  // Highest severity first; the engine's order is kept within a level.
+  // Dismissed issues last, then highest severity first; the engine's order
+  // is kept within a level.
   const sorted = [...findings].sort(
-    (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
+    (a, b) =>
+      Number(a.dismissed_at !== null) - Number(b.dismissed_at !== null) ||
+      SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
   );
+  const setDismissed = (issueId: number, dismissed: boolean) => {
+    scanIssueDismiss(props.projectId, issueId, dismissed).then(load, (e: unknown) =>
+      setError(formatError(e)),
+    );
+  };
   const columns: Column<ScanIssue>[] = [
     { key: "sev", header: "Severity", width: "120px", render: (f) => <SeverityChip severity={f.severity} /> },
-    { key: "issue", header: "Issue", clip: true, render: (f) => f.title },
+    {
+      key: "issue",
+      header: "Issue",
+      clip: true,
+      render: (f) => {
+        const state = issueState(f);
+        return state === null ? (
+          f.title
+        ) : (
+          <>
+            {f.title} <span className="muted">· {state}</span>
+          </>
+        );
+      },
+    },
     { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => issueOrigin(f) },
     { key: "path", header: "Where", width: "22%", mono: true, clip: true, render: (f) => visibleText(issuePlace(f)) },
     { key: "seen", header: "Seen", width: "90px", render: (f) => seenText(f) },
@@ -515,6 +557,20 @@ export function ScannerView(props: {
             >
               Export Burp issues
             </button>
+            {dismissedCount > 0 && (
+              <label
+                className="checkbox-label"
+                title="Burp's format cannot mark an issue as dismissed. The HTML and XML reports always list dismissed issues, marked as dismissed."
+              >
+                <input
+                  type="checkbox"
+                  checked={burpDismissed}
+                  disabled={busy}
+                  onChange={(e) => setBurpDismissed(e.target.checked)}
+                />
+                Include dismissed issues
+              </label>
+            )}
             {confirmClear ? (
               <span className="scanner-confirm" role="group" aria-label="Confirm clearing findings">
                 <span>
@@ -546,6 +602,7 @@ export function ScannerView(props: {
               {SEVERITY_LABEL[sev]} {n}
             </span>
           ))}
+          {dismissedCount > 0 && <span className="scanner-pill">Dismissed {dismissedCount}</span>}
         </span>
       </div>
 
@@ -653,6 +710,29 @@ export function ScannerView(props: {
                 <SeverityChip severity={open.severity} /> {CONFIDENCE_WORDS[open.confidence]}{" "}
                 confidence · seen {seenText(open)}
               </p>
+              <div className="scanner-issue-state" role="group" aria-label="What became of this issue">
+                {open.dismissed_at !== null ? (
+                  <span>Dismissed {formatTime(open.dismissed_at).slice(0, 16)}.</span>
+                ) : open.retest_clean_at !== null ? (
+                  <span>
+                    Not found in last scan ({formatTime(open.retest_clean_at).slice(0, 16)}): an active
+                    scan sent this check to this place again, every probe was answered, and none
+                    showed it. That scan's view only; the issue and its sightings are kept.
+                  </span>
+                ) : (
+                  <span>Open.</span>
+                )}{" "}
+                {open.dismissed_at === null && (
+                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, true)}>
+                    Dismiss
+                  </button>
+                )}
+                {(open.dismissed_at !== null || open.retest_clean_at !== null) && (
+                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, false)}>
+                    Reopen
+                  </button>
+                )}
+              </div>
               <dl>
                 <dt>Where</dt>
                 <dd className="mono wrap">

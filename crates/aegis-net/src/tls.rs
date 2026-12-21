@@ -60,6 +60,23 @@ pub(crate) async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|e| NetError::Tls(describe(&e)))
 }
 
+/// The handshake with an HTTPS upstream proxy (ADR-0044), verified against
+/// the proxy's own name from the operator's settings, or its address.
+pub(crate) async fn handshake_proxy<S: AsyncRead + AsyncWrite + Unpin>(
+    config: Arc<ClientConfig>,
+    host: &str,
+    stream: S,
+) -> Result<TlsStream<S>, TlsFailure> {
+    let name = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ServerName::IpAddress(ip.into()),
+        Err(_) => ServerName::try_from(host.to_owned()).map_err(|_| TlsFailure::InvalidHostName)?,
+    };
+    TlsConnector::from(config)
+        .connect(name, stream)
+        .await
+        .map_err(|e| describe(&e))
+}
+
 /// The kind of failure for people; the library's text for the log only.
 fn describe(error: &io::Error) -> TlsFailure {
     let tls = error

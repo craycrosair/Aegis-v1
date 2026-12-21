@@ -370,6 +370,14 @@ export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
 }
 
+/**
+ * Dismisses an issue (dismissed true) or reopens it; reopening also clears
+ * "not found in last scan". The issue and its occurrences stay either way.
+ */
+export function scanIssueDismiss(id: ProjectId, issueId: number, dismissed: boolean): Promise<void> {
+  return invoke<void>("scan_issue_dismiss", { id, issue_id: issueId, dismissed });
+}
+
 /** Cancels this project's running active scan. */
 export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });
@@ -383,8 +391,14 @@ export function scanReportSave(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string | null> {
-  return invoke<string | null>("scan_report_save", { id, project, format });
+  return invoke<string | null>("scan_report_save", {
+    id,
+    project,
+    format,
+    include_dismissed: includeDismissed,
+  });
 }
 
 /**
@@ -538,8 +552,9 @@ export function scanReport(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string> {
-  return invoke<string>("scan_report", { id, project, format });
+  return invoke<string>("scan_report", { id, project, format, include_dismissed: includeDismissed });
 }
 
 /** Sends the request many times and measures how much the extracted tokens vary. */

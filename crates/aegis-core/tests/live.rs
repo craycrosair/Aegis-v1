@@ -1666,7 +1666,8 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
 
 /// A lab origin that reflects only the parameter `which` names, unencoded:
 /// switching it between scans stands for the owner fixing one input and
-/// another one breaking.
+/// another one breaking. With `which` set to "drop" it reflects nothing and
+/// closes the connection, unanswered, on a request carrying an encoded `<`.
 async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1687,7 +1688,11 @@ async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
                     .split(' ')
                     .nth(1)
                     .unwrap_or("");
-                let name = format!("{}=", *which.lock().unwrap());
+                let mode = *which.lock().unwrap();
+                if mode == "drop" && target.contains("%3C") {
+                    return;
+                }
+                let name = format!("{mode}=");
                 let value = target
                     .split_once('?')
                     .and_then(|(_, qs)| qs.split('&').find_map(|p| p.strip_prefix(name.as_str())))
@@ -1713,8 +1718,9 @@ async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
 /// Issue identity across rescans when the target changes: the input that
 /// still reflects keeps its issue, a newly broken input is a new issue and is
 /// never merged into the old one, and an input that no longer reflects is not
-/// sighted again. There is no closed state yet: the fixed input's issue stays
-/// listed with its last sighting unchanged, which is what this asserts.
+/// sighted again: its issue stays, marked "not found in last scan" by the
+/// active scan that re-tested it clean, never by a passive scan, and the mark
+/// goes when it is found again.
 #[tokio::test]
 async fn rescans_keep_each_issue_and_never_merge_a_changed_input_into_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -1773,6 +1779,150 @@ async fn rescans_keep_each_issue_and_never_merge_a_changed_input_into_it() {
     assert_ne!(r.1, q.1, "a newly broken input is a new issue");
     assert!(r.2 > q.2);
     assert_eq!(r.3, 1);
+    let marks = |all: &[aegis_model::ScanIssue]| -> Vec<(String, bool)> {
+        let mut v: Vec<_> = all
+            .iter()
+            .filter(|f| f.kind == "reflected-input")
+            .map(|f| {
+                (
+                    f.point.as_ref().unwrap().name.clone(),
+                    f.retest_clean_at.is_some(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let now = aegis.scan_findings(&id).await.unwrap();
+    assert_eq!(
+        marks(&now),
+        [("q".to_owned(), true), ("r".to_owned(), false)],
+        "only the re-tested clean place is marked"
+    );
+    // A passive scan proves nothing about a fix and changes no mark.
+    aegis.scan_passive(&id, None).await.unwrap();
+    assert_eq!(marks(&aegis.scan_findings(&id).await.unwrap()), marks(&now));
+
+    // q breaks again: the next active scan finds it and the mark goes.
+    *which.lock().unwrap() = "q";
+    let back = aegis.scan_active(&id, None, None, None).await.unwrap();
+    assert_eq!(
+        marks(&back.findings),
+        [("q".to_owned(), false), ("r".to_owned(), true)]
+    );
+
+    // Dismissing and reopening go through the engine and keep the issue.
+    let q_id = back
+        .findings
+        .iter()
+        .find(|f| f.point.as_ref().is_some_and(|p| p.name == "q"))
+        .unwrap()
+        .id;
+    aegis.scan_issue_dismiss(&id, q_id, true).await.unwrap();
+    let dismissed = aegis.scan_findings(&id).await.unwrap();
+    let q_now = dismissed.iter().find(|f| f.id == q_id).unwrap();
+    assert!(q_now.dismissed_at.is_some());
+    aegis.scan_issue_dismiss(&id, q_id, false).await.unwrap();
+    let reopened = aegis.scan_findings(&id).await.unwrap();
+    assert!(
+        reopened
+            .iter()
+            .find(|f| f.id == q_id)
+            .unwrap()
+            .dismissed_at
+            .is_none()
+    );
+}
+
+/// The Burp issues export leaves dismissed issues out unless asked, and keeps
+/// a "not found in last scan" issue with its state as the first line of its
+/// detail, since Burp's format has no field for either.
+#[tokio::test]
+async fn the_burp_export_leaves_dismissed_issues_out_and_states_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("q"));
+    let port = switchable_reflect_origin(which.clone()).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/find?q=one&r=two")).await;
+    completed(&aegis, &id, 1).await;
+    aegis.scan_active(&id, None, None, None).await.unwrap();
+    *which.lock().unwrap() = "r";
+    let found = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let id_of = |name: &str| {
+        found
+            .findings
+            .iter()
+            .find(|f| f.kind == "reflected-input" && f.point.as_ref().unwrap().name == name)
+            .unwrap()
+            .id
+    };
+    let (q, r) = (id_of("q"), id_of("r"));
+    aegis.scan_issue_dismiss(&id, r, true).await.unwrap();
+    let serial = |xml: &str, n: i64| xml.contains(&format!("<serialNumber>{n}</serialNumber>"));
+
+    let default = aegis
+        .scan_report(&id, "lab".into(), "burp-issues".into(), false)
+        .await
+        .unwrap();
+    assert!(serial(&default, q), "{default}");
+    assert!(!serial(&default, r), "a dismissed issue is left out");
+    assert!(
+        default.contains("<issueDetail><![CDATA[Not found in last scan ("),
+        "the state is the first line of the detail: {default}"
+    );
+
+    let all = aegis
+        .scan_report(&id, "lab".into(), "burp-issues".into(), true)
+        .await
+        .unwrap();
+    assert!(serial(&all, q) && serial(&all, r), "{all}");
+    assert!(all.contains("<issueDetail><![CDATA[Dismissed by the tester "));
+    // The HTML and XML reports list a dismissed issue, marked as such.
+    let html = aegis
+        .scan_report(&id, "lab".into(), "html".into(), false)
+        .await
+        .unwrap();
+    assert!(html.contains("Dismissed by the tester"));
+}
+
+/// "Not found in last scan" needs every probe of the check at that place
+/// answered: a re-test whose reflection probe got no answer leaves the issue
+/// unmarked, while the checks that were fully answered still count.
+#[tokio::test]
+async fn an_unanswered_probe_leaves_an_issue_unmarked() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("q"));
+    let port = switchable_reflect_origin(which.clone()).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/find?q=one")).await;
+    completed(&aegis, &id, 1).await;
+    let first = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let issue = first
+        .findings
+        .iter()
+        .find(|f| f.kind == "reflected-input")
+        .unwrap()
+        .clone();
+
+    *which.lock().unwrap() = "drop";
+    let second = aegis.scan_active(&id, None, None, None).await.unwrap();
+    assert!(second.failed >= 1, "{second:?}");
+    assert!(second.answered >= 1, "{second:?}");
+    let now = second.findings.iter().find(|f| f.id == issue.id).unwrap();
+    assert!(
+        now.retest_clean_at.is_none(),
+        "an unanswered probe is not a clean re-test"
+    );
 }
 
 /// An origin that answers slowly, so a scan is still running when it is
