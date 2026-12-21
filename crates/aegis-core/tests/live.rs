@@ -1891,6 +1891,55 @@ async fn a_block_rate_limit_or_outage_is_not_a_clean_retest() {
     }
 }
 
+/// Review P-1: a password in a recorded URL is hidden in every report and
+/// in the issue detail; the recorded exchange keeps it for the tester.
+#[tokio::test]
+async fn reports_hide_a_password_from_a_recorded_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("user"));
+    let port = switchable_reflect_origin(which).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/login?user=a&password=Hunter2SecretXyz")).await;
+    completed(&aegis, &id, 1).await;
+    let found = aegis.scan_passive(&id, None).await.unwrap();
+    let issue = found.iter().find(|f| f.kind == "password-in-url").unwrap();
+    let secret = "Hunter2SecretXyz";
+    for format in ["html", "xml", "burp-issues"] {
+        let text = aegis
+            .scan_report(&id, "lab".into(), format.into(), true)
+            .await
+            .unwrap();
+        assert!(!text.contains(secret), "{format}: {text}");
+        assert!(text.contains("password=[hidden]"), "{format}: {text}");
+        if format == "burp-issues" {
+            // The exported request is base64: decode it to look.
+            use base64::Engine as _;
+            let start = text.find("base64=\"true\"><![CDATA[").unwrap() + 23;
+            let end = start + text[start..].find("]]>").unwrap();
+            let request = base64::engine::general_purpose::STANDARD
+                .decode(&text[start..end])
+                .unwrap();
+            let request = String::from_utf8_lossy(&request);
+            assert!(
+                request.starts_with("GET /login?user=a&password=[hidden] "),
+                "{request}"
+            );
+            assert!(!request.contains(secret));
+        }
+    }
+    let occurrences = aegis.scan_occurrences(&id, issue.id).await.unwrap();
+    assert!(occurrences.iter().all(|o| !o.target.contains(secret)));
+    assert!(occurrences[0].target.ends_with("password=[hidden]"));
+    // History still holds the real request for the tester.
+    let rows = rows(&aegis, &id, HistoryQuery::default()).await;
+    assert!(rows.iter().any(|r| r.path.contains(secret)));
+}
+
 /// The Burp issues export leaves dismissed issues out unless asked, and keeps
 /// a "not found in last scan" issue with its state as the first line of its
 /// detail, since Burp's format has no field for either.
