@@ -15,6 +15,7 @@ const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
 const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
 const DOWN_17: &str = include_str!("../migrations/down/project_0017.sql");
 const DOWN_18: &str = include_str!("../migrations/down/project_0018.sql");
+const DOWN_19: &str = include_str!("../migrations/down/project_0019.sql");
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -287,6 +288,7 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_19).unwrap();
         raw.execute_batch(DOWN_18).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
@@ -346,6 +348,7 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_19).unwrap();
         raw.execute_batch(DOWN_18).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
@@ -557,6 +560,7 @@ fn down_migration_to_15_keeps_every_issue() {
         db.scan_issue_set_dismissed(id, true).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_19).unwrap();
     raw.execute_batch(DOWN_18).unwrap();
     raw.execute_batch(DOWN_17).unwrap();
     raw.execute_batch(DOWN_16).unwrap();
@@ -630,6 +634,7 @@ fn down_migration_to_17_keeps_every_issue() {
         db.scan_upsert(std::slice::from_ref(&f)).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_19).unwrap();
     raw.execute_batch(DOWN_18).unwrap();
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -691,6 +696,7 @@ fn down_migration_18_leaves_exactly_schema_17() {
     let fx = fixture();
     drop(fx.db());
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_19).unwrap();
     raw.execute_batch(DOWN_18).unwrap();
     assert_eq!(schema_of(&raw), schema_of(&fresh));
 }
