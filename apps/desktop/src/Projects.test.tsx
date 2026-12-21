@@ -823,7 +823,7 @@ describe("Projects and Scope UI", () => {
     expect(within(screen.getByRole("group", { name: "HTTP history" })).getByText("302")).toBeTruthy();
     expect(historyQuery).toHaveBeenCalledWith(
       PROJECT_A.id,
-      expect.objectContaining({ text: "admin", source: "proxy" }),
+      expect.objectContaining({ text: "admin", sources: ["proxy", "import"] }),
       null,
       5,
     );
@@ -970,10 +970,10 @@ describe("Projects and Scope UI", () => {
       // total History shows), not the figure read at open time or a summary.
       expect(await screen.findByText(`${(1204).toLocaleString()} recorded`)).toBeTruthy();
       expect(screen.queryByText(`${(1203).toLocaleString()} recorded`)).toBeNull();
-      // It counts what HTTP history lists: proxied traffic only.
+      // It counts what HTTP history lists: proxied and imported traffic.
       expect(vi.mocked(historyQuery)).toHaveBeenCalledWith(
         PROJECT_A.id,
-        expect.objectContaining({ source: "proxy" }),
+        expect.objectContaining({ source: null, sources: ["proxy", "import"] }),
         null,
         expect.any(Number),
       );

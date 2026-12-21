@@ -588,6 +588,7 @@ impl Tools {
             highlight: None,
             annotated: None,
             source: None,
+            sources: None,
         };
         let page = self.aegis.history(
             &self.project,

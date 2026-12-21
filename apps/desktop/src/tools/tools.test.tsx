@@ -455,6 +455,24 @@ describe("HistoryView", () => {
     return { onSend };
   }
 
+  it("lists proxied and imported traffic, and flags what was imported", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({
+      rows: [row(2, { source: "import" }), row(1)],
+      next: null,
+      total: 2,
+    });
+    vi.mocked(historyExchange).mockResolvedValue(VIEW);
+    render(<HistoryView projectId="p1" onSendToRepeater={vi.fn()} />);
+    await screen.findByText("/item/2");
+    expect(historyQuery).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ sources: ["proxy", "import"] }),
+      null,
+      200,
+    );
+    expect(screen.getByText("imported")).toBeTruthy();
+  });
+
   it("filters by status class and refuses a short search", async () => {
     setup();
     await screen.findByText("/item/3");

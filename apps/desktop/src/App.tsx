@@ -73,6 +73,7 @@ import {
 } from "./tools/ComparerView";
 import { DecoderView } from "./tools/DecoderView";
 import { HistoryView, messageText, type ComparerItem } from "./tools/HistoryView";
+import { HISTORY_SOURCES } from "./tools/historySources";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import { CollaboratorView } from "./tools/CollaboratorView";
 import { InterceptView } from "./tools/InterceptView";
@@ -1077,7 +1078,7 @@ function AppShell({ initial }: AppProps) {
       if (historyProjectId === null || query.length < 3) return [];
       const page = await historyQuery(
         historyProjectId,
-        { ...NO_HISTORY_FILTERS, text: query, source: "proxy" },
+        { ...NO_HISTORY_FILTERS, text: query, sources: HISTORY_SOURCES },
         null,
         PALETTE_HISTORY_MATCHES,
       );

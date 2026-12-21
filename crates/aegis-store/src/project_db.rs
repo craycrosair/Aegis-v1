@@ -157,6 +157,8 @@ pub struct HistoryFilter {
     pub annotated: Option<bool>,
     /// Made by this tool, or captured by the proxy.
     pub source: Option<ExchangeSource>,
+    /// Any of these sources; empty for any.
+    pub sources: Vec<ExchangeSource>,
 }
 
 /// Keyset pagination cursor returned by [`ProjectDb::history`].
@@ -710,7 +712,7 @@ fn build_history_query(
         QueryMode::Time
     };
 
-    let mut conditions: Vec<&'static str> = Vec::new();
+    let mut conditions = Conditions::default();
     let mut params: Vec<Value> = Vec::new();
 
     if let QueryMode::UrlFts = mode {
@@ -784,6 +786,36 @@ fn build_history_query(
                 params.push(Value::Text(column.to_owned()));
             }
         }
+    }
+    if !filter.sources.is_empty() {
+        // Sources Aegis records itself are told apart by `tool`; the others
+        // by `source` with no tool. One `IN` for each keeps the index usable.
+        let (with_tool, plain): (Vec<_>, Vec<_>) = filter
+            .sources
+            .iter()
+            .map(|s| s.columns())
+            .partition(|(_, tool)| tool.is_some());
+        let mut either = Vec::new();
+        if !plain.is_empty() {
+            either.push(format!(
+                "(e.source IN ({}) AND e.tool IS NULL)",
+                vec!["?"; plain.len()].join(", ")
+            ));
+            params.extend(plain.iter().map(|(c, _)| Value::Text((*c).to_owned())));
+        }
+        if !with_tool.is_empty() {
+            either.push(format!(
+                "e.tool IN ({})",
+                vec!["?"; with_tool.len()].join(", ")
+            ));
+            params.extend(
+                with_tool
+                    .iter()
+                    .filter_map(|(_, t)| *t)
+                    .map(|t| Value::Text(t.to_owned())),
+            );
+        }
+        conditions.push(format!("({})", either.join(" OR ")));
     }
     if let Some(highlight) = filter.highlight {
         conditions.push("e.highlight = ?");
@@ -1066,6 +1098,25 @@ impl RawHistoryRow {
             hold_ms: self.hold_ms,
             upstream: self.upstream,
         })
+    }
+}
+
+/// SQL conditions joined with AND, written with `?` placeholders only; every
+/// value goes in the parameter list in the same order.
+#[derive(Default)]
+struct Conditions(Vec<String>);
+
+impl Conditions {
+    fn push(&mut self, condition: impl Into<String>) {
+        self.0.push(condition.into());
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn join(&self, separator: &str) -> String {
+        self.0.join(separator)
     }
 }
 

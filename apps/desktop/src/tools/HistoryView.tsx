@@ -28,6 +28,7 @@ import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
 import { holdFlag, serverMs, upstreamFlag } from "./timing";
+import { HISTORY_SOURCES, importedFlag } from "./historySources";
 import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
@@ -271,7 +272,13 @@ const COLUMNS: Column<HistoryRow>[] = [
     clip: true,
     priority: 7,
     render: (r) =>
-      [r.edited ? "edited" : "", holdFlag(r), upstreamFlag(r), r.in_scope ? "" : "out of scope"]
+      [
+        importedFlag(r),
+        r.edited ? "edited" : "",
+        holdFlag(r),
+        upstreamFlag(r),
+        r.in_scope ? "" : "out of scope",
+      ]
         .filter(Boolean)
         .join(", "),
   },
@@ -740,7 +747,7 @@ export function HistoryView(props: {
   const build = useCallback(
     (f: Filters): HistoryQuery | string => {
       const q = toQuery(f);
-      return typeof q === "string" || logger ? q : { ...q, source: "proxy" };
+      return typeof q === "string" || logger ? q : { ...q, sources: HISTORY_SOURCES };
     },
     [logger],
   );
@@ -1146,7 +1153,9 @@ export function HistoryView(props: {
                     >
                       {filtered
                         ? "No exchange matches these filters."
-                        : "Exchanges appear here as the proxy and Repeater send them."}
+                        : props.logger
+                          ? "Every request appears here: the proxy's, imported traffic, and each tool's."
+                          : "Exchanges appear here as your browser sends them through the proxy, and when you import traffic. Requests the tools send are in Logger."}
                     </EmptyState>
                   )
                 }
