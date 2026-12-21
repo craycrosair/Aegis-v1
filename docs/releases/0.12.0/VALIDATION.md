@@ -29,6 +29,8 @@ records the result here.
 | 21 Dec 2026 | trust `790e4d4`, design `43d4494`, proxy `c316982` (schema 19), scanner `b1df85c` on `4878ef5` | 786 passed, 0 failed, 7 ignored | 628 passed in 40 files | 19 of 20 exit 0 | Schema 18 merged before 19; down migrations 19 to 16 checked byte for byte; scanner down-migration tests now run 19 before 18. `test-netns.sh` not runnable here |
 | 21 Dec 2026 | version 0.12.0 (`9c78912`), scanner `80d9487`, trust `79817bd` | 784 passed, 0 failed, 7 ignored | 630 passed in 40 files | 19 of 20 exit 0 | 130 commands registered, granted and allowed; 129 bindings. `test-netns.sh` not runnable here |
 | 21 Dec 2026 | scanner `c9b4afc` on `724f145` | 785 passed, 0 failed, 7 ignored | 636 passed in 40 files | 19 of 20 exit 0 | One conflict in ScannerView (crawl notices kept above design's finished-scan panel). `test-netns.sh` not runnable here |
+| 21 Dec 2026 | trust `8240dd8`, scanner `02f4277` on `1380e55` | 788 passed, 0 failed, 7 ignored | 638 passed in 40 files | 19 of 20 exit 0 | No conflicts. `test-netns.sh` not runnable here |
+| 21 Dec 2026 | freeze: proxy `f7a824a` (Repeater Follow redirect, schema 20), design `475d4c4` on `6971c8d` | 802 passed, 0 failed, 7 ignored | 640 passed in 40 files | 19 of 20 exit 0 | Conflicts in schema version, scanner down-migration tests (kept stepping from the current schema), bindings (134) and KNOWN_GAPS; 133 commands registered, granted and allowed. `test-netns.sh` not runnable here |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
