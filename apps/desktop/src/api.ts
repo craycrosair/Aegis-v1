@@ -348,6 +348,15 @@ export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<Activ
   return invoke<ActiveScanReport>("scan_active", { id, exchange_ids: exchangeIds ?? null });
 }
 
+/**
+ * Pauses (true) or resumes (false) this project's running active scan: a
+ * paused scan sends nothing more until it is resumed or stopped. Resolves to
+ * whether a scan was running.
+ */
+export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
+  return invoke<boolean>("scan_pause", { id, paused });
+}
+
 /** Cancels this project's running active scan. */
 export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });

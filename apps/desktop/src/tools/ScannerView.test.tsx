@@ -7,7 +7,9 @@ import {
   scanActive,
   scanFindings,
   scanOccurrences,
+  scanCancel,
   scanPassive,
+  scanPause,
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
@@ -24,6 +26,7 @@ vi.mock("../api", () => ({
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
+  scanPause: vi.fn(() => Promise.resolve(true)),
   scanReportSave: vi.fn(),
 }));
 
@@ -216,6 +219,29 @@ describe("ScannerView", () => {
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 42));
     fireEvent.click(screen.getByRole("button", { name: "#43" }));
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 43));
+  });
+});
+
+describe("ScannerView pause", () => {
+  it("pauses, resumes and stops a running active scan", async () => {
+    let finish: (r: ActiveScanReport) => void = () => {};
+    vi.mocked(scanActive).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    fireEvent.click(pause);
+    await waitFor(() => expect(scanPause).toHaveBeenCalledWith("p1", true));
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    expect(resume.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Active scan paused")).toBeTruthy();
+    fireEvent.click(resume);
+    await waitFor(() => expect(scanPause).toHaveBeenCalledWith("p1", false));
+    await screen.findByRole("button", { name: "Pause" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(scanCancel).toHaveBeenCalledWith("p1"));
+    finish(report({ cancelled: true, answered: 2 }));
+    expect(await screen.findByText(/Stopped before it finished/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   });
 });
 

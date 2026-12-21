@@ -71,6 +71,7 @@ const ALLOWED_PERMISSIONS: [&str; 116] = [
     "allow-sequencer-run",
     "allow-scan-report",
     "allow-scan-cancel",
+    "allow-scan-pause",
     "allow-scan-active",
     "allow-scan-clear",
     "allow-scan-findings",

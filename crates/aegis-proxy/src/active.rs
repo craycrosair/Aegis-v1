@@ -595,6 +595,33 @@ pub fn detect(
     }
 }
 
+/// [`detect`], judged against the response the base request got before any
+/// probe (`baseline`, content-decoded). A database error or a system file
+/// that the page already showed was not caused by the probe, so it is not
+/// reported: the confidence of those checks rests on the probe making the
+/// difference. Checks keyed to a unique marker need no baseline.
+pub fn detect_against(
+    probe: &Probe,
+    status: Option<u16>,
+    response_head: &[u8],
+    response_body: &[u8],
+    baseline: Option<&[u8]>,
+) -> Option<Hit> {
+    let hit = detect(probe, status, response_head, response_body)?;
+    let Some(base) = baseline else {
+        return Some(hit);
+    };
+    let already = match probe.check {
+        Check::SqlError => {
+            let base = String::from_utf8_lossy(base).to_ascii_lowercase();
+            SQL_ERRORS.iter().any(|sig| base.contains(*sig))
+        }
+        Check::PathTraversal => looks_like_passwd(&String::from_utf8_lossy(base)).is_some(),
+        _ => false,
+    };
+    (!already).then_some(hit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -868,5 +895,28 @@ mod tests {
             "{text}"
         );
         assert_eq!(Check::OobCommand.kind(), "command-injection-oob");
+    }
+
+    #[test]
+    fn an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe() {
+        let req = b"GET /item?id=1 HTTP/1.1\r\nHost: lab.test\r\n\r\n";
+        let mut seq = 0;
+        let all = probes(req, &mut seq);
+        let sql = all.iter().find(|p| p.check == Check::SqlError).unwrap();
+        let trav = all
+            .iter()
+            .find(|p| p.check == Check::PathTraversal)
+            .unwrap();
+        let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let err = b"<p>SQLSTATE[42000]: syntax error</p>";
+        let passwd = b"root:x:0:0:root:/root:/bin/bash\n";
+        // The probe made the difference: reported.
+        assert!(detect_against(sql, Some(500), html, err, Some(b"<p>ok</p>")).is_some());
+        assert!(detect_against(trav, Some(200), html, passwd, Some(b"<p>ok</p>")).is_some());
+        // The page showed it anyway: not reported.
+        assert!(detect_against(sql, Some(500), html, err, Some(err)).is_none());
+        assert!(detect_against(trav, Some(200), html, passwd, Some(passwd)).is_none());
+        // Without a recorded response the check stands on the probe alone.
+        assert!(detect_against(sql, Some(500), html, err, None).is_some());
     }
 }

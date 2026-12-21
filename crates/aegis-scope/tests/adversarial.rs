@@ -1664,3 +1664,31 @@ proptest! {
         }
     }
 }
+
+/// ADR-0038 fifth amendment (check P-1): for a poll on this machine every
+/// loopback address and `localhost` are one host on a covered port.
+#[test]
+fn every_loopback_address_and_localhost_count_as_one_host_on_a_covered_port() {
+    for rule in [
+        with_port(include_exact("127.0.0.1"), 8000),
+        with_port(include_exact("127.0.0.2"), 8000),
+        with_port(include_exact("::1"), 8000),
+        with_port(include_exact("localhost"), 8000),
+        with_port(include_exact("app.localhost"), 8000),
+        with_port(include_cidr("127.5.0.0/16"), 8000),
+        with_port(include_cidr("::/16"), 8000),
+        include_exact("127.0.0.1"),
+    ] {
+        let scope = build_scope(vec![rule.clone()]);
+        assert!(scope.names_loopback_on_port(8000), "{rule:?}");
+    }
+    for rule in [
+        with_port(include_exact("127.0.0.1"), 8001),
+        with_port(include_exact("lab.test"), 8000),
+        with_port(include_cidr("10.0.0.0/8"), 8000),
+        with_port(include_exact("192.168.1.10"), 8000),
+    ] {
+        let scope = build_scope(vec![rule.clone()]);
+        assert!(!scope.names_loopback_on_port(8000), "{rule:?}");
+    }
+}

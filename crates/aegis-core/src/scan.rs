@@ -14,7 +14,7 @@ use aegis_model::{
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveProbe, Origin, PassiveObserved, active_detect, active_probes, insertion_points,
+    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes, insertion_points,
     oob_values, passive_scan, with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding};
@@ -47,7 +47,14 @@ struct Base {
     port: u16,
     path: String,
     request: Vec<u8>,
+    /// The recorded response's body, content-decoded and capped, so a check
+    /// can tell what the probe caused from what the page always shows.
+    baseline: Option<Vec<u8>>,
 }
+
+/// Most of a recorded response body kept as a probe baseline. A signature
+/// past it is not seen, so the check reports rather than stays silent.
+const BASELINE_LIMIT: usize = aegis_proxy::MAX_PASSIVE_BODY;
 
 /// Traffic the tools generate themselves, which the active scanner skips so it
 /// never probes its own or Intruder's requests.
@@ -173,6 +180,24 @@ impl Aegis {
         }
     }
 
+    /// Pauses or resumes this project's running active scan. A paused scan
+    /// sends nothing more until it is resumed or stopped; the probe already
+    /// in flight finishes. Returns whether a scan was running.
+    pub fn scan_pause(&self, id: &ProjectId, paused: bool) -> bool {
+        let Ok(inner) = self.inner() else {
+            return false;
+        };
+        inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|switch| {
+                switch.send_replace(paused);
+                true
+            })
+    }
+
     /// Actively probes the chosen recorded requests (or recent history when
     /// none is named): for each insertion point it sends crafted values
     /// through the scope gate as Scanner, reads the answer, and records a
@@ -259,6 +284,20 @@ impl Aegis {
                     if let Some(body) = &detail.request_body {
                         request.extend_from_slice(&body.data);
                     }
+                    let baseline = detail.response_head.as_ref().map(|head| {
+                        let raw = detail
+                            .response_body
+                            .as_ref()
+                            .map(|b| b.data.as_slice())
+                            .unwrap_or_default();
+                        let coding = header(head, "content-encoding");
+                        let mut body = decode_content(coding.as_deref(), raw, DECODE_LIMIT)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| raw.to_vec());
+                        body.truncate(BASELINE_LIMIT);
+                        body
+                    });
                     bases.push(Base {
                         exchange_id: ex,
                         scheme: entry.scheme,
@@ -266,6 +305,7 @@ impl Aegis {
                         port: entry.port,
                         path: entry.path,
                         request,
+                        baseline,
                     });
                 }
                 Ok(bases)
@@ -291,6 +331,12 @@ impl Aegis {
                 old.cancel();
             }
         }
+        let (pause_switch, mut paused) = tokio::sync::watch::channel(false);
+        inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), pause_switch);
 
         let mut findings = Vec::new();
         let mut seq: u64 = 0;
@@ -335,6 +381,14 @@ impl Aegis {
                 }
             }
             for probe in probes {
+                // Held here while paused: nothing is sent until it resumes
+                // or is stopped.
+                while *paused.borrow_and_update() {
+                    tokio::select! {
+                        () = cancel.cancelled() => break,
+                        changed = paused.changed() => if changed.is_err() { break },
+                    }
+                }
                 if cancel.is_cancelled() {
                     tally.cancelled = true;
                     break 'outer;
@@ -395,7 +449,13 @@ impl Aegis {
                     .ok()
                     .flatten();
                 let body = decoded.as_deref().unwrap_or(raw_body);
-                if let Some(hit) = active_detect(&probe, Some(response.status), head, body) {
+                if let Some(hit) = active_detect_against(
+                    &probe,
+                    Some(response.status),
+                    head,
+                    body,
+                    base.baseline.as_deref(),
+                ) {
                     findings.push(NewFinding {
                         kind: probe.check.kind().to_string(),
                         severity: hit.severity,
@@ -420,6 +480,11 @@ impl Aegis {
 
         inner
             .scan_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        inner
+            .scan_pauses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
