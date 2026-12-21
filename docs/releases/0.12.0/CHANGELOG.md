@@ -97,8 +97,8 @@ says so.
   anti-forgery cookies no longer count as a login; version strings and listed address ranges are
   not private-address disclosures; a scan that ends with an error no longer leaves its progress
   showing. Each finding kind now has a background, usual remediation and CWE where clear, in the
-  reports and the Burp export. (`1b62e26`, `2e9d1e4`, Scanner and Collaborator) The new passive
-  checks stay **not releasable** until the reviewer re-checks P-1 to P-5.
+  reports and the Burp export. (`1b62e26`, `2e9d1e4`, Scanner and Collaborator) The re-check of
+  P-1 to P-5 and migration 18 passed: the new passive checks are **releasable**.
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -143,8 +143,8 @@ says so.
 - New passive checks, reading recorded traffic only: a password in a URL query (named, never
   echoed), private IP addresses in response headers or page text, and cacheable answers to
   authenticated requests; mixed content now covers stylesheets; a directory listing is reported
-  once. (`eb5b259`) **Not releasable yet:** the reviewer found that reports print the password
-  from a URL (P-1) and three Lows; fixes with the Scanner and Collaborator agent.
+  once. (`eb5b259`) The reviewer's P-1 (reports printed the password from a URL) and three Lows
+  are fixed and re-checked.
 
 ### Collaborator
 
