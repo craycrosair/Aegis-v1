@@ -170,6 +170,17 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   authenticated requests; mixed content now covers stylesheets; a directory listing is reported
   once. (`eb5b259`) The reviewer's P-1 (reports printed the password from a URL) and three Lows
   are fixed and re-checked.
+- Repeater Follow redirect: under a redirect response, Follow redirect sends the next request,
+  one hop per press, built as a browser would (303, and a POST answered with 301 or 302, become
+  GET without the body). Each hop is checked against the scope, paced, recorded with a note
+  naming the exchange it came from, and kept in the tab. A project setting follows redirects on
+  their own (never, the default; same host; or in scope) up to the redirect limit in Request
+  limits; only the operator's own send follows on its own. Leaving the host drops `Cookie`,
+  leaving the origin drops `Authorization`, and an https to http hop drops both. Cookies a
+  redirect sets go with the next hop only when ticked, and one it expires is removed. An
+  imported archive's setting arrives as following by hand only. Migration `project_0020`.
+  The independent review passed with no open finding. (`3a9727b`, `6fdf688`, `f7a824a`, Proxy
+  and traffic)
 
 ### Collaborator
 

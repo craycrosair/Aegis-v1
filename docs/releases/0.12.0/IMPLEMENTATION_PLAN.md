@@ -164,3 +164,10 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 | F-13 | Aelo chat works with the owner's model | Trust and Aelo | Fixed in the cloud: models without tool calling answer; Aelo hosts the operator's own agents (Claude Code, Gemini CLI; Codex and Antigravity not yet verified) in a sandbox, review passed; Kali check open | `a_model_without_tools_still_answers_and_says_so`, `an_unreachable_local_model_gets_a_useful_message`; `aegis-agenthost` conformance and sandbox tests; `aegis-core/tests/hosted.rs`; `aelo.test.tsx` agent picker and Stop; agent host `dfb3f51`, `180a5fd`, `f5a0544`, `24ee815`; `ADR-0043-agenthost-review.md` |
 | F-14 | Manual pages and a wrapped description | Integrator | Fixed | `packaging/man/*.1`, `scripts/build-deb.sh`, lintian run in `VALIDATION.md` |
 | F-15 | Dashboard and History agree on the count | Proxy and traffic | Fixed in the cloud; Kali check open | History page and count in one transaction; `Projects.test.tsx`, `timing.test.ts` (`cc89fc2`) |
+
+## 6. Release freeze (21 Dec 2026)
+
+0.12.0 is frozen with Proxy's Repeater Follow redirect (`f7a824a`, migration `project_0020`),
+Trust `8240dd8`, Scanner `02f4277` and Design `475d4c4` as the last work in. Later work goes to
+0.12.1: Trust's agent sandbox check (`58591a3`, which waits on its C-1 fix) and Scanner
+`f912927`. The package is built from the frozen tip and recorded in `VALIDATION.md`.
