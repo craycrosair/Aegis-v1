@@ -116,3 +116,9 @@ says so.
 - Manual pages for `aegis-desktop`, `aegis-mcp` and `aegis-oob`, and a package description
   wrapped to Debian's line length, which clears the two lintian warnings 0.11.0 had.
   (Integrator)
+
+### Developer notes
+
+- Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.
+  Accepted because schema 14 has never shipped: 0.11.0 is on schema 13. A development project
+  database created at schema 14 before `e617959` cannot store an XML point; recreate it.
