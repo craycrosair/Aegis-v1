@@ -176,6 +176,8 @@ fn main() -> ExitCode {
             commands::ai_chat_get,
             commands::ai_chat_send,
             commands::ai_chat_clear,
+            commands::ai_chat_watch,
+            commands::ai_preview_exchange,
             commands::ai_action_decide,
             commands::agent_share,
             commands::agent_shared,

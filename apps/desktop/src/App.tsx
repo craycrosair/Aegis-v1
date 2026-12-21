@@ -3,7 +3,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   agentBridgeStatus,
-  aiChatGet,
   appInfo,
   historyExchange,
   historyQuery,
@@ -79,6 +78,7 @@ import { SessionView } from "./tools/SessionView";
 import { KiroFocusProvider } from "./kiro/context";
 import { KiroMascot } from "./kiro/KiroMascot";
 import { KiroPanel } from "./kiro/KiroPanel";
+import { KiroChatProvider, useWatchedChat } from "./kiro/useKiroChat";
 import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
 import { SetupView } from "./views/SetupView";
@@ -157,7 +157,6 @@ const NO_HISTORY_FILTERS: HistoryQuery = {
 };
 
 /** How often the Kiro button checks for actions waiting on approval while the panel is closed. */
-const KIRO_PENDING_POLL_MS = 3000;
 
 /** Views that show one project and close when it does. */
 const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
@@ -272,10 +271,6 @@ function AppShell({ initial }: AppProps) {
     select?: number;
   } | null>(null);
   const [kiroOpen, setKiroOpen] = useState(false);
-  const [pendingPoll, setPendingPoll] = useState<{
-    id: ProjectId;
-    count: number;
-  } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
@@ -944,37 +939,11 @@ function AppShell({ initial }: AppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [goBack]);
 
-  // While the panel is closed, the Kiro button shows how many actions wait for approval,
-  // including requests an agent proposed.
-  useEffect(() => {
-    if (currentProjectId === null || kiroOpen) return;
-    let cancelled = false;
-    const load = () => {
-      aiChatGet(currentProjectId).then(
-        (chat) => {
-          if (cancelled) return;
-          const count = chat.entries.filter(
-            (e) => e.action?.state === "pending",
-          ).length;
-          setPendingPoll({ id: currentProjectId, count });
-        },
-        () => {
-          if (!cancelled) setPendingPoll(null);
-        },
-      );
-    };
-    load();
-    const timer = window.setInterval(load, KIRO_PENDING_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [currentProjectId, kiroOpen]);
-
-  const kiroPending =
-    !kiroOpen && pendingPoll !== null && pendingPoll.id === currentProjectId
-      ? pendingPoll.count
-      : 0;
+  // One watched chat for the open project: the Kiro button and the status bar
+  // show how many actions wait for approval, open panel or not, and change the
+  // moment an agent proposes one.
+  const kiroChat = useWatchedChat(currentProjectId);
+  const kiroPending = kiroChat.chat?.pending ?? 0;
 
   const noProjectReason = "Open a project first";
   const paletteItems: PaletteItem[] = [
@@ -1818,6 +1787,7 @@ function AppShell({ initial }: AppProps) {
       </main>
 
       {kiroOpen && (
+        <KiroChatProvider projectId={currentProjectId} value={kiroChat}>
         <div className="kiro-dock">
         <KiroResize />
         <KiroPanel
@@ -1831,6 +1801,7 @@ function AppShell({ initial }: AppProps) {
           }}
         />
         </div>
+        </KiroChatProvider>
       )}
 
       <footer className="status-bar" aria-label="Status">

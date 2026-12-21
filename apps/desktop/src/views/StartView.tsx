@@ -177,8 +177,9 @@ export function StartView({
           <li>
             <Icon name="scope" size={16} />
             <span>
-              <strong>Only your targets.</strong> Aegis's tools never send a request to a host outside the
-              project's scope.
+              <strong>Scope decides what Aegis touches.</strong> Aegis&apos;s tools, Kiro and connected agents
+              send requests to in-scope hosts only. Your browser&apos;s traffic to other hosts still passes through
+              the proxy, but it is not recorded or shown, and HTTPS to those hosts is not decrypted.
             </span>
           </li>
           <li>

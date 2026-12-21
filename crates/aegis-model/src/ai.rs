@@ -68,6 +68,8 @@ pub struct AiSettings {
 pub enum ChatRole {
     User,
     Kiro,
+    /// An outside agent (MCP). Its words are its own: Aegis has not checked them.
+    Agent,
     /// Something Aegis reports, such as a model error.
     Notice,
 }
@@ -92,6 +94,31 @@ pub enum AiActionState {
     /// Approved, but carrying it out failed (for example out of scope).
     Failed,
     Rejected,
+    /// Not decided in time, or the scope changed after it was proposed. It
+    /// can no longer be approved.
+    Expired,
+}
+
+/// Who proposed an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AiAuthor {
+    Kiro,
+    /// An outside agent through the MCP bridge.
+    Agent,
+}
+
+/// A hidden value Aegis puts back into a proposed request on approval. The
+/// value itself is never part of this type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct AiFilledSecret {
+    /// The reference as it appears in the request, such as `{{secret:k3f9a2c1mp}}`.
+    pub reference: String,
+    /// Where it was captured, such as `cookie sid`.
+    pub field: String,
+    /// The origin it was captured from, which is also where the request goes.
+    pub origin: String,
 }
 
 /// An action Kiro proposed. Nothing happens until the operator approves this
@@ -102,12 +129,25 @@ pub enum AiActionState {
 pub struct AiAction {
     pub id: u32,
     pub kind: AiActionKind,
+    pub author: AiAuthor,
     /// One line, such as `POST https://app.test/login`.
     pub title: String,
-    /// The exact request or rule that would be used.
+    /// The exact request or rule that would be used. Hidden values appear as
+    /// the references listed in `filled`.
     pub detail: String,
-    /// SHA-256 of `detail` and the target, in hex.
+    /// Hidden values Aegis fills in on approval, each from the same origin.
+    pub filled: Vec<AiFilledSecret>,
+    /// SHA-256, in hex, of the exact bytes to be sent (hidden values filled
+    /// in), the target, the project, `scope_revision` and `expires_at`.
+    /// Approval must name it.
     pub digest: String,
+    /// The scope revision the proposal was checked against. A change to the
+    /// scope expires the action.
+    #[ts(type = "number")]
+    pub scope_revision: i64,
+    /// Unix milliseconds after which it can no longer be approved.
+    #[ts(type = "number")]
+    pub expires_at: i64,
     pub state: AiActionState,
     pub outcome: Option<String>,
     /// The history entry the send created.
@@ -150,4 +190,8 @@ pub struct ChatView {
     pub busy: bool,
     /// Cloud models may be used for this project (D10: off unless enabled).
     pub cloud_allowed: bool,
+    /// Grows with every change, so the window can wait for the next one.
+    pub revision: u32,
+    /// Actions waiting for the operator.
+    pub pending: u32,
 }

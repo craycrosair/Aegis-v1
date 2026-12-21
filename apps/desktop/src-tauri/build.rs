@@ -100,6 +100,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ai_chat_get",
         "ai_chat_send",
         "ai_chat_clear",
+        "ai_chat_watch",
+        "ai_preview_exchange",
         "ai_action_decide",
         "agent_share",
         "agent_shared",

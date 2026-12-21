@@ -35,19 +35,19 @@ when it has a regression test in the cloud and, where it is about the window, a 
 
 | Finding | Cloud test | Kali check | Status |
 |---|---|---|---|
-| F-01 redaction | | | Open |
+| F-01 redaction | `aegis-redact` tests; `aegis-core` `request_bodies_and_response_secrets_never_reach_the_agent` | Owner repeats the MCP read of `pass=password123` | Cloud passed |
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
 | F-05 Collaborator ports and schemes | | | Open |
-| F-06 scope wording | | | Open |
+| F-06 scope wording | `Scope.test.tsx` | Owner reads the start screen | Cloud passed |
 | F-07 History path | | | Open |
 | F-08 payload editors | | | Open |
 | F-09 hold time | | | Open |
 | F-10 duplicate findings | | | Open |
 | F-11 shutdown, command line, logs | | | Open |
-| F-12 approvals | | | Open |
-| F-13 Kiro chat | | | Open |
+| F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `kiro.test.tsx` | Owner proposes from Claude Code with the panel open | Cloud passed |
+| F-13 Kiro chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
 | F-15 dashboard count | | | Open |
 
 ### Paths that must keep working
@@ -83,5 +83,5 @@ export formats beyond the failed dialogs; other window sizes and accelerated gra
 
 | Subject | Reviewer | Status |
 |---|---|---|
-| Redaction boundary (F-01) | To be started when it lands | Not started |
+| Redaction boundary (F-01) | Independent reviewer, on `claude/project-thread-kacl8s` (ADR-0042, `SECURITY_REVIEW.md`) | Ready for review |
 | Collaborator address model (F-05) | To be started when it lands | Not started |

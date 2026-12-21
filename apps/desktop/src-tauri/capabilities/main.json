@@ -102,6 +102,8 @@
     "allow-ai-chat-get",
     "allow-ai-chat-send",
     "allow-ai-chat-clear",
+    "allow-ai-chat-watch",
+    "allow-ai-preview-exchange",
     "allow-ai-action-decide",
     "allow-agent-share",
     "allow-agent-shared",

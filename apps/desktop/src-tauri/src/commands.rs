@@ -558,6 +558,28 @@ pub(crate) async fn ai_chat_clear(
     run(aegis, move |a| a.ai_chat_clear(&id)).await
 }
 
+/// Waits for the chat to change after `revision` (about 25 seconds at most)
+/// and returns it. The window keeps one open, so approval cards appear as
+/// they are proposed, with no polling.
+#[tauri::command]
+pub(crate) async fn ai_chat_watch(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    revision: u32,
+) -> Result<ChatView, AegisError> {
+    aegis.ai_chat_watch(&id, revision).await
+}
+
+/// One exchange exactly as Kiro and outside agents are shown it.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn ai_preview_exchange(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+) -> Result<String, AegisError> {
+    run(aegis, move |a| a.ai_preview_exchange(&id, exchange_id)).await
+}
+
 /// The operator's decision on one of Kiro's action cards. Approval must name
 /// the digest of the content the card showed.
 #[tauri::command(rename_all = "snake_case")]

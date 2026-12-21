@@ -12,4 +12,12 @@ busy: boolean,
 /**
  * Cloud models may be used for this project (D10: off unless enabled).
  */
-cloud_allowed: boolean, };
+cloud_allowed: boolean, 
+/**
+ * Grows with every change, so the window can wait for the next one.
+ */
+revision: number, 
+/**
+ * Actions waiting for the operator.
+ */
+pending: number, };

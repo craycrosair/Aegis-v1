@@ -388,8 +388,9 @@ function ListenerSection(props: {
       <h2 id="section-listener">Proxy listener</h2>
       <Hint>
         The proxy listens on this computer only (127.0.0.1). In-scope traffic is
-        recorded in this project; anything out of scope passes through without being
-        read or stored.
+        decrypted, recorded and shown in this project. Traffic to hosts outside the
+        scope still passes through, so browsing keeps working, but it is not recorded
+        or shown, and HTTPS to those hosts is not decrypted.
       </Hint>
       <ErrorNotice message={error} />
       {status?.problem != null && (

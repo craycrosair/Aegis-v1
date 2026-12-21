@@ -157,7 +157,7 @@ review shell commands during engagements.
 | `aegis_status` | app version, contract version, shared project name or none |
 | `aegis_project` | shared project: name, scope rules, exchange count, proxy state |
 | `aegis_search_history` | one line per exchange; text, host, method, status filters; at most 50 |
-| `aegis_get_exchange` | one exchange, bodies cut, secret header values masked |
+| `aegis_get_exchange` | one exchange, bodies cut, secrets replaced with placeholders |
 | `aegis_check_scope` | whether a URL is in scope; sends nothing |
 | `aegis_propose_request` | queues a request as a card in the Kiro panel; sends nothing |
 | `aegis_action_status` | waiting, approved and sent (with exchange id), failed or rejected |
@@ -166,15 +166,20 @@ review shell commands during engagements.
   **Share with agents** in the Kiro panel. Sharing is held in memory and ends
   when the app closes. With nothing shared every read answers
   `no_shared_project`.
-- **Masking.** Values of cookie, authorisation, API-key and CSRF headers are
-  replaced with `[masked by Aegis]` in everything an agent reads (ADR-0036).
-  A proposal may keep the placeholder; Aegis puts the real value back only in
-  the request the operator approves.
+- **Redaction (ADR-0042).** Everything an agent reads passes one boundary:
+  secrets in headers, cookies, URLs, form, JSON, multipart and XML bodies, and
+  known token shapes, become references such as `{{secret:k3f9a2c1mp}}`, bound
+  to the origin they came from. A proposal may carry a reference in a header
+  value, query or body; Aegis fills it in before the card is shown, for that
+  origin only, and refuses it anywhere else. Search matches only what the agent
+  could read. Pattern matching can miss a secret with an ordinary name.
 - **Approval.** A proposal for an out-of-scope target is refused at once. An
-  in-scope one becomes a card showing the exact request; approval is bound to
-  the SHA-256 digest of what the card shows, given only in the Aegis window,
-  single use, and the send still passes the scope gate and the project's
-  policy. No socket message can approve, send, change scope or share a project.
+  in-scope one becomes a card showing the exact request and the hidden values
+  Aegis will fill in; approval is bound to a SHA-256 digest of the bytes to be
+  sent, the project, the scope revision and an expiry 15 minutes out, given
+  only in the Aegis window, single use, and the send still passes the scope
+  gate and the project's policy. A scope change expires the card. At most 10
+  cards wait at once per project. No socket message can approve, send, change scope or share a project.
 - **Audit.** Every call is recorded (actor `agent`, action, outcome, time),
   without its content.
 - Answers are cut to fit one 64 KiB frame.

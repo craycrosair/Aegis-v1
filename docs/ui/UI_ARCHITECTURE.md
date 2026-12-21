@@ -183,8 +183,11 @@ organizes requests already captured.
 A right-side panel, closed by default, opened with the Kiro button or Ctrl+L and
 closed with Esc. It is keyed by project, so switching projects starts a clean
 panel. Kiro sees what is open in the current tool (`kiro/context.tsx`) only when
-the operator leaves "Include what is open" ticked; secret headers are masked
-before anything leaves the app.
+the operator leaves "Include what is open" ticked. Everything Kiro reads passes
+the redaction boundary first, whatever the model (ADR-0042). The panel and the
+Kiro button share one watched chat (`kiro/useKiroChat.tsx`): `ai_chat_watch`
+answers on every change, so a card an agent proposes shows at once and the
+pending count stays visible with the panel open or closed.
 
 Models: the operator adds local models (Ollama or any OpenAI-compatible endpoint)
 and cloud models with their own API keys, picks the active one in the panel and

@@ -642,6 +642,16 @@ export function aiChatClear(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_clear", { id });
 }
 
+/** Resolves when the chat changes after `revision`, or after about 25 seconds. */
+export function aiChatWatch(id: ProjectId, revision: number): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_watch", { id, revision });
+}
+
+/** One exchange exactly as Kiro and outside agents are shown it. */
+export function aiPreviewExchange(id: ProjectId, exchangeId: number): Promise<string> {
+  return invoke<string>("ai_preview_exchange", { id, exchange_id: exchangeId });
+}
+
 /** Approval names the digest of what the card showed; a changed action is refused. */
 export function aiActionDecide(
   id: ProjectId,
