@@ -6,7 +6,7 @@
 // min-width) or one pixel below it (as a max-width).
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BREAKPOINTS, breakpointFor, layoutFor, useViewport } from "../ui/layout";
+import { BREAKPOINTS, breakpointFor, layoutFor, useViewport, useWorkWidth } from "../ui/layout";
 
 const sheets = import.meta.glob(["../**/*.css"], { query: "?raw", import: "default", eager: true }) as Record<
   string,
@@ -90,3 +90,30 @@ describe("window class", () => {
   });
 });
 
+describe("work area class", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts measuring when the element mounts, not only on first render", () => {
+    let report: ((entries: Array<{ contentRect: { width: number } }>) => void) | null = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: typeof report) {
+          report = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { result, rerender } = renderHook(({ el }) => useWorkWidth(el), {
+      initialProps: { el: null as HTMLElement | null },
+    });
+    expect(result.current).toBeNull();
+    expect(report).toBeNull();
+    rerender({ el: document.createElement("main") });
+    act(() => report?.([{ contentRect: { width: 1700 } }]));
+    expect(result.current).toBe("wide");
+    act(() => report?.([{ contentRect: { width: 900 } }]));
+    expect(result.current).toBe("narrow");
+  });
+});

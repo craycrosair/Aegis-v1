@@ -225,8 +225,8 @@ and action is still there. Guidance never changes scope, approval or what can be
   the Organizer worklist. Match and replace keeps an editable grid of fields, reached by Tab.
 - Row menus beyond HTTP history and Logger: the site map is a tree, and the other tables have
   no row actions to offer yet.
-- Screenshots of the main tools at the six review sizes are in
-  `docs/releases/0.12.0/ui-review/` (Night, Xvfb). Day theme screenshots and an Orca pass are
-  still to do.
+- Screenshots of the main tools at the six review sizes, in Night and Day, are in
+  `docs/releases/0.12.0/ui-review/` (Xvfb). An Orca pass and a forced-colours session still
+  need a real desktop.
 - The mascot drawing keeps its own blue collar and rim (`aelo/mascot.ts`, brand asset); it was
   left as drawn.

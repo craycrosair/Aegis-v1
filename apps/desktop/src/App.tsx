@@ -278,7 +278,12 @@ function AppShell({ initial }: AppProps) {
   const [aeloOpen, setAeloOpen] = useState(false);
   const viewport = useViewport();
   const mainRef = useRef<HTMLElement>(null);
-  const workWidth = useWorkWidth(mainRef);
+  const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
+  const workWidth = useWorkWidth(mainEl);
+  const setMain = useCallback((el: HTMLElement | null) => {
+    mainRef.current = el;
+    setMainEl(el);
+  }, []);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
   useEffect(() => {
@@ -1709,7 +1714,7 @@ function AppShell({ initial }: AppProps) {
       </div>
 
       <main
-        ref={mainRef}
+        ref={setMain}
         tabIndex={-1}
         className="main-pane"
         data-work={workWidth ?? undefined}

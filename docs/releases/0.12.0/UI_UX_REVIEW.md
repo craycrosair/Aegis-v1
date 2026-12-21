@@ -17,13 +17,17 @@ was checked, how, and what is still open. It does not stand in for the owner's K
   and not WebKitGTK as Kali ships it.
 - **Traffic in the screenshots** is from a throwaway `python3 -m http.server` on 127.0.0.1:8000,
   driven by `curl` through the proxy, in a project made for the review. None of it ships.
-- The screenshots are in [`ui-review/`](ui-review/), Night theme. They were taken before the
-  owner's rename of the assistant from Kiro to Aelo, so they still show the old name.
+- The screenshots are in [`ui-review/night/`](ui-review/night/) and
+  [`ui-review/day/`](ui-review/day/), with the same names in both themes. All show the
+  assistant as Aelo except `night/stale-media-before-fix-1600x900.png`, which records the fault
+  before its fix and still shows the old name, Kiro.
 
 ## Responsive checks
 
 The six sizes from the owner's brief, in a real window. "Rows" counts the History rows fully
 visible with the certificate notice open (no certificate made yet), counted on the screenshots.
+
+Screenshot names are under `ui-review/night/` and `ui-review/day/`.
 
 | Size | Rail | History | Path visible | Rows | Screenshot |
 |---|---|---|---|---|---|
@@ -40,7 +44,8 @@ away once a certificate is made. Side by side at 1600x900 was not captured with 
 it was at 1920x1080 and stacked at 1366x768.
 
 At 200% text size a 1600x900 window lays out as 800x450: the narrow layout with the short rail
-(`text-200-1600x900.png`).
+(`night/text-200-1600x900.png`). There History keeps #, Time, Method, Host, Path and Status; a
+header that does not fit ends in an ellipsis instead of running under the column chooser.
 
 ## Findings from the owner's 0.11.0 test
 
@@ -64,12 +69,14 @@ What changed in this round, by screen. "Seen" means checked in the real window.
 | Intercept | Short text area | Shared editor filling its pane, Edited mark, Ctrl+Enter forwards | No (needs held traffic) |
 | Intruder | Sections touching (Positions right under the target fields); selects as wide as the window and with no arrow | Space between sections; selects sized to their words with an arrow; from 1600 px of work area the request sits beside the payload sets and grep | Yes |
 | Sequencer | Port alone on a row, base request clipped | Target fields on one row, number fields short; shared editor | Yes |
-| Scanner | Padded twice; description pushed to the far edge | Same padding as other tools; description under the title | Yes |
+| Scanner | Padded twice; description pushed to the far edge. The new insertion-point choices (C2) sat in an unstyled box with a bright default border, each label running into the next checkbox; the new Active scan depth select had a label unlike the rest | Same padding as other tools; description under the title; insertion points as a labelled row with even spacing, and the depth select labelled the same way | Yes |
+| Repeater toolbar | With no tabs, New tab floated in the middle of the toolbar | New tab follows the last tab | Yes |
 | Every tool header | Long descriptions right-aligned beside the title | Under the title, left-aligned, at most 90 characters wide | Yes |
 | Dashboard | Certificate notice wider than the page below it | Notice lines up with the page | Yes |
 | Start screen | Radial gradient and glow; shield icon for scope | Flat graphite; a framed check for scope | Yes |
 | Aelo panel | Electric blue glow on the button, input and model rows; halo on the mascot | No glows. Pending approval cards and the count on the Aelo button are amber; expired cards step back in grey; card headings are labels, not cyan | Panel yes; cards no (needs a model) |
 | Settings | No text size | Text size, 90 to 200 percent | Yes |
+| Content area measure | | Found in this run and fixed: the main pane's width class was never measured when a project was opened from the start screen, so tools kept their narrow arrangement at every width (`design/layout.test.ts` now covers an element that mounts later) | Yes |
 
 ## Brand
 
@@ -89,8 +96,9 @@ What changed in this round, by screen. "Seen" means checked in the real window.
 | Keyboard, every screen | `test/keyboardAudit.ts` via `Projects.test.tsx` on every tool and sub-tab; splitters, column chooser and editor have their own keyboard tests | Pass |
 | Text resize to 200%, WCAG 1.4.4 | Text size setting and Ctrl +, Ctrl -, Ctrl 0, as the WebView's page zoom (`window_zoom`); real window at 200% | Pass in the window; the layout reflows to the narrow arrangement |
 | Reduced motion | Entrances are off under `prefers-reduced-motion`; nothing loops any more | Pass (by rule; not seen with the setting on) |
-| Forced colours | Rules in `styles.css` and `ui/components.css` for selected and current states | Rules present; not seen in a forced-colours session |
-| Screen reader | | Not done: an Orca pass is still open |
+| Forced colours | Rules in `styles.css` and `ui/components.css` for selected and current states. Tried under Xvfb with `GTK_THEME=HighContrast`: WebKitGTK did not enter forced-colours mode (the current tool kept the theme's colours, not the system Highlight) | Not verified: needs a desktop where WebKitGTK reports `forced-colors: active` |
+| Day theme | `contrast.test.ts`; every screenshot retaken in Day (`ui-review/day/`) | Pass; same layout as Night |
+| Screen reader | | Not verified: an Orca pass is an owner-machine item |
 
 ## WebKitGTK behaviour found
 
@@ -106,11 +114,16 @@ So the shell's window class (`data-viewport`, `data-short`), the content area's 
 (`data-work`) and the `--vh` and `--vw` units are measured in script (`ui/layout.ts`), and
 `design/layout.test.ts` fails if a stylesheet measures sizes itself.
 
+## Not yet verified
+
+These need the owner's machine or a desktop this workspace cannot provide:
+
+- F-04 on the owner's VMware machine: narrow to about 1024x600 and widen again.
+- An Orca pass.
+- A forced-colours session (WebKitGTK under Xvfb does not enter forced-colours mode).
+
 ## Still open
 
-- F-04 on the owner's VMware machine.
-- Scanner's insertion-point checkboxes (C2, `fd922e7`) once they are merged.
 - Intercept with held traffic and Aelo's approval cards with a model, seen in the window.
-- Day theme screenshots, an Orca pass and a forced-colours session.
 - Three panes at 1920 px and up: History shows table and detail; showing request and response
   side by side inside the detail is not done.
