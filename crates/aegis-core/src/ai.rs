@@ -1478,7 +1478,6 @@ impl Aegis {
                 chat.entries.push(ChatEntry {
                     id,
                     role: ChatRole::Notice,
-                    author: None,
                     text: format!(
                         "Aegis has hidden {} different values from this project's traffic in this session, \
                          the most it keeps. So that none of them can come back into view, nothing more is sent \
