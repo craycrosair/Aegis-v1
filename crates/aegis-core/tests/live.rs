@@ -2011,8 +2011,9 @@ async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
     through(proxy, get(port, "/p?a=1&b=2")).await;
     completed(&aegis, &id, 1).await;
 
-    // No scan running: nothing to pause.
+    // No scan running: nothing to pause, no progress.
     assert!(!aegis.scan_pause(&id, true));
+    assert!(aegis.scan_progress(&id).is_none());
 
     let scanner = aegis.clone();
     let scan_id = id.clone();
@@ -2022,9 +2023,20 @@ async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
     // The probe in flight finishes; then nothing more is sent.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let held = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    let before = aegis
+        .scan_progress(&id)
+        .expect("a running scan has progress");
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(rows_len(&aegis, &id, HistoryQuery::default()).await, held);
     assert!(!run.is_finished());
+    // Progress is the engine's own count: paused, nothing more sent.
+    let p = aegis.scan_progress(&id).unwrap();
+    assert!(p.paused);
+    assert_eq!((p.requests, p.request), (1, 1));
+    assert_eq!(p.target, format!("GET http://lab.test:{port}/p?a=1&b=2"));
+    assert!(p.sent >= 1);
+    assert_eq!(p.sent, before.sent, "nothing is sent while paused");
+    assert!(p.answered + p.failed + p.refused <= p.sent);
 
     // Resumed, it sends again and runs to the end.
     assert!(aegis.scan_pause(&id, false));
@@ -2036,6 +2048,7 @@ async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
     assert!(!report.cancelled, "{report:?}");
     assert!(rows_len(&aegis, &id, HistoryQuery::default()).await > held);
     assert!(!aegis.scan_pause(&id, true), "the finished scan is gone");
+    assert!(aegis.scan_progress(&id).is_none(), "and so is its progress");
 
     // Stopped while paused, it ends at once.
     let scanner = aegis.clone();
