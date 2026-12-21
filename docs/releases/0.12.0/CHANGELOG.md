@@ -6,6 +6,12 @@ says so.
 
 ## Since 0.11.0 (`8856ba7`)
 
+### Name
+
+- The assistant and mascot is now **Aelo**, formerly Kiro, because AWS ships an AI agent called
+  Kiro. The art, the panel and Ctrl+L are unchanged; the panel keeps the width saved under the
+  old name. Historical ADRs and reviews keep their wording with a note. (Integrator)
+
 ### Interface
 
 - Keyboard use on every remaining screen: Start, Set up, Dashboard, Scope, Access, Session,
@@ -84,18 +90,18 @@ says so.
   name is resolved and checked when it is saved (ADR-0038 fifth amendment). The reviewer passed
   these fixes, so **Collaborator is releasable**. (`2538ede`)
 
-### Kiro, agents and approvals
+### Aelo, agents and approvals
 
 - One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
   credential headers, cookies, query values, form, JSON, multipart and XML bodies, URL
-  passwords and known token shapes are masked before anything reaches Kiro or an MCP agent;
+  passwords and known token shapes are masked before anything reaches Aelo or an MCP agent;
   binary bodies are withheld. Secrets come back only as references tied to their origin and are
   filled in for that origin when a card is shown. Operator evidence is unchanged. Fixes F-01.
-  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Kiro)
+  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Aelo)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)
-- A card proposed while the Kiro panel is open shows at once, and the pending count stays
+- A card proposed while the Aelo panel is open shows at once, and the pending count stays
   visible. Fixes F-12. (`bc1543b`)
 - The start screen, Proxy listener, Scope and Agents views now say what the proxy passes
   through, captures, decrypts and sends. Fixes F-06. (`bc1543b`)

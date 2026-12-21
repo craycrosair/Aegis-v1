@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-// What the operator is looking at, kept for Kiro. Tools report what they show;
+// What the operator is looking at, kept for Aelo. Tools report what they show;
 // the panel reads it when a message is sent. Nothing here leaves the window
 // unless the operator sends a message.
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -20,7 +20,7 @@ interface FocusStore {
 
 const FocusContext = createContext<FocusStore | null>(null);
 
-export function KiroFocusProvider({ children }: { children: ReactNode }) {
+export function AeloFocusProvider({ children }: { children: ReactNode }) {
   const current = useRef<ToolFocus>(EMPTY);
   const store = useMemo<FocusStore>(
     () => ({
@@ -42,7 +42,7 @@ export function useReadFocus(): () => ToolFocus {
 
 /**
  * Reports what a tool shows while it is mounted. The fields it set are
- * cleared when it unmounts, so Kiro never sees a stale selection.
+ * cleared when it unmounts, so Aelo never sees a stale selection.
  */
 export function useReportFocus(focus: Partial<ToolFocus>): void {
   const store = useContext(FocusContext);

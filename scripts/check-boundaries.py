@@ -31,7 +31,7 @@ ALLOWED = {
     "aegis-browser": {"aegis-model"},
     # Standalone out-of-band callback server; depends on no workspace crate.
     "aegis-oob": set(),
-    # Kiro's model client: pure request building and parsing, no I/O. The
+    # Aelo's model client: pure request building and parsing, no I/O. The
     # engine gives it a transport that goes through aegis-net.
     "aegis-ai": {"aegis-model"},
     # The redaction boundary (ADR-0042): pure text in, text out, no I/O.

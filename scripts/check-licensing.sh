@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The Aegis Authors
 # SPDX-License-Identifier: Apache-2.0
 # Licensing check (ADR-0040; docs/legal/LICENSING.md). Aegis is Apache-2.0
-# with its name and Kiro artwork kept as brand assets: the licence files must
+# with its name and Aelo artwork kept as brand assets: the licence files must
 # say so, every manifest names Apache-2.0, and every first-party source file
 # carries the two SPDX lines (the brand artwork carries the brand identifier).
 set -euo pipefail
@@ -15,7 +15,7 @@ notice="Copyright 2026 ${holder}"
 licence="Apache-2.0"
 brand="LicenseRef-Aegis-Brand"
 # Files that hold brand artwork rather than Apache-2.0 code.
-brand_files=(apps/desktop/src/kiro/mascot.ts)
+brand_files=(apps/desktop/src/aelo/mascot.ts)
 failures=0
 
 fail() {

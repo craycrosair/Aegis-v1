@@ -648,7 +648,7 @@ export function browserRemoveTrust(): Promise<BrowserStatus[]> {
   return invoke<BrowserStatus[]>("browser_remove_trust");
 }
 
-// Kiro: models, keys (kept in the desktop keyring) and the per-project chat.
+// Aelo: models, keys (kept in the desktop keyring) and the per-project chat.
 
 export function aiSettingsGet(): Promise<AiSettings> {
   return invoke<AiSettings>("ai_settings_get");
@@ -680,7 +680,7 @@ export function aiChatGet(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_get", { id });
 }
 
-/** Resolves when Kiro has answered. */
+/** Resolves when Aelo has answered. */
 export function aiChatSend(id: ProjectId, text: string, context: ChatContext | null): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_send", { id, text, context });
 }
@@ -694,7 +694,7 @@ export function aiChatWatch(id: ProjectId, revision: number): Promise<ChatView> 
   return invoke<ChatView>("ai_chat_watch", { id, revision });
 }
 
-/** One exchange exactly as Kiro and outside agents are shown it. */
+/** One exchange exactly as Aelo and outside agents are shown it. */
 export function aiPreviewExchange(id: ProjectId, exchangeId: number): Promise<string> {
   return invoke<string>("ai_preview_exchange", { id, exchange_id: exchangeId });
 }

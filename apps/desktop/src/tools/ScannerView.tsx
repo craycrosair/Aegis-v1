@@ -509,7 +509,7 @@ export function ScannerView(props: {
       )}
 
       {findings.length === 0 ? (
-        <EmptyState icon="list" kiro={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
+        <EmptyState icon="list" aelo={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
           Capture traffic in Proxy, then scan history. You can also send a single request here with
           Send to Scanner.
         </EmptyState>

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //! Project, scope, CA, proxy, Intercept, history, Repeater, browser and
-//! Kiro commands. Each is a thin call into `aegis-core`, run off
+//! Aelo commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.
 //!
 //! These exist only on the UI interface: the agent socket protocol has no
@@ -486,7 +486,7 @@ pub(crate) async fn browser_remove_trust(
     aegis.browser_remove_trust().await
 }
 
-// ---- Kiro ------------------------------------------------------------------
+// ---- Aelo ------------------------------------------------------------------
 
 #[tauri::command]
 pub(crate) async fn ai_settings_get(aegis: State<'_, Aegis>) -> Result<AiSettings, AegisError> {
@@ -572,7 +572,7 @@ pub(crate) async fn ai_chat_watch(
     aegis.ai_chat_watch(&id, revision).await
 }
 
-/// One exchange exactly as Kiro and outside agents are shown it.
+/// One exchange exactly as Aelo and outside agents are shown it.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_preview_exchange(
     aegis: State<'_, Aegis>,
@@ -582,7 +582,7 @@ pub(crate) async fn ai_preview_exchange(
     run(aegis, move |a| a.ai_preview_exchange(&id, exchange_id)).await
 }
 
-/// The operator's decision on one of Kiro's action cards. Approval must name
+/// The operator's decision on one of Aelo's action cards. Approval must name
 /// the digest of the content the card showed.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_action_decide(

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// How the operator likes the window: theme, density, guidance, the Kiro panel's
+// How the operator likes the window: theme, density, guidance, the Aelo panel's
 // width and, per project, which tool and sub-tab were open. UI state only. It
 // lives in this machine's web storage under one key and never holds project
 // data, scope, findings or secrets, so nothing here reaches the engine.
@@ -32,7 +32,7 @@ export interface Preferences {
   guidance: boolean;
   /** Text and controls scaled to this percentage (WCAG 1.4.4), one of TEXT_SIZES. */
   textSize: number;
-  kiroWidth: number;
+  aeloWidth: number;
   /** The tool bar's order, as tool ids; tools it does not name keep their default place. */
   toolOrder: string[];
   /** Tools left off the tool bar; still reachable from Ctrl+K. */
@@ -56,8 +56,8 @@ export function stepTextSize(size: number, step: 1 | -1): number {
   const from = i < 0 ? TEXT_SIZES.indexOf(100) : i;
   return TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, Math.max(0, from + step))] ?? 100;
 }
-export const KIRO_WIDTH_MIN = 320;
-export const KIRO_WIDTH_MAX = 720;
+export const AELO_WIDTH_MIN = 320;
+export const AELO_WIDTH_MAX = 720;
 /** How many projects keep their remembered place. The oldest is dropped first. */
 const MAX_PROJECTS = 50;
 
@@ -66,7 +66,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   density: "compact",
   guidance: true,
   textSize: 100,
-  kiroWidth: 400,
+  aeloWidth: 400,
   toolOrder: [],
   hiddenTools: [],
   railCollapsed: false,
@@ -133,7 +133,13 @@ export function rowHeightFor(density: Density): number {
 }
 
 function clampWidth(value: number): number {
-  return Math.round(Math.min(KIRO_WIDTH_MAX, Math.max(KIRO_WIDTH_MIN, value)));
+  return Math.round(Math.min(AELO_WIDTH_MAX, Math.max(AELO_WIDTH_MIN, value)));
+}
+
+function savedWidth(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? clampWidth(value)
+    : DEFAULT_PREFERENCES.aeloWidth;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -181,10 +187,8 @@ export function parsePreferences(raw: string | null): Preferences {
     density: data.density === "comfortable" ? "comfortable" : "compact",
     guidance: typeof data.guidance === "boolean" ? data.guidance : DEFAULT_PREFERENCES.guidance,
     textSize: TEXT_SIZES.includes(data.textSize as never) ? (data.textSize as number) : DEFAULT_PREFERENCES.textSize,
-    kiroWidth:
-      typeof data.kiroWidth === "number" && Number.isFinite(data.kiroWidth)
-        ? clampWidth(data.kiroWidth)
-        : DEFAULT_PREFERENCES.kiroWidth,
+    // Saved as kiroWidth before the assistant was renamed Aelo (0.12.0).
+    aeloWidth: savedWidth(data.aeloWidth ?? data.kiroWidth),
     toolOrder: idList(data.toolOrder),
     hiddenTools: idList(data.hiddenTools),
     railCollapsed: data.railCollapsed === true,
@@ -250,7 +254,7 @@ export function applyPreferences(prefs: Preferences = current): void {
   root.dataset.theme = resolveTheme(prefs.theme);
   root.dataset.density = prefs.density;
   root.dataset.textSize = String(prefs.textSize);
-  root.style.setProperty("--kiro-panel-width", `${prefs.kiroWidth}px`);
+  root.style.setProperty("--aelo-panel-width", `${prefs.aeloWidth}px`);
 }
 
 function emit(): void {
@@ -280,7 +284,7 @@ export function setPreference<K extends Exclude<keyof Preferences, "projects" | 
   value: Preferences[K],
 ): void {
   sync();
-  const next = { ...current, [key]: key === "kiroWidth" ? clampWidth(value as number) : value };
+  const next = { ...current, [key]: key === "aeloWidth" ? clampWidth(value as number) : value };
   save(next);
 }
 

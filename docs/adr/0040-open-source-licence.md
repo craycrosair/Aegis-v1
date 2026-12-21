@@ -1,5 +1,7 @@
 # ADR-0040: Aegis is open source under Apache-2.0
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Status: **Accepted** (20 December 2026). Supersedes [ADR-0031](0031-d14-aegis-licence.md)
 (D14, proprietary) and [ADR-0034](0034-d17-plugin-sdk-licence.md) (D17, plugin SDK licence).
 

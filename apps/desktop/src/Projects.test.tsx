@@ -723,8 +723,8 @@ describe("Projects and Scope UI", () => {
     await act(async () => {
       fireEvent.keyDown(window, { key: "l", ctrlKey: true });
     });
-    await screen.findByRole("separator", { name: "Kiro panel width" });
-    audit("Kiro panel");
+    await screen.findByRole("separator", { name: "Aelo panel width" });
+    audit("Aelo panel");
     expect([...new Set(problems)]).toEqual([]);
     // The walk reached the sub-tabs, not only the tools.
     expect(visited).toEqual(expect.arrayContaining(["target / Scope", "proxy / HTTP history", "proxy / Proxy settings"]));

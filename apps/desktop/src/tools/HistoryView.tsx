@@ -33,7 +33,7 @@ import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
-import { useReportFocus } from "../kiro/context";
+import { useReportFocus } from "../aelo/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
 import { TrafficTransfer } from "./TrafficTransfer";
@@ -102,7 +102,7 @@ export const SOURCE_WORDS: Record<HistorySource, string> = {
   scanner: "Scanner",
   sequencer: "Sequencer",
   crawler: "Crawl",
-  operation: "Kiro",
+  operation: "Aelo",
   import: "Import",
 };
 
@@ -1140,7 +1140,7 @@ export function HistoryView(props: {
                   loading ? undefined : (
                     <EmptyState
                       icon="history"
-                      kiro={filtered ? undefined : "curious"}
+                      aelo={filtered ? undefined : "curious"}
                       title={filtered ? "Nothing matches" : "No traffic yet"}
                       actions={filtered ? undefined : props.emptyActions}
                     >

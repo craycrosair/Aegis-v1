@@ -583,7 +583,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
           {callbacks.length === 0 ? (
             <EmptyState
               icon="callback"
-              kiro={on ? "curious" : undefined}
+              aelo={on ? "curious" : undefined}
               title={on ? "No callbacks yet" : "The client is off"}
               level={3}
             >

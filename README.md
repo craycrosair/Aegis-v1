@@ -10,7 +10,7 @@ under human approval.
 > testing, Session handling (cookie jar, login macros, rules), Intruder,
 > passive/active Scanner, Collaborator (out-of-band callbacks with `aegis-oob`),
 > Crawl, Sequencer, Organizer, HAR/Burp XML interop, encrypted project archives,
-> and Kiro / MCP (`aegis_status` & contract v1) are implemented.
+> and Aelo / MCP (`aegis_status` & contract v1) are implemented.
 > Full Kali operator acceptance (A1 / R-xx) and native `aegis-desktop` packaging
 > remain pending.
 
@@ -48,7 +48,7 @@ Aegis is open source under the [Apache License 2.0](LICENSE): use it, study
 it, change it and share it, at work or at home, with the patent grant the
 licence carries. See [NOTICE](NOTICE).
 
-The Aegis name and the Kiro mascot artwork are the project's brand assets and
+The Aegis name and the Aelo mascot artwork are the project's brand assets and
 are not covered by the Apache licence. [BRAND.md](BRAND.md) says how to use
 them, and what to change if you ship your own build.
 

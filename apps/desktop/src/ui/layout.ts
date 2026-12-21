@@ -20,7 +20,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 /**
  * Where the layout changes, in CSS pixels. @media rules read them as window
  * widths (the shell: rail and top bar); @container rules read the same
- * numbers as widths of the content area, so a tool reflows when Kiro's panel
+ * numbers as widths of the content area, so a tool reflows when Aelo's panel
  * opens beside it:
  * - below `compact`: one column, every split stacked;
  * - from `compact`: the rail shows icons only and splits may stand side by side;

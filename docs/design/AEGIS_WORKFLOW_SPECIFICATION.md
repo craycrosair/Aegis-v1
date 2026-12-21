@@ -77,7 +77,7 @@ Start: project open, scanner findings exist, on any tool.
 
 Same path as W3. 0.10.0 shows title, severity, confidence, location, explanation, evidence
 text and remediation; the exchange itself needs W3's search. Target adds the request and
-response inline, with Send to Repeater to confirm by hand, and Kiro can be asked about it with
+response inline, with Send to Repeater to confirm by hand, and Aelo can be asked about it with
 "Include what is open".
 
 ## W5. Export a report
@@ -111,7 +111,7 @@ or Settings, General (2 clicks and a choice).
 nothing happen. Target: an error toast that names the tool and the engine's message, and the
 view does not switch. Counted as a correctness fix, not a speed one.
 
-## W9. Ask Kiro about the selected request
+## W9. Ask Aelo about the selected request
 
 0.10.0: Ctrl+L, type, Enter (3), with "Include what is open" ticked by default. Target: same;
 the panel keeps its width across sessions and can be resized from the keyboard.

@@ -125,7 +125,7 @@ await test("settings: sections, search, validation, save, keyboard, no overflow"
   await nav.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: /^Settings/ }).waitFor();
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  const names = ["General", "Kiro models", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"];
+  const names = ["General", "Aelo models", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"];
   let i = 0;
   for (const n of names) {
     await sections.getByRole("button", { name: n, exact: true }).click();
@@ -159,7 +159,7 @@ await test("settings: sections, search, validation, save, keyboard, no overflow"
   // Arrow keys move between sections.
   await sections.getByRole("button", { name: "General", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Kiro models");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Aelo models");
   const ring = await page.evaluate(() => {
     const cs = getComputedStyle(document.activeElement);
     return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) };
@@ -253,23 +253,23 @@ await test("keyboard: palette opens and navigates", async () => {
   await ctx.close();
 });
 
-await test("Kiro: closed until Ctrl+L or the button, closes with Esc, no layout overflow", async () => {
+await test("Aelo: closed until Ctrl+L or the button, closes with Esc, no layout overflow", async () => {
   const { ctx, page, errors } = await session("project");
-  const panel = page.getByRole("complementary", { name: "Kiro" });
+  const panel = page.getByRole("complementary", { name: "Aelo" });
   assert.equal(await panel.count(), 0, "panel starts closed");
   await page.keyboard.press("Control+l");
   await panel.waitFor();
   await page.getByText("Add a model").waitFor();
-  await noOverflow(page, "kiro open");
-  await allNamed(page, "kiro open");
-  await shot(page, "16-kiro-panel");
-  await page.getByLabel("Message Kiro").press("Escape");
+  await noOverflow(page, "aelo open");
+  await allNamed(page, "aelo open");
+  await shot(page, "16-aelo-panel");
+  await page.getByLabel("Message Aelo").press("Escape");
   await panel.waitFor({ state: "detached" });
-  await page.getByRole("button", { name: /^Kiro/ }).click();
+  await page.getByRole("button", { name: /^Aelo/ }).click();
   await panel.waitFor();
   await page.getByRole("button", { name: "Models and access" }).click();
   await page.getByRole("switch", { name: "Allow cloud models" }).waitFor();
-  await shot(page, "17-kiro-options");
+  await shot(page, "17-aelo-options");
   assert.deepEqual(errors, [], errors.join(" | "));
   await ctx.close();
 });
@@ -289,7 +289,7 @@ await test("only known commands were called and nothing left localhost", async (
     await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: n, exact: true }).click();
   }
   await page.keyboard.press("Control+l");
-  await page.getByRole("complementary", { name: "Kiro" }).waitFor();
+  await page.getByRole("complementary", { name: "Aelo" }).waitFor();
   const calls = await page.evaluate(() => window.__calls);
   for (const c of calls) assert.ok(KNOWN_COMMANDS.has(c), `unexpected command ${c}`);
   assert.deepEqual(outbound, [], "outbound requests");

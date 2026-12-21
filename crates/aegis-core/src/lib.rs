@@ -107,7 +107,7 @@ struct Inner {
     /// Bounds the history writes running on the blocking pool at once.
     record_slots: Arc<Semaphore>,
     browsers: Browsers,
-    /// Kiro: model settings and the chat of each project.
+    /// Aelo: model settings and the chat of each project.
     ai: ai::AiState,
     /// A running Intruder attack's cancel handle, per project.
     intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,

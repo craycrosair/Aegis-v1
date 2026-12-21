@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { KiroMascot } from "../kiro/KiroMascot";
-import type { KiroMood } from "../kiro/mascot";
+import { AeloMascot } from "../aelo/AeloMascot";
+import type { AeloMood } from "../aelo/mascot";
 import { Icon, type IconName } from "./Icon";
 import { BREAKPOINTS, useElementWidth } from "./layout";
 import { rememberSplit, usePreferences } from "./preferences";
@@ -34,17 +34,17 @@ export function EmptyState(props: {
   /** Heading level; pick the one that follows the heading above it. */
   level?: 2 | 3;
   /**
-   * Kiro in place of the icon, for the few screens that wait on the world
+   * Aelo in place of the icon, for the few screens that wait on the world
    * (traffic, findings) rather than on a form the operator fills in.
    */
-  kiro?: KiroMood;
+  aelo?: AeloMood;
 }) {
   const Heading = props.level === 2 ? "h2" : "h3";
   return (
     <div className="empty">
-      {props.kiro !== undefined ? (
-        <div className="empty-kiro">
-          <KiroMascot mood={props.kiro} size={56} />
+      {props.aelo !== undefined ? (
+        <div className="empty-aelo">
+          <AeloMascot mood={props.aelo} size={56} />
         </div>
       ) : (
         <div className="empty-mark">

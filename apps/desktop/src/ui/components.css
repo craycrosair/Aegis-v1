@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 The Aegis Authors */
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Shared components added by the design system: menus, toasts, the shortcut
-   sheet, severity chips and the Kiro panel's resize handle. Tokens only. */
+   sheet, severity chips and the Aelo panel's resize handle. Tokens only. */
 
 /* ---------- Menu button ---------- */
 .menu-wrap {
@@ -161,8 +161,8 @@
 .sev-chip.sev-medium { background: var(--sev-medium-bg); }
 .sev-chip.sev-low { background: var(--sev-low-bg); }
 
-/* ---------- Kiro panel resize handle ---------- */
-.kiro-resize {
+/* ---------- Aelo panel resize handle ---------- */
+.aelo-resize {
   background: transparent;
   border: 0;
   cursor: col-resize;
@@ -173,8 +173,8 @@
   z-index: 5;
 }
 
-.kiro-resize:hover,
-.kiro-resize:focus-visible {
+.aelo-resize:hover,
+.aelo-resize:focus-visible {
   background: var(--accent-dim);
   outline: none;
 }
@@ -194,7 +194,7 @@
 
   .toast { border: 1px solid CanvasText; }
   .sev-chip { border: 1px solid CanvasText; }
-  .kiro-resize:focus-visible { outline: 2px solid Highlight; }
+  .aelo-resize:focus-visible { outline: 2px solid Highlight; }
 }
 
 /* ---------- Command palette sections ---------- */
@@ -227,10 +227,10 @@
 
 .palette li.palette-empty { padding: var(--space-3); }
 
-/* ---------- Kiro dock: resize handle and panel ---------- */
-.kiro-dock {
+/* ---------- Aelo dock: resize handle and panel ---------- */
+.aelo-dock {
   display: flex;
-  grid-area: kiro;
+  grid-area: aelo;
   min-height: 0;
 }
 
@@ -376,7 +376,7 @@
 /* ---------- Transitions ----------
    Short entrances only, so a change of screen or state reads as one motion
    rather than a jump: the workspace after the start screen, each tool as it is
-   shown (kept-mounted tools replay it when unhidden), the Kiro panel, a first
+   shown (kept-mounted tools replay it when unhidden), the Aelo panel, a first
    result replacing an empty state, and notices. All of it is off under reduced
    motion, where the motion tokens are zero. */
 @keyframes aegis-enter {
@@ -409,7 +409,7 @@
   animation: aegis-enter var(--motion-enter) var(--ease);
 }
 
-.kiro-dock {
+.aelo-dock {
   animation: aegis-slide-in var(--motion-enter) var(--ease);
 }
 
@@ -420,7 +420,7 @@
   .empty,
   .engagement-card,
   .toast,
-  .kiro-dock {
+  .aelo-dock {
     animation: none;
   }
 }

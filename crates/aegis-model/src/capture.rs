@@ -357,7 +357,7 @@ pub struct RepeaterResult {
 }
 
 /// One environment variable. A secret value is masked in the editor until the
-/// operator reveals it, and is never given to Kiro.
+/// operator reveals it, and is never given to Aelo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct EnvVariable {

@@ -106,7 +106,7 @@ const nav = (p, name) => p.getByRole("navigation", { name: "Tools" }).getByRole(
   // Every settings section.
   await nav(page, "Settings");
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  for (const n of ["General", "Kiro models", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"]) {
+  for (const n of ["General", "Aelo models", "Project", "Request limits", "Scope", "Security and privacy", "Integrations", "Data and storage", "Advanced", "About"]) {
     await sections.getByRole("button", { name: n, exact: true }).click();
     await audit(page, `settings-${n.toLowerCase().replace(/[^a-z]+/g, "-")}`);
   }
@@ -124,12 +124,12 @@ const nav = (p, name) => p.getByRole("navigation", { name: "Tools" }).getByRole(
     await page.getByRole("tab", { name: t }).click();
     await audit(page, `proxy-${t.toLowerCase().replace(/[^a-z]+/g, "-")}`);
   }
-  // Kiro panel: chat, then models and access.
+  // Aelo panel: chat, then models and access.
   await page.keyboard.press("Control+l");
-  await page.getByRole("complementary", { name: "Kiro" }).waitFor();
-  await audit(page, "kiro-chat");
+  await page.getByRole("complementary", { name: "Aelo" }).waitFor();
+  await audit(page, "aelo-chat");
   await page.getByRole("button", { name: "Models and access" }).click();
-  await audit(page, "kiro-options");
+  await audit(page, "aelo-options");
   await ctx.close();
 }
 

@@ -8,7 +8,7 @@ import { useEffect, useRef } from "react";
 
 export type ShortcutId =
   | "palette"
-  | "kiro"
+  | "aelo"
   | "tool"
   | "settings"
   | "back"
@@ -34,7 +34,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "tool", keys: ["Ctrl 1", "…", "Ctrl 9"], label: "Go to the tool in that place on the tool bar", group: "Navigation" },
   { id: "settings", keys: ["Ctrl ,"], label: "Open Settings", group: "Navigation" },
   { id: "back", keys: ["Alt ←"], label: "Go back to the previous tool", group: "Navigation" },
-  { id: "kiro", keys: ["Ctrl L"], label: "Open or close Kiro", group: "Panels", inFields: true },
+  { id: "aelo", keys: ["Ctrl L"], label: "Open or close Aelo", group: "Panels", inFields: true },
   { id: "close", keys: ["Esc"], label: "Close the open dialog, menu or panel", group: "Panels", inFields: true },
   { id: "run", keys: ["Ctrl Enter"], label: "Run the open tool's main action: send, forward, start, save or apply (Repeater, Intercept, Intruder, Crawl, Sequencer, WebSocket replay, Match and replace, Organizer, Decoder)", group: "Tools", inFields: true },
   { id: "change", keys: ["N", "P"], label: "Next or previous change, with the Comparer differences focused", group: "Tools" },
@@ -61,7 +61,7 @@ export function isTextField(target: EventTarget | null): boolean {
 }
 
 export type ShortcutAction =
-  | { id: "palette" | "kiro" | "settings" | "back" | "sheet" | "quit" | "bigger" | "smaller" | "actualSize" }
+  | { id: "palette" | "aelo" | "settings" | "back" | "sheet" | "quit" | "bigger" | "smaller" | "actualSize" }
   | { id: "tool"; index: number };
 
 /** Maps a key press to a shortcut, or null when it is not one. */
@@ -82,7 +82,7 @@ export function matchShortcut(event: {
   if (!mod || event.altKey) return null;
   const key = event.key.toLowerCase();
   if (!event.shiftKey && key === "k") return { id: "palette" };
-  if (!event.shiftKey && key === "l") return { id: "kiro" };
+  if (!event.shiftKey && key === "l") return { id: "aelo" };
   if (!event.shiftKey && key === "q") return { id: "quit" };
   if (key === "/" || key === "?") return { id: "sheet" };
   // Text size, as in a browser; Ctrl + is Ctrl Shift = on many layouts.

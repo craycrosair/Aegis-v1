@@ -2,6 +2,6 @@
 import type { AiModel } from "./AiModel";
 
 /**
- * Every model and which one Kiro uses.
+ * Every model and which one Aelo uses.
  */
 export type AiSettings = { models: Array<AiModel>, active: string | null, };

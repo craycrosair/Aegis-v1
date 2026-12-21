@@ -163,15 +163,15 @@ await test("settings: choosing a section moves focus to its heading; search and 
   // Arrow keys only move between section buttons.
   await sections.getByRole("button", { name: "General", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert.match(await active(page), /Kiro models/, "ArrowDown moves to the next section button");
+  assert.match(await active(page), /Aelo models/, "ArrowDown moves to the next section button");
   assert.equal(await page.getByRole("heading", { level: 2 }).first().innerText(), "Request limits", "arrows do not select");
   // Enter selects and moves focus to the new section's heading.
   await page.keyboard.press("Enter");
-  assert.match(await active(page), /^h2.*Kiro models/, `focus on the Kiro models heading, got ${await active(page)}`);
+  assert.match(await active(page), /^h2.*Aelo models/, `focus on the Aelo models heading, got ${await active(page)}`);
   assert.equal(await page.locator("h2:focus").count(), 1);
   // From the heading, Shift+Tab returns to the section list so keyboard navigation continues.
   await page.keyboard.press("Shift+Tab");
-  assert.match(await active(page), /button\|.*Kiro models/, `Shift+Tab goes back to the list, got ${await active(page)}`);
+  assert.match(await active(page), /button\|.*Aelo models/, `Shift+Tab goes back to the list, got ${await active(page)}`);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   assert.match(await active(page), /^h2.*Project/);
@@ -236,11 +236,11 @@ await test("command palette: named, Escape closes, focus returns to the opener",
   await dlg.waitFor({ state: "detached" });
   assert.match(await active(page), /Go to/, `focus restored to the opener, got ${await active(page)}`);
   // Opened with the shortcut from elsewhere: focus returns to where it was.
-  await page.locator(".kiro-toggle").focus();
+  await page.locator(".aelo-toggle").focus();
   await page.keyboard.press("Control+k");
   await dlg.waitFor();
   await page.keyboard.press("Escape");
-  assert.match(await active(page), /Kiro/, `focus restored to previous element, got ${await active(page)}`);
+  assert.match(await active(page), /Aelo/, `focus restored to previous element, got ${await active(page)}`);
   // Picking a destination closes the dialog and moves focus to the new page, not back to the opener.
   await page.keyboard.press("Control+k");
   await dlg.waitFor();
@@ -427,11 +427,11 @@ await test("forced colours: current and pressed states differ from their neighbo
   const other = await fcSel(page, ".tool-tab:not([aria-current]):not(:disabled)");
   assert.notEqual(cur.bg, other.bg, "current tool tab has a different fill");
   assert.notEqual(cur.fg, cur.bg, "current tool tab text contrasts with its fill");
-  const off = await fcSel(page, '.kiro-toggle[aria-pressed="false"]');
+  const off = await fcSel(page, '.aelo-toggle[aria-pressed="false"]');
   await page.keyboard.press("Control+l");
-  await page.getByRole("complementary", { name: "Kiro" }).waitFor();
-  const on = await fcSel(page, '.kiro-toggle[aria-pressed="true"]');
-  assert.notEqual(on.bg, off.bg, "Kiro toggle pressed state differs");
+  await page.getByRole("complementary", { name: "Aelo" }).waitFor();
+  const on = await fcSel(page, '.aelo-toggle[aria-pressed="true"]');
+  assert.notEqual(on.bg, off.bg, "Aelo toggle pressed state differs");
   await shot(page, "05-forced-colours-dashboard");
   await ctx.close();
 });
@@ -454,7 +454,7 @@ await test("forced colours: settings, scope, wizard, palette and focus remain di
   await shot(page, "10-forced-colours-palette");
   await page.keyboard.press("Escape");
   await nav(page, "Dashboard");
-  await page.locator(".kiro-toggle").focus();
+  await page.locator(".aelo-toggle").focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   const f = await page.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 2; });

@@ -1,5 +1,7 @@
 # ADR-0036: Kiro's model endpoints (D10, D18)
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Status: **Accepted**: decided in the build of 14 December 2026 under the owner's instruction
 to make the product and design calls ("don't ask me anything I just want the production
 working app").

@@ -306,7 +306,7 @@ export function SiteMapView(props: {
 
   if (map.entries.length === 0) {
     return (
-      <EmptyState icon="target" kiro="curious" title="Nothing seen yet">
+      <EmptyState icon="target" aelo="curious" title="Nothing seen yet">
         The site map fills in as traffic goes through the proxy, Repeater and the other tools. Start the proxy and
         browse the target, then refresh.
         <button type="button" className="btn btn-sm sitemap-refresh" onClick={load}>

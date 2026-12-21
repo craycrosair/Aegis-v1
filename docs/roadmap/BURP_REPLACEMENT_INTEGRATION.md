@@ -40,7 +40,7 @@ Status words:
 | 18 | Request smuggling tooling | Missing | none | Out of 1.0 |
 | 19 | Extensions | Missing | No runtime; `wasmtime` not a dependency | Decided in ADR-0039 (Accepted) |
 | 20 | Headless engine daemon / CLI | Missing | The engine lives in the Tauri process (`apps/desktop/src-tauri`); `aegis-ipc` is the agent socket only | none |
-| 21 | MCP and AI | Implemented | `crates/aegis-mcp`, `crates/aegis-ai`, Kiro panel (`apps/desktop/src/kiro`) | none |
+| 21 | MCP and AI | Implemented | `crates/aegis-mcp`, `crates/aegis-ai`, Aelo panel (`apps/desktop/src/aelo`) | none |
 | 22 | Burp data interop, HAR, upstream proxy | Partial | HAR 1.2 and Burp saved-items XML import and export, and Burp issues XML export, built in B5 (`crates/aegis-core/src/interop.rs`). No upstream proxy in `aegis-net` (B4) | `crates/aegis-core/tests/interop.rs` |
 | 23 | Reporting | Partial | `core/src/report.rs`: HTML and XML (own schema). No Burp issues XML schema, no Markdown/DOCX, no CVSS | none |
 | 24 | Project lifecycle | Partial | One SQLite database per project (`store/src/project_db.rs`). Encrypted project archives (B6, ADR-0041): save any open project as one `.aegis-project` file (Argon2id + XChaCha20-Poly1305 stream, passphrase of 12 or more characters) and add one back as a new project after integrity, schema-identity and foreign-key checks; wrong passphrase, damage, cuts and added bytes create nothing. Not built yet: temporary project, start-up configuration file | `crates/aegis-ca/src/archive.rs` tests; `crates/aegis-store/tests/archive.rs`; `crates/aegis-core/tests/live.rs` `a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_closed`; `ProjectArchive.test.tsx` |
