@@ -20,6 +20,7 @@ import type { UpstreamSettings } from "./bindings/UpstreamSettings";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
+import type { ActiveScanProgress } from "./bindings/ActiveScanProgress";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -54,6 +55,7 @@ import type { ImportPreview } from "./bindings/ImportPreview";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
+import type { AiFilledSecret } from "./bindings/AiFilledSecret";
 import type { BridgeStatus } from "./bindings/BridgeStatus";
 import type { Project } from "./bindings/Project";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
@@ -373,6 +375,14 @@ export function scanActive(
  */
 export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
+}
+
+/**
+ * How far this project's running active scan has got, counted by the engine,
+ * or null when none is running.
+ */
+export function scanProgress(id: ProjectId): Promise<ActiveScanProgress | null> {
+  return invoke<ActiveScanProgress | null>("scan_progress", { id });
 }
 
 /**
@@ -740,6 +750,11 @@ export function aiChatSend(id: ProjectId, text: string, context: ChatContext | n
 
 export function aiChatClear(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_clear", { id });
+}
+
+/** The hidden values a Repeater send of `tab` would fill in, never the values. */
+export function aiReferencesDescribe(id: ProjectId, tab: RepeaterTabView): Promise<AiFilledSecret[]> {
+  return invoke<AiFilledSecret[]>("ai_references_describe", { id, tab });
 }
 
 /** Resolves when the chat changes after `revision`, or after about 25 seconds. */

@@ -310,6 +310,16 @@ pub fn insertion_points_for(request: &[u8], which: &ScanInsertionPoints) -> Vec<
     let mut points = Vec::new();
     let head_end = body_start(request).unwrap_or(request.len());
     let head = &request[..head_end];
+    // A body sent in chunks carries each chunk's size: a payload of another
+    // length would leave the sizes wrong and the request malformed, so such a
+    // body offers no points at all, whatever its type.
+    let body_start = |request: &[u8]| {
+        if is_chunked(head) {
+            None
+        } else {
+            body_start(request)
+        }
+    };
     if which.params {
         if let Some((start, end)) = target_span(request)
             && let Some(q) = request[start..end].iter().position(|&b| b == b'?')
@@ -634,6 +644,72 @@ impl JsonWalk<'_, '_> {
     }
 }
 
+/// True when the request's body is sent with a transfer coding (chunked):
+/// any `Transfer-Encoding` other than `identity`.
+fn is_chunked(head: &[u8]) -> bool {
+    head_lines(head).into_iter().any(|(_, line)| {
+        header_value_at(line).is_some_and(|(name, at)| {
+            name.eq_ignore_ascii_case("transfer-encoding")
+                && !String::from_utf8_lossy(&line[at..])
+                    .trim()
+                    .eq_ignore_ascii_case("identity")
+        })
+    })
+}
+
+/// The parameters of a `Content-Disposition` value, each name lower-cased,
+/// with quoted values unquoted (a `;` inside quotes is part of the value).
+fn disposition_params(value: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = value;
+    // Skip the disposition type (form-data).
+    match rest.find(';') {
+        Some(at) => rest = &rest[at + 1..],
+        None => return out,
+    }
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return out;
+        }
+        let Some(eq) = rest.find('=') else {
+            return out;
+        };
+        let name = rest[..eq].trim().to_ascii_lowercase();
+        rest = rest[eq + 1..].trim_start();
+        let mut value = String::new();
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let mut chars = quoted.char_indices();
+            let mut end = None;
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '\\' => {
+                        if let Some((_, next)) = chars.next() {
+                            value.push(next);
+                        }
+                    }
+                    '"' => {
+                        end = Some(i + 1);
+                        break;
+                    }
+                    c => value.push(c),
+                }
+            }
+            let Some(end) = end else {
+                return out;
+            };
+            rest = &quoted[end..];
+            rest = rest.trim_start();
+            rest = rest.strip_prefix(';').unwrap_or(rest);
+        } else {
+            let end = rest.find(';').unwrap_or(rest.len());
+            value.push_str(rest[..end].trim());
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
+        out.push((name, value));
+    }
+}
+
 /// The boundary of a `multipart/form-data` content type, if it is one.
 fn multipart_boundary(content_type: &str) -> Option<String> {
     if !content_type
@@ -704,17 +780,17 @@ fn multipart_points(base: usize, body: &[u8], boundary: &str, points: &mut Vec<P
                     .then(|| v.to_owned())
             });
             if let Some(disposition) = disposition {
-                let param = |name: &str| {
-                    disposition.split(';').skip(1).find_map(|p| {
-                        let (k, v) = p.split_once('=')?;
-                        k.trim()
-                            .eq_ignore_ascii_case(name)
-                            .then(|| v.trim().trim_matches('"').to_owned())
-                    })
-                };
-                if param("filename").is_none()
-                    && let Some(name) = param("name").filter(|n| !n.is_empty())
-                {
+                let params = disposition_params(&disposition);
+                // A part with any file name (plain or RFC 5987 `filename*`)
+                // is an upload: its bytes are never a point.
+                let file = params
+                    .iter()
+                    .any(|(k, _)| k == "filename" || k == "filename*");
+                let name = params
+                    .iter()
+                    .find(|(k, v)| k == "name" && !v.is_empty())
+                    .map(|(_, v)| v.clone());
+                if !file && let Some(name) = name {
                     points.push(Point {
                         name,
                         location: Where::Multipart,
@@ -818,7 +894,10 @@ fn xml_points(base: usize, body: &[u8], points: &mut Vec<Point>) {
                 let Some(end) = tag[q + 1..].find(char::from(quote)).map(|p| q + 1 + p) else {
                     return;
                 };
-                if !attr.is_empty() {
+                // A namespace declaration names a namespace, not a value the
+                // application reads: changing it only breaks the document.
+                let namespace = attr == "xmlns" || attr.starts_with("xmlns:");
+                if !attr.is_empty() && !namespace {
                     // The tag text starts one byte after `at`, past the '<'.
                     found.push((format!("{path}/@{attr}"), at + 1 + q + 1, at + 1 + end));
                 }
@@ -2082,5 +2161,68 @@ Content-Type: image/png\r\n\r\nPNGDATA\r\n\
             )
             .is_none()
         );
+    }
+
+    /// Review S-2: a chunked body offers no points, whatever its type, since
+    /// a payload of another length would leave the chunk sizes wrong.
+    #[test]
+    fn a_chunked_body_offers_no_points() {
+        let multipart = b"POST /up HTTP/1.1\r\nHost: lab.test\r\n\
+Content-Type: multipart/form-data; boundary=XyZ\r\nTransfer-Encoding: chunked\r\n\r\n\
+3a\r\n--XyZ\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nv\r\n--XyZ--\r\n\r\n0\r\n\r\n";
+        let form = b"POST /f HTTP/1.1\r\nHost: lab.test\r\n\
+Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: Chunked\r\n\r\n\
+3\r\na=1\r\n0\r\n\r\n";
+        for req in [&multipart[..], &form[..]] {
+            let points = insertion_points_for(req, &all());
+            assert!(
+                !points
+                    .iter()
+                    .any(|p| matches!(p.location, Where::Body | Where::Multipart)),
+                "{points:?}"
+            );
+        }
+        // Query and header points of the same request are still offered.
+        let req = b"POST /f?q=1 HTTP/1.1\r\nHost: lab.test\r\n\
+Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n\r\n\
+3\r\na=1\r\n0\r\n\r\n";
+        assert!(
+            insertion_points_for(req, &all())
+                .iter()
+                .any(|p| p.location == Where::Query)
+        );
+    }
+
+    /// Review S-3: an RFC 5987 file name marks an upload; a quoted name may
+    /// hold a `;`.
+    #[test]
+    fn multipart_file_names_in_any_form_and_quoted_names_are_read_right() {
+        let req = b"POST /up HTTP/1.1\r\nHost: lab.test\r\n\
+Content-Type: multipart/form-data; boundary=XyZ\r\n\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"pic\"; filename*=UTF-8''a%20b.png\r\n\r\nPNG\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"a;b\"\r\n\r\nv1\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"q\\\"x\"\r\n\r\nv2\r\n\
+--XyZ--\r\n";
+        let names: Vec<_> = insertion_points_for(req, &all())
+            .into_iter()
+            .filter(|p| p.location == Where::Multipart)
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["a;b", "q\"x"]);
+    }
+
+    /// Review S-4: namespace declarations are not points.
+    #[test]
+    fn xml_namespace_declarations_are_not_points() {
+        let req =
+            b"POST /x HTTP/1.1\r\nHost: lab.test\r\nContent-Type: application/soap+xml\r\n\r\n\
+<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns=\"urn:a\" id=\"7\">\
+<s:Body>v</s:Body></s:Envelope>";
+        let names: Vec<_> = insertion_points_for(req, &all())
+            .into_iter()
+            .filter(|p| p.location == Where::Xml)
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["/s:Envelope/@id", "/s:Envelope/s:Body"]);
     }
 }

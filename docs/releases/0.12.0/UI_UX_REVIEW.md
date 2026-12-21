@@ -93,12 +93,90 @@ What changed in this round, by screen. "Seen" means checked in the real window.
 | Check | How | Result |
 |---|---|---|
 | Contrast, WCAG 1.4.3 and 1.4.11 | `contrast.test.ts`, both themes | Pass |
-| Keyboard, every screen | `test/keyboardAudit.ts` via `Projects.test.tsx` on every tool and sub-tab; splitters, column chooser and editor have their own keyboard tests | Pass |
+| Keyboard, every screen | `test/keyboardAudit.ts` via `Projects.test.tsx` on every tool and sub-tab; splitters, column chooser and editor have their own keyboard tests; a keyboard-only pass in the window (below) | Pass, after the fixes below |
 | Text resize to 200%, WCAG 1.4.4 | Text size setting and Ctrl +, Ctrl -, Ctrl 0, as the WebView's page zoom (`window_zoom`); real window at 200% | Pass in the window; the layout reflows to the narrow arrangement |
 | Reduced motion | Entrances are off under `prefers-reduced-motion`; nothing loops any more | Pass (by rule; not seen with the setting on) |
 | Forced colours | Rules in `styles.css` and `ui/components.css` for selected and current states. Tried under Xvfb with `GTK_THEME=HighContrast`: WebKitGTK did not enter forced-colours mode (the current tool kept the theme's colours, not the system Highlight) | Not verified: needs a desktop where WebKitGTK reports `forced-colors: active` |
 | Day theme | `contrast.test.ts`; every screenshot retaken in Day (`ui-review/day/`) | Pass; same layout as Night |
 | Screen reader | | Not verified: an Orca pass is an owner-machine item |
+
+## Keyboard-only pass
+
+Done in the real window (1280x720, Night, the "UI review" project with 240 exchanges), with
+the keyboard only: Tab and Shift+Tab through the start screen, the shell (top bar, rail,
+status bar) and every top-level tab, plus the four Proxy sub-tabs, all eleven Settings
+sections, the Aelo panel, the command palette, the History row menu (Shift+F10) and the
+History filters. A temporary probe (not committed) printed the focused element at each step,
+so order and reachability were read rather than guessed; the screenshots showed the ring.
+
+What holds:
+
+- **Order:** top bar, then the rail, then the work area, in reading order on every tab; toolbars
+  read left to right and Shift+Tab walks them back.
+- **Groups move by arrow keys with one tab stop:** the rail, every tab strip, the Settings
+  sections, the request and response tabs, menus, and every table built on `DataTable` or
+  `VirtualTable`. The rail and the Settings sections move focus with the arrows and open with
+  Enter.
+- **No traps:** every editor and text area lets Tab out (Intruder, Sequencer, Comparer, Decoder,
+  Match and replace, Aelo). The only "extra" stop is WebKitGTK's own: after the last control,
+  Tab leaves the web view once before coming back to the top bar.
+- **Return of focus:** Escape on the command palette and on the row menu puts focus back where it
+  was; leaving the archive import puts it back on Import archive.
+- **Every action reachable:** each control a screen shows was reached by Tab or by the arrows in
+  its group. The file pickers of Import traffic and Import archive are the desktop's own.
+
+Fixed in this pass:
+
+| Screen | What the keyboard met | Fix |
+|---|---|---|
+| Every filled primary button | The focus ring is the accent colour and sat inside the button, so on the accent fill it could not be seen (start screen Continue, Create certificate, Scan history) | The ring on a primary button is drawn in the button's own text colour, set 4 px in so a band of fill frames it (`styles.css`) |
+| Every ticked checkbox and radio | Same cause: an accent ring inside an accent box | The ring is drawn 2 px outside small native controls |
+| Menus | A focused menu item was only a faint fill on a raised surface | A 2 px accent edge on the focused item (`ui/components.css`) |
+| Aelo panel edge | The width handle's focus fill was the faint accent | It takes the focus colour |
+| Target, site map tree | Every node was two tab stops (its arrow and its name); with the tree open that is hundreds of stops | An ARIA tree with one tab stop: Up and Down move, Right opens a branch or goes into it, Left closes it or goes to its parent, Enter selects; the ring sits on the row |
+| Target, endpoint list | Every row was its own button: up to 500 tab stops before the detail | The list is a `DataTable`: one stop, the arrows move the selection and show that endpoint's latest exchange, as in HTTP history. The URL column now takes the width the others leave |
+| Aelo, Ctrl+L from inside | Closing the panel from its own text box left focus on nothing | Focus goes to the work area, as the panel's close button already did |
+
+Tests: `tools.test.tsx` ("walks the tree and the endpoints with one tab stop each", which also
+runs the keyboard audit) and `App.test.tsx` (Aelo closed from inside).
+
+Seen and left as they are:
+
+- The Settings tool bar list is three stops a tool (show, up, down): 54 for 18 tools. It is a
+  short, finite editor, and each button names its tool.
+- Opening History's filters keeps focus on Filters; the fields follow the rest of the tool bar,
+  which is also where they sit on screen.
+
+## Empty, loading and error states
+
+Every top-level tab was opened in a new project with nothing in scope, no traffic and the proxy
+off (1280x720, Night), and the loading and error texts were read in the code. Each empty screen
+says what is missing, why, and the next step, and none shows an example value: the few
+placeholders are formats ("404 or 4xx", "https://") or say what a blank field does.
+
+Fixed:
+
+| Screen | What it said | Now |
+|---|---|---|
+| HTTP history, empty | "Exchanges appear here as the proxy and Repeater send them", though History lists the proxy's traffic only | "In-scope traffic appears here as it passes through the proxy." |
+| Logger, empty | The same line, though Logger lists every tool | Names every source Logger lists, each with the tool that made it |
+| Scope, empty | The heading "Nothing is in scope" repeated as the first sentence | The text says what follows from it and where to add a rule |
+| Dashboard | Said "nothing in scope" twice, in the Scope card and under Current project | Once, in the Scope card |
+| Agents | Long tool names (`aegis_search_history`) ran into their descriptions | Every label list sizes its label column to its longest label (140 px to 40%) |
+| Site map, empty | The Refresh button sat inside the sentence | It is the empty state's action |
+| Crawl, Sequencer, Intruder | Empty-state headings ended in a full stop | No full stop, like the others |
+| Intruder payload rules | The rule fields were named only by their placeholder | Each has a label ("Rule 1 match") |
+| Projects | Every other project's Open was a filled button, competing with Create | A plain button on each row |
+
+Loading and error states were read in the code rather than forced in the window: each loading
+text says what it is reading ("Loading the site map…"), and failures show the engine's own message
+(`formatError`) in a notice or a toast; the few that swallow an error say why in a comment (a
+project switch whose failure shows in the opened tool, window colour and zoom calls). The
+Collaborator panel's keyring error seen in this workspace is true here: no Secret Service runs
+under Xvfb.
+
+Found and passed to the Proxy owner: History lists the proxy's traffic only, so a file brought in
+with History's own Import traffic does not show in History afterwards; it shows in Logger.
 
 ## WebKitGTK behaviour found
 

@@ -447,25 +447,13 @@ del.diff-removed {
   white-space: nowrap;
 }
 .sitemap-count { font-size: var(--text-xs); padding-right: var(--space-1); }
-.sitemap-table-wrap { flex: 1; min-height: 0; overflow: auto; }
-.sitemap-url { max-width: 0; width: 60%; }
 .sitemap-hint { padding: var(--space-3); }
-.sitemap-refresh { margin-left: var(--space-2); }
-.link-btn {
-  background: none;
-  border: 0;
-  color: var(--accent-text);
-  cursor: pointer;
-  font: inherit;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* One tab stop for the tree: the ring goes on the row, not round the whole branch. */
+.sitemap-tree [role="treeitem"]:focus-visible { outline: none; }
+.sitemap-tree [role="treeitem"]:focus-visible > .sitemap-row {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
-.link-btn:hover { text-decoration: underline; }
-tr.selected td { background: var(--accent-dim); }
 
 /* Match and replace */
 .mr-view { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3); }

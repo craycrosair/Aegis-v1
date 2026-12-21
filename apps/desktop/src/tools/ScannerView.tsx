@@ -12,8 +12,10 @@ import {
   scanOccurrences,
   scanPassive,
   scanPause,
+  scanProgress,
   scanReportSave,
 } from "../api";
+import type { ActiveScanProgress } from "../bindings/ActiveScanProgress";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
@@ -196,6 +198,20 @@ export function activeSummary(r: ActiveScanReport): string {
   return line;
 }
 
+/** How often the window asks a running active scan how far it has got. */
+export const PROGRESS_MS = 500;
+
+/** One line of a running scan's counts, all as the engine counted them. */
+export function progressLine(p: ActiveScanProgress): string {
+  const parts = [`${p.answered} answered`];
+  if (p.refused > 0) parts.push(`${p.refused} refused by scope`);
+  if (p.failed > 0) parts.push(`${p.failed} failed`);
+  const where = p.request === 0 ? `${p.requests} requests to probe` : `Request ${p.request} of ${p.requests}`;
+  const sent = p.sent === 1 ? "1 probe sent" : `${p.sent} probes sent`;
+  const hits = p.hits === 1 ? "1 finding so far" : `${p.hits} findings so far`;
+  return `${where} · ${sent}: ${parts.join(", ")} · ${hits}`;
+}
+
 /** The exchange a finding was found in, shown beside the finding. */
 function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exchangeId: number }) {
   const [state, setState] = useState<
@@ -265,6 +281,7 @@ export function ScannerView(props: {
   // The kind of scan that last finished, so an empty list says what it means.
   const [lastScan, setLastScan] = useState<"passive" | "active" | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [progress, setProgress] = useState<ActiveScanProgress | null>(null);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [burpDismissed, setBurpDismissed] = useState(false);
@@ -323,10 +340,34 @@ export function ScannerView(props: {
         setActive(false);
         setPaused(false);
         setStopping(false);
+        setProgress(null);
       }
     },
     [props.projectId, points, tier],
   );
+
+  // While an active scan runs, ask the engine how far it has got. Asking at
+  // a fixed pace means a fast scan never floods the window.
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const ask = () => {
+      scanProgress(props.projectId).then(
+        (p) => {
+          if (!cancelled && p !== null) setProgress(p);
+        },
+        () => {
+          // A missed read leaves the last counts in place; the summary at
+          // the end is the record.
+        },
+      );
+    };
+    const timer = window.setInterval(ask, PROGRESS_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active, props.projectId]);
 
   const stopActive = useCallback(() => {
     setStopping(true);
@@ -607,13 +648,21 @@ export function ScannerView(props: {
       </div>
 
       {active && (
-        <p className="muted" role="status">
-          {stopping
-            ? "Stopping: nothing new is sent; the request in flight finishes first."
-            : paused
-              ? "Paused: nothing is sent until you resume or stop."
-              : "Active scan running. Its findings and a summary appear when it finishes."}
-        </p>
+        <div className="scanner-progress" role="status">
+          <p className="muted">
+            {stopping
+              ? "Stopping: nothing new is sent; the request in flight finishes first."
+              : paused
+                ? "Paused: nothing is sent until you resume or stop."
+                : "Active scan running. Its findings and a summary appear when it finishes."}
+          </p>
+          {progress !== null && (
+            <>
+              <p>{progressLine(progress)}</p>
+              {progress.target !== "" && <p className="mono wrap muted">{visibleText(progress.target)}</p>}
+            </>
+          )}
+        </div>
       )}
 
       {error !== null && (

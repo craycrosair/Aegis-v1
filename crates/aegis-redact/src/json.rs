@@ -16,12 +16,20 @@ enum Frame {
         after_key: bool,
         key: String,
         key_secret: bool,
+        /// A sibling such as `"name": "password"` says that this object's
+        /// `value` is a secret (`[{"name":"password","value":"…"}]`).
+        named: bool,
     },
     Array {
         inherited: bool,
         key: String,
     },
 }
+
+/// Keys that name a field in a name/value list.
+const NAME_KEYS: &[&str] = &["name", "key", "field", "param", "parameter", "id"];
+/// Keys that hold the named field's value.
+const VALUE_KEYS: &[&str] = &["value", "val", "values"];
 
 /// Decodes the escapes of a JSON string's contents, for matching key names
 /// (`"p\u0061ss"` is `pass`). Invalid escapes are kept as written.
@@ -86,7 +94,87 @@ fn string_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
+/// Decodes a JSON string's contents as a value, with every escape.
+fn unescape_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('b') => out.push('\u{8}'),
+            Some('f') => out.push('\u{c}'),
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(decoded) => out.push(decoded),
+                    None => {
+                        out.push_str("\\u");
+                        out.push_str(&hex);
+                    }
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Writes text as the contents of a JSON string.
+fn escape_value(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A string value under an ordinary key that holds a document of its own
+/// (JSON, a form, markup or `name: value` text), redacted one level deep.
+/// `None` when nothing in it was hidden, so the original bytes are kept.
+fn nested_string(raw: &str, origin: Option<&Origin>, vault: &mut Vault) -> Option<String> {
+    if !raw.contains(['{', '=', ':', '<']) {
+        return None;
+    }
+    let decoded = unescape_value(raw);
+    let redacted = crate::message::embedded(&decoded, origin, vault);
+    (redacted != decoded).then(|| escape_value(&redacted))
+}
+
 pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> Option<String> {
+    redact_at(text, origin, vault, true)
+}
+
+/// JSON with no look inside string values: the inner pass of
+/// [`nested_string`], so nesting stops at one level.
+pub(crate) fn redact_flat(
+    text: &str,
+    origin: Option<&Origin>,
+    vault: &mut Vault,
+) -> Option<String> {
+    redact_at(text, origin, vault, false)
+}
+
+fn redact_at(
+    text: &str,
+    origin: Option<&Origin>,
+    vault: &mut Vault,
+    nested: bool,
+) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut stack: Vec<Frame> = Vec::new();
@@ -136,6 +224,7 @@ pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> 
                         after_key: false,
                         key: key.clone(),
                         key_secret: false,
+                        named: false,
                     }
                 } else {
                     Frame::Array { inherited, key }
@@ -169,12 +258,14 @@ pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> 
                         key,
                         key_secret,
                         inherited,
+                        named,
                     }) = stack.last_mut()
                     {
                         *expect_key = false;
                         *after_key = true;
                         let name = unescape(raw);
-                        *key_secret = keys::is_secret_name(&name);
+                        *key_secret = keys::is_secret_name(&name)
+                            || *named && VALUE_KEYS.contains(&name.to_ascii_lowercase().as_str());
                         if !*inherited {
                             *key = name;
                         }
@@ -185,6 +276,24 @@ pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> 
                 } else if let Some(key) = secret_here(&stack) {
                     out.push('"');
                     out.push_str(&vault.hide(raw, origin, Field::Json(key)));
+                    out.push('"');
+                } else if let Some(Frame::Object {
+                    key,
+                    named,
+                    inherited: false,
+                    ..
+                }) = stack.last_mut()
+                    && NAME_KEYS.contains(&key.to_ascii_lowercase().as_str())
+                    && keys::is_secret_name(&unescape(raw))
+                {
+                    // `"name": "password"`: the sibling `value` is the secret.
+                    *named = true;
+                    out.push_str(&text[i..end]);
+                } else if let Some(inner) =
+                    nested.then(|| nested_string(raw, origin, vault)).flatten()
+                {
+                    out.push('"');
+                    out.push_str(&inner);
                     out.push('"');
                 } else {
                     out.push_str(&text[i..end]);
@@ -261,6 +370,26 @@ mod tests {
         let out = run(text).unwrap();
         assert!(out.starts_with("{\n  \"a\": 1,\n  \"token\": \"{{secret:"));
         assert!(out.ends_with("\"\n}"));
+    }
+
+    #[test]
+    fn documents_inside_string_values_are_redacted_once() {
+        let out =
+            run(r#"{"data":"{\"password\":\"n-1\",\"a\":1}","body":"user=a&pw=n-2","x":"plain"}"#)
+                .unwrap();
+        for s in ["n-1", "n-2"] {
+            assert!(!out.contains(s), "{out}");
+        }
+        assert!(out.contains(r#""x":"plain""#));
+        assert!(out.contains(r#"user=a&pw={{secret:"#), "{out}");
+    }
+
+    #[test]
+    fn name_value_lists_hide_the_named_value() {
+        let out =
+            run(r#"[{"name":"user","value":"bob"},{"name":"password","value":"n-3"}]"#).unwrap();
+        assert!(out.contains(r#""value":"bob""#), "{out}");
+        assert!(!out.contains("n-3"), "{out}");
     }
 
     #[test]

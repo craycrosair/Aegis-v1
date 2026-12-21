@@ -9,17 +9,18 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiModelInput, AiSettings,
-    BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView,
-    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
-    ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
-    OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
-    OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanTier,
-    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
-    SessionRule, SiteMap, TagCount, UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput,
-    UpstreamRuleInput, UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
+    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret,
+    AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView,
+    CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
+    HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage,
+    HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport,
+    MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
+    OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
+    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
+    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
+    UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -561,6 +562,17 @@ pub(crate) async fn ai_chat_clear(
     run(aegis, move |a| a.ai_chat_clear(&id)).await
 }
 
+/// The hidden values a Repeater send of `tab` would fill in, by reference,
+/// field and origin, never by value.
+#[tauri::command]
+pub(crate) async fn ai_references_describe(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<Vec<AiFilledSecret>, AegisError> {
+    run(aegis, move |a| a.ai_references_describe(&id, &tab)).await
+}
+
 /// Waits for the chat to change after `revision` (about 25 seconds at most)
 /// and returns it. The window keeps one open, so approval cards appear as
 /// they are proposed, with no polling.
@@ -714,6 +726,17 @@ pub(crate) async fn scan_pause(
     paused: bool,
 ) -> Result<bool, AegisError> {
     Ok(aegis.scan_pause(&id, paused))
+}
+
+/// How far this project's running active scan has got, or `None` when none
+/// is running. The window asks while a scan runs; the engine sends nothing
+/// on its own.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_progress(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Option<ActiveScanProgress>, AegisError> {
+    Ok(aegis.scan_progress(&id))
 }
 
 /// Dismisses an issue (dismissed true) or reopens it; reopening also clears

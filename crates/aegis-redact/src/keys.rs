@@ -44,7 +44,9 @@ const CONTAINS: &[&str] = &[
 const SUFFIX: &[&str] = &[
     "sid",
     "pass",
+    "passcode",
     "pwd",
+    "pw",
     "pin",
     "otp",
     "auth",
@@ -54,8 +56,18 @@ const SUFFIX: &[&str] = &[
     "totp",
 ];
 
+/// Names that are secret when they start with these (`passConfirm`,
+/// `pwdNew`), however they go on.
+const PREFIX: &[&str] = &["passw", "passc", "passconf", "pwd", "otp"];
+
 /// Names that are secret only exactly.
 const EXACT: &[&str] = &["key", "assertion", "samlresponse"];
+
+/// A normalised name without the digits at its end: `pass1` is `pass`,
+/// `xhubsignature256` is `xhubsignature`.
+fn stem(n: &str) -> &str {
+    n.trim_end_matches(|c: char| c.is_ascii_digit())
+}
 
 /// Whether a field, parameter or key with this name holds a secret.
 #[must_use]
@@ -64,9 +76,12 @@ pub fn is_secret_name(name: &str) -> bool {
     if n.is_empty() {
         return false;
     }
+    let s = stem(&n);
     CONTAINS.iter().any(|p| n.contains(p))
-        || SUFFIX.iter().any(|s| n.ends_with(s))
+        || SUFFIX.iter().any(|x| n.ends_with(x) || s.ends_with(x))
+        || PREFIX.iter().any(|p| n.starts_with(p))
         || EXACT.contains(&n.as_str())
+        || EXACT.contains(&s)
 }
 
 /// Headers whose whole value is a credential, beyond those [`is_secret_name`]
@@ -94,14 +109,21 @@ const NOT_SECRET_HEADERS: &[&str] = &[
     "authenticationinfo",
 ];
 
-/// Whether a header's value is a credential.
+/// Whether a header's value is a credential. Beyond the names
+/// [`is_secret_name`] knows, any header whose name ends in `key` or
+/// `signature` (`X-Key`, `X-Functions-Key`, `X-Hub-Signature-256`) carries
+/// one: such headers hold API keys and webhook signatures.
 #[must_use]
 pub fn is_secret_header(name: &str) -> bool {
     let n = normalise(name);
     if NOT_SECRET_HEADERS.contains(&n.as_str()) {
         return false;
     }
-    SECRET_HEADERS.contains(&n.as_str()) || is_secret_name(name)
+    let s = stem(&n);
+    SECRET_HEADERS.contains(&n.as_str())
+        || s.ends_with("key")
+        || s.ends_with("signature")
+        || is_secret_name(name)
 }
 
 #[cfg(test)]
@@ -151,6 +173,15 @@ mod tests {
             "signature",
             "sig",
             "SAMLResponse",
+            "pass1",
+            "pass2",
+            "pw",
+            "newPw",
+            "passcode",
+            "pass_confirm",
+            "pwdNew",
+            "pin2",
+            "otp_code",
         ] {
             assert!(is_secret_name(name), "{name} should be secret");
         }
@@ -178,6 +209,10 @@ mod tests {
             "code",
             "status",
             "hash",
+            "passport",
+            "passage",
+            "page2",
+            "opinion",
         ] {
             assert!(!is_secret_name(name), "{name} should not be secret");
         }
@@ -194,6 +229,10 @@ mod tests {
             "X-Auth-Token",
             "x-csrf-token",
             "X-Amz-Security-Token",
+            "X-Key",
+            "X-Functions-Key",
+            "X-Hub-Signature-256",
+            "Signature",
         ] {
             assert!(is_secret_header(name), "{name}");
         }

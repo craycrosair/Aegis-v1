@@ -123,11 +123,6 @@ export function OverviewView({
                 <dd className="mono">{currentProjectState.data.rules.length}</dd>
               </div>
             </dl>
-            {currentProjectState.data.rules.length === 0 && (
-              <p className="notice section-status">
-                Nothing is in scope, so Aegis will not contact any host.
-              </p>
-            )}
           </>
         )}
       </section>

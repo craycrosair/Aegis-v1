@@ -11,6 +11,7 @@ import {
   scanCancel,
   scanPassive,
   scanPause,
+  scanProgress,
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
@@ -24,6 +25,7 @@ import {
   issueOrigin,
   issuePlace,
   issueState,
+  progressLine,
   seenText,
 } from "./ScannerView";
 
@@ -34,6 +36,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanPause: vi.fn(() => Promise.resolve(true)),
@@ -402,6 +405,55 @@ describe("ScannerView Burp export", () => {
     render(<ScannerView projectId="p1" />);
     await screen.findByRole("button", { name: "Export Burp issues" });
     expect(screen.queryByRole("checkbox", { name: "Include dismissed issues" })).toBeNull();
+  });
+});
+
+describe("ScannerView progress", () => {
+  const counts = {
+    requests: 3,
+    request: 2,
+    target: "GET http://lab.test/s?q=1\u202e",
+    sent: 41,
+    answered: 38,
+    refused: 0,
+    failed: 3,
+    hits: 1,
+    paused: false,
+  };
+
+  it("words the engine's counts and nothing else", () => {
+    expect(progressLine(counts)).toBe("Request 2 of 3 · 41 probes sent: 38 answered, 3 failed · 1 finding so far");
+    expect(progressLine({ ...counts, request: 0, sent: 0, answered: 0, failed: 0, hits: 0 })).toBe(
+      "3 requests to probe · 0 probes sent: 0 answered · 0 findings so far",
+    );
+  });
+
+  it("asks for progress while a scan runs and stops asking when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let finish: (r: ActiveScanReport) => void = () => {};
+      vi.mocked(scanActive).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      vi.mocked(scanProgress).mockResolvedValue(counts);
+      render(<ScannerView projectId="p1" />);
+      fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await screen.findByText(/Request 2 of 3 · 41 probes sent/)).toBeTruthy();
+      // Target text is shown as text: a hidden character comes out escaped.
+      expect(screen.getByText(/GET http:\/\/lab\.test\/s\?q=1\\u\{202E\}/)).toBeTruthy();
+      const asked = vi.mocked(scanProgress).mock.calls.length;
+      // Paced: about two asks a second, however fast the scan runs.
+      await vi.advanceTimersByTimeAsync(2000);
+      const more = vi.mocked(scanProgress).mock.calls.length - asked;
+      expect(more).toBeGreaterThanOrEqual(3);
+      expect(more).toBeLessThanOrEqual(5);
+      finish(report({ answered: 41 }));
+      await waitFor(() => expect(screen.queryByText(/probes sent:/)).toBeNull());
+      const done = vi.mocked(scanProgress).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(vi.mocked(scanProgress).mock.calls.length).toBe(done);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -505,12 +505,12 @@ function RuleList(props: { rules: PayloadRule[]; onChange: (rules: PayloadRule[]
             ))}
           </select>
           {(rule.kind === "prefix" || rule.kind === "suffix") && (
-            <input className="text-input mono grow" value={rule.text} onChange={(e) => setRule(i, { ...rule, text: e.target.value })} placeholder="text" />
+            <input className="text-input mono grow" value={rule.text} onChange={(e) => setRule(i, { ...rule, text: e.target.value })} placeholder="Text" aria-label={`Rule ${i + 1} text`} />
           )}
           {rule.kind === "replace" && (
             <>
-              <input className="text-input mono grow" value={rule.pattern} onChange={(e) => setRule(i, { ...rule, pattern: e.target.value })} placeholder="match" />
-              <input className="text-input mono grow" value={rule.replacement} onChange={(e) => setRule(i, { ...rule, replacement: e.target.value })} placeholder="replacement" />
+              <input className="text-input mono grow" value={rule.pattern} onChange={(e) => setRule(i, { ...rule, pattern: e.target.value })} placeholder="Match" aria-label={`Rule ${i + 1} match`} />
+              <input className="text-input mono grow" value={rule.replacement} onChange={(e) => setRule(i, { ...rule, replacement: e.target.value })} placeholder="Replacement" aria-label={`Rule ${i + 1} replacement`} />
             </>
           )}
           <button type="button" className="btn btn-sm btn-danger" onClick={() => remove(i)}>
@@ -526,7 +526,7 @@ function Results(props: { report: IntruderReport }) {
   const { report } = props;
   if (report.rows.length === 0) {
     return (
-      <EmptyState icon="list" title="No requests were sent." level={3}>
+      <EmptyState icon="list" title="No requests were sent" level={3}>
         Check the scope rules and the target, then run again.
       </EmptyState>
     );

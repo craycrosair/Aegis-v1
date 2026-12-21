@@ -30,6 +30,7 @@ import {
   repeaterSave,
   repeaterSend,
   repeaterTabs,
+  aiReferencesDescribe,
   siteMap,
   matchRules,
   matchRulesSet,
@@ -57,6 +58,7 @@ import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchRepla
 import { keyboardProblems } from "../test/keyboardAudit";
 vi.mock("../api", () => ({
   DEFAULT_PROXY_PORT: 8080,
+  aiReferencesDescribe: vi.fn(),
   siteMap: vi.fn(),
   matchRules: vi.fn(),
   matchRulesSet: vi.fn(),
@@ -158,6 +160,9 @@ describe("text helpers", () => {
       "\\u{0000}\\u{001B}[31m\\u{007F}\\u{0085}\\u{200B}\\u{2066}\\u{FEFF}",
     );
     expect(visibleText("héllo ✓")).toBe("héllo ✓");
+    expect(visibleText("a\u00adb\u3164c\ufe0fd\u115fe\u034ff")).toBe(
+      "a\\u{00AD}b\\u{3164}c\\u{FE0F}d\\u{115F}e\\u{034F}f",
+    );
     expect(visibleText("a\u2028b\u180e\ufff9\u{e0041}")).toBe("a\\u{2028}b\\u{180E}\\u{FFF9}\\u{E0041}");
   });
 
@@ -664,6 +669,30 @@ describe("Repeater environments", () => {
     expect(await within(panel).findByRole("button", { name: "Lab (active)" })).toBeTruthy();
   });
 
+  it("lists the hidden values a tab's Send will fill in, by reference only", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([
+      {
+        id: 3,
+        position: 0,
+        title: "Aelo: GET /search",
+        scheme: "http",
+        host: "app.test",
+        port: 80,
+        version: "http1",
+        request: "GET /search?q={{secret:abcdefghjk}} HTTP/1.1\r\nHost: app.test\r\n\r\n",
+        update_length: true,
+        last_exchange: null,
+      },
+    ]);
+    vi.mocked(aiReferencesDescribe).mockResolvedValue([
+      { reference: "{{secret:abcdefghjk}}", field: "form field pass", origin: "http://app.test:80" },
+    ]);
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    expect(await screen.findByText(/Send fills in these hidden values/)).toBeTruthy();
+    expect(screen.getByText(/the form field pass captured from/)).toBeTruthy();
+    expect(aiReferencesDescribe).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 3 }));
+  });
+
   it("refuses a bad variable name without saving", async () => {
     vi.mocked(repeaterTabs).mockResolvedValue([]);
     render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
@@ -1111,13 +1140,61 @@ describe("Site map", () => {
       original_response: null,
     } as unknown as ExchangeView);
     render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
-    const tree = await screen.findByRole("list", { name: "Site map" });
-    fireEvent.click(within(tree).getByRole("button", { name: "Expand https://shop.example.test" }));
-    fireEvent.click(within(tree).getByRole("button", { name: "Expand api/" }));
-    fireEvent.click(within(tree).getByRole("button", { name: "items" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show the latest GET https://shop.example.test/api/items" }));
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    const host = within(tree).getByRole("treeitem", { name: /^https:\/\/shop\.example\.test, 2 requests$/ });
+    // The mouse: the arrow opens a branch, the name selects it.
+    fireEvent.click(host.querySelector(".sitemap-toggle") as Element);
+    expect(host.getAttribute("aria-expanded")).toBe("true");
+    const api = within(tree).getByRole("treeitem", { name: /^api\// });
+    fireEvent.click(api.querySelector(".sitemap-toggle") as Element);
+    fireEvent.click(within(tree).getByRole("treeitem", { name: /^items,/ }).querySelector(".sitemap-label") as Element);
+    expect(within(tree).getByRole("treeitem", { name: /^items,/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(screen.getByRole("region", { name: "Endpoints under items" })).getByText(
+      "https://shop.example.test/api/items",
+    ));
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 9));
     expect(await screen.findByRole("button", { name: "Send to Repeater" })).toBeTruthy();
+  });
+
+  it("walks the tree and the endpoints with one tab stop each", async () => {
+    vi.mocked(siteMap).mockResolvedValue({
+      entries: [entry({ path: "/api/items", latest_id: 9 }), entry({ path: "/about", latest_id: 10 })],
+      truncated: false,
+    });
+    vi.mocked(historyExchange).mockResolvedValue({
+      row: row(9, { path: "/api/items" }),
+      request: { head: "GET /api/items HTTP/1.1\r\nHost: shop.example.test", body: null },
+      response: { head: "HTTP/1.1 200 OK", body: null },
+      original_request: null,
+      original_response: null,
+    } as unknown as ExchangeView);
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    const stops = () => Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]')).filter((t) => t.tabIndex === 0);
+    expect(stops()).toHaveLength(1);
+    const host = stops()[0] as HTMLElement;
+    host.focus();
+    fireEvent.keyDown(host, { key: "ArrowRight" });
+    expect(host.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(host, { key: "ArrowRight" });
+    const api = within(tree).getByRole("treeitem", { name: /^api\// });
+    expect(document.activeElement).toBe(api);
+    fireEvent.keyDown(api, { key: "ArrowRight" });
+    fireEvent.keyDown(api, { key: "ArrowDown" });
+    const items = within(tree).getByRole("treeitem", { name: /^items,/ });
+    expect(document.activeElement).toBe(items);
+    expect(stops()).toEqual([items]);
+    fireEvent.keyDown(items, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(api);
+    fireEvent.keyDown(api, { key: "ArrowLeft" });
+    expect(api.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(api, { key: "Enter" });
+    expect(api.getAttribute("aria-selected")).toBe("true");
+    const endpoints = screen.getByRole("region", { name: "Endpoints under api/" });
+    expect(endpoints.querySelectorAll("button")).toHaveLength(0);
+    fireEvent.keyDown(endpoints, { key: "ArrowDown" });
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 9));
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("explains an empty site map", async () => {
