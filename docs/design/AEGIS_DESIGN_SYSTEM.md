@@ -70,6 +70,13 @@ Two tests in the unit suite keep this true:
   nothing defines.
 - `design/contrast.test.ts` computes every listed pair from `tokens.css` itself.
 
+## Tokens file for other tools
+
+`apps/desktop/src/design/tokens.json` holds every token in the W3C Design Tokens Community
+Group format: base, density, both themes and reduced motion, with references kept as aliases.
+It is made from `tokens.css`, which stays the only source; `design/designTokens.test.ts` fails
+when the two differ (`npx vitest run src/design -u` writes it again).
+
 ## Contrast
 
 Computed from `design/tokens.css` with WCAG 2.x relative luminance. Each row is the lowest
@@ -183,6 +190,5 @@ and action is still there. Guidance never changes scope, approval or what can be
   the Organizer worklist. Match and replace keeps an editable grid of fields, reached by Tab.
 - Row menus beyond HTTP history and Logger: the site map is a tree, and the other tables have
   no row actions to offer yet.
-- A W3C design-tokens JSON export (named in WP-4.1).
 - Screenshots of every tool in both themes, and an Orca pass. These are deferred with the
   Kali runs.
