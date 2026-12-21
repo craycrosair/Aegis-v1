@@ -1500,7 +1500,13 @@ impl Aegis {
         let Some(newest) = rows.iter().map(|r| r.id).max() else {
             return;
         };
-        for row in rows.iter().rev() {
+        // Newest first, and only up to the vault's learning limit, so a new
+        // session never starts full (re-check N-6): what is left out is
+        // learned when it is read.
+        for row in &rows {
+            if !state.with_vault(project, |v| v.may_learn()) {
+                break;
+            }
             let Ok(view) = self.exchange(project, row.id) else {
                 continue;
             };

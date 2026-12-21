@@ -896,32 +896,74 @@ async fn many_new_values_do_not_bring_an_old_one_back() {
     assert!(!read.contains("real-session-1"), "{read}");
 }
 
-/// Re-review N-2, the decision: a vault never forgets. Once it is full,
-/// nothing more is shown to models or agents, and the operator is told.
+/// Re-check N-6, with the reviewer's case: one response with 16,500 token
+/// fields. It is withheld on its own, clearly labelled; the rest of the
+/// project still reaches models and agents; and a restart, which primes the
+/// vault from the newest exchanges again, does not fill it.
 #[tokio::test]
-async fn a_full_vault_withholds_everything_and_says_so() {
+async fn one_oversized_response_is_withheld_alone_and_survives_a_restart() {
     let mut body = String::from("[");
-    for i in 0..aegis_redact::MAX_SECRETS + 10 {
+    for i in 0..16_500 {
         body.push_str(&format!("{{\"token\":\"t{i:06}x\"}},"));
     }
     body.push_str("{}]");
-    let (_dir, aegis, id, _target, _url, first) = shared_with_target(
-        "GET /me HTTP/1.1\nHost: app.test\n",
-        vec![(200, body, "application/json")],
+    let (dir, aegis, id, _target, target_url, first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=session-cookie-9911\n",
+        vec![
+            (200, body, "application/json"),
+            (200, "echo session-cookie-9911".to_owned(), "text/plain"),
+        ],
     )
     .await;
     let read = aegis.agent_exchange(first).await.unwrap();
-    assert_eq!(read, aegis_redact::WITHHELD_FULL);
+    assert!(read.contains(aegis_redact::WITHHELD_LARGE), "{read}");
+    assert!(!read.contains("t000001x") && !read.contains(aegis_redact::WITHHELD_FULL));
+    assert!(!read.contains("session-cookie-9911"), "{read}");
+    // The project is not withheld: its other exchanges still read, with their
+    // secrets hidden.
     let project = aegis.agent_project().await.unwrap();
-    assert_eq!(project, aegis_redact::WITHHELD_FULL);
+    assert_ne!(project, aegis_redact::WITHHELD_FULL);
+    let reply = aegis
+        .agent_propose(
+            target_url,
+            "GET /echo HTTP/1.1\nHost: app.test\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let second = card(&aegis, &id, action.id).exchange_id.unwrap();
+    let echo = aegis.agent_exchange(second).await.unwrap();
+    assert!(echo.contains("echo {{secret:"), "{echo}");
+    assert!(!echo.contains("session-cookie-9911"));
     let chat = aegis.ai_chat(&id).unwrap();
     assert!(
-        chat.entries
+        !chat
+            .entries
             .iter()
-            .any(|e| e.role == ChatRole::Notice && e.text.contains("Restart Aegis")),
+            .any(|e| e.text.contains("Restart Aegis")),
         "{:?}",
         chat.entries
     );
+
+    // A restart primes the vault from the same exchanges: still one message
+    // withheld, nothing more.
+    drop(aegis);
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let again = aegis.agent_exchange(first).await.unwrap();
+    assert!(again.contains(aegis_redact::WITHHELD_LARGE), "{again}");
+    assert_ne!(
+        aegis.agent_project().await.unwrap(),
+        aegis_redact::WITHHELD_FULL
+    );
+    let echo = aegis.agent_exchange(second).await.unwrap();
+    assert!(echo.contains("echo {{secret:") && !echo.contains("session-cookie-9911"));
 }
 
 /// Review R-1: a response that echoes a value hidden elsewhere, in a place
