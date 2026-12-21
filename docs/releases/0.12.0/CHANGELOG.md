@@ -182,7 +182,8 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   sign-in, in a bubblewrap sandbox with its own network namespace (`pasta`); agents reach Aegis
   only through `aegis-mcp`, redacted, scope-gated and approved. The package now depends on
   `bubblewrap` and `passt`. The independent review found two sandbox escapes; both were fixed and
-  the re-review passed: **releasable**, with one Low open (KNOWN_GAPS SEC-12). Rest of F-13.
+  the re-review passed: **releasable**. Agents get private copies of their sign-in files and
+  nothing is written back (V-1, W-1, W-2, re-checked). Rest of F-13.
   (`dfb3f51`, `180a5fd`, `f5a0544`, `24ee815`, Trust and Aelo)
 
 - One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
@@ -201,6 +202,8 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)
+- A stored model API key is not kept when a model's base URL, scheme, port or provider
+  changes; the form asks for the key again (pre-release check K-1, re-checked). (`b9a650e`)
 - A card proposed while the Aelo panel is open shows at once, and the pending count stays
   visible. Fixes F-12. (`bc1543b`)
 - The start screen, Proxy listener, Scope and Agents views now say what the proxy passes

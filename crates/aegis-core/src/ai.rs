@@ -60,6 +60,17 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Exchanges whose secrets go into a project's vault before an agent reads
 /// anything, newest first, so their values are hidden wherever they turn up.
 const LEARN_EXCHANGES: usize = 500;
+/// How long a model or agent read waits for the background learning before
+/// it is told to ask again.
+const PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What the operator or an agent is told while a project's older traffic is
+/// still being learned.
+fn preparing_message(done: u32, total: u32) -> String {
+    format!(
+        "Aelo is preparing this project's redaction: {done} of {total} older exchanges read. Nothing goes to a model or agent until that has finished; try again in a moment."
+    )
+}
 /// Rows a history search reads to fill one page of visible matches.
 const SEARCH_SCAN: u32 = 1_000;
 /// Actions that may wait for the operator at once, per project.
@@ -162,6 +173,9 @@ struct Chat {
     /// Learning of the exchanges older than the first priming has started
     /// in the background (re-check N-6 follow-up).
     learning_older: bool,
+    /// While that learning runs: (older exchanges read, to read). Nothing
+    /// goes to a model or agent until it has finished (re-check W-2).
+    preparing: Option<(u32, u32)>,
     /// The operator was told that the vault is full.
     told_full: bool,
     /// Told to Aelo with the operator's next message.
@@ -313,6 +327,9 @@ impl AiState {
             cloud_allowed,
             revision: chat.revision,
             pending: u32::try_from(chat.pending()).unwrap_or(u32::MAX),
+            preparing: chat
+                .preparing
+                .map(|(done, total)| aegis_model::AiPreparing { done, total }),
         })
     }
 
@@ -335,6 +352,20 @@ fn now_ms() -> i64 {
 /// The endpoint is this machine or a private address written as a literal.
 /// A name that only resolves to one is still treated as cloud: what a name
 /// resolves to can change.
+/// What the operator is told when a stored key would go to another server.
+const KEY_NOT_KEPT: &str = "the base URL's scheme, host or port, or the provider, changed, so the stored API key is not kept for it: enter the key again, or remove it";
+
+/// Whether `kind` and `base_url` name the same server a stored model's key
+/// was given for: the same provider and the same scheme, host and port.
+fn same_server(model: &StoredModel, kind: AiProviderKind, base_url: &str) -> bool {
+    let at = |url: &str| {
+        Destination::parse(url.trim())
+            .ok()
+            .map(|d| (d.scheme(), d.host().to_string(), d.port()))
+    };
+    model.kind == kind && at(&model.base_url).is_some() && at(&model.base_url) == at(base_url)
+}
+
 fn is_local(kind: AiProviderKind, base_url: &str) -> bool {
     if kind == AiProviderKind::Anthropic {
         return false;
@@ -1293,6 +1324,20 @@ impl Aegis {
             .as_ref()
             .map_or_else(|| format!("model-{}", uuid_like()), |m| m.id.clone());
         let mut has_key = existing.as_ref().is_some_and(|m| m.has_key);
+        let typed_key = input
+            .api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+        // A key belongs to the server it was given for (review K-1).
+        if has_key
+            && !input.clear_key
+            && !typed_key
+            && existing
+                .as_ref()
+                .is_some_and(|m| !same_server(m, input.kind, &input.base_url))
+        {
+            return Err(error(ErrorCode::InvalidInput, KEY_NOT_KEPT));
+        }
         if input.clear_key && has_key {
             match state.keyring.remove(&id).await {
                 Ok(()) | Err(KeyringError::NotFound) => has_key = false,
@@ -1422,7 +1467,23 @@ impl Aegis {
         let typed = input.api_key.clone().filter(|k| !k.trim().is_empty());
         let api_key = match (typed, &input.id) {
             (Some(key), _) => Some(key),
-            (None, Some(id)) => self.stored_key(state, id).await?,
+            (None, Some(id)) => {
+                // The stored key goes only to the server it was given for
+                // (review K-1).
+                let moved = state
+                    .stored
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .models
+                    .iter()
+                    .any(|m| {
+                        &m.id == id && m.has_key && !same_server(m, input.kind, &input.base_url)
+                    });
+                if moved {
+                    return Err(error(ErrorCode::InvalidInput, KEY_NOT_KEPT));
+                }
+                self.stored_key(state, id).await?
+            }
             (None, None) => None,
         };
         let provider = Provider {
@@ -1483,10 +1544,12 @@ impl Aegis {
         let mut rows = Vec::new();
         let mut cursor = None;
         let mut more = false;
+        let mut total: Option<i64> = None;
         'pages: while rows.len() < LEARN_EXCHANGES {
             let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) else {
                 return;
             };
+            total = total.or(page.total);
             let mut fresh = false;
             for row in page.rows {
                 if row.id > since {
@@ -1530,6 +1593,10 @@ impl Aegis {
                 !std::mem::replace(&mut chat.learning_older, true)
             });
         if start && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let primed = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+            let total = total.map_or(0, |t| t.saturating_sub(primed));
+            let total = u32::try_from(total).unwrap_or(u32::MAX);
+            state.with_chat(project, |chat| chat.preparing = Some((0, total)));
             let aegis = self.clone();
             let project = project.clone();
             runtime.spawn_blocking(move || aegis.ai_learn_older(&project, oldest));
@@ -1541,22 +1608,53 @@ impl Aegis {
     fn ai_learn_older(&self, project: &ProjectId, below: i64) {
         let Ok(state) = self.ai() else { return };
         let mut cursor = None;
-        let mut learned = 0_usize;
-        while let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) {
+        let mut learned = 0_u32;
+        'pages: while let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) {
             for row in page.rows.iter().filter(|r| r.id < below) {
                 if !state.with_vault(project, |v| v.may_learn()) {
                     tracing::debug!(learned, "background learning stopped at the limit");
-                    return;
+                    break 'pages;
                 }
                 self.learn_exchange(state, project, row);
-                learned += 1;
+                learned = learned.saturating_add(1);
+                if learned.is_multiple_of(50) {
+                    state.with_chat(project, |chat| {
+                        if let Some(p) = &mut chat.preparing {
+                            p.0 = learned.min(p.1.max(learned));
+                        }
+                    });
+                }
             }
             match page.next {
                 Some(next) => cursor = Some(next),
                 None => break,
             }
         }
-        tracing::debug!(learned, "background learning read the whole history");
+        // Finished, whichever way: models and agents may read again.
+        state.with_chat(project, |chat| chat.preparing = None);
+        tracing::debug!(learned, "background learning finished");
+    }
+
+    /// Waits, briefly, until the project's older traffic has been learned for
+    /// redaction, priming it first if need be. Nothing goes to a model or
+    /// agent before that (re-check W-2): a value seen only in an older
+    /// exchange could otherwise reach one in the moments before it is
+    /// learned. Returns what to tell the operator or agent while it runs.
+    pub(crate) async fn ai_prepared(&self, project: &ProjectId) -> std::result::Result<(), String> {
+        self.ai_learn(project);
+        let Ok(state) = self.ai() else {
+            return Ok(());
+        };
+        let deadline = tokio::time::Instant::now() + PREPARE_WAIT;
+        loop {
+            let Some((done, total)) = state.read_chat(project, |chat| chat.preparing) else {
+                return Ok(());
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(preparing_message(done, total));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
     }
 
     /// Puts one exchange's secrets into the project's vault.
@@ -1971,7 +2069,9 @@ impl Aegis {
             Ok(key) => key,
             Err(e) => return Ok(notice(e.message)),
         };
-        self.ai_learn(project);
+        if let Err(waiting) = self.ai_prepared(project).await {
+            return Ok(notice(waiting));
+        }
         if let Some(view) = self.ai_vault_full(project) {
             return Ok(view);
         }
@@ -2431,6 +2531,9 @@ impl Aegis {
 
     async fn agent_tool(&self, action: &str, tool: &str, arguments: Value) -> Result<String> {
         let tools = self.agent_tools(action)?;
+        self.ai_prepared(&tools.project)
+            .await
+            .map_err(|m| error(ErrorCode::LimitExceeded, m))?;
         let text = tools
             .run_tool(tool, arguments)
             .await
@@ -2479,6 +2582,9 @@ impl Aegis {
         http2: bool,
     ) -> Result<String> {
         let tools = self.agent_tools("agent_propose_request")?;
+        self.ai_prepared(&tools.project)
+            .await
+            .map_err(|m| error(ErrorCode::LimitExceeded, m))?;
         let arguments = json!({ "target": target, "request": request, "http2": http2 });
         let proposed = tools
             .proposed(&arguments, "Agent: ")

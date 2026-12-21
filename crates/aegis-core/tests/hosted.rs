@@ -209,9 +209,13 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         stopped.entries
     );
     assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
-    // Its sign-in changed inside; Claude Code's file names no account, so the
-    // change is dropped and the operator is told (review V-1).
-    assert!(said(aegis, id, "cannot tell which account"));
+    // Its sign-in changed inside; no sign-in changed inside Aegis is kept,
+    // and the operator is told (reviews V-1, W-1).
+    assert!(said(
+        aegis,
+        id,
+        "does not keep a sign-in changed inside Aegis"
+    ));
     let home = std::fs::canonicalize(s._dir.path()).unwrap().join("home");
     assert_eq!(
         std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),

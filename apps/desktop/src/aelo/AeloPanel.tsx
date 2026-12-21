@@ -597,6 +597,21 @@ export function AeloPanel(props: {
             )}
           </ol>
 
+          {chat?.preparing != null && (
+            <div className="aelo-preparing" role="status">
+              <p className="muted">
+                Aelo is preparing this project&apos;s redaction: {chat.preparing.done.toLocaleString()} of{" "}
+                {chat.preparing.total.toLocaleString()} older exchanges read. Nothing goes to a model or agent until
+                that has finished.
+              </p>
+              <progress
+                max={Math.max(chat.preparing.total, 1)}
+                value={Math.min(chat.preparing.done, chat.preparing.total)}
+                aria-label="Preparing redaction"
+              />
+            </div>
+          )}
+
           <form
             className="aelo-composer"
             onSubmit={(e) => {

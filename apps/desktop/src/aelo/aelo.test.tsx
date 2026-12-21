@@ -72,7 +72,7 @@ const ACTION: AiAction = {
 
 function chat(entries: ChatView["entries"] = [], extra: Partial<ChatView> = {}): ChatView {
   const pending = entries.filter((e) => e.action?.state === "pending").length;
-  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, ...extra };
+  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, preparing: null, ...extra };
 }
 
 beforeEach(() => {
@@ -359,6 +359,17 @@ describe("AeloPanel", () => {
   });
 });
 
+describe("preparing redaction (re-check W-2)", () => {
+  it("shows how far Aegis has got before anything goes to a model or agent", async () => {
+    vi.mocked(aiChatGet).mockResolvedValue(chat([], { preparing: { done: 150, total: 4000 } }));
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/preparing this project's redaction: 150 of 4,000/)).toBeTruthy();
+    const bar = screen.getByLabelText("Preparing redaction") as HTMLProgressElement;
+    expect(bar.value).toBe(150);
+    expect(bar.max).toBe(4000);
+  });
+});
+
 describe("AiModelsManager", () => {
   it("adds a cloud model with its key and never shows the key again", async () => {
     vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents: [], active: null });
@@ -388,6 +399,26 @@ describe("AiModelsManager", () => {
     );
     expect(await screen.findByText("Key in keyring")).toBeTruthy();
     expect(screen.queryByDisplayValue("sk-test-123")).toBeNull();
+  });
+});
+
+describe("AiModelsManager, a moved server (review K-1)", () => {
+  it("asks for the key again when the server address moves to another host", async () => {
+    const cloud = { ...LOCAL_MODEL, id: "c1", name: "OpenAI", kind: "openai_compatible" as const, base_url: "https://api.openai.com/v1", model: "gpt-x", local: false, has_key: true };
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [cloud], agents: [], active: "c1" });
+    render(<AiModelsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit OpenAI" }));
+    const address = screen.getByLabelText("Server address");
+    // Another path on the same server keeps the key.
+    fireEvent.change(address, { target: { value: "https://api.openai.com/v2" } });
+    expect(screen.queryByText(/stored key is not kept/)).toBeNull();
+    // Another host does not.
+    fireEvent.change(address, { target: { value: "https://elsewhere.example/v1" } });
+    expect(screen.getByText(/stored key is not kept/)).toBeTruthy();
+    const key = screen.getByLabelText("API key") as HTMLInputElement;
+    expect(key.required).toBe(true);
+    fireEvent.change(key, { target: { value: "sk-new" } });
+    expect(screen.queryByText(/stored key is not kept/)).toBeNull();
   });
 });
 

@@ -695,7 +695,7 @@ pub fn private_state(
             std::fs::copy(&source, &place)?;
         }
     }
-    for (file, identity) in known.credentials {
+    for file in known.credentials {
         let real = home.join(file);
         if let Some(original) = crate::signin::read_plain(&real) {
             let place = root.join(file);
@@ -714,7 +714,6 @@ pub fn private_state(
                 agent: known.name,
                 private: place,
                 real,
-                identity: *identity,
                 original,
             });
         }
