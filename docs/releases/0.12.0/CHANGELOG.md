@@ -35,6 +35,10 @@ says so.
   clamped to that range; sizes are measured in script so WebKitGTK zoom and resizes lay out
   correctly. (`c4917b7`, `fd3060d`, Design)
 
+- Scanner's insertion-point and depth controls and Repeater's New tab fixed; the work area is
+  measured from the content area, not the window. Screenshots in `UI_UX_REVIEW.md` retaken with
+  Aelo. Forced colours are recorded as not verified. (`be41651`, Design)
+
 ### Scanner
 
 - One issue per root cause: an issue is the check, the origin, the path without its query

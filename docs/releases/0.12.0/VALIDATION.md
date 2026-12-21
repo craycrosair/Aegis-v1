@@ -19,6 +19,7 @@ records the result here.
 | 21 Dec 2026 | design `1ecb34f` merged on the Aelo rename `3f05291` (with scanner `fd922e7`, design `fd3060d`, proxy `416dbe5`) | 644 passed, 0 failed, 6 ignored | 565 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
 | 21 Dec 2026 | `d8643d5` (scanner `e617959`, rest of C2) | 651 passed, 0 failed, 6 ignored | 566 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
 | 21 Dec 2026 | proxy `18a0985` and scanner `2d49d59` on `d813df2` | 654 passed, 0 failed, 7 ignored | 574 passed in 35 files | 19 of 20 exit 0 | Proxy's `c152231` failed `cargo fmt --check`; fixed by the integrator (`ac3dd11`). `test-netns.sh` not runnable here |
+| 21 Dec 2026 | `657adf8` (design `be41651` on `9eb553a`) | 654 passed, 0 failed, 7 ignored | 575 passed in 35 files | 19 of 20 exit 0 | No conflicts; `test-netns.sh` not runnable here |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
