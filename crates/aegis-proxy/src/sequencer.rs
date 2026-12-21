@@ -86,8 +86,16 @@ pub struct Analysis {
     /// shortest token's length).
     pub per_position_bits: Vec<f64>,
     /// The sum of the per-position bits: an estimate of the token's effective
-    /// entropy.
+    /// entropy. It treats positions as independent, so it is an upper bound
+    /// on what the sample shows: a hash of a counter scores as high as a
+    /// random token.
     pub total_bits: f64,
+    /// The per-position sum with the Miller-Madow small-sample correction
+    /// (each position gains `(k - 1) / (2 n ln 2)` bits for `k` values seen in
+    /// `n` tokens, at most `log2` of the characters used). The plain sum reads
+    /// low on a small sample; this is what a "too little variation" verdict is
+    /// judged on, so a short random sample is not called predictable.
+    pub corrected_bits: f64,
 }
 
 /// Measures the variation across a set of tokens. An empty set gives zeroes.
@@ -112,6 +120,12 @@ pub fn analyze(tokens: &[String]) -> Analysis {
     // Per-position Shannon entropy over the shared prefix length. Positions
     // beyond the shortest token are left out, so the estimate is conservative.
     let mut per_position_bits = Vec::with_capacity(min_len);
+    let mut corrected_bits = 0.0;
+    let ceiling = if charset_size > 1 {
+        (charset_size as f64).log2()
+    } else {
+        0.0
+    };
     if count > 1 {
         let columns: Vec<Vec<char>> = tokens.iter().map(|t| t.chars().collect()).collect();
         for pos in 0..min_len {
@@ -128,6 +142,9 @@ pub fn analyze(tokens: &[String]) -> Analysis {
                 })
                 .sum();
             per_position_bits.push(bits);
+            let seen = freq.len() as f64;
+            let correction = (seen - 1.0) / (2.0 * n * std::f64::consts::LN_2);
+            corrected_bits += (bits + correction).min(ceiling);
         }
     }
     let total_bits = per_position_bits.iter().sum();
@@ -140,6 +157,7 @@ pub fn analyze(tokens: &[String]) -> Analysis {
         charset_size,
         per_position_bits,
         total_bits,
+        corrected_bits,
     }
 }
 

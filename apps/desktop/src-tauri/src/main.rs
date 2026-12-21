@@ -139,6 +139,7 @@ fn main() -> ExitCode {
             commands::sequencer_run,
             commands::scan_report,
             commands::scan_cancel,
+            commands::scan_pause,
             commands::scan_active,
             commands::scan_clear,
             commands::scan_findings,

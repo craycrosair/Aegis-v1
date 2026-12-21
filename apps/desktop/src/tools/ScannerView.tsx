@@ -10,6 +10,7 @@ import {
   scanFindings,
   scanOccurrences,
   scanPassive,
+  scanPause,
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
@@ -201,6 +202,7 @@ export function ScannerView(props: {
   const [chosen, setChosen] = useState<{ issue: number; exchange: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -252,6 +254,7 @@ export function ScannerView(props: {
       } finally {
         setBusy(false);
         setActive(false);
+        setPaused(false);
       }
     },
     [props.projectId],
@@ -260,6 +263,16 @@ export function ScannerView(props: {
   const stopActive = useCallback(() => {
     scanCancel(props.projectId).catch((e) => setError(formatError(e)));
   }, [props.projectId]);
+
+  const togglePause = useCallback(() => {
+    const next = !paused;
+    scanPause(props.projectId, next).then(
+      (running) => {
+        if (running) setPaused(next);
+      },
+      (e: unknown) => setError(formatError(e)),
+    );
+  }, [props.projectId, paused]);
 
   const exportReport = useCallback(
     async (format: "html" | "xml" | "burp-issues") => {
@@ -364,12 +377,17 @@ export function ScannerView(props: {
           {busy && !active ? "Scanning…" : "Scan history"}
         </button>
         <button type="button" className="btn" onClick={() => void runActive()} disabled={busy}>
-          {active ? "Active scanning…" : "Active scan GET history"}
+          {active ? (paused ? "Active scan paused" : "Active scanning…") : "Active scan GET history"}
         </button>
         {active && (
-          <button type="button" className="btn btn-danger" onClick={stopActive}>
-            Stop
-          </button>
+          <>
+            <button type="button" className="btn" onClick={togglePause} aria-pressed={paused}>
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <button type="button" className="btn btn-danger" onClick={stopActive}>
+              Stop
+            </button>
+          </>
         )}
         <button type="button" className="btn" onClick={load} disabled={busy}>
           Refresh

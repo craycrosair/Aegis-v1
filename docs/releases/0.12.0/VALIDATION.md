@@ -47,7 +47,7 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
-| F-05 Collaborator ports and schemes | `adversarial.rs`, `live.rs`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check passed (`03c77de`); Kali pending |
+| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent check passed (`ADR-0038-collaborator-port-check.md`), its two residuals fixed (ADR-0038 fifth amendment, `2538ede`), reviewer's quick check of those pending; Kali pending |
 | F-06 scope wording | `Scope.test.tsx` (`bc1543b`) | Owner reads the start screen | Fixed in the cloud, Kali pending |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
@@ -87,9 +87,24 @@ Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organiz
 handling, macros and cookie jar; theme controls; WebSocket intercept (blocked by F-03); import and
 export formats beyond the failed dialogs; other window sizes and accelerated graphics.
 
+### Scanner and Collaborator checks beyond the findings
+
+Work the 0.12.0 plan gave the Scanner and Collaborator agent besides F-05 and F-10. Cloud tests
+only; none of it has been seen in a real window yet.
+
+| Check | Cloud test | Status |
+|---|---|---|
+| An issue keeps its identity and its occurrences across rescans and a reopen | `scan_issues.rs` `rescans_keep_identity_and_the_strongest_sighting`; `live.rs` `one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans` | Passes |
+| The 0.11.0 findings survive the upgrade; the way back to schema 13 loses none | `scan_issues.rs` `findings_from_0_11_are_imported_once_and_grouped`, `down_migration_to_13_loses_no_finding` | Passes |
+| Active scan stop sends nothing more | `live.rs` `stopping_an_active_scan_sends_nothing_more_and_says_it_stopped` | Passes |
+| Active scan pause holds every probe until resumed, and a paused scan stops at once (new in 0.12.0: Pause and Resume beside Stop) | `live.rs` `a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped`; `ScannerView.test.tsx` | Passes |
+| Evidence from a target cannot reorder or hide text in the Scanner, the HTML and XML reports or the Burp issues export (control, bidi and zero-width characters shown as escapes) | `report.rs` `hidden_characters_in_evidence_are_shown_not_obeyed`; `interop.rs` `burp_issues_xml_has_burps_shape`; `ScannerView.test.tsx` | Passes |
+| A database error or system file the page already showed is not reported as caused by the probe | `active.rs` `an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe` | Passes |
+| Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
+
 ## Independent reviews
 
 | Subject | Reviewer | Status |
 |---|---|---|
 | Redaction boundary and approval binding (F-01, ADR-0042, `aegis-redact`, `SECURITY_REVIEW.md`) | Independent reviewer, started by the coordinator once this merge is green. F-01 is not released until it passes | Not started |
-| Collaborator address model (F-05): port-aware poll scope check | Reviewer session that wrote the earlier ADR-0038 reviews, read-only, on `96b9d35`: `docs/evidence/reviews/ADR-0038-collaborator-port-check.md` (`03c77de`) | **Passed** 21 Dec 2026, no finding Medium or higher. Two Low residuals (loopback addresses treated as one host; refuse at save time) go to the Scanner and Collaborator agent, who lifts not-for-release after fixing them |
+| Collaborator address model (F-05): port-aware poll scope check | Reviewer session that wrote the earlier ADR-0038 reviews, read-only, on `96b9d35`: `docs/evidence/reviews/ADR-0038-collaborator-port-check.md` (`03c77de`). Its Low residuals P-1 and P-2 fixed in the ADR-0038 fifth amendment (`2538ede`) | **Passed** 21 Dec 2026; quick check of the residual fixes pending. Collaborator is not for release until that passes |
