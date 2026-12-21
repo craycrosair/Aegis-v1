@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { KiroMascot } from "../kiro/KiroMascot";
 import type { KiroMood } from "../kiro/mascot";
 import { Icon, type IconName } from "./Icon";
-import { usePreferences } from "./preferences";
+import { BREAKPOINTS, useElementWidth } from "./layout";
+import { rememberSplit, usePreferences } from "./preferences";
 
 /**
  * A short explanation next to the controls it explains. Part of the Guidance
@@ -114,57 +115,89 @@ export function Tabs(props: {
  * variable set through the DOM, so the strict style-src CSP is not involved.
  */
 export function SplitPane(props: {
-  direction: "row" | "column";
+  /**
+   * "auto" stands the panes side by side once the split is at least `rowFrom`
+   * pixels wide, and stacks them below that (ui/layout.ts).
+   */
+  direction: "row" | "column" | "auto";
+  /** Width from which an "auto" split stands side by side. */
+  rowFrom?: number;
   initial?: number;
   min?: number;
+  max?: number;
   label: string;
+  /** Keeps the position in preferences under this id (per direction). */
+  id?: string;
   a: ReactNode;
-  b: ReactNode;
+  /** Null collapses the split: the first pane takes all the room, with no splitter. */
+  b: ReactNode | null;
 }) {
-  const { direction, min = 15 } = props;
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [pct, setPct] = useState(props.initial ?? 50);
+  const { min = 15 } = props;
+  const max = props.max ?? 100 - min;
+  const initial = props.initial ?? 50;
+  const prefs = usePreferences();
+  const [rootRef, width] = useElementWidth<HTMLDivElement>();
+  const direction: "row" | "column" =
+    props.direction === "auto"
+      ? width !== null && width >= (props.rowFrom ?? BREAKPOINTS.compact)
+        ? "row"
+        : "column"
+      : props.direction;
+  const key = props.id === undefined ? null : `${props.id}.${direction}`;
+  const stored = key === null ? undefined : prefs.splits[key];
+  const [local, setLocal] = useState<number | null>(null);
+  const pct = Math.min(max, Math.max(min, local ?? stored ?? initial));
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     rootRef.current?.style.setProperty("--split-size", `${pct}%`);
-    // Only the first paint: later changes go through apply().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [pct, rootRef]);
 
-  const apply = (value: number) => {
-    const clamped = Math.min(100 - min, Math.max(min, value));
-    setPct(clamped);
-    rootRef.current?.style.setProperty("--split-size", `${clamped}%`);
+  const apply = (value: number, keep: boolean) => {
+    const clamped = Math.round(Math.min(max, Math.max(min, value)) * 10) / 10;
+    if (keep && key !== null) {
+      // Kept in preferences, so a Reset layout elsewhere moves it back.
+      rememberSplit(key, clamped);
+      setLocal(null);
+    } else {
+      setLocal(clamped);
+    }
   };
 
   const fromPointer = (clientX: number, clientY: number) => {
     const rect = rootRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || rect.width === 0 || rect.height === 0) return;
     apply(
       direction === "row"
         ? ((clientX - rect.left) / rect.width) * 100
         : ((clientY - rect.top) / rect.height) * 100,
+      false,
     );
   };
 
   const onKey = (event: KeyboardEvent) => {
     const back = direction === "row" ? "ArrowLeft" : "ArrowUp";
     const fwd = direction === "row" ? "ArrowRight" : "ArrowDown";
-    if (event.key === back) apply(pct - 2);
-    else if (event.key === fwd) apply(pct + 2);
-    else if (event.key === "Home") apply(min);
-    else if (event.key === "End") apply(100 - min);
+    const step = event.shiftKey ? 10 : 2;
+    if (event.key === back) apply(pct - step, true);
+    else if (event.key === fwd) apply(pct + step, true);
+    else if (event.key === "Home") apply(min, true);
+    else if (event.key === "End") apply(max, true);
+    else if (event.key === "Enter") apply(initial, true);
     else return;
     event.preventDefault();
   };
 
+  if (props.b === null) {
+    return (
+      <div ref={rootRef} className="split split-single" data-dir={direction}>
+        <div className="split-a">{props.a}</div>
+      </div>
+    );
+  }
+
   return (
-    <div
-      ref={rootRef}
-      className="split"
-      data-dir={direction}
-    >
+    <div ref={rootRef} className="split" data-dir={direction}>
       <div className="split-a">{props.a}</div>
       <div
         className="splitter"
@@ -173,10 +206,14 @@ export function SplitPane(props: {
         aria-label={props.label}
         aria-orientation={direction === "row" ? "vertical" : "horizontal"}
         aria-valuemin={min}
-        aria-valuemax={100 - min}
+        aria-valuemax={max}
         aria-valuenow={Math.round(pct)}
+        aria-valuetext={`${Math.round(pct)} percent`}
+        aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Home End Enter"
+        title="Drag, or use the arrow keys. Enter or a double-click restores the default."
         data-active={dragging}
         onKeyDown={onKey}
+        onDoubleClick={() => apply(initial, true)}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           setDragging(true);
@@ -184,7 +221,13 @@ export function SplitPane(props: {
         onPointerMove={(e) => {
           if (dragging) fromPointer(e.clientX, e.clientY);
         }}
-        onPointerUp={() => setDragging(false)}
+        onPointerUp={() => {
+          setDragging(false);
+          if (key !== null) {
+            rememberSplit(key, pct);
+            setLocal(null);
+          }
+        }}
         onPointerCancel={() => setDragging(false)}
       />
       <div className="split-b">{props.b}</div>

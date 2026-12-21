@@ -21,6 +21,7 @@ import type { ProxyStatus } from "../bindings/ProxyStatus";
 import { DataTable } from "../ui/DataTable";
 import { EmptyState, Hint, SplitPane } from "../ui/primitives";
 import { formatTime, restoreLineEndings } from "./text";
+import { MessageEditor } from "../ui/MessageEditor";
 
 const QUEUE_POLL_MS = 500;
 
@@ -203,23 +204,18 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
               : "The body is not text, so this message can be forwarded or dropped but not edited."}
           </div>
         )}
-        <label className="sr-only" htmlFor="intercept-text">
-          Held message
-        </label>
-        <textarea
-          id="intercept-text"
-          className="text-area editor"
-          spellCheck={false}
-          readOnly={detail.item.binary_body}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              forward();
-            }
-          }}
-        />
+        <div className="panel-body panel-pad msg-editor-host">
+          <MessageEditor
+            fill
+            id="intercept-text"
+            label="Held message"
+            readOnly={detail.item.binary_body}
+            dirty={edited}
+            value={text}
+            onChange={setText}
+            onRun={forward}
+          />
+        </div>
         <div className="editor-actions">
           {!isWebSocket(detail.item.direction) && (
             <label className="checkbox-label">
@@ -328,7 +324,10 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
           </Hint>
           <SplitPane
             direction="row"
+            id="intercept.queue"
             initial={38}
+            min={20}
+            max={70}
             label="Resize the held list"
             a={
               <div className="panel">

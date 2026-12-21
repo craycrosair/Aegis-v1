@@ -18,6 +18,13 @@ export interface ProjectNav {
   targetTab?: string;
 }
 
+/** How one table's columns are arranged: order, hidden ones and widths in pixels. */
+export interface ColumnPrefs {
+  order: string[];
+  hidden: string[];
+  widths: Record<string, number>;
+}
+
 export interface Preferences {
   theme: ThemePreference;
   density: Density;
@@ -28,6 +35,12 @@ export interface Preferences {
   toolOrder: string[];
   /** Tools left off the tool bar; still reachable from Ctrl+K. */
   hiddenTools: string[];
+  /** The tool rail shows icons only. Narrow windows show icons only either way. */
+  railCollapsed: boolean;
+  /** Splitter positions, in percent, by the splitter's id (for example "history.detail"). */
+  splits: Record<string, number>;
+  /** Table columns the operator arranged, by table id. */
+  columns: Record<string, ColumnPrefs>;
   projects: Record<string, ProjectNav>;
 }
 
@@ -44,11 +57,52 @@ export const DEFAULT_PREFERENCES: Preferences = {
   kiroWidth: 400,
   toolOrder: [],
   hiddenTools: [],
+  railCollapsed: false,
+  splits: {},
+  columns: {},
   projects: {},
 };
 
+/** The narrowest and widest a splitter may sit, in percent of its pane. */
+export const SPLIT_MIN = 10;
+export const SPLIT_MAX = 90;
+/** The narrowest and widest a column may be, in pixels. */
+export const COLUMN_WIDTH_MIN = 40;
+export const COLUMN_WIDTH_MAX = 1200;
+/** At most this many splitters and tables keep their layout. */
+const MAX_LAYOUT_KEYS = 64;
+
 /** At most this many tool ids are kept in either list. */
 const MAX_TOOL_IDS = 64;
+
+/** Splitter positions kept only when they are numbers within the bounds. */
+function splitMap(value: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!isRecord(value)) return out;
+  for (const [key, pct] of Object.entries(value).slice(0, MAX_LAYOUT_KEYS)) {
+    if (shortString(key) === undefined || typeof pct !== "number" || !Number.isFinite(pct)) continue;
+    out[key] = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, pct));
+  }
+  return out;
+}
+
+/** Column layouts, each field checked on its own; a bad width is dropped, not clamped to a guess. */
+function columnMap(value: unknown): Record<string, ColumnPrefs> {
+  const out: Record<string, ColumnPrefs> = {};
+  if (!isRecord(value)) return out;
+  for (const [table, raw] of Object.entries(value).slice(0, MAX_LAYOUT_KEYS)) {
+    if (shortString(table) === undefined || !isRecord(raw)) continue;
+    const widths: Record<string, number> = {};
+    if (isRecord(raw.widths)) {
+      for (const [col, w] of Object.entries(raw.widths).slice(0, MAX_TOOL_IDS)) {
+        if (shortString(col) === undefined || typeof w !== "number" || !Number.isFinite(w)) continue;
+        widths[col] = Math.round(Math.min(COLUMN_WIDTH_MAX, Math.max(COLUMN_WIDTH_MIN, w)));
+      }
+    }
+    out[table] = { order: idList(raw.order), hidden: idList(raw.hidden), widths };
+  }
+  return out;
+}
 
 /** A list of distinct short strings, or an empty list. */
 function idList(value: unknown): string[] {
@@ -80,7 +134,14 @@ function shortString(value: unknown): string | undefined {
 
 /** Reads stored preferences, keeping each valid field and dropping the rest. */
 export function parsePreferences(raw: string | null): Preferences {
-  const fresh = (): Preferences => ({ ...DEFAULT_PREFERENCES, toolOrder: [], hiddenTools: [], projects: {} });
+  const fresh = (): Preferences => ({
+    ...DEFAULT_PREFERENCES,
+    toolOrder: [],
+    hiddenTools: [],
+    splits: {},
+    columns: {},
+    projects: {},
+  });
   if (raw === null) return fresh();
   let data: unknown;
   try {
@@ -113,6 +174,9 @@ export function parsePreferences(raw: string | null): Preferences {
         : DEFAULT_PREFERENCES.kiroWidth,
     toolOrder: idList(data.toolOrder),
     hiddenTools: idList(data.hiddenTools),
+    railCollapsed: data.railCollapsed === true,
+    splits: splitMap(data.splits),
+    columns: columnMap(data.columns),
     projects,
   };
 }
@@ -192,7 +256,7 @@ export function getPreferences(): Preferences {
   return current;
 }
 
-export function setPreference<K extends Exclude<keyof Preferences, "projects">>(
+export function setPreference<K extends Exclude<keyof Preferences, "projects" | "splits" | "columns">>(
   key: K,
   value: Preferences[K],
 ): void {
@@ -232,8 +296,31 @@ export function resetPreferences(): void {
     ...DEFAULT_PREFERENCES,
     toolOrder: current.toolOrder,
     hiddenTools: current.hiddenTools,
+    railCollapsed: current.railCollapsed,
+    splits: current.splits,
+    columns: current.columns,
     projects: current.projects,
   });
+}
+
+/** Keeps one splitter's position. */
+export function rememberSplit(id: string, pct: number): void {
+  sync();
+  const value = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, pct));
+  if (current.splits[id] === value) return;
+  save({ ...current, splits: { ...current.splits, [id]: value } });
+}
+
+/** Keeps one table's column layout. */
+export function rememberColumns(table: string, layout: ColumnPrefs): void {
+  sync();
+  save({ ...current, columns: { ...current.columns, [table]: layout } });
+}
+
+/** Panel sizes and column layouts back to their defaults; nothing else changes. */
+export function resetLayout(): void {
+  sync();
+  save({ ...current, splits: {}, columns: {} });
 }
 
 function subscribe(listener: () => void): () => void {

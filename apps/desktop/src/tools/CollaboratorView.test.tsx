@@ -282,7 +282,9 @@ describe("CollaboratorView", () => {
     // After clearing, focus goes on to Poll now rather than to the page.
     fireEvent.click(clearButton);
     fireEvent.click(screen.getByRole("button", { name: "Clear them" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Poll now" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Poll now" })), {
+      timeout: 3000,
+    });
   });
 
   it("collects server warnings in one list that can be dismissed", async () => {

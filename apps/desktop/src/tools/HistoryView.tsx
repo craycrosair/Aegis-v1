@@ -28,6 +28,7 @@ import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
+import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
 import { formatBytes, formatTime, headerLines, startLine } from "./text";
@@ -167,12 +168,13 @@ export function parseTags(text: string): string[] | string {
 }
 
 const COLUMNS: Column<HistoryRow>[] = [
-  { key: "id", header: "#", width: "64px", numeric: true, render: (r) => r.id },
+  { key: "id", header: "#", width: "64px", numeric: true, priority: 3, render: (r) => r.id },
   {
     key: "highlight",
     header: "Mark",
     width: "76px",
     clip: true,
+    priority: 6,
     render: (r) =>
       r.highlight === null ? (
         ""
@@ -188,6 +190,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Time",
     width: "104px",
     mono: true,
+    priority: 4,
     render: (r) => formatTime(r.started_at).slice(11),
   },
   {
@@ -195,13 +198,16 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Method",
     width: "72px",
     mono: true,
+    essential: true,
     render: (r) => r.method,
   },
   {
     key: "host",
     header: "Host",
-    width: "22%",
+    width: "180px",
+    minWidth: 100,
     clip: true,
+    essential: true,
     render: (r) =>
       r.port === (r.scheme === "https" ? 443 : 80)
         ? r.host
@@ -212,6 +218,9 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Path",
     clip: true,
     mono: true,
+    // The path always shows: it takes the room the others leave.
+    flex: true,
+    minWidth: 200,
     render: (r) => r.path,
   },
   {
@@ -219,6 +228,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Status",
     width: "64px",
     numeric: true,
+    essential: true,
     render: (r) =>
       r.error !== null ? (
         <span className="status-error" title={r.error}>
@@ -233,6 +243,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Size",
     width: "76px",
     numeric: true,
+    priority: 4,
     render: (r) => formatBytes(r.response_size),
   },
   {
@@ -240,6 +251,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Type",
     width: "112px",
     clip: true,
+    priority: 5,
     render: (r) => r.mime ?? "",
   },
   {
@@ -247,6 +259,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "ms",
     width: "60px",
     numeric: true,
+    priority: 6,
     render: (r) => r.duration_ms ?? "",
   },
   {
@@ -254,6 +267,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Flags",
     width: "120px",
     clip: true,
+    priority: 7,
     render: (r) =>
       [r.edited ? "edited" : "", r.in_scope ? "" : "out of scope"]
         .filter(Boolean)
@@ -264,13 +278,15 @@ const COLUMNS: Column<HistoryRow>[] = [
     header: "Tags",
     width: "120px",
     clip: true,
+    priority: 8,
     render: (r) => r.tags.join(", "),
   },
   {
     key: "comment",
     header: "Comment",
-    width: "16%",
+    width: "200px",
     clip: true,
+    priority: 9,
     render: (r) =>
       r.comment === null ? (
         ""
@@ -285,6 +301,7 @@ const TOOL_COLUMN: Column<HistoryRow> = {
   header: "Tool",
   width: "84px",
   clip: true,
+  priority: 3,
   render: (r) => SOURCE_WORDS[r.source],
 };
 
@@ -1075,7 +1092,9 @@ export function HistoryView(props: {
       )}
       <div className="ws-body">
         <SplitPane
-          direction="column"
+          direction="auto"
+          rowFrom={SIDE_BY_SIDE.masterDetail}
+          id={logger ? "logger.detail" : "history.detail"}
           initial={50}
           label="Resize the history table"
           a={
@@ -1087,6 +1106,7 @@ export function HistoryView(props: {
               </div>
               <VirtualTable
                 label="Captured exchanges"
+                layoutId={logger ? "logger" : "history"}
                 columns={logger ? LOGGER_COLUMNS : COLUMNS}
                 rows={rows}
                 rowId={(r) => String(r.id)}
@@ -1122,12 +1142,11 @@ export function HistoryView(props: {
             </div>
           }
           b={
-            detail === null ? (
+            // With nothing selected the table takes the whole pane.
+            selected === null ? null : detail === null ? (
               <div className="panel">
-                <p className="muted panel-pad">
-                  {selected === null
-                    ? "Select an exchange to see it."
-                    : "Loading…"}
+                <p className="muted panel-pad" role="status">
+                  Loading the exchange…
                 </p>
               </div>
             ) : (

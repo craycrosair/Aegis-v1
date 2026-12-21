@@ -61,21 +61,35 @@ body {
 }
 
 /* ---------- Application shell ----------
-   Burp-style: a top bar, one row of tool tabs, the open tool, Kiro's panel on
-   the right when it is open, and a status bar. */
+   The workbench: a compact top bar, the tool rail on the left (every tool its
+   own top-level entry, D19), the open tool across the rest, Kiro's panel on
+   the right when it is open, and a status bar. The window never scrolls; each
+   tool owns its own scrolling. */
 
 .app-shell {
+  --rail-width: 184px;
   background-color: var(--bg-app);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: var(--topbar-height) var(--tabbar-height) minmax(0, 1fr) var(--statusbar-height);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr) auto;
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--statusbar-height);
   grid-template-areas:
-    "topbar topbar"
-    "tabbar tabbar"
-    "main kiro"
-    "statusbar statusbar";
-  height: 100%;
-  min-height: 100vh;
+    "topbar topbar topbar"
+    "rail main kiro"
+    "statusbar statusbar statusbar";
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Icons only: chosen in the rail, or forced below the standard width (layout.ts). */
+.app-shell[data-rail="icons"] {
+  --rail-width: 52px;
+}
+
+@media (max-width: 1279px) {
+  .app-shell {
+    --rail-width: 52px;
+  }
 }
 
 .topbar {
@@ -160,16 +174,24 @@ body {
   box-shadow: var(--kiro-glow);
 }
 
-.tabbar {
-  grid-area: tabbar;
-  align-items: stretch;
+.rail {
+  grid-area: rail;
   background-color: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   display: flex;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  padding: 0 var(--space-2);
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-2) var(--space-1);
+}
+
+.rail-tools {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: thin;
 }
 
@@ -178,18 +200,28 @@ body {
   align-items: center;
   background: transparent;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 2px 0 0 transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  display: inline-flex;
+  display: flex;
   flex-shrink: 0;
   font-family: inherit;
   font-size: var(--text-md);
   font-weight: 500;
-  gap: 6px;
+  gap: var(--space-2);
+  height: 32px;
+  min-width: 0;
   padding: 0 var(--space-3);
-  transition: color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease),
+  text-align: left;
+  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease),
     background-color var(--motion-fast) var(--ease);
+}
+
+.tool-tab .nav-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tool-tab:hover:not(:disabled) {
@@ -198,7 +230,8 @@ body {
 }
 
 .tool-tab[aria-current="page"] {
-  border-bottom-color: var(--kiro-sheen);
+  background-color: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
   color: var(--text-primary);
 }
 
@@ -212,12 +245,52 @@ body {
 }
 
 .tabbar-sep {
-  align-self: center;
   background: var(--border);
   flex-shrink: 0;
-  height: 18px;
-  margin: 0 var(--space-1);
+  height: 1px;
+  margin: var(--space-1) var(--space-2);
+}
+
+.rail-foot {
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+/* Icon rail: names stay in the accessibility tree and the tooltip. */
+.app-shell[data-rail="icons"] .tool-tab {
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell[data-rail="icons"] .tool-tab .nav-text {
+  clip: rect(0 0 0 0);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
   width: 1px;
+}
+
+@media (max-width: 1279px) {
+  .tool-tab {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .tool-tab .nav-text {
+    clip: rect(0 0 0 0);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    width: 1px;
+  }
+
+  /* The choice only matters where there is room for names. */
+  .rail-foot {
+    display: none;
+  }
 }
 
 .main-pane:focus { outline: none; } /* programmatic focus target only, never a tab stop */
@@ -225,6 +298,9 @@ body {
 .main-pane {
   grid-area: main;
   background-color: var(--bg-app);
+  /* Splits and tables measure the content area, not the window (layout.ts). */
+  container-name: work;
+  container-type: inline-size;
   min-height: 0;
   min-width: 0;
   overflow: auto;
@@ -264,7 +340,7 @@ body {
 
 /* ---------- Page chrome (shared by every view) ---------- */
 
-/* Pages are centred in the main pane, so a full-screen window does not leave the right half empty. */
+/* Page mode: reading and settings screens keep a readable measure, centred. */
 .view-container {
   margin-inline: auto;
   max-width: 1000px;
@@ -272,6 +348,17 @@ body {
 
 .view-container-wide {
   max-width: 1400px;
+}
+
+/* Workspace mode (layout.ts layoutFor): a tool takes the whole content area,
+   with no width cap; it is the tool's own panes that scroll. */
+.main-pane[data-layout="workspace"] {
+  padding: var(--space-3) var(--space-4);
+}
+
+.main-pane[data-layout="workspace"] .view-container {
+  max-width: none;
+  width: 100%;
 }
 
 .view-header {
@@ -443,6 +530,16 @@ body {
   background-size: 4px 4px;
   cursor: pointer;
   padding-right: var(--space-6);
+}
+
+/* A multi-line field is never one control tall: it starts at its rows and can be pulled taller. */
+textarea.text-input,
+textarea.text-area {
+  height: auto;
+  line-height: 1.5;
+  min-height: calc(3 * 1.5em + 2 * var(--space-2));
+  padding: var(--space-2);
+  resize: vertical;
 }
 
 .text-input:hover:not(:disabled),
@@ -1500,16 +1597,8 @@ input[type="radio"] {
   padding: 0;
 }
 
-/* Narrow windows: tool tabs show their icons only. */
-@media (max-width: 900px) {
-  .tool-tab .nav-text {
-    clip: rect(0 0 0 0);
-    height: 1px;
-    overflow: hidden;
-    position: absolute;
-    width: 1px;
-  }
-
+/* Small windows: less padding round the open tool (layout.ts compact). */
+@media (max-width: 959px) {
   .main-pane {
     padding: var(--space-4);
   }
