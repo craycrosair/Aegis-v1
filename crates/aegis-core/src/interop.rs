@@ -1766,6 +1766,8 @@ mod tests {
             occurrences_dropped: 0,
             created_at: 0,
             last_seen_at: 0,
+            retest_clean_at: None,
+            dismissed_at: None,
         };
         let seen = |target: &str| aegis_model::ScanOccurrence {
             id: 1,

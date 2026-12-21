@@ -18,6 +18,7 @@ vi.mock("../api", () => ({
   scanCancel: vi.fn(() => Promise.resolve()),
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
+  scanIssueDismiss: vi.fn(() => Promise.resolve()),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanReportSave: vi.fn(),
@@ -43,6 +44,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     occurrences_dropped: 0,
     created_at: 0,
     last_seen_at: 0,
+    retest_clean_at: null,
+    dismissed_at: null,
     ...over,
   };
 }

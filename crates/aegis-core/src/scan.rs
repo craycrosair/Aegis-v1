@@ -14,10 +14,10 @@ use aegis_model::{
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
+    ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
     insertion_points_for, oob_values, passive_scan, with_value,
 };
-use aegis_store::{HistoryFilter, NewFinding};
+use aegis_store::{HistoryFilter, NewFinding, ScanPlace};
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::blocking;
@@ -50,6 +50,23 @@ struct Base {
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
+}
+
+/// One place and check an active scan re-tests.
+struct Retest {
+    place: ScanPlace,
+    probes: u32,
+    answered: u32,
+}
+
+/// The key of the place and check a probe re-tests within one request.
+fn retest_key(exchange_id: i64, probe: &ActiveProbe) -> String {
+    format!(
+        "{exchange_id}\u{1f}{}\u{1f}{:?}\u{1f}{}",
+        probe.check.kind(),
+        probe.target.kind,
+        probe.target.name
+    )
 }
 
 /// Most of a recorded response body kept as a probe baseline. A signature
@@ -357,6 +374,11 @@ impl Aegis {
         // hosts; a callback to one later becomes a finding (ADR-0038).
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
+        // Each place and check this scan re-tests, with how many of its
+        // probes there are and how many were answered: a place is clean only
+        // when every one was answered and none raised a finding there.
+        let mut retests: std::collections::HashMap<String, Retest> =
+            std::collections::HashMap::new();
         'outer: for base in &bases {
             let points = insertion_points_for(&base.request, &which);
             let mut probes = active_probes_at(&base.request, &points, tier, &mut seq);
@@ -369,6 +391,27 @@ impl Aegis {
                     .saturating_add(u32::try_from(probes.len()).unwrap_or(u32::MAX));
                 tally.error(format!("refused by scope: {reason}"));
                 continue;
+            }
+            for probe in &probes {
+                // A callback can arrive after the scan: never "not found".
+                if matches!(probe.check, ActiveCheck::OobSsrf | ActiveCheck::OobCommand) {
+                    continue;
+                }
+                retests
+                    .entry(retest_key(base.exchange_id, probe))
+                    .or_insert_with(|| Retest {
+                        place: ScanPlace {
+                            kind: probe.check.kind().to_string(),
+                            scheme: Some(base.scheme),
+                            host: base.host.clone(),
+                            port: Some(base.port),
+                            path: base.path.clone(),
+                            point: Some(probe.target.clone()),
+                        },
+                        probes: 0,
+                        answered: 0,
+                    })
+                    .probes += 1;
             }
             if let Some(domain) = &oob_domain {
                 for point in &points {
@@ -466,6 +509,9 @@ impl Aegis {
                     }
                 };
                 tally.answered += 1;
+                if let Some(r) = retests.get_mut(&retest_key(base.exchange_id, &probe)) {
+                    r.answered += 1;
+                }
                 let (head, raw_body) = split_message(&response.text);
                 let coding = header(head, "content-encoding");
                 let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT)
@@ -510,8 +556,14 @@ impl Aegis {
             .remove(id);
 
         let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
+        let clean: Vec<ScanPlace> = retests
+            .into_values()
+            .filter(|r| r.probes > 0 && r.answered == r.probes)
+            .map(|r| r.place)
+            .collect();
         let findings = blocking(move || {
-            db.scan_upsert(&findings).map_err(from_store)?;
+            db.scan_record_active(&findings, &clean)
+                .map_err(from_store)?;
             db.scan_findings().map_err(from_store)
         })
         .await?;
@@ -560,6 +612,25 @@ impl Aegis {
                 .map_err(from_store)
         })
         .await
+    }
+
+    /// Dismisses an issue (dismissed true) or reopens it; reopening also
+    /// clears "not found in last scan". The issue and its occurrences stay.
+    pub async fn scan_issue_dismiss(
+        &self,
+        id: &ProjectId,
+        issue_id: i64,
+        dismissed: bool,
+    ) -> Result<()> {
+        let this = self.clone();
+        let owned = id.clone();
+        let result = blocking(move || {
+            this.db(&owned)?
+                .scan_issue_set_dismissed(issue_id, dismissed)
+                .map_err(from_store)
+        })
+        .await;
+        self.audited("scan_issue_dismiss", Some(id), result)
     }
 
     /// Removes every finding.

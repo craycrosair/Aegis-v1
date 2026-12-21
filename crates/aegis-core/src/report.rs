@@ -348,6 +348,21 @@ pub(crate) fn render_html(data: &ReportData) -> String {
             confidence_word(f.confidence),
             escape_html(&occurrence_count(f))
         );
+        if let Some(at) = f.dismissed_at {
+            let _ = writeln!(
+                out,
+                "<p class=\"sub\">Dismissed by the tester {}.</p>",
+                escape_html(&format_utc(at))
+            );
+        }
+        if let Some(at) = f.retest_clean_at {
+            let _ = writeln!(
+                out,
+                "<p class=\"sub\">Not found in last scan ({}): an active scan sent this check to \
+                 this place again and every probe was answered without a sign of it.</p>",
+                escape_html(&format_utc(at))
+            );
+        }
         let place = if f.path.is_empty() {
             format!("{} (every page)", issue_origin(f))
         } else {
@@ -463,6 +478,20 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
             };
             let _ = writeln!(out, "      <point kind=\"{kind}\">{}</point>", x(&p.name));
         }
+        if let Some(at) = f.retest_clean_at {
+            let _ = writeln!(
+                out,
+                "      <not_found_in_last_scan at=\"{}\"/>",
+                escape_xml(&format_utc(at))
+            );
+        }
+        if let Some(at) = f.dismissed_at {
+            let _ = writeln!(
+                out,
+                "      <dismissed at=\"{}\"/>",
+                escape_xml(&format_utc(at))
+            );
+        }
         let _ = writeln!(out, "      <detail>{}</detail>", x(&f.detail));
         if let Some(ev) = &f.evidence {
             let _ = writeln!(out, "      <evidence>{}</evidence>", x(ev));
@@ -524,6 +553,8 @@ mod tests {
             occurrences_dropped: 0,
             created_at: 0,
             last_seen_at: 0,
+            retest_clean_at: None,
+            dismissed_at: None,
         }
     }
 
@@ -592,6 +623,22 @@ mod tests {
         assert_eq!(xml.matches("<issue ").count(), 1);
         assert_eq!(xml.matches("<occurrence ").count(), 2);
         assert!(xml.contains("<point kind=\"param\">q</point>"));
+    }
+
+    #[test]
+    fn a_report_says_when_an_issue_was_not_found_or_dismissed() {
+        let mut d = data();
+        let html = render_html(&d);
+        assert!(!html.contains("Not found in last scan"));
+        assert!(!html.contains("Dismissed"));
+        d.findings[0].issue.retest_clean_at = Some(1_609_459_200_000);
+        d.findings[0].issue.dismissed_at = Some(1_609_459_260_000);
+        let html = render_html(&d);
+        assert!(html.contains("Not found in last scan (2021-01-01 00:00:00 UTC)"));
+        assert!(html.contains("Dismissed by the tester 2021-01-01 00:01:00 UTC."));
+        let xml = render_xml(&d);
+        assert!(xml.contains("<not_found_in_last_scan at=\"2021-01-01 00:00:00 UTC\"/>"));
+        assert!(xml.contains("<dismissed at=\"2021-01-01 00:01:00 UTC\"/>"));
     }
 
     #[test]

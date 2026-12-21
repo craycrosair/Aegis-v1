@@ -69,6 +69,7 @@
     "allow-scan-report",
     "allow-scan-cancel",
     "allow-scan-pause",
+    "allow-scan-issue-dismiss",
     "allow-scan-active",
     "allow-scan-clear",
     "allow-scan-findings",
