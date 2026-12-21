@@ -324,3 +324,24 @@ too. Severity stays Low: it needs a prompt-injected agent, Codex and Gemini are 
 Info: because Claude Code's refreshed sign-in is always dropped, an operator whose
 refresh token was rotated inside the session will be asked to sign in again in a
 terminal; the notice says so.
+
+## Re-check of W-1 (`79817bd` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **W-1 is fixed; agent hosting is releasable with no
+open finding from these reviews.**
+
+- `signin.rs` now only compares: at session end, if the agent's private copy differs from
+  the bytes copied in (or is gone), the operator is told that their own sign-in file is as
+  it was and to sign in again in a terminal if the agent asks. No code path in
+  `aegis-agenthost` writes to the real file any more (searched: no `rename`, `write` or
+  `copy` aimed at `SignIn::real` outside tests). The catalog lists plain paths for all
+  three agents; the account parsing is gone.
+- Test `a_changed_sign_in_is_never_written_back` covers both a refresh and a token swap
+  under the same account id (my W-1 case). The real-sandbox test passed here (bubblewrap
+  and pasta installed; nothing skipped).
+- `aegis-core`, `aegis-agenthost`, `aegis-redact` and `aegis-model` at `79817bd`:
+  257 passed, 0 failed, 0 ignored.
+- Cost, as accepted by the coordinator: when an agent refreshes a rotating sign-in inside
+  Aegis, the operator signs in again in a terminal. The notice says so.
+
+`790e4d4` is a one-line VALIDATION status change and changes no code.

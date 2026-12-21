@@ -298,3 +298,30 @@ Reviewed 21 Dec 2026, read-only. **Does what was recommended; releasable.**
 - Info: to close even that window, the first agent read of a project could wait for the
   background pass (with a short bound) or Aegis could say in the Agents screen that older
   history is still being learned. Not needed for 0.12.0.
+
+## Re-check of W-2: reads wait for background learning (`79817bd` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **Fixed; releasable.**
+
+- `ai_learn` sets `preparing = (0, older exchanges)` when it starts the background pass;
+  the pass updates progress every 50 exchanges and clears it however it ends (whole
+  history read, learning limit reached, or the history unreadable). `ai_prepared` primes,
+  then waits in 50 ms steps while `preparing` is set, up to 15 s, and then answers with
+  "Aelo is preparing this project's redaction: n of N older exchanges read".
+- Every path that hands project data to a model or an agent waits first: Aelo chat
+  (`converse`, before the message's final `redact_text` pass, so context built before the
+  wait is redacted again with the full vault), the agent socket (`agent_tool` for project,
+  history, exchange and scope reads, and `agent_propose`), and hosted agents
+  (`hosted.rs`). Results of approved actions are redacted after the project has already
+  been prepared by the read that proposed them.
+- The 602-exchange case now asserts the **first** agent read hides the old cookie. I made
+  `ai_prepared` return at once (scratch, reverted) and that test failed, so it catches the
+  leak I measured in the earlier re-check. Eight concurrent first reads on a
+  multi-threaded runtime, six runs (scratch, not committed): no leak, no timeout.
+- Aelo panel shows the preparation with its progress (`aelo` UI tests, 19, pass).
+
+Info, not blocking: `ai_learn` marks `learning_older` and sets `preparing` in two separate
+locks, after it has already raised `learned`. A second first read that runs `ai_learn` in
+that gap finds nothing new to prime and no `preparing` yet, and goes ahead. The gap is a
+few instructions with no I/O, and the concurrent probe above never hit it. Setting
+`preparing` in the same lock as `learning_older`, before `learned` moves, would close it.

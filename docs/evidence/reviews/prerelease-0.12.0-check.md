@@ -153,3 +153,18 @@ should take them from `claude/project-thread-c5qzhz` (up to this commit).
 3. Trust agent: K-1 (same pattern as U-2).
 4. After the Trust merge: re-run this check on the built .deb (Depends must list
    `bubblewrap` and `passt`; review V-1 fix `7c346e2`).
+
+## Re-check of K-1 (`b9a650e` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **Fixed; releasable.**
+
+- `same_server` compares the provider kind and the base URL's scheme, host and port, each
+  parsed with `Destination::parse` (so a user-info trick such as
+  `https://api.example@other.example` names `other.example` and is refused).
+- `ai_model_save` refuses to keep a stored key when the server changes, unless a new key
+  is typed or the key is removed; `ai_models_discover` refuses to fetch a stored key for a
+  different server. Another path on the same server keeps the key, which is the same
+  server the key was given to.
+- Test `a_stored_key_does_not_follow_a_changed_base_url` covers another host, another
+  port and another provider for both calls; it passes here, with the model form's UI
+  tests.
