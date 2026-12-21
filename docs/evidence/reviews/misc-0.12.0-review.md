@@ -89,3 +89,50 @@ confirms it in Settings), and show a one-screen summary of what the archive brou
 The desktop crate's own tests (including `file_dialog`'s) need GTK, which is not
 installed here, and were not run; the review of those parts is from reading. No scratch
 code was needed.
+
+## Re-check of A-1 (`c316982` on `claude/project-thread-m3x86k`)
+
+Reviewed 21 Dec 2026, read-only. **A-1 is fixed; archive import is releasable**, on one
+merge condition (M-1 below).
+
+What the fix does, checked in the code:
+
+- `aegis-store` `archive.rs`: after the staged database passes `check_staged`, one
+  transaction sets `match_rule.enabled = 0`, `upstream_rule.enabled = 0`,
+  `upstream_proxy.has_credentials = 0`, `session_rule.enabled = 0` and
+  `oob_settings.enabled = 0`. Scope stays as saved (ADR-0041 rule 6, as amended).
+- Migration `project_0019` adds `upstream_rule.enabled` (default 1, `CHECK (0, 1)`).
+  `aegis-net` `Routes::pick` takes the first rule that is on **and** matches, so a rule
+  that is off neither picks an upstream nor stops a later rule (test
+  `a_rule_that_is_off_is_skipped_as_if_it_were_not_there`).
+- The down migration deletes the rules that are off before dropping the column, so
+  schema 18 can never treat an imported rule as on. That is the right direction.
+- `import_archive` now returns `ImportedProject` (scope, match rules, upstream proxies
+  with host and port, upstream rules, session rule names, Collaborator poll address), read
+  back from the database as it now is, and the start screen and Settings, Archives show it
+  with an Open project button before the project opens.
+- Tests run here: `aegis-store` and `aegis-net` all pass; `aegis-core` `live` archive test
+  passes.
+
+Before the fix, the hostile archive in A-1 routed target traffic through its own upstream
+the moment the project's proxy started. Now its rule is stored off and is skipped, and
+its proxy has no password; the operator sees the upstream's host and port before opening.
+
+**M-1 (merge condition): migration 18 must land before or with 19.** The runner
+(`db.rs`, `open_and_migrate`) applies each migration whose number is above the database's
+`user_version`. This branch jumps from 17 to 19 (`// 18 is the scanner's, landing
+separately`). Any project database opened by a build that has 19 but not 18 is left at
+19 and will never get migration 18 later, because `19 < 18` is false. Archives are safe
+(the exact-schema check would refuse a mismatch), but project folders are not. So the
+integrator must merge Scanner's `c2a7b66` (migration 18) first, or in the same merge, and
+no build with 19 and without 18 may reach the owner. The integration test suite can catch
+it with a check that the migration numbers have no gaps.
+
+Info, not blocking:
+
+- The summary's scope lines do not say when an include rule allows private addresses
+  (`allow_private`); a CIDR include already reads "addresses in 10.0.0.0/8". Adding
+  "private addresses allowed" would make a widened scope plain.
+- Cookie jar, environments and the project's rate, redirect and timeout settings arrive
+  as saved. Cookies go only to their own hosts inside scope and the rest is bounded by the
+  schema's checks, so none of them sends traffic somewhere new; noted for completeness.
