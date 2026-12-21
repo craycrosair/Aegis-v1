@@ -4418,15 +4418,61 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
 
 /// ADR-0041: a project exported to an encrypted archive comes back as a new
 /// project with its data; a wrong passphrase or a damaged file creates
-/// nothing.
+/// nothing. Rule 6 (review A-1): what would change where traffic goes or what
+/// it carries comes back turned off, and the import lists it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_closed() {
     use aegis_ca::Zeroizing;
+    use aegis_model::{
+        UpstreamCredentialChange, UpstreamHostMatch, UpstreamKind, UpstreamProxyInput,
+        UpstreamRuleInput,
+    };
     let dir = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let id = aegis.create_project("acme").unwrap().id;
     aegis.add_rule(&id, &lab("app.acme.test")).unwrap();
+    aegis
+        .match_rules_set(
+            &id,
+            vec![match_rule(
+                MatchTarget::RequestHead,
+                false,
+                "",
+                "X-Added: 1",
+            )],
+        )
+        .unwrap();
+    let upstream = aegis
+        .save_upstream_proxy(
+            &id,
+            None,
+            UpstreamProxyInput {
+                name: "jump host".to_owned(),
+                kind: UpstreamKind::Socks5,
+                host: "192.0.2.7".to_owned(),
+                port: 1080,
+                allow_cleartext_credentials: false,
+            },
+            UpstreamCredentialChange::Set {
+                user: "alice".to_owned(),
+                password: "s3cret".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    aegis
+        .set_upstream_rules(
+            &id,
+            vec![UpstreamRuleInput {
+                host_match: UpstreamHostMatch::Any,
+                host: String::new(),
+                port: None,
+                upstream: Some(upstream.id),
+                enabled: true,
+            }],
+        )
+        .unwrap();
     let pass = || Zeroizing::new("correct horse battery".to_owned());
     let file = out.path().join("acme.aegis-project");
 
@@ -4473,12 +4519,29 @@ async fn a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_cl
     assert_eq!(aegis.projects().unwrap().len(), before);
 
     let imported = aegis.project_import(file, pass()).await.unwrap();
-    assert_ne!(imported.id, id);
-    assert_eq!(imported.name, "acme (2)");
-    let detail = aegis.project_detail(&imported.id).unwrap();
+    let new_id = imported.project.id.clone();
+    assert_ne!(new_id, id);
+    assert_eq!(imported.project.name, "acme (2)");
+    let detail = aegis.project_detail(&new_id).unwrap();
     assert_eq!(detail.rules.len(), 1);
     assert_eq!(detail.rules[0].rule.host, "app.acme.test");
     assert_eq!(aegis.projects().unwrap().len(), before + 1);
+
+    // Scope arrives as it was; the rest arrives off, and the import says so.
+    assert_eq!(imported.scope, detail.rules);
+    assert_eq!(imported.match_rules.len(), 1);
+    assert!(!imported.match_rules[0].enabled);
+    assert_eq!(aegis.match_rules(&new_id).unwrap(), imported.match_rules);
+    let settings = aegis.upstream_settings(&new_id).unwrap();
+    assert_eq!(imported.upstream, settings);
+    assert_eq!(settings.proxies[0].proxy.host, "192.0.2.7");
+    assert!(!settings.proxies[0].has_credentials);
+    assert!(!settings.rules[0].enabled);
+    assert!(imported.session_rules.is_empty());
+    assert_eq!(imported.collaborator, None);
+    // The exporting project keeps its own settings on.
+    assert!(aegis.match_rules(&id).unwrap()[0].enabled);
+    assert!(aegis.upstream_settings(&id).unwrap().rules[0].enabled);
 }
 
 /// Item 6: a proxy port already taken by another program is refused with a
@@ -4722,6 +4785,7 @@ async fn repeater_goes_through_the_projects_upstream_proxy() {
         host: String::new(),
         port: None,
         upstream: Some(saved.id),
+        enabled: true,
     }];
     aegis.set_upstream_rules(&id, every_host).unwrap();
 
@@ -4772,6 +4836,7 @@ async fn repeater_goes_through_the_projects_upstream_proxy() {
         host: "lab.test".to_owned(),
         port: None,
         upstream: None,
+        enabled: true,
     }];
     rules.extend(aegis.upstream_settings(&id).unwrap().rules);
     aegis.set_upstream_rules(&id, rules).unwrap();

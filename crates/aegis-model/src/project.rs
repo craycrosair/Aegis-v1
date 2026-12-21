@@ -174,6 +174,27 @@ pub struct ProjectDetail {
     pub history_count: i64,
 }
 
+/// A project read from an archive, with what it brought that decides what
+/// Aegis sends or where (ADR-0041 rule 6). The operator sees this before the
+/// project opens.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportedProject {
+    pub project: Project,
+    /// In force as the archive had it.
+    pub scope: Vec<ScopeRule>,
+    /// Every one arrived turned off.
+    pub match_rules: Vec<crate::MatchRule>,
+    /// The upstream proxies with their hosts, and the rules that choose them,
+    /// which arrived turned off. No archive carries a password.
+    pub upstream: crate::UpstreamSettings,
+    /// The names of the session-handling rules, which arrived turned off.
+    pub session_rules: Vec<String>,
+    /// The Collaborator server's poll address, when the archive named one; it
+    /// arrived turned off.
+    pub collaborator: Option<String>,
+}
+
 /// The answer to "would this URL be allowed?". No DNS lookup is involved, so an
 /// allowed name can still be refused when its addresses are checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

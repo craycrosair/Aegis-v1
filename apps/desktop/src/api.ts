@@ -52,6 +52,7 @@ import type { HistoryPage } from "./bindings/HistoryPage";
 import type { HistoryQuery } from "./bindings/HistoryQuery";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import type { ImportPreview } from "./bindings/ImportPreview";
+import type { ImportedProject } from "./bindings/ImportedProject";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
@@ -97,10 +98,11 @@ export function projectExportArchive(id: ProjectId, passphrase: string): Promise
 
 /**
  * Adds the project in an encrypted archive chosen in the open dialog as a
- * new project. Resolves to it, or null when cancelled.
+ * new project. Resolves to it, with what the archive brought, or null when
+ * cancelled.
  */
-export function projectImportArchive(passphrase: string): Promise<Project | null> {
-  return invoke<Project | null>("project_import_archive", { passphrase });
+export function projectImportArchive(passphrase: string): Promise<ImportedProject | null> {
+  return invoke<ImportedProject | null>("project_import_archive", { passphrase });
 }
 export function projectCreate(name: string): Promise<Project> {
   return invoke<Project>("project_create", { name });

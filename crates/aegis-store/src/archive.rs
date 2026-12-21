@@ -158,7 +158,9 @@ impl Store {
     /// Imports a staged project database as a new project named `name` (or
     /// `name (2)` and so on when the name is taken). The file is checked
     /// first (ADR-0041 rule 4), gets a new id and is migrated to this build's
-    /// schema; on any failure nothing is left behind.
+    /// schema; match-and-replace, upstream and session rules and the
+    /// Collaborator setting arrive turned off (rule 6). On any failure
+    /// nothing is left behind.
     pub fn import_project(&self, staged: Staged, name: &str) -> Result<Project, StoreError> {
         let base = validate_project_name(name)?;
         check_staged(staged.path())?;
@@ -187,6 +189,20 @@ impl Store {
                 if broken != 0 {
                     return Err(StoreError::Corrupt);
                 }
+                // ADR-0041 rule 6: whatever would change, without a word,
+                // where traffic goes or what it carries arrives turned off.
+                // Scope arrives as the archive had it. No archive carries a
+                // keyring secret, so no upstream claims one.
+                conn.execute_batch(
+                    "BEGIN IMMEDIATE;
+                     UPDATE match_rule SET enabled = 0;
+                     UPDATE upstream_rule SET enabled = 0;
+                     UPDATE upstream_proxy SET has_credentials = 0;
+                     UPDATE session_rule SET enabled = 0;
+                     UPDATE oob_settings SET enabled = 0;
+                     COMMIT;",
+                )
+                .map_err(map_sqlite_err)?;
             }
             self.register_imported(&id, &base, created_at)
         })();

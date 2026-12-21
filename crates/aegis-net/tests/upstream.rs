@@ -104,6 +104,7 @@ fn via(
         host: only.unwrap_or_default().to_owned(),
         port: None,
         upstream: Some(1),
+        enabled: true,
     };
     let settings = UpstreamSettings {
         proxies: vec![proxy],
@@ -540,12 +541,14 @@ async fn a_direct_rule_ahead_of_an_upstream_rule_connects_directly() {
                 host: "app.test".into(),
                 port: None,
                 upstream: None,
+                enabled: true,
             },
             UpstreamRuleInput {
                 host_match: UpstreamHostMatch::Any,
                 host: String::new(),
                 port: None,
                 upstream: Some(1),
+                enabled: true,
             },
         ],
     };

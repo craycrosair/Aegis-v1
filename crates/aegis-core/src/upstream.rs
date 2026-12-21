@@ -464,6 +464,7 @@ mod tests {
             host: String::new(),
             port: None,
             upstream: Some(saved.id + 1),
+            enabled: true,
         };
         assert!(aegis.set_upstream_rules(&id, vec![bad_rule]).is_err());
         aegis.delete_upstream_proxy(&id, saved.id).await.unwrap();

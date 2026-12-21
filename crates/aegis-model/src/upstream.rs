@@ -175,6 +175,9 @@ pub struct UpstreamRuleInput {
     /// The upstream to use, or `None` to connect directly.
     #[ts(type = "number | null")]
     pub upstream: Option<i64>,
+    /// A rule that is off is skipped, as if it were not in the list. Rules
+    /// read from a project archive arrive off (ADR-0041 rule 6).
+    pub enabled: bool,
 }
 
 /// Every upstream proxy and rule of one project.
@@ -333,6 +336,7 @@ impl UpstreamRuleInput {
             host,
             port: self.port,
             upstream: self.upstream,
+            enabled: self.enabled,
         })
     }
 
@@ -368,6 +372,7 @@ mod tests {
             host: host.to_owned(),
             port,
             upstream: None,
+            enabled: true,
         }
         .validated(&[])
         .unwrap()
@@ -412,6 +417,7 @@ mod tests {
             host: String::new(),
             port: None,
             upstream: Some(7),
+            enabled: true,
         };
         assert_eq!(named.validated(&[1]), Err(UpstreamInputError::RuleUpstream));
         assert!(named.validated(&[7]).is_ok());
@@ -420,6 +426,7 @@ mod tests {
             host: "10.0.0.1".to_owned(),
             port: None,
             upstream: None,
+            enabled: true,
         };
         assert!(domain_ip.validated(&[]).is_err());
 

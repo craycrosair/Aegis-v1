@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatError } from "../App";
 import { projectExportArchive, projectImportArchive } from "../api";
+import type { ImportedProject } from "../bindings/ImportedProject";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
+import { ImportSummary } from "./ImportSummary";
 
 /** The shortest archive passphrase the engine accepts. */
 export const MIN_ARCHIVE_PASSPHRASE = 12;
@@ -38,7 +40,7 @@ export function ProjectArchive(props: {
 
   const [importPass, setImportPass] = useState("");
   const [importing, setImporting] = useState(false);
-  const [importDone, setImportDone] = useState<string | null>(null);
+  const [importDone, setImportDone] = useState<ImportedProject | null>(null);
   const [importProblem, setImportProblem] = useState<string | null>(null);
 
   const exportReason =
@@ -84,13 +86,11 @@ export function ProjectArchive(props: {
     }
     setImporting(true);
     try {
-      const project = await projectImportArchive(importPass);
+      const imported = await projectImportArchive(importPass);
       if (!mounted.current) return;
-      if (project !== null) {
-        onImported(project);
-        setImportDone(
-          `Added “${project.name}”. Secrets kept in the keyring, such as a callback server secret, are not in archives; enter them again in that project.`,
-        );
+      if (imported !== null) {
+        onImported(imported.project);
+        setImportDone(imported);
         setImportPass("");
       }
     } catch (err: unknown) {
@@ -182,9 +182,13 @@ export function ProjectArchive(props: {
             </button>
           </div>
           {importDone !== null && (
-            <p className="notice notice-ok" role="status">
-              {importDone}
-            </p>
+            <>
+              <p className="notice notice-ok" role="status">
+                Added “{importDone.project.name}”. Secrets kept in the keyring, such as a callback server secret, are
+                not in archives; enter them again in that project.
+              </p>
+              <ImportSummary imported={importDone} />
+            </>
           )}
           {importProblem !== null && (
             <div className="notice notice-error" role="alert">
