@@ -1323,6 +1323,63 @@ async fn older_history_is_learned_in_the_background() {
     assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
 }
 
+/// Re-check info item (5be96a8): the preparation is marked before the
+/// newest exchanges are primed, under the same lock as the learned mark.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn first_reads_arriving_together_all_wait_for_the_older_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let entry = |n: usize, headers: &str, body: &str| {
+        format!(
+            r#"{{"startedDateTime":"2026-12-15T10:00:00.000Z","time":1,
+            "request":{{"method":"GET","url":"https://app.test/p{n}","httpVersion":"HTTP/1.1","headers":[{headers}]}},
+            "response":{{"status":200,"statusText":"OK","httpVersion":"HTTP/1.1",
+              "headers":[{{"name":"Content-Type","value":"text/plain"}}],
+              "content":{{"size":{},"mimeType":"text/plain","text":"{body}"}}}}}}"#,
+            body.len()
+        )
+    };
+    // The oldest exchange sends a session cookie; 600 ordinary ones follow;
+    // the newest response echoes the cookie in ordinary text.
+    let mut entries = vec![entry(
+        0,
+        r#"{"name":"Cookie","value":"sid=old-session-cookie-7788"}"#,
+        "ok",
+    )];
+    for n in 1..=600 {
+        entries.push(entry(n, "", "ok"));
+    }
+    entries.push(entry(601, "", "echo old-session-cookie-7788"));
+    let har = format!(
+        r#"{{"log":{{"version":"1.2","creator":{{"name":"test","version":"1"}},"entries":[{}]}}}}"#,
+        entries.join(",")
+    );
+    let report = aegis.history_import(&id, None, har).await.unwrap();
+    assert_eq!(report.imported, 602);
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let newest = aegis
+        .history(&id, aegis_model::HistoryQuery::default(), None, 1)
+        .unwrap()
+        .rows[0]
+        .id;
+    // Several first reads at once (re-check info item, 5be96a8): whichever
+    // primes, the others wait for the older history too; none sees the
+    // cookie.
+    let reads: Vec<_> = (0..8)
+        .map(|_| {
+            let aegis = aegis.clone();
+            tokio::spawn(async move { aegis.agent_exchange(newest).await })
+        })
+        .collect();
+    for read in reads {
+        let read = read.await.unwrap().unwrap();
+        assert!(!read.contains("old-session-cookie-7788"), "{read}");
+        assert!(read.contains("echo {{secret:"), "{read}");
+    }
+}
+
 /// Review K-1: a stored API key belongs to the server it was given for.
 /// Changing the base URL's scheme, host or port, or the provider, without
 /// typing the key again is refused, in both saving and listing models.
