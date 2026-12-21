@@ -209,8 +209,22 @@ impl Aegis {
     }
 
     /// Adds an upstream proxy (`proxy_id` `None`) or changes one, and its
-    /// keyring entry. Connections made under the old settings end.
+    /// keyring entry. Connections made under the old settings end. Audited,
+    /// like a change of scope.
     pub async fn save_upstream_proxy(
+        &self,
+        id: &ProjectId,
+        proxy_id: Option<i64>,
+        input: UpstreamProxyInput,
+        credentials: UpstreamCredentialChange,
+    ) -> Result<UpstreamProxy> {
+        let result = self
+            .save_upstream_proxy_now(id, proxy_id, input, credentials)
+            .await;
+        self.audited("upstream_proxy_save", Some(id), result)
+    }
+
+    async fn save_upstream_proxy_now(
         &self,
         id: &ProjectId,
         proxy_id: Option<i64>,
@@ -237,12 +251,27 @@ impl Aegis {
         let had = match proxy_id {
             Some(pid) => {
                 let settings = db.upstream_settings().map_err(store_problem)?;
-                settings
+                let saved = settings
                     .proxies
                     .iter()
                     .find(|p| p.id == pid)
-                    .ok_or_else(|| store_problem(StoreError::NotFound))?
-                    .has_credentials
+                    .ok_or_else(|| store_problem(StoreError::NotFound))?;
+                // A password is for the upstream it was given to. Moving it to
+                // another host, port or kind is refused, so it is never sent
+                // somewhere the operator did not enter it for (review U-2).
+                let moved = saved.proxy.host != input.host
+                    || saved.proxy.port != input.port
+                    || saved.proxy.kind != input.kind;
+                if moved
+                    && saved.has_credentials
+                    && matches!(credentials, UpstreamCredentialChange::Keep)
+                {
+                    return Err(error(
+                        ErrorCode::InvalidInput,
+                        "the upstream's host, port or kind changed, so its stored password is not                          kept: enter the user name and password again, or remove them",
+                    ));
+                }
+                saved.has_credentials
             }
             None => false,
         };
@@ -299,8 +328,13 @@ impl Aegis {
     }
 
     /// Deletes an upstream proxy and its keyring entry. Refused while a rule
-    /// names it.
+    /// names it. Audited.
     pub async fn delete_upstream_proxy(&self, id: &ProjectId, proxy_id: i64) -> Result<()> {
+        let result = self.delete_upstream_proxy_now(id, proxy_id).await;
+        self.audited("upstream_proxy_delete", Some(id), result)
+    }
+
+    async fn delete_upstream_proxy_now(&self, id: &ProjectId, proxy_id: i64) -> Result<()> {
         let inner = self.inner()?.clone();
         let db = self.db(id)?;
         let used = db
@@ -339,8 +373,17 @@ impl Aegis {
     }
 
     /// Replaces a project's rules, in the order they are tried. Connections
-    /// made under the old rules end.
+    /// made under the old rules end. Audited.
     pub fn set_upstream_rules(
+        &self,
+        id: &ProjectId,
+        rules: Vec<UpstreamRuleInput>,
+    ) -> Result<Vec<UpstreamRuleInput>> {
+        let result = self.set_upstream_rules_now(id, rules);
+        self.audited("upstream_rules_set", Some(id), result)
+    }
+
+    fn set_upstream_rules_now(
         &self,
         id: &ProjectId,
         rules: Vec<UpstreamRuleInput>,
@@ -382,6 +425,158 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn proxy(host: &str) -> UpstreamProxyInput {
+        UpstreamProxyInput {
+            name: "corp".to_owned(),
+            kind: aegis_model::UpstreamKind::Http,
+            host: host.to_owned(),
+            port: 3128,
+            allow_cleartext_credentials: false,
+        }
+    }
+
+    fn set() -> UpstreamCredentialChange {
+        UpstreamCredentialChange::Set {
+            user: "alice".to_owned(),
+            password: "pw".to_owned(),
+        }
+    }
+
+    /// Review U-1: every change to upstreams and their rules is in the audit
+    /// log, failures too, like scope and match-and-replace changes.
+    #[tokio::test]
+    async fn upstream_changes_are_audited() {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = Aegis::open_with(
+            dir.path(),
+            Arc::new(aegis_ca::MemoryKeyring::default()),
+            Err("no network in this test".to_owned()),
+        );
+        let id = aegis.create_project("audit").unwrap().id;
+        let saved = aegis
+            .save_upstream_proxy(&id, None, proxy("127.0.0.1"), set())
+            .await
+            .unwrap();
+        aegis.set_upstream_rules(&id, Vec::new()).unwrap();
+        let bad_rule = UpstreamRuleInput {
+            host_match: aegis_model::UpstreamHostMatch::Any,
+            host: String::new(),
+            port: None,
+            upstream: Some(saved.id + 1),
+        };
+        assert!(aegis.set_upstream_rules(&id, vec![bad_rule]).is_err());
+        aegis.delete_upstream_proxy(&id, saved.id).await.unwrap();
+        let entries = aegis.inner().unwrap().store.audit_entries(20).unwrap();
+        let seen: Vec<(String, aegis_store::AuditOutcome)> = entries
+            .iter()
+            .filter(|e| e.action.starts_with("upstream_"))
+            .map(|e| (e.action.clone(), e.outcome))
+            .rev()
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "upstream_proxy_save".to_owned(),
+                    aegis_store::AuditOutcome::Ok
+                ),
+                (
+                    "upstream_rules_set".to_owned(),
+                    aegis_store::AuditOutcome::Ok
+                ),
+                (
+                    "upstream_rules_set".to_owned(),
+                    aegis_store::AuditOutcome::Failed
+                ),
+                (
+                    "upstream_proxy_delete".to_owned(),
+                    aegis_store::AuditOutcome::Ok
+                ),
+            ]
+        );
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.project_id.as_ref() == Some(&id) || !e.action.starts_with("upstream_"))
+        );
+    }
+
+    /// Review U-2: a stored password is never carried to another upstream.
+    #[tokio::test]
+    async fn moving_an_upstream_asks_for_its_password_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = Arc::new(aegis_ca::MemoryKeyring::default());
+        let aegis = Aegis::open_with(
+            dir.path(),
+            keyring.clone(),
+            Err("no network in this test".to_owned()),
+        );
+        let id = aegis.create_project("move").unwrap().id;
+        let saved = aegis
+            .save_upstream_proxy(&id, None, proxy("127.0.0.1"), set())
+            .await
+            .unwrap();
+        let key = keyring_id(&id, saved.id);
+
+        // A new name with the same address keeps the password.
+        let renamed = UpstreamProxyInput {
+            name: "office".to_owned(),
+            ..proxy("127.0.0.1")
+        };
+        let kept = aegis
+            .save_upstream_proxy(&id, Some(saved.id), renamed, UpstreamCredentialChange::Keep)
+            .await
+            .unwrap();
+        assert!(kept.has_credentials);
+
+        // Another host, port or kind with "keep": refused, nothing changes.
+        let elsewhere = [
+            proxy("10.0.0.9"),
+            UpstreamProxyInput {
+                port: 8080,
+                ..proxy("127.0.0.1")
+            },
+            UpstreamProxyInput {
+                kind: aegis_model::UpstreamKind::Socks5,
+                ..proxy("127.0.0.1")
+            },
+        ];
+        for moved in elsewhere {
+            let refused = aegis
+                .save_upstream_proxy(&id, Some(saved.id), moved, UpstreamCredentialChange::Keep)
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, ErrorCode::InvalidInput);
+            assert!(
+                refused
+                    .message
+                    .contains("enter the user name and password again")
+            );
+        }
+        let settings = aegis.upstream_settings(&id).unwrap();
+        assert_eq!(settings.proxies[0].proxy.host, "127.0.0.1");
+        assert!(settings.proxies[0].has_credentials);
+        assert!(keyring.fetch(&key).await.is_ok());
+
+        // With the password entered again, or removed, the move is saved.
+        let moved = aegis
+            .save_upstream_proxy(&id, Some(saved.id), proxy("10.0.0.9"), set())
+            .await
+            .unwrap();
+        assert!(moved.has_credentials);
+        let cleared = aegis
+            .save_upstream_proxy(
+                &id,
+                Some(saved.id),
+                proxy("10.0.0.8"),
+                UpstreamCredentialChange::Clear,
+            )
+            .await
+            .unwrap();
+        assert!(!cleared.has_credentials);
+        assert!(keyring.fetch(&key).await.is_err());
+    }
 
     #[test]
     fn credentials_round_trip_through_their_keyring_form() {
