@@ -187,7 +187,7 @@ describe("ScannerView", () => {
     vi.mocked(scanReportSave).mockResolvedValue("/home/tester/aegis-report-lab.html");
     render(<ScannerView projectId="p1" projectName="Lab" />);
     fireEvent.click(await screen.findByRole("button", { name: "Export HTML" }));
-    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "Lab", "html"));
+    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "Lab", "html", false));
     expect(
       (await screen.findByText("Saved the report to /home/tester/aegis-report-lab.html")).textContent,
     ).toBeTruthy();
@@ -373,6 +373,34 @@ describe("ScannerView issue state", () => {
     const counts = await screen.findByRole("group", { name: "Findings by severity" });
     await waitFor(() => expect(counts.textContent).toContain("Dismissed 1"));
     expect(counts.textContent).toMatch(/High 0/);
+  });
+});
+
+describe("ScannerView Burp export", () => {
+  it("leaves dismissed issues out of the Burp export unless asked", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      issue({ id: 1, title: "Gone", dismissed_at: 5 }),
+      issue({ id: 2, title: "Live" }),
+    ]);
+    vi.mocked(scanReportSave).mockResolvedValue("/tmp/x.xml");
+    render(<ScannerView projectId="p1" projectName="lab" />);
+    const burp = await screen.findByRole("button", { name: "Export Burp issues" });
+    fireEvent.click(burp);
+    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "lab", "burp-issues", false));
+    await waitFor(() => expect((burp as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include dismissed issues" }));
+    fireEvent.click(burp);
+    await waitFor(() => expect(scanReportSave).toHaveBeenLastCalledWith("p1", "lab", "burp-issues", true));
+    // The HTML report never drops them.
+    fireEvent.click(screen.getByRole("button", { name: "Export HTML" }));
+    await waitFor(() => expect(scanReportSave).toHaveBeenLastCalledWith("p1", "lab", "html", false));
+  });
+
+  it("offers the choice only when an issue is dismissed", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({ id: 2, title: "Live" })]);
+    render(<ScannerView projectId="p1" />);
+    await screen.findByRole("button", { name: "Export Burp issues" });
+    expect(screen.queryByRole("checkbox", { name: "Include dismissed issues" })).toBeNull();
   });
 });
 

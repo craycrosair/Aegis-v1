@@ -61,7 +61,9 @@ says so.
   exact place with that check, had every probe answered and saw nothing; a passive scan or a
   callback check never sets it, and the next sighting clears it. The tester can dismiss and reopen
   an issue; its sightings are kept either way. Reports state both. Project schema 16 (additive;
-  `migrations/down/project_0016.sql` goes back to 15). (Scanner and Collaborator)
+  `migrations/down/project_0016.sql` goes back to 15). The Burp issues export leaves dismissed
+  issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
+  with its state and time. (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)

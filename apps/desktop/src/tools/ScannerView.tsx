@@ -267,6 +267,7 @@ export function ScannerView(props: {
   const [stopping, setStopping] = useState(false);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [burpDismissed, setBurpDismissed] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
 
@@ -352,7 +353,12 @@ export function ScannerView(props: {
       setSaved(null);
       try {
         const name = props.projectName ?? "project";
-        const path = await scanReportSave(props.projectId, name, format);
+        const path = await scanReportSave(
+          props.projectId,
+          name,
+          format,
+          format === "burp-issues" && burpDismissed,
+        );
         if (path !== null) setSaved(`Saved the report to ${path}`);
       } catch (e) {
         setError(formatError(e));
@@ -360,7 +366,7 @@ export function ScannerView(props: {
         setBusy(false);
       }
     },
-    [props.projectId, props.projectName],
+    [props.projectId, props.projectName, burpDismissed],
   );
 
   const clear = useCallback(async () => {
@@ -551,6 +557,20 @@ export function ScannerView(props: {
             >
               Export Burp issues
             </button>
+            {dismissedCount > 0 && (
+              <label
+                className="checkbox-label"
+                title="Burp's format cannot mark an issue as dismissed. The HTML and XML reports always list dismissed issues, marked as dismissed."
+              >
+                <input
+                  type="checkbox"
+                  checked={burpDismissed}
+                  disabled={busy}
+                  onChange={(e) => setBurpDismissed(e.target.checked)}
+                />
+                Include dismissed issues
+              </label>
+            )}
             {confirmClear ? (
               <span className="scanner-confirm" role="group" aria-label="Confirm clearing findings">
                 <span>

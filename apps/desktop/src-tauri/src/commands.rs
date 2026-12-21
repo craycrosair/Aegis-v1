@@ -953,8 +953,11 @@ pub(crate) async fn scan_report(
     id: ProjectId,
     project: String,
     format: String,
+    include_dismissed: Option<bool>,
 ) -> Result<String, AegisError> {
-    aegis.scan_report(&id, project, format).await
+    aegis
+        .scan_report(&id, project, format, include_dismissed.unwrap_or(false))
+        .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1137,6 +1140,7 @@ pub(crate) async fn scan_report_save(
     id: ProjectId,
     project: String,
     format: String,
+    include_dismissed: Option<bool>,
 ) -> Result<Option<String>, AegisError> {
     let slug = file_slug(&project);
     let (file_name, filter): (String, (&'static str, &'static [&'static str])) =
@@ -1161,7 +1165,7 @@ pub(crate) async fn scan_report_save(
         return Ok(None);
     };
     let text = aegis
-        .scan_report(&id, project, format)
+        .scan_report(&id, project, format, include_dismissed.unwrap_or(false))
         .await
         .inspect_err(|e| {
             tracing::error!(code = e.code.as_str(), "scan report could not be built");
