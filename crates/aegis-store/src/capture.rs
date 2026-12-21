@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use aegis_model::Scheme;
+use aegis_model::{RedirectFollow, RepeaterSettings, Scheme};
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
@@ -508,6 +508,34 @@ impl ProjectDb {
                     i64::from(settings.responses),
                     i64::from(settings.websockets)
                 ],
+            )
+            .map_err(map_sqlite_err)?;
+        Ok(())
+    }
+
+    /// How Repeater follows redirects. A value outside the schema's checks
+    /// reads as corrupt.
+    pub fn repeater_settings(&self) -> Result<RepeaterSettings, StoreError> {
+        let reader = self.lock_reader()?;
+        let (follow, cookies): (String, i64) = reader
+            .query_row(
+                "SELECT follow, cookies FROM repeater_settings WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(map_sqlite_err)?;
+        Ok(RepeaterSettings {
+            follow: RedirectFollow::parse(&follow).ok_or(StoreError::Corrupt)?,
+            cookies: parse_db_bool(cookies)?,
+        })
+    }
+
+    pub fn set_repeater_settings(&self, settings: RepeaterSettings) -> Result<(), StoreError> {
+        let writer = self.lock_writer()?;
+        writer
+            .execute(
+                "UPDATE repeater_settings SET follow = ?1, cookies = ?2 WHERE id = 1",
+                rusqlite::params![settings.follow.as_str(), i64::from(settings.cookies)],
             )
             .map_err(map_sqlite_err)?;
         Ok(())

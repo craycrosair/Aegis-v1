@@ -17,7 +17,7 @@ use aegis_model::{
     RepeaterResult, RepeaterTabView, RepeaterVersion, SiteMap, TagCount,
 };
 use aegis_net::CancellationToken;
-use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
+use aegis_proxy::repeater::{self, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldSummary, Intercept, Proxy, ProxyDeps,
     RewriteRule, RewriteTarget, Rewriter,
@@ -924,14 +924,15 @@ impl Aegis {
                 )
                 .await
             }
-            .map_err(|e| match e {
-                RepeaterError::OutOfScope(_) => error(ErrorCode::OutOfScope, e.to_string()),
-                RepeaterError::Invalid(_) => error(ErrorCode::InvalidInput, e.to_string()),
-                RepeaterError::PolicyUnavailable | RepeaterError::Record(_) => {
-                    error(ErrorCode::Internal, e.to_string())
-                }
-                RepeaterError::Cancelled => error(ErrorCode::Cancelled, e.to_string()),
-            })?;
+            .map_err(|e| crate::redirect::sent_error(&e))?;
+            // Only the operator's own send follows on its own; a send an agent
+            // asked for is the one request that was approved.
+            let (hops, redirect, follow_note) = if variables && sent.response.is_ok() {
+                self.follow_on_their_own(id, &db, &recorder, sent.exchange_id, &cancel)
+                    .await?
+            } else {
+                (Vec::new(), None, None)
+            };
             let mut updated = saved;
             updated.last_exchange = Some(sent.exchange_id);
             let tab_id = updated.id;
@@ -957,6 +958,9 @@ impl Aegis {
                 error: error_text,
                 variables_used: used,
                 variables_unset: unset,
+                hops,
+                redirect,
+                follow_note,
             })
         }
         .await;

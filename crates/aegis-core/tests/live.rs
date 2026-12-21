@@ -5244,3 +5244,206 @@ async fn intruder_and_the_active_scanner_keep_to_the_projects_rate() {
         smallest_gap(&probes)
     );
 }
+
+/// An HTTP/1.1 server that answers by path: `/start` redirects to `/next`
+/// and sets a cookie, `/away` redirects to another host, `/loop` redirects
+/// to itself, anything else is 200. Records each request head.
+async fn redirecting_origin() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let record = record.clone();
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let head = String::from_utf8_lossy(&data).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                record.lock().unwrap().push(head);
+                let answer = match target.as_str() {
+                    "/start" => "HTTP/1.1 302 Found\r\nLocation: /next\r\n\
+                                 Set-Cookie: session=abc; Path=/\r\nContent-Length: 0\r\n\
+                                 Connection: close\r\n\r\n"
+                        .to_owned(),
+                    "/away" => "HTTP/1.1 302 Found\r\nLocation: http://elsewhere.test/\r\n\
+                                Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned(),
+                    "/loop" => "HTTP/1.1 307 Temporary Redirect\r\nLocation: /loop\r\n\
+                                Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned(),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                        .to_owned(),
+                };
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    (port, seen)
+}
+
+/// Repeater follows redirects: by hand one hop per press, or on its own as
+/// the project allows (never by default, same host, in scope), every hop a
+/// recorded send checked against the scope, at most `max_redirects` of them,
+/// and cookies the redirect sets sent on only when ticked.
+#[tokio::test]
+async fn repeater_follows_redirects_by_hand_or_as_the_project_allows() {
+    use aegis_model::{RedirectFollow, RepeaterSettings};
+
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let (port, seen) = redirecting_origin().await;
+    let id = aegis.create_project("redirects").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let tab = |path: &str| RepeaterTabView {
+        id: 0,
+        position: 0,
+        title: "t".to_owned(),
+        scheme: Scheme::Http,
+        host: "lab.test".to_owned(),
+        port,
+        version: RepeaterVersion::Http1,
+        request: format!(
+            "GET {path} HTTP/1.1\r\nHost: lab.test:{port}\r\nConnection: close\r\n\r\n"
+        ),
+        update_length: false,
+        last_exchange: None,
+    };
+    let count = |seen: &Arc<Mutex<Vec<String>>>| seen.lock().unwrap().len();
+
+    // Never, the default: the redirect is offered, nothing more is sent.
+    assert_eq!(
+        aegis.repeater_settings(&id).unwrap(),
+        RepeaterSettings::default()
+    );
+    let result = aegis.repeater_send(&id, tab("/start")).await.unwrap();
+    assert!(result.hops.is_empty());
+    assert_eq!(result.follow_note, None);
+    let redirect = result.redirect.unwrap();
+    assert_eq!(redirect.url, format!("http://lab.test:{port}/next"));
+    assert_eq!(redirect.from_exchange, result.exchange_id);
+    assert!(redirect.same_host && redirect.in_scope);
+    assert_eq!(count(&seen), 1);
+
+    // Followed by hand: one hop, recorded with a note, no cookie unticked.
+    let followed = aegis
+        .repeater_follow(&id, result.exchange_id)
+        .await
+        .unwrap();
+    assert_eq!(followed.hop.response.as_ref().unwrap().status, 200);
+    assert!(followed.redirect.is_none());
+    assert_eq!(count(&seen), 2);
+    assert!(!seen.lock().unwrap()[1].contains("session=abc"));
+    let row = aegis.exchange(&id, followed.hop.exchange_id).unwrap().row;
+    assert_eq!(row.source, aegis_model::HistorySource::Repeater);
+    assert_eq!(
+        row.note.as_deref(),
+        Some(
+            format!(
+                "Followed the 302 redirect from exchange {}",
+                result.exchange_id
+            )
+            .as_str()
+        )
+    );
+    // A 200 has nothing to follow.
+    let nothing = aegis
+        .repeater_follow(&id, followed.hop.exchange_id)
+        .await
+        .unwrap_err();
+    assert_eq!(nothing.code, ErrorCode::InvalidInput);
+
+    // Same host, cookies ticked: followed on its own with the cookie.
+    aegis
+        .set_repeater_settings(
+            &id,
+            RepeaterSettings {
+                follow: RedirectFollow::SameHost,
+                cookies: true,
+            },
+        )
+        .unwrap();
+    let result = aegis.repeater_send(&id, tab("/start")).await.unwrap();
+    assert_eq!(result.hops.len(), 1);
+    assert!(result.hops[0].request.contains("Cookie: session=abc"));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("Cookie: session=abc")
+    );
+    assert!(result.redirect.is_none());
+
+    // Leaving the host is not followed on its own, and is out of scope, so a
+    // press is refused before any packet and nothing is recorded.
+    let before = count(&seen);
+    let result = aegis.repeater_send(&id, tab("/away")).await.unwrap();
+    assert!(result.hops.is_empty());
+    assert!(result.follow_note.unwrap().contains("leaves the host"));
+    let away = result.redirect.unwrap();
+    assert!(!away.same_host && !away.in_scope);
+    let rows = aegis
+        .history(&id, HistoryQuery::default(), None, 500)
+        .unwrap()
+        .rows
+        .len();
+    let refused = aegis
+        .repeater_follow(&id, result.exchange_id)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert_eq!(count(&seen), before + 1);
+    assert_eq!(
+        aegis
+            .history(&id, HistoryQuery::default(), None, 500)
+            .unwrap()
+            .rows
+            .len(),
+        rows
+    );
+
+    // In scope: the same out-of-scope redirect still stops, with the reason.
+    aegis
+        .set_repeater_settings(
+            &id,
+            RepeaterSettings {
+                follow: RedirectFollow::InScope,
+                cookies: false,
+            },
+        )
+        .unwrap();
+    let result = aegis.repeater_send(&id, tab("/away")).await.unwrap();
+    assert!(result.follow_note.unwrap().contains("scope does not allow"));
+
+    // A loop stops at the project's limit (5 by default). Each hop waits its
+    // turn at the project's rate (10 a second by default), like any send.
+    let before = count(&seen);
+    let started = std::time::Instant::now();
+    let result = aegis.repeater_send(&id, tab("/loop")).await.unwrap();
+    assert!(
+        started.elapsed() >= Duration::from_millis(450),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(result.hops.len(), 5);
+    assert!(
+        result
+            .follow_note
+            .unwrap()
+            .contains("Stopped after 5 redirects")
+    );
+    assert!(result.redirect.is_some());
+    assert_eq!(count(&seen), before + 6);
+}

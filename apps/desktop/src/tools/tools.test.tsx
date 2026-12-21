@@ -28,7 +28,10 @@ import {
   proxyStatus,
   repeaterFromExchange,
   repeaterSave,
+  repeaterFollow,
   repeaterSend,
+  repeaterSettings,
+  repeaterSettingsSet,
   repeaterTabs,
   aiReferencesDescribe,
   siteMap,
@@ -94,6 +97,9 @@ vi.mock("../api", () => ({
   repeaterDelete: vi.fn(),
   repeaterFromExchange: vi.fn(),
   repeaterSend: vi.fn(),
+  repeaterFollow: vi.fn(),
+  repeaterSettings: vi.fn(),
+  repeaterSettingsSet: vi.fn(),
   browserStatus: vi.fn(),
   browserOpen: vi.fn(),
   browserRemoveTrust: vi.fn(),
@@ -144,6 +150,7 @@ beforeEach(() => {
   vi.mocked(proxyStatus).mockResolvedValue(RUNNING);
   vi.mocked(historyTags).mockResolvedValue([]);
   vi.mocked(envList).mockResolvedValue({ active: null, environments: [] });
+  vi.mocked(repeaterSettings).mockResolvedValue({ follow: "never", cookies: false });
 });
 
 afterEach(() => {
@@ -590,6 +597,9 @@ describe("RepeaterView", () => {
       error: null,
       variables_used: [],
       variables_unset: [],
+      hops: [],
+      redirect: null,
+      follow_note: null,
     });
     render(
         <RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />,
@@ -610,6 +620,108 @@ describe("RepeaterView", () => {
     // Ctrl+Enter in the editor sends again without reaching for the button.
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(repeaterSend).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers a redirect, follows it on a press and keeps each hop to look at", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([
+      {
+        id: 3,
+        position: 0,
+        title: "login",
+        scheme: "https",
+        host: "shop.example.test",
+        port: 443,
+        version: "http1",
+        request: "POST /login HTTP/1.1\r\nHost: shop.example.test\r\n\r\n",
+        update_length: true,
+        last_exchange: null,
+      },
+    ]);
+    vi.mocked(repeaterSend).mockResolvedValue({
+      tab_id: 3,
+      exchange_id: 50,
+      duration_ms: 8,
+      response: { http_version: "HTTP/1.1", status: 302, text: "HTTP/1.1 302 Found\r\nLocation: /home\r\n\r\n", body_size: 0, body_truncated: false },
+      error: null,
+      variables_used: [],
+      variables_unset: [],
+      hops: [],
+      redirect: { from_exchange: 50, status: 302, method: "GET", url: "https://shop.example.test/home", same_host: true, in_scope: true },
+      follow_note: null,
+    });
+    vi.mocked(repeaterFollow).mockResolvedValue({
+      hop: {
+        exchange_id: 51,
+        duration_ms: 5,
+        method: "GET",
+        url: "https://shop.example.test/home",
+        request: "GET /home HTTP/1.1\r\nHost: shop.example.test\r\n\r\n",
+        response: { http_version: "HTTP/1.1", status: 200, text: "HTTP/1.1 200 OK\r\n\r\nwelcome", body_size: 7, body_truncated: false },
+        error: null,
+      },
+      redirect: null,
+      follow_note: null,
+    });
+    vi.mocked(repeaterSettingsSet).mockImplementation((_id, settings) => Promise.resolve(settings));
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
+    expect((await screen.findByText(/It redirects to/)).textContent).toContain("https://shop.example.test/home with GET.");
+    fireEvent.click(screen.getByRole("button", { name: "Follow redirect" }));
+    await waitFor(() => expect(repeaterFollow).toHaveBeenCalledWith("p1", 50));
+    expect((await screen.findByLabelText("Response")).textContent).toContain("welcome");
+    expect(screen.getByText(/Request sent: GET https:\/\/shop.example.test\/home/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Follow redirect" })).toBeNull();
+    // The first response is still there to look at.
+    const chain = screen.getByRole("group", { name: "Redirects followed" });
+    fireEvent.click(within(chain).getByRole("button", { name: "Sent: 302" }));
+    expect(screen.getByLabelText("Response").textContent).toContain("302 Found");
+    expect(keyboardProblems(document.body)).toEqual([]);
+
+    // The project's setting: following on their own, and cookies, only when chosen.
+    const mode = screen.getByLabelText("Follow redirects") as HTMLSelectElement;
+    expect(mode.value).toBe("never");
+    fireEvent.change(mode, { target: { value: "same_host" } });
+    await waitFor(() =>
+      expect(repeaterSettingsSet).toHaveBeenCalledWith("p1", { follow: "same_host", cookies: false }),
+    );
+    fireEvent.click(screen.getByLabelText("Send cookies redirects set"));
+    await waitFor(() =>
+      expect(repeaterSettingsSet).toHaveBeenLastCalledWith("p1", { follow: "same_host", cookies: true }),
+    );
+  });
+
+  it("does not offer a redirect the scope does not allow, and says why one was not followed", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([
+      {
+        id: 3,
+        position: 0,
+        title: "away",
+        scheme: "https",
+        host: "shop.example.test",
+        port: 443,
+        version: "http1",
+        request: "GET / HTTP/1.1\r\nHost: shop.example.test\r\n\r\n",
+        update_length: true,
+        last_exchange: null,
+      },
+    ]);
+    vi.mocked(repeaterSend).mockResolvedValue({
+      tab_id: 3,
+      exchange_id: 60,
+      duration_ms: 8,
+      response: { http_version: "HTTP/1.1", status: 302, text: "HTTP/1.1 302 Found\r\n\r\n", body_size: 0, body_truncated: false },
+      error: null,
+      variables_used: [],
+      variables_unset: [],
+      hops: [],
+      redirect: { from_exchange: 60, status: 302, method: "GET", url: "https://elsewhere.test/", same_host: false, in_scope: false },
+      follow_note: "Not followed: the scope does not allow where it points.",
+    });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
+    expect((await screen.findByText(/It redirects to/)).textContent).toContain("which the scope does not allow");
+    expect((screen.getByRole("button", { name: "Follow redirect" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Not followed: the scope does not allow where it points.")).toBeTruthy();
   });
 });
 
@@ -729,6 +841,9 @@ describe("Repeater environments", () => {
       error: null,
       variables_used: ["target"],
       variables_unset: ["missing"],
+      hops: [],
+      redirect: null,
+      follow_note: null,
     });
     render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
     expect(((await screen.findByLabelText("Environment")) as HTMLSelectElement).value).toBe("4");

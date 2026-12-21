@@ -55,6 +55,8 @@ import type { HistoryQuery } from "./bindings/HistoryQuery";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import type { ImportPreview } from "./bindings/ImportPreview";
 import type { ImportedProject } from "./bindings/ImportedProject";
+import type { RepeaterFollowed } from "./bindings/RepeaterFollowed";
+import type { RepeaterSettings } from "./bindings/RepeaterSettings";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
@@ -705,6 +707,16 @@ export function repeaterFromExchange(id: ProjectId, exchangeId: number): Promise
 /** Refused before anything is sent when the target is out of scope. */
 export function repeaterSend(id: ProjectId, tab: RepeaterTabView): Promise<RepeaterResult> {
   return invoke<RepeaterResult>("repeater_send", { id, tab });
+}
+/** Follows the redirect a Repeater response asks for: one hop, scope-checked and paced. */
+export function repeaterFollow(id: ProjectId, exchangeId: number): Promise<RepeaterFollowed> {
+  return invoke<RepeaterFollowed>("repeater_follow", { id, exchange_id: exchangeId });
+}
+export function repeaterSettings(id: ProjectId): Promise<RepeaterSettings> {
+  return invoke<RepeaterSettings>("repeater_settings", { id });
+}
+export function repeaterSettingsSet(id: ProjectId, settings: RepeaterSettings): Promise<RepeaterSettings> {
+  return invoke<RepeaterSettings>("repeater_settings_set", { id, settings });
 }
 
 // Browsers with Aegis's own profiles.

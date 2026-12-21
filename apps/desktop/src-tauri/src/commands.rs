@@ -464,6 +464,34 @@ pub(crate) async fn repeater_send(
     aegis.repeater_send(&id, tab).await
 }
 
+/// Follows the redirect a Repeater response asks for: one hop, checked
+/// against the scope and paced when it is sent.
+#[tauri::command]
+pub(crate) async fn repeater_follow(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    exchange_id: i64,
+) -> Result<aegis_model::RepeaterFollowed, AegisError> {
+    aegis.repeater_follow(&id, exchange_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn repeater_settings(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<aegis_model::RepeaterSettings, AegisError> {
+    run(aegis, move |a| a.repeater_settings(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn repeater_settings_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    settings: aegis_model::RepeaterSettings,
+) -> Result<aegis_model::RepeaterSettings, AegisError> {
+    run(aegis, move |a| a.set_repeater_settings(&id, settings)).await
+}
+
 #[tauri::command]
 pub(crate) async fn browser_status(
     aegis: State<'_, Aegis>,

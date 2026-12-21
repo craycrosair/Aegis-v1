@@ -21,12 +21,13 @@ use aegis_model::{
     MacroExtractSource, MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget,
     MatchTestResult, MessageView, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet,
-    PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResponse, RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
-    ScanError, ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState,
-    ScanPoint, ScanPointKind, ScanSeverity, ScanTier, Scheme, ScopeRule, ScopeRuleInput,
-    ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep,
-    SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    PayloadSource, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RedirectFollow,
+    RepeaterFollowed, RepeaterHop, RepeaterRedirect, RepeaterResponse, RepeaterResult,
+    RepeaterSettings, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanError,
+    ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanPoint,
+    ScanPointKind, ScanSeverity, ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
+    SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
     UpstreamCredentialChange, UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy,
     UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage,
     WsMessageView, WsReplayMessage, WsReplayView,
@@ -35,7 +36,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 129], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 134], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -253,6 +254,20 @@ fn generate_bindings() -> Result<[(&'static str, String); 129], ts_rs::ExportErr
         (
             "ImportedProject.ts",
             ImportedProject::export_to_string(&cfg)?,
+        ),
+        ("RedirectFollow.ts", RedirectFollow::export_to_string(&cfg)?),
+        (
+            "RepeaterFollowed.ts",
+            RepeaterFollowed::export_to_string(&cfg)?,
+        ),
+        ("RepeaterHop.ts", RepeaterHop::export_to_string(&cfg)?),
+        (
+            "RepeaterRedirect.ts",
+            RepeaterRedirect::export_to_string(&cfg)?,
+        ),
+        (
+            "RepeaterSettings.ts",
+            RepeaterSettings::export_to_string(&cfg)?,
         ),
     ])
 }
