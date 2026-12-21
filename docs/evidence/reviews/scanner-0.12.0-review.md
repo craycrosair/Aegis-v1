@@ -129,3 +129,23 @@ it" is true but can mislead, and the case belongs in the Scanner's known limits.
 
 Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `7baf58b`: 666
 passed, 0 failed. Scratch test not committed.
+
+## Scan setup out-of-band line (`ad5d763` on `claude/project-thread-48re2n`)
+
+Reviewed 21 Dec 2026, read-only. **Releasable; nothing to fix.**
+
+- New command `scan_oob_state` calls `oob_ready`, the same check an active scan makes
+  before it plants payloads: the project's out-of-band client is on, the poll URL is
+  outside scope, and the payload domain passes `checked_domain`. It only reads the
+  project database: no network, no keyring, no payload made. It returns on or off, the
+  payload domain when on, and the engine's reason when off. Because it is the scan's own
+  check, the line cannot say "on" when a scan would plant nothing, or the reverse.
+- The command is declared in `build.rs`, registered and granted in `main.json`; checked by
+  script at `ad5d763`: 128 declared, 128 registered, 128 granted, the same set.
+- The Scanner reads the state every 5 s and clears the timer when the view goes; the text
+  is rendered as React text.
+- `live.rs` `an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_finding`
+  passes here (it checks the state off and then on).
+- Info: the command runs its database reads on the async thread instead of through the
+  blocking pool that most commands use (`run`). They are two small reads every 5 s, so
+  this does not matter now.
