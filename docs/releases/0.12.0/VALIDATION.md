@@ -36,19 +36,19 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | Finding | Cloud test | Kali check | Status |
 |---|---|---|---|
 | F-01 redaction | | | Open |
-| F-02 file dialogs | | | Open |
-| F-03 Chromium loopback | | | Open |
+| F-02 file dialogs | Root cause reproduced under Xvfb (rfd's blocking GTK dialog waits on its own GTK thread while the main thread holds GTK: no dialog, no error); fix shows GTK's chooser on the main thread without blocking, shown under Xvfb with the main loop alive. `file_dialog.rs` tests: private 0600 write, replace whole, permission denied, full disk (`/dev/full`), missing folder, import size limit; `TrafficTransfer.test.tsx` pick, cancel, error | Export HAR, Burp XML, scanner HTML/XML/Burp issues, project archive, traffic import and archive import each open a dialog; cancel says nothing; a read-only folder and a full disk give a sentence and a log line | Fixed in cloud, Kali check pending |
+| F-03 Chromium loopback | `aegis-browser` `chromium_sends_loopback_targets_through_the_proxy` (`--proxy-bypass-list=<-loopback>`, IPv6 proxy form), `firefox_sends_loopback_targets_through_the_proxy` (`network.proxy.allow_hijacking_localhost`); `aegis-proxy` `a_lab_addressed_by_its_loopback_ip_is_recorded`. HTTPS and WebSocket on loopback upstreams: existing proxy tests | Chromium and Firefox from Aegis load `http://127.0.0.1:8000`, an HTTPS loopback page and a WebSocket; each appears in History | Fixed in cloud, Kali check pending (no Chromium in the cloud) |
 | F-04 resize | | | Open |
 | F-05 Collaborator ports and schemes | | | Open |
 | F-06 scope wording | | | Open |
 | F-07 History path | | | Open |
 | F-08 payload editors | | | Open |
-| F-09 hold time | | | Open |
+| F-09 hold time | Migration `project_0014` (`exchange.hold_ms`, additive); `aegis-proxy` `time_held_in_intercept_is_recorded_apart_from_the_total` (HTTP/1.1 request and response hold); `aegis-store` `hold_time_is_stored_apart_from_the_total`; `timing.test.ts` (162 s total with 160.5 s held shows 1,500 ms) | Hold a request about 2 minutes: History's ms column shows the server's time and Flags says "held 2 min …" | Fixed in cloud, Kali check pending; HTTP/2 hold measured the same way, no separate test |
 | F-10 duplicate findings | | | Open |
-| F-11 shutdown, command line, logs | | | Open |
+| F-11 shutdown, command line, logs | `main.rs` `version_and_help_are_answered_without_a_window`; `logging.rs` private log, previous run kept, cap, no symlink, second start does not move the live log; `aegis-net` `bad_certificates_are_rejected_and_nothing_is_sent` (typed `TlsFailure`, no library text shown); under Xvfb: window close, SIGTERM and Ctrl+Q each log an orderly shutdown and remove `agent.sock`; a second start logs "another Aegis is already running" and leaves the first's socket; no GLib, GDK or X11 errors on close (software rendering, no window manager) | `aegis-desktop --version` and `--help` print and exit; close, Ctrl+Q and logout leave no socket in `$XDG_RUNTIME_DIR/aegis`; `~/.local/state/aegis/logs/aegis.log` has the run; a bad certificate reads as a sentence | Fixed in cloud, Kali check pending (VMware SVGA, XFCE) |
 | F-12 approvals | | | Open |
 | F-13 Kiro chat | | | Open |
-| F-15 dashboard count | | | Open |
+| F-15 dashboard count | `aegis-store` history page and its count read in one transaction (`history_cursors_survive_a_round_trip_through_the_ui` checks `total`); Dashboard takes rows and count from that one read (`Projects.test.tsx`), History shows the same total (`timing.test.ts`) | With traffic flowing, Dashboard and History show the same number | Fixed in cloud, Kali check pending |
 
 ### Paths that must keep working
 

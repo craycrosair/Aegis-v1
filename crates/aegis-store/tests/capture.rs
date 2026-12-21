@@ -42,6 +42,7 @@ fn response(status: u16, mime: &str, body: &[u8], text: &str) -> CapturedRespons
     let head = format!("HTTP/1.1 {status} OK\r\nContent-Type: {mime}\r\n\r\n").into_bytes();
     CapturedResponse {
         duration_ms: Some(12),
+        hold_ms: None,
         remote_ip: Some("127.0.0.1".to_owned()),
         http_version: None,
         status: Some(status),
@@ -132,6 +133,39 @@ fn attempt_first_then_completed_with_bodies() {
         db.complete_exchange(999, &CapturedResponse::default()),
         Err(StoreError::NotFound)
     );
+}
+
+/// F-09: time held in Intercept is kept apart from the total, and an
+/// exchange that was never held says so.
+#[test]
+fn hold_time_is_stored_apart_from_the_total() {
+    let (_dir, _store, db) = open();
+    let held = db
+        .begin_exchange(&request("a.test", "/held", None, ""))
+        .unwrap();
+    let mut answer = response(200, "text/plain", b"ok", "");
+    answer.duration_ms = Some(162_000);
+    answer.hold_ms = Some(160_500);
+    db.complete_exchange(held, &answer).unwrap();
+    let plain = db
+        .begin_exchange(&request("a.test", "/plain", None, ""))
+        .unwrap();
+    db.complete_exchange(plain, &response(200, "text/plain", b"ok", ""))
+        .unwrap();
+
+    let entry = db.exchange_entry(held).unwrap();
+    assert_eq!(entry.duration_ms, Some(162_000));
+    assert_eq!(entry.hold_ms, Some(160_500));
+    assert_eq!(db.exchange_entry(plain).unwrap().hold_ms, None);
+    let listed: Vec<_> = db
+        .history(&HistoryFilter::default(), None, 10)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| (e.id, e.hold_ms))
+        .collect();
+    assert!(listed.contains(&(held, Some(160_500))));
+    assert!(listed.contains(&(plain, None)));
 }
 
 #[test]
@@ -297,7 +331,7 @@ fn a_version_1_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "ALTER TABLE exchange DROP COLUMN hold_ms; DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
              ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;
@@ -317,12 +351,13 @@ fn a_version_1_project_is_upgraded_in_place() {
     let page = db.history(&HistoryFilter::default(), None, 10).unwrap();
     assert_eq!(page.entries.len(), 1);
     assert_eq!(page.entries[0].host, "old.test");
+    assert_eq!(page.entries[0].hold_ms, None);
     assert!(db.repeater_tabs().unwrap().is_empty());
     let raw = Connection::open(&path).unwrap();
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, aegis_store::PROJECT_SCHEMA_VERSION);
 }
 
 #[test]
@@ -336,7 +371,11 @@ fn history_cursors_survive_a_round_trip_through_the_ui() {
     let mut seen = Vec::new();
     let mut cursor = None;
     loop {
+        let first = cursor.is_none();
         let page = db.history(&HistoryFilter::default(), cursor, 2).unwrap();
+        // F-15: the first page carries the count of everything the filter
+        // matches, read with it; later pages carry none.
+        assert_eq!(page.total, first.then_some(5));
         seen.extend(page.entries.iter().map(|e| e.id));
         let Some(next) = page.next else { break };
         let token = next.to_token();
@@ -344,6 +383,11 @@ fn history_cursors_survive_a_round_trip_through_the_ui() {
         assert_eq!(cursor, Some(next));
     }
     assert_eq!(seen.len(), 5);
+    let narrowed = HistoryFilter {
+        url_contains: Some("/3".to_owned()),
+        ..HistoryFilter::default()
+    };
+    assert_eq!(db.history(&narrowed, None, 2).unwrap().total, Some(1));
     for bad in ["", "t", "t1", "tx.1", "i", "ix", "z1", "t1.2.3"] {
         assert!(
             aegis_store::HistoryCursor::from_token(bad).is_none(),

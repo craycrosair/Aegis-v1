@@ -21,6 +21,7 @@ const row: HistoryRow = {
   source: "proxy",
   started_at: 0,
   duration_ms: 12,
+  hold_ms: null,
   scheme: "https",
   host: "lab.test",
   port: 443,

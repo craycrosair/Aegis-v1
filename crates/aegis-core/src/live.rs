@@ -691,6 +691,7 @@ impl Aegis {
         Ok(HistoryPage {
             rows: page.entries.into_iter().map(row).collect(),
             next: page.next.map(|c| c.to_token()),
+            total: page.total,
         })
     }
 

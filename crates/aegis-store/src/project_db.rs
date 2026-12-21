@@ -26,10 +26,10 @@ pub(crate) const HISTORY_COLUMNS: &str = "e.id, coalesce(e.tool, e.source), e.re
     e.status, e.mime, e.request_size, e.response_size, e.in_scope, e.error, e.note, \
     (e.original_request IS NOT NULL OR e.original_response IS NOT NULL), e.comment, e.highlight, \
     (SELECT group_concat(tag, char(31)) FROM \
-        (SELECT tag FROM exchange_tag WHERE exchange_id = e.id ORDER BY tag))";
+        (SELECT tag FROM exchange_tag WHERE exchange_id = e.id ORDER BY tag)), e.hold_ms";
 
 /// Columns in [`HISTORY_COLUMNS`]; a query that selects more reads them from here on.
-pub(crate) const HISTORY_COLUMN_COUNT: usize = 23;
+pub(crate) const HISTORY_COLUMN_COUNT: usize = 24;
 
 /// Origin of a recorded HTTP exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +227,8 @@ pub struct HistoryEntry {
     pub highlight: Option<Highlight>,
     /// Sorted, without duplicates.
     pub tags: Vec<String>,
+    /// Time held in Intercept for the operator, part of `duration_ms`.
+    pub hold_ms: Option<i64>,
 }
 
 /// A page of history entries plus an optional cursor for the next page.
@@ -234,6 +236,9 @@ pub struct HistoryEntry {
 pub struct HistoryPage {
     pub entries: Vec<HistoryEntry>,
     pub next: Option<HistoryCursor>,
+    /// How many exchanges match the filter, read in the same snapshot as
+    /// `entries`. First page only (`None` when a cursor was given).
+    pub total: Option<i64>,
 }
 
 /// Handle to one project's isolated SQLite database.
@@ -518,16 +523,37 @@ impl ProjectDb {
         let query = build_history_query(filter, cursor, page_limit)?;
 
         let reader = self.lock_reader()?;
-        let mut stmt = reader.prepare_cached(&query.sql).map_err(map_sqlite_err)?;
-        let rows = stmt
-            .query_map(params_from_iter(query.params), RawHistoryRow::from_row)
-            .map_err(map_sqlite_err)?;
-
+        // One read transaction: the page and its count see the same rows, so
+        // a total shown beside the list always matches it (F-15).
+        let snapshot = reader.unchecked_transaction().map_err(map_sqlite_err)?;
+        let total = match &query.count_sql {
+            Some(count_sql) => {
+                let count_params = &query.params[..query.params.len().saturating_sub(1)];
+                Some(
+                    snapshot
+                        .prepare_cached(count_sql)
+                        .and_then(|mut stmt| {
+                            stmt.query_row(params_from_iter(count_params.iter()), |r| r.get(0))
+                        })
+                        .map_err(map_sqlite_err)?,
+                )
+            }
+            None => None,
+        };
         let mut entries = Vec::new();
-        for raw in rows {
-            let raw = raw.map_err(map_sqlite_err)?;
-            entries.push(raw.into_history_entry()?);
+        {
+            let mut stmt = snapshot
+                .prepare_cached(&query.sql)
+                .map_err(map_sqlite_err)?;
+            let rows = stmt
+                .query_map(params_from_iter(query.params), RawHistoryRow::from_row)
+                .map_err(map_sqlite_err)?;
+            for raw in rows {
+                let raw = raw.map_err(map_sqlite_err)?;
+                entries.push(raw.into_history_entry()?);
+            }
         }
+        snapshot.commit().map_err(map_sqlite_err)?;
 
         let has_more = entries.len() > page_limit;
         if has_more {
@@ -550,7 +576,11 @@ impl ProjectDb {
             None
         };
 
-        Ok(HistoryPage { entries, next })
+        Ok(HistoryPage {
+            entries,
+            next,
+            total,
+        })
     }
 
     pub fn history_count(&self) -> Result<i64, StoreError> {
@@ -641,6 +671,8 @@ struct BuiltQuery {
     mode: QueryMode,
     sql: String,
     params: Vec<Value>,
+    /// The same filter counted, without the page limit; first page only.
+    count_sql: Option<String>,
 }
 
 fn build_history_query(
@@ -812,13 +844,22 @@ fn build_history_query(
         QueryMode::UrlInstr | QueryMode::Text => "ORDER BY e.id DESC",
     };
 
+    let count_sql = cursor
+        .is_none()
+        .then(|| format!("SELECT COUNT(*) FROM {from_clause}{where_clause}"));
+
     let fetch_limit = i64::try_from(page_limit + 1).map_err(|_| StoreError::InvalidInput)?;
     params.push(Value::Integer(fetch_limit));
 
     let sql =
         format!("SELECT {HISTORY_COLUMNS} FROM {from_clause}{where_clause} {order_clause} LIMIT ?");
 
-    Ok(BuiltQuery { mode, sql, params })
+    Ok(BuiltQuery {
+        mode,
+        sql,
+        params,
+        count_sql,
+    })
 }
 
 fn fts_phrase(term: &str) -> String {
@@ -938,6 +979,7 @@ pub(crate) struct RawHistoryRow {
     comment: Option<String>,
     highlight: Option<String>,
     tags: Option<String>,
+    hold_ms: Option<i64>,
 }
 
 impl RawHistoryRow {
@@ -966,6 +1008,7 @@ impl RawHistoryRow {
             comment: row.get(20)?,
             highlight: row.get(21)?,
             tags: row.get(22)?,
+            hold_ms: row.get(23)?,
         })
     }
 
@@ -1016,6 +1059,7 @@ impl RawHistoryRow {
                 .tags
                 .map(|t| t.split('\u{1f}').map(str::to_owned).collect())
                 .unwrap_or_default(),
+            hold_ms: self.hold_ms,
         })
     }
 }

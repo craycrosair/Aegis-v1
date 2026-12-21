@@ -149,8 +149,15 @@ pub struct HistoryRow {
     pub source: HistorySource,
     #[ts(type = "number")]
     pub started_at: i64,
+    /// Total time, from the first byte received to the last passed on,
+    /// including any time held in Intercept.
     #[ts(type = "number | null")]
     pub duration_ms: Option<i64>,
+    /// Time the exchange waited in Intercept for the operator (request and
+    /// response together); absent when it was never held. The server's own
+    /// time is `duration_ms - hold_ms` (F-09).
+    #[ts(type = "number | null")]
+    pub hold_ms: Option<i64>,
     pub scheme: Scheme,
     pub host: String,
     pub port: u16,
@@ -180,6 +187,11 @@ pub struct HistoryPage {
     pub rows: Vec<HistoryRow>,
     /// Pass back to get the next page; absent on the last page.
     pub next: Option<String>,
+    /// How many exchanges match the query, counted in the same read as
+    /// `rows`. Given on the first page only; the Dashboard and History both
+    /// show this number, so they cannot disagree (F-15).
+    #[ts(type = "number | null")]
+    pub total: Option<i64>,
 }
 
 /// A body as stored and, where it has a content coding, as decoded.
