@@ -135,7 +135,7 @@ afterEach(() => {
 describe("activeSummary", () => {
   it("counts answered, refused and failed probes", () => {
     expect(activeSummary(report({ answered: 5, refused: 2, failed: 1 }))).toBe(
-      "Active scan of 1 request: 5 answered, 2 refused by scope, 1 failed.",
+      "Active scan of 1 request: 5 probes answered, 2 refused by scope, 1 failed.",
     );
   });
   it("says when nothing was probed", () => {
@@ -145,12 +145,12 @@ describe("activeSummary", () => {
   });
   it("says when the scan stopped early", () => {
     expect(activeSummary(report({ exchanges: 3, answered: 9, truncated: true }))).toBe(
-      "Active scan of 3 requests: 9 answered. Stopped at the probe limit.",
+      "Active scan of 3 requests: 9 probes answered. Stopped at the probe limit.",
     );
   });
   it("says Collaborator payloads were planted and where their findings come from", () => {
     expect(activeSummary(report({ answered: 4, oob_planted: 2 }))).toBe(
-      "Active scan of 1 request: 4 answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
+      "Active scan of 1 request: 4 probes answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
     );
   });
 });
@@ -166,7 +166,7 @@ describe("ScannerView", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
     await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "normal"));
-    await screen.findByText("Active scan of 1 request: 3 answered, 4 refused by scope.");
+    await screen.findByText("Active scan of 1 request: 3 probes answered, 4 refused by scope.");
     expect(screen.getByText("refused by scope: lab.test")).toBeTruthy();
   });
 
@@ -300,7 +300,7 @@ describe("ScannerView pause", () => {
     await waitFor(() => expect(scanCancel).toHaveBeenCalledWith("p1"));
     // Until the engine answers, the screen says it is stopping, not scanning.
     expect(await screen.findByText("Stopping…")).toBeTruthy();
-    expect(screen.getByText(/nothing new is sent/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Nothing new is sent");
     expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
     finish(report({ cancelled: true, answered: 2 }));
     expect(await screen.findByText(/Stopped before it finished/)).toBeTruthy();
@@ -314,20 +314,20 @@ describe("ScannerView states", () => {
       .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
       .mockResolvedValueOnce([]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText("The findings could not be loaded.")).toBeTruthy();
+    expect(await screen.findByText("The findings could not be loaded")).toBeTruthy();
     expect(screen.getByText(/database is locked/)).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    expect(await screen.findByText("No findings yet")).toBeTruthy();
   });
 
   it("says a finished scan found nothing rather than that none has run", async () => {
     vi.mocked(scanFindings).mockResolvedValue([]);
     vi.mocked(scanPassive).mockResolvedValue([]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    expect(await screen.findByText("No findings yet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Scan history" }));
-    expect(await screen.findByText("That scan found nothing.")).toBeTruthy();
+    expect(await screen.findByText("That scan found nothing")).toBeTruthy();
     expect(screen.getByText(/passive checks found no issue/)).toBeTruthy();
   });
 
@@ -350,14 +350,14 @@ describe("ScannerView issue state", () => {
       .mockResolvedValueOnce([notFound, issue({ id: 6, title: "Other", severity: "low" })])
       .mockResolvedValueOnce([{ ...notFound, retest_clean_at: null }, issue({ id: 6, title: "Other", severity: "low" })]);
     render(<ScannerView projectId="p1" />);
-    expect(await screen.findByText(/· Not found in last scan/)).toBeTruthy();
+    expect(await screen.findByText("Not found in last scan")).toBeTruthy();
     expect(screen.queryByText(/fixed/i)).toBeNull();
     fireEvent.click(screen.getByText("Input reflected"));
     const state = screen.getByRole("group", { name: "What became of this issue" });
     expect(state.textContent).toContain("every probe was answered");
     fireEvent.click(within(state).getByRole("button", { name: "Reopen" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, false));
-    await waitFor(() => expect(screen.queryByText(/· Not found in last scan/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Not found in last scan")).toBeNull());
     fireEvent.click(within(screen.getByRole("group", { name: "What became of this issue" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, true));
   });
@@ -437,7 +437,14 @@ describe("ScannerView progress", () => {
       render(<ScannerView projectId="p1" />);
       fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
       await vi.advanceTimersByTimeAsync(600);
-      expect(await screen.findByText(/Request 2 of 3 · 41 probes sent/)).toBeTruthy();
+      expect(await screen.findByText("Request 2 of 3")).toBeTruthy();
+      // The bar counts requests finished; its text is the whole line of counts.
+      const bar = screen.getByRole("progressbar", { name: "Requests probed" });
+      expect(bar.getAttribute("aria-valuenow")).toBe("1");
+      expect(bar.getAttribute("aria-valuetext")).toBe(progressLine(counts));
+      expect(within(screen.getByRole("region", { name: "Active scan" })).getByText("41")).toBeTruthy();
+      // Only the state sentence is live: counts that change twice a second would flood a screen reader.
+      expect(screen.getByRole("status").textContent).toContain("Active scan running");
       // Target text is shown as text: a hidden character comes out escaped.
       expect(screen.getByText(/GET http:\/\/lab\.test\/s\?q=1\\u\{202E\}/)).toBeTruthy();
       const asked = vi.mocked(scanProgress).mock.calls.length;
@@ -447,7 +454,7 @@ describe("ScannerView progress", () => {
       expect(more).toBeGreaterThanOrEqual(3);
       expect(more).toBeLessThanOrEqual(5);
       finish(report({ answered: 41 }));
-      await waitFor(() => expect(screen.queryByText(/probes sent:/)).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
       const done = vi.mocked(scanProgress).mock.calls.length;
       await vi.advanceTimersByTimeAsync(2000);
       expect(vi.mocked(scanProgress).mock.calls.length).toBe(done);

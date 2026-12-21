@@ -35,6 +35,8 @@ export function DataTable<T>(props: {
   selectedId: string | null;
   onSelect: (id: string) => void;
   empty?: ReactNode;
+  /** A class for a row, such as one that marks it as set aside. */
+  rowClass?: (row: T) => string | undefined;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const { rows } = props;
@@ -89,6 +91,7 @@ export function DataTable<T>(props: {
                 data-row=""
                 data-row-id={id}
                 aria-selected={id === props.selectedId}
+                className={props.rowClass?.(row)}
                 onClick={() => props.onSelect(id)}
               >
                 {props.columns.map((c) => (
