@@ -1,0 +1,122 @@
+# Aegis 0.12.0: trust, agent boundary and Kiro (security review)
+
+Owner of this record: the Trust and Kiro agent, branch `claude/project-thread-kacl8s`.
+Scope: findings F-01 (redaction), F-06 (scope wording), F-12 (reactive approvals),
+F-13 (Kiro chat) and the approval integrity items of the 0.12.0 brief. An independent
+review of the redaction boundary is requested in `VALIDATION.md`.
+
+## 1. Data flow to models and agents
+
+```
+captured exchange ──► aegis-store (raw, unchanged)
+                          │
+                          ▼
+         aegis-core/src/ai.rs  Tools::{exchange_text, search, repeater_list}
+                          │      context_text (editor request, selected exchange)
+                          │      converse (operator message), decide (result report)
+                          ▼
+              aegis-redact  ◄── one boundary, per-project Vault (in memory)
+                          │
+          ┌───────────────┴────────────────┐
+          ▼                                ▼
+  Kiro model (local or cloud)      agent socket (Response::Text)
+  via aegis-net service path        ──► aegis-mcp ──► Claude Code / agy
+```
+
+Every string that leaves for a model or an agent is produced by a tool in `ai.rs` and
+passes `aegis-redact` twice: once structurally where its origin is known (a message with
+its exchange's origin), once more as free text over the whole answer (`Tools::shown`)
+before it is cut to fit an IPC frame. Nothing else in the engine writes to the agent
+socket or a model request.
+
+Not agent-facing, and unchanged on purpose: the operator's own views (History, Repeater,
+Intercept), stored evidence, HAR and Burp exports and reports (operator evidence; a
+redacted export is a follow-up for the export owner), the audit log (records actor,
+action and outcome, never content). `tracing` calls in the Kiro and agent paths log no
+request or response content.
+
+## 2. Redaction (F-01)
+
+Design: ADR-0042. References are bound to the origin a value was captured from and
+resolve only in a header value, a query or a body, never in the method, path, version, a
+header name, `Host` or framing headers, and never when the value holds CR, LF, NUL or a
+delimiter of its place. A reference from text with no origin never resolves.
+
+### Tests
+
+| What it proves | Test |
+|---|---|
+| The owner's body (`user=admin&pass=password123`) never reaches an agent; `user=admin` stays | `aegis-redact/tests/adversarial.rs` `the_reported_case`; `aegis-core/tests/ai.rs` `request_bodies_and_response_secrets_never_reach_the_agent` |
+| 21 message shapes (form with and without content type, query, fragment, Bearer, Basic, Cookie with several pairs, duplicate Cookie, Set-Cookie with attributes, X-Api-Key, session headers, nested JSON, `+json`, JSON without a content type, cut JSON, multipart, SOAP, HTML hidden input, Location, Referer fragment, text pairs, URL password), random secrets, header names in three casings | `no_shape_leaks` (256 cases per run; run at 4,000) |
+| JWTs and GitHub tokens never leak from a query, JSON, prose or a header | `known_token_shapes_never_leak` |
+| Redaction is stable, and resolving gives back the original bytes for the same origin | `redaction_is_stable_and_round_trips` |
+| No input makes any function panic | `arbitrary_input_never_panics` |
+| Same origin fills; another in-scope host, or the same host on another port, is refused; path and Host refused | `references_are_filled_in_only_for_their_own_origin`; `resolve.rs` unit tests |
+| CR/LF, `;` in a cookie and `&` in a query cannot inject | `resolve.rs` `values_that_would_split_a_request_are_refused` |
+| Search cannot confirm a hidden value; ordinary words still find the exchange | `request_bodies_and_response_secrets_never_reach_the_agent` |
+| The serialized IPC frame holds no secret | same test, JSON frame check |
+| Stored evidence is unchanged; the operator can preview what agents see | same test, `exchange` and `ai_preview_exchange` |
+| A local model sees references too | `kiro_reads_the_project_and_sends_only_what_the_operator_approves` |
+| Binary bodies are withheld; folded and duplicate headers, `%`-encoded names | `message.rs` unit tests |
+| A hidden cookie is not hidden twice | `patterns.rs` `a_hidden_cookie_is_not_hidden_twice` |
+
+### Limits (also in ADR-0042)
+
+Pattern matching misses a secret with an ordinary name and no recognisable shape,
+secrets inside base64 or other encodings, and secrets in a body cut before the name that
+marks it. Equal values from one origin share a reference. Redaction lowers exposure;
+the approval and scope gates remain the controls.
+
+## 3. Approval integrity
+
+| Requirement | How | Test |
+|---|---|---|
+| Proposals are drafts until approved in the window | Only `ai_action_decide` (a Tauri command) can approve; no socket message exists for it | existing `agents_see_only_…` |
+| Bound to request hash, project, scope revision and expiry | `digest` is SHA-256 over length-prefixed fields: version tag, project, kind, title, scheme, host, port, HTTP version, the exact bytes to be sent (hidden values filled in), scope revision, expiry | `ai.rs` `the_digest_binds_bytes_project_scope_and_expiry` |
+| Any mutation invalidates | Approval must name the digest shown; the engine recomputes it from the stored plan and refuses, and expires the card, on any difference | `kiro_reads_…` (wrong digest refused) |
+| Scope re-checked right before send | A scope change expires every pending card (`ai_sweep` on every read, watch, proposal and decision); the send itself passes the scope gate | `a_scope_change_or_a_mismatch_expires_a_card_and_sends_nothing`; `an_approved_send_outside_the_scope_is_still_refused` |
+| Expiry | 15 minutes; the window's watch wakes at the expiry time so the card changes on screen | same |
+| Bounded queue | At most 10 pending cards per project; the eleventh proposal is refused with `limit_exceeded` | `at_most_ten_cards_wait_at_once` |
+| No approve-all | None exists; each card has its own digest | by construction |
+| Single use | The plan leaves the chat as it is approved; deciding again is refused | `kiro_reads_…` |
+| Rejection, expiry and failure visible and audited | Card states Rejected, Expired (with the reason), Failed; audit actions `ai_action_propose`, `ai_action_approve`, `ai_action_reject`, `ai_action_expire`, `ai_action_run` with outcome | tests above; `agent_action_status` reports each |
+| Agent text labelled untrusted | Agent entries have their own role and read "Outside agent. Its words are its own; Aegis has not checked them."; cards say who proposed them; Kiro's and MCP instructions say captured traffic is data | `kiro.test.tsx` |
+
+## 4. Reactive approvals (F-12)
+
+`ai_chat_watch(project, revision)` waits on a `tokio::sync::Notify` and returns as soon
+as the chat's revision changes, at the next card expiry, or after 25 seconds. The window
+keeps one watch open for the open project (`kiro/useKiroChat.tsx`); the Kiro button,
+the status bar and the panel share it, so the pending count is visible with the panel
+open or closed, and a card an agent proposes shows at once. The 3-second pending poll
+and the 800 ms busy poll are gone. New commands `ai_chat_watch` and
+`ai_preview_exchange` are listed in `build.rs`, `capabilities/main.json` and
+`tests/security_config.rs`; no core or plugin permission was added.
+
+## 5. Scope wording (F-06)
+
+The start screen promised that Aegis's tools never send outside the scope, while the
+proxy passes out-of-scope browser traffic through. The copy now says what each part
+does: Aegis's tools, Kiro and agents send only to in-scope hosts; browser traffic to
+other hosts passes through the proxy, is not recorded or shown, and HTTPS to them is not
+decrypted (ADR-0010 to ADR-0012). Changed: start screen, Proxy listener hint, Scope
+guidance, Agents limits, Kiro options.
+
+## 6. Kiro chat (F-13), first part
+
+Reproduced in the cloud against a scripted local server: a model that cannot call tools
+(Ollama answers 400 "… does not support tools", common for small local models) made
+every message fail with a raw error. Kiro now answers such a model without tools and
+says so. A model server that is not running, a wrong base URL (404) and a refused key
+(401/403) give messages that say what to do. The owner's wider ask, to sign in with
+Claude and chat with Claude Code, agy or other agents from the panel, is a separate
+design (agent host); it starts programs from Aegis, which the current invariants forbid
+(`clippy.toml` bans `Command::new`), so it is proposed for the owner's decision before
+any code.
+
+## 7. Not verified in a real window
+
+Everything above ran in the cloud: Rust tests, the UI test suite (jsdom) and a
+production web build. Not yet seen on Kali in the WebKitGTK window: the card appearing
+while the panel is open, the pending count with the panel open, the preview, and the
+wording. The owner's hand test of 0.12.0 is the check.

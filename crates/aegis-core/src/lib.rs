@@ -48,6 +48,7 @@ use aegis_scope::{Destination, Host, Scope, validate_rule};
 use aegis_store::{AuditActor, AuditEvent, AuditOutcome, ProjectDb, Store, StoreError};
 
 pub use aegis_ca::Zeroizing;
+pub use ai::{ACTION_LIFETIME, MAX_PENDING_ACTIONS};
 pub use archive::ARCHIVE_EXTENSION;
 pub use policy::ProjectPolicy;
 

@@ -9,6 +9,7 @@ options and acceptance conditions are in each issue.
 | SEC-2 | Subdomain rules accepted public suffixes such as `co.uk` | **Fixed** (see below); limits remain | #2 (private tracker) |
 | SEC-3 | Audit log has no rotation and is not tamper-evident | **Fixed** (`app_0002.sql`, SHA-256 hash chain + bounded JSONL rotation archives + startup verification in `aegis-store`) | #3 (private tracker) |
 | SEC-4 | Databases are not encrypted at rest | **Accepted risk for 1.0** by decision D5 (14 Dec 2026): rely on disk encryption; encrypted project archives come with M3; SQLCipher is evaluated for 1.1 | #4 (private tracker) |
+| SEC-6 | Redaction for models and agents is pattern-based and can miss a secret with an ordinary name, an encoded secret or one cut off from its name ([ADR-0042](../adr/0042-redaction-boundary.md)) | **Disclosed** in the Kiro options and Agents screen; the approval and scope gates remain the controls. Independent review requested for 0.12.0 | 0.12.0 F-01 |
 | SEC-5 | TLS certificate revocation is not checked | Not checked in M1 ([ADR-0015](../adr/0015-certificate-revocation-documented-limitation.md)); limitation visibly disclosed in Settings → Security | #5 (private tracker) |
 
 ## SEC-1 blocker (lifted 2026-12-14)

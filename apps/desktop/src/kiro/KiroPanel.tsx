@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 // Kiro's side panel: chat with the chosen model about the open project.
-// Kiro reads the project through the engine's read-only tools; anything that
-// would send a request or change scope comes back as a card that does nothing
-// until the operator approves that exact content (D10/D11).
+// Kiro reads the project through the engine's read-only tools, after the
+// redaction boundary has replaced secrets with references (ADR-0042).
+// Anything that would send a request or change scope comes back as a card
+// that does nothing until the operator approves that exact content, for this
+// project and scope, before it expires (D10/D11).
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { formatError } from "../App";
 import {
@@ -11,8 +13,8 @@ import {
   agentShared,
   aiActionDecide,
   aiChatClear,
-  aiChatGet,
   aiChatSend,
+  aiPreviewExchange,
   aiSetActive,
   aiSetCloudAllowed,
   aiSettingsGet,
@@ -20,16 +22,15 @@ import {
 import type { AiAction } from "../bindings/AiAction";
 import type { AiSettings } from "../bindings/AiSettings";
 import type { ChatEntry } from "../bindings/ChatEntry";
-import type { ChatView } from "../bindings/ChatView";
 import type { ProjectId } from "../bindings/ProjectId";
 import { Icon } from "../ui/Icon";
 import { AiModelsManager } from "./AiModelsManager";
 import { useReadFocus } from "./context";
 import { KiroMascot } from "./KiroMascot";
 import type { KiroMood } from "./mascot";
+import { useKiroChat } from "./useKiroChat";
 import "./kiro.css";
 
-const POLL_WHILE_BUSY_MS = 800;
 const MAX_MESSAGE = 8000;
 
 const TOOL_NAMES: Record<string, string> = {
@@ -81,7 +82,12 @@ const STATE_LABEL: Record<AiAction["state"], string> = {
   done: "Done",
   failed: "Failed",
   rejected: "Rejected",
+  expired: "Expired",
 };
+
+function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 function ActionCard(props: {
   action: AiAction;
@@ -97,13 +103,31 @@ function ActionCard(props: {
         <span className="kiro-card-kind">{kind}</span>
         <span className={`badge kiro-card-state kiro-card-${action.state}`}>{STATE_LABEL[action.state]}</span>
       </div>
+      <div className="kiro-card-by muted">
+        {action.author === "agent" ? "Proposed by an outside agent" : "Proposed by Kiro"}
+      </div>
       <div className="kiro-card-title mono">{action.title}</div>
       <pre className="kiro-code kiro-card-detail">
         <code>{action.detail}</code>
       </pre>
+      {action.filled.length > 0 && (
+        <div className="kiro-card-filled">
+          <p className="muted">Aegis fills in these hidden values from your captured traffic, for this host only:</p>
+          <ul>
+            {action.filled.map((f) => (
+              <li key={f.reference}>
+                <span className="mono">{f.reference}</span>: the {f.field} captured from{" "}
+                <span className="mono">{f.origin}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="kiro-card-digest muted">
-        Approval covers exactly this content (SHA-256 <span className="mono">{action.digest.slice(0, 12)}</span>…). Scope is
-        still checked when it runs.
+        Approval covers exactly this request, in this project, with the scope as it is now (SHA-256{" "}
+        <span className="mono">{action.digest.slice(0, 12)}</span>…).
+        {action.state === "pending" && ` It can be approved until ${clock(action.expires_at)}.`} Scope is checked again
+        when it runs.
       </div>
       {action.outcome !== null && <p className="kiro-card-outcome">{action.outcome}</p>}
       {action.exchange_id !== null && (
@@ -130,6 +154,23 @@ function ActionCard(props: {
 
 function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAction, approve: boolean) => void }) {
   const { entry } = props;
+  if (entry.role === "agent") {
+    return (
+      <li className="kiro-entry kiro-theirs kiro-agent">
+        <span className="kiro-avatar kiro-agent-avatar" aria-hidden="true">
+          <Icon name="agent" size={18} />
+        </span>
+        <div className="kiro-bubble">
+          <span className="sr-only">Outside agent:</span>
+          <p className="kiro-agent-label muted">Outside agent. Its words are its own; Aegis has not checked them.</p>
+          {entry.text !== "" && <EntryText text={entry.text} />}
+          {entry.action !== null && (
+            <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
+          )}
+        </div>
+      </li>
+    );
+  }
   if (entry.role === "notice") {
     return (
       <li className="kiro-entry kiro-notice">
@@ -192,7 +233,8 @@ export function KiroPanel(props: {
   onClose: () => void;
 }) {
   const { projectId } = props;
-  const [chat, setChat] = useState<ChatView | null>(null);
+  const { chat, update: setChat } = useKiroChat(projectId);
+  const [preview, setPreview] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [shared, setShared] = useState<ProjectId | null>(null);
   const [view, setView] = useState<"chat" | "options">("chat");
@@ -224,35 +266,9 @@ export function KiroPanel(props: {
     agentShared().then((s) => mounted.current && setShared(s), fail);
   }, [fail]);
 
-  // The panel is keyed by project, so this runs once per project with fresh state.
-  useEffect(() => {
-    if (projectId === null) return;
-    let cancelled = false;
-    aiChatGet(projectId).then(
-      (c) => {
-        if (!cancelled) setChat(c);
-      },
-      (err: unknown) => {
-        if (!cancelled) fail(err);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, fail]);
-
-  // While Kiro works, show its progress as the engine records it.
+  // The chat arrives through one watch the engine answers on every change,
+  // so cards an agent proposes and Kiro's progress show without polling.
   const busy = sending || chat?.busy === true;
-  useEffect(() => {
-    if (!busy || projectId === null) return;
-    const timer = window.setInterval(() => {
-      aiChatGet(projectId).then(
-        (c) => mounted.current && setChat(c),
-        () => undefined,
-      );
-    }, POLL_WHILE_BUSY_MS);
-    return () => window.clearInterval(timer);
-  }, [busy, projectId]);
 
   const entryCount = chat?.entries.length ?? 0;
   useEffect(() => {
@@ -386,7 +402,7 @@ export function KiroPanel(props: {
             <>
               <Toggle
                 label="Allow cloud models"
-                description="Off by default. When on, Kiro may send this project's data to the cloud model you chose. Secret headers are masked first."
+                description="Off by default. When on, Kiro may send this project's data to the cloud model you chose. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
                 checked={chat?.cloud_allowed === true}
                 disabled={chat === null}
                 onChange={(v) => {
@@ -395,12 +411,37 @@ export function KiroPanel(props: {
               />
               <Toggle
                 label="Share with agents"
-                description="Lets MCP agents such as Claude Code or Antigravity read this project and propose requests. Proposals still wait for your approval here."
+                description="Lets MCP agents such as Claude Code or Antigravity read this project, with secrets replaced by references, and propose requests. Proposals still wait for your approval here."
                 checked={shared === projectId}
                 onChange={(v) => {
                   agentShare(v ? projectId : null).then((s) => mounted.current && setShared(s), fail);
                 }}
               />
+              <h3 className="kiro-section-title">What Kiro and agents see</h3>
+              <p className="muted kiro-toggle-desc">
+                Your captured evidence is never changed. This shows the selected exchange as Kiro and outside agents
+                read it, with hidden values as references.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const id = readFocus().exchange_id;
+                  if (id === null) {
+                    setPreview(null);
+                    setError("Select an exchange in HTTP history first.");
+                    return;
+                  }
+                  aiPreviewExchange(projectId, id).then((t) => mounted.current && setPreview(t), fail);
+                }}
+              >
+                Preview the selected exchange
+              </button>
+              {preview !== null && (
+                <pre className="kiro-code kiro-preview" aria-label="What Kiro and agents see">
+                  <code>{preview}</code>
+                </pre>
+              )}
             </>
           )}
         </div>

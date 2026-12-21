@@ -8,6 +8,7 @@ import {
   aiActionDecide,
   aiChatGet,
   aiChatSend,
+  aiChatWatch,
   aiModelSave,
   aiSetCloudAllowed,
   aiSettingsGet,
@@ -17,6 +18,7 @@ import type { ChatView } from "../bindings/ChatView";
 import { AiModelsManager } from "./AiModelsManager";
 import { KiroFocusProvider, useReportFocus } from "./context";
 import { KiroPanel, splitFences } from "./KiroPanel";
+import { KiroChatProvider, useWatchedChat } from "./useKiroChat";
 
 vi.mock("../api", () => ({
   agentShare: vi.fn(),
@@ -25,6 +27,9 @@ vi.mock("../api", () => ({
   aiChatClear: vi.fn(),
   aiChatGet: vi.fn(),
   aiChatSend: vi.fn(),
+  // The engine answers a watch only when something changes.
+  aiChatWatch: vi.fn(() => new Promise(() => undefined)),
+  aiPreviewExchange: vi.fn(),
   aiModelDelete: vi.fn(),
   aiModelSave: vi.fn(),
   aiModelsDiscover: vi.fn(),
@@ -51,13 +56,18 @@ const ACTION: AiAction = {
   title: "GET https://app.test/admin",
   detail: "GET /admin HTTP/1.1\r\nHost: app.test\r\n\r\n",
   digest: "ab".repeat(32),
+  author: "kiro",
+  filled: [],
+  scope_revision: 1,
+  expires_at: Date.now() + 15 * 60_000,
   state: "pending",
   outcome: null,
   exchange_id: null,
 };
 
 function chat(entries: ChatView["entries"] = [], extra: Partial<ChatView> = {}): ChatView {
-  return { entries, busy: false, cloud_allowed: false, ...extra };
+  const pending = entries.filter((e) => e.action?.state === "pending").length;
+  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, ...extra };
 }
 
 beforeEach(() => {
@@ -186,6 +196,48 @@ describe("KiroPanel", () => {
     await waitFor(() => expect(agentShare).toHaveBeenCalledWith(PROJECT));
   });
 
+  it("shows a card the moment it is proposed, with the panel open", async () => {
+    let answer: (view: ChatView) => void = () => undefined;
+    vi.mocked(aiChatWatch)
+      .mockImplementationOnce(() => new Promise<ChatView>((resolve) => (answer = resolve)))
+      .mockImplementation(() => new Promise(() => undefined));
+    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    await screen.findByLabelText("Message Kiro");
+    await waitFor(() => expect(aiChatWatch).toHaveBeenCalledWith(PROJECT, 1));
+    expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
+    answer({
+      ...chat([{ id: 4, role: "agent", text: "An outside agent asks to send this request.", at: 1, action: { ...ACTION, author: "agent" } }]),
+      revision: 2,
+    });
+    expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();
+    expect(screen.getByText("Proposed by an outside agent")).toBeTruthy();
+    expect(screen.getByText(/Outside agent\. Its words are its own/)).toBeTruthy();
+  });
+
+  it("lists the hidden values Aegis fills in, and shows an expired card without buttons", async () => {
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([
+        {
+          id: 3,
+          role: "kiro",
+          text: "",
+          at: 1,
+          action: {
+            ...ACTION,
+            detail: "GET /me HTTP/1.1\r\nCookie: sid={{secret:abcdefghjk}}\r\n\r\n",
+            filled: [{ reference: "{{secret:abcdefghjk}}", field: "cookie sid", origin: "https://app.test:443" }],
+          },
+        },
+        { id: 5, role: "kiro", text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
+      ]),
+    );
+    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/the cookie sid captured from/)).toBeTruthy();
+    expect(screen.getByText("Expired")).toBeTruthy();
+    expect(screen.getByText(/scope changed/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Approve and send" })).toHaveLength(1);
+  });
+
   it("closes on Escape", async () => {
     const onClose = vi.fn();
     render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);
@@ -223,5 +275,30 @@ describe("AiModelsManager", () => {
     );
     expect(await screen.findByText("Key in keyring")).toBeTruthy();
     expect(screen.queryByDisplayValue("sk-test-123")).toBeNull();
+  });
+});
+
+describe("the watched chat", () => {
+  function Shell(props: { open: boolean }) {
+    const kiro = useWatchedChat(PROJECT);
+    return (
+      <>
+        <span>pending {kiro.chat?.pending ?? 0}</span>
+        {props.open && (
+          <KiroChatProvider projectId={PROJECT} value={kiro}>
+            <KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />
+          </KiroChatProvider>
+        )}
+      </>
+    );
+  }
+
+  it("keeps the pending count while the panel is open, from one watch", async () => {
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "kiro", text: "", at: 1, action: ACTION }]));
+    render(<Shell open />);
+    expect(await screen.findByText("pending 1")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();
+    // The panel uses the window's chat instead of starting a watch of its own.
+    expect(aiChatGet).toHaveBeenCalledTimes(1);
   });
 });

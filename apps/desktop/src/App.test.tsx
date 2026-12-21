@@ -27,7 +27,8 @@ vi.mock("./api", () => ({
   agentShared: vi.fn(() => Promise.resolve(null)),
   agentShare: vi.fn(() => Promise.resolve(null)),
   aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
-  aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false })),
+  aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false, revision: 1, pending: 0 })),
+  aiChatWatch: vi.fn(() => new Promise(() => undefined)),
 }));
 
 /** Leaves the start screen for the dashboard, as with no project. */

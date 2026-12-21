@@ -175,7 +175,11 @@ export function AgentsView(props: {
         <ul className="plain-list">
           <li>Agents never send anything themselves. Each proposed request waits for your approval in Kiro&apos;s panel.</li>
           <li>Scope is checked again when an approved request runs; out-of-scope proposals are refused.</li>
-          <li>Cookies, Authorization and other secret headers are masked before an agent sees them.</li>
+          <li>
+            Passwords, tokens, cookies, keys and similar values in headers, URLs and bodies are replaced with
+            references before an agent sees them. Detection is pattern-based and can miss a secret with an ordinary
+            name. A reference is filled in again only in a request to the host it came from, after you approve it.
+          </li>
           <li>
             MCP permissions do not sandbox the agent itself, which can act with your user&apos;s privileges through its own
             shell.

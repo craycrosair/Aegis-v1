@@ -37,19 +37,19 @@ when it has a regression test in the cloud and, where it is about the window, a 
 
 | Finding | Cloud test | Kali check | Status |
 |---|---|---|---|
-| F-01 redaction | | | Open |
+| F-01 redaction | `aegis-redact` tests; `aegis-core` `request_bodies_and_response_secrets_never_reach_the_agent` (`bc1543b`) | Owner repeats the MCP read of `pass=password123` | Fixed in the cloud; independent review and Kali pending |
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
 | F-05 Collaborator ports and schemes | `adversarial.rs`, `live.rs`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check and Kali pending |
-| F-06 scope wording | | | Open |
+| F-06 scope wording | `Scope.test.tsx` (`bc1543b`) | Owner reads the start screen | Fixed in the cloud, Kali pending |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
 | F-09 hold time | | | Open |
 | F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | | Fixed in the cloud, Kali pending |
 | F-11 shutdown, command line, logs | | | Open |
-| F-12 approvals | | | Open |
-| F-13 Kiro chat | | | Open |
+| F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `kiro.test.tsx` (`bc1543b`) | Owner proposes from Claude Code with the panel open | Fixed in the cloud, Kali pending |
+| F-13 Kiro chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
 | F-15 dashboard count | | | Open |
 
 ### Paths that must keep working
@@ -85,5 +85,5 @@ export formats beyond the failed dialogs; other window sizes and accelerated gra
 
 | Subject | Reviewer | Status |
 |---|---|---|
-| Redaction boundary (F-01) | To be started when it lands | Not started |
+| Redaction boundary and approval binding (F-01, ADR-0042, `aegis-redact`, `SECURITY_REVIEW.md`) | Independent reviewer, started by the coordinator once this merge is green. F-01 is not released until it passes | Not started |
 | Collaborator address model (F-05): port-aware poll scope check | Reviewer thread "Collaborator client security review", sent `96b9d35` on 21 Dec 2026. Collaborator is not for release until it passes | In progress |
