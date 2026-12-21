@@ -13,6 +13,7 @@ export type ShortcutId =
   | "settings"
   | "back"
   | "sheet"
+  | "textsize"
   | "close"
   | "rowmenu"
   | "run"
@@ -37,6 +38,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "run", keys: ["Ctrl Enter"], label: "Run the open tool's main action: send, forward, start, save or apply (Repeater, Intercept, Intruder, Crawl, Sequencer, WebSocket replay, Match and replace, Organizer, Decoder)", group: "Tools", inFields: true },
   { id: "change", keys: ["N", "P"], label: "Next or previous change, with the Comparer differences focused", group: "Tools" },
   { id: "rowmenu", keys: ["Shift F10", "Menu"], label: "Actions for the selected row (HTTP history, Logger)", group: "Tables" },
+  { id: "textsize", keys: ["Ctrl +", "Ctrl -", "Ctrl 0"], label: "Larger text, smaller text, or back to 100%", group: "Panels", inFields: true },
   { id: "sheet", keys: ["Ctrl /", "F1"], label: "Show keyboard shortcuts", group: "Help", inFields: true },
 ];
 
@@ -57,7 +59,7 @@ export function isTextField(target: EventTarget | null): boolean {
 }
 
 export type ShortcutAction =
-  | { id: "palette" | "kiro" | "settings" | "back" | "sheet" }
+  | { id: "palette" | "kiro" | "settings" | "back" | "sheet" | "bigger" | "smaller" | "actualSize" }
   | { id: "tool"; index: number };
 
 /** Maps a key press to a shortcut, or null when it is not one. */
@@ -80,6 +82,10 @@ export function matchShortcut(event: {
   if (!event.shiftKey && key === "k") return { id: "palette" };
   if (!event.shiftKey && key === "l") return { id: "kiro" };
   if (key === "/" || key === "?") return { id: "sheet" };
+  // Text size, as in a browser; Ctrl + is Ctrl Shift = on many layouts.
+  if (key === "=" || key === "+") return { id: "bigger" };
+  if (!event.shiftKey && (key === "-" || key === "_")) return { id: "smaller" };
+  if (!event.shiftKey && key === "0") return { id: "actualSize" };
   if (inField || event.shiftKey) return null;
   if (key === ",") return { id: "settings" };
   if (/^[1-9]$/.test(key)) return { id: "tool", index: Number(key) - 1 };

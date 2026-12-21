@@ -107,7 +107,7 @@
   background: var(--bg-raised);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
-  max-height: calc(100vh - 14vh - var(--space-4));
+  max-height: calc(86 * var(--vh) - var(--space-4));
   max-width: 560px;
   overflow: auto;
   padding: var(--space-4) var(--space-5);
@@ -637,9 +637,9 @@
   padding-top: var(--space-4);
 }
 
-@container work (max-width: 959px) {
-  .setup-body { grid-template-columns: 1fr; }
-}
+/* Content area under 960 px (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] .setup-body { grid-template-columns: 1fr; }
+
 
 @media (forced-colors: active) {
   .setup-step[aria-current="step"] { outline: 2px solid Highlight; }

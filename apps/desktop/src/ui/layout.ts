@@ -4,15 +4,17 @@
 // The workbench's responsive grammar, in one place. Every width decision in
 // the shell and the tools reads these names. The shell's own rules (rail and
 // top bar) read the window class that useViewport() writes on the shell as
-// data-viewport and data-short; the tools' rules are @container rules on the
-// content area, which repeat these numbers because CSS cannot import them.
-// design/layout.test.ts checks that the two agree.
+// data-viewport and data-short; the tools' rules read the content area's
+// class, data-work on the main pane (useWorkWidth). design/layout.test.ts
+// checks that no stylesheet measures widths itself.
 //
 // Why not @media for the shell: on WebKitGTK (seen on 2.52 with software
 // rendering under Xvfb) a window resize can leave viewport media queries
 // evaluated for the old width until something else on the page changes,
-// so the rail stayed icons-only in a 1600 px window. An attribute written
-// from the measured width has no such lag.
+// so the rail stayed icons-only in a 1600 px window. At a text size above 100%
+// (a page zoom), container queries and viewport units also kept counting
+// device pixels. An attribute written from the measured width has neither
+// problem.
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 /**
@@ -59,16 +61,37 @@ export type ViewportClass = Breakpoint | "narrow";
 /** Windows shorter than this get the tighter rail (a 1024x600 laptop). */
 export const SHORT_HEIGHT = 720;
 
+/**
+ * The window's size in CSS pixels. JavaScript sees the text size (page zoom)
+ * divided out; WebKitGTK's viewport units and container queries do not, so
+ * this also writes --vh and --vw for the stylesheets to use instead.
+ */
 function measureViewport(): { width: ViewportClass; short: boolean } {
   const el = document.documentElement;
   const w = el.clientWidth || window.innerWidth;
   const h = el.clientHeight || window.innerHeight;
+  if (w > 0 && h > 0) {
+    el.style.setProperty("--vw", `${w / 100}px`);
+    el.style.setProperty("--vh", `${h / 100}px`);
+  }
   return { width: breakpointFor(w) ?? "narrow", short: h < SHORT_HEIGHT };
 }
 
 /**
+ * Keeps --vh and --vw current from the first paint, before any view mounts
+ * (the start screen uses them too). Returns a function that stops.
+ */
+export function followViewportUnits(): () => void {
+  const update = () => void measureViewport();
+  update();
+  window.addEventListener("resize", update);
+  return () => window.removeEventListener("resize", update);
+}
+
+/**
  * The window's class, kept current on resize. Read from the laid-out root
- * element (and on the window's resize event), not from media queries.
+ * element (and on the window's resize event), not from media queries. The
+ * text size is a page zoom, so at 200% a 1920 px window measures 960 here.
  */
 export function useViewport(): { width: ViewportClass; short: boolean } {
   const [state, setState] = useState(measureViewport);
@@ -88,6 +111,26 @@ export function useViewport(): { width: ViewportClass; short: boolean } {
     };
   }, []);
   return state;
+}
+
+/**
+ * The class of an element's width (the content area), kept current as it
+ * resizes, for the tools' rules that read `data-work`. Null until measured,
+ * and where ResizeObserver does not exist (the unit tests).
+ */
+export function useWorkWidth(ref: RefObject<HTMLElement | null>): ViewportClass | null {
+  const [cls, setCls] = useState<ViewportClass | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w !== undefined) setCls(breakpointFor(w) ?? "narrow");
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return cls;
 }
 
 /**

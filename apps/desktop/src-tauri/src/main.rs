@@ -120,6 +120,7 @@ fn main() -> ExitCode {
             commands::scan_report_save,
             commands::project_summary,
             commands::window_theme,
+            commands::window_zoom,
             commands::oob_settings,
             commands::oob_settings_set,
             commands::oob_payload_new,

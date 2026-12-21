@@ -1279,8 +1279,8 @@ impl WindowTheme {
     /// `--bg-app` of each theme in `src/design/tokens.css`.
     pub(crate) const fn background(self) -> (u8, u8, u8) {
         match self {
-            Self::Night => (0x0a, 0x0a, 0x0e),
-            Self::Day => (0xf3, 0xf3, 0xf6),
+            Self::Night => (0x0d, 0x0f, 0x11),
+            Self::Day => (0xf2, 0xf3, 0xf4),
         }
     }
 }
@@ -1303,6 +1303,44 @@ pub(crate) fn window_theme(window: tauri::WebviewWindow, theme: String) -> Resul
             code: ErrorCode::Internal,
             message: "the window colour could not be changed".to_owned(),
         })
+}
+
+/// The text size the window offers, as a page zoom factor (Settings, Ctrl +).
+pub(crate) const ZOOM_MIN: f64 = 0.9;
+pub(crate) const ZOOM_MAX: f64 = 2.0;
+
+/// The factor to apply, or None for a value that is not a finite number.
+pub(crate) fn zoom_factor(factor: f64) -> Option<f64> {
+    factor.is_finite().then(|| factor.clamp(ZOOM_MIN, ZOOM_MAX))
+}
+
+/// Sets the WebView's page zoom for the text size (WCAG 1.4.4). WebKit's page
+/// zoom scales layout, media and container queries and viewport units
+/// together, which CSS `zoom` on the page does not do consistently.
+#[tauri::command]
+pub(crate) fn window_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), AegisError> {
+    let factor = zoom_factor(factor).ok_or_else(|| AegisError {
+        code: ErrorCode::InvalidInput,
+        message: "the text size must be a number".to_owned(),
+    })?;
+    window.set_zoom(factor).map_err(|_| AegisError {
+        code: ErrorCode::Internal,
+        message: "the text size could not be changed".to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_text_size_within_the_offered_range() {
+        assert_eq!(zoom_factor(1.5), Some(1.5));
+        assert_eq!(zoom_factor(9.0), Some(ZOOM_MAX));
+        assert_eq!(zoom_factor(0.1), Some(ZOOM_MIN));
+        assert_eq!(zoom_factor(f64::NAN), None);
+        assert_eq!(zoom_factor(f64::INFINITY), None);
+    }
 }
 
 #[cfg(test)]

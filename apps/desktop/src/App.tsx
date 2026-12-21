@@ -43,10 +43,12 @@ import { CertificateNotice } from "./ui/CertificateNotice";
 import { BrowserLauncher } from "./ui/BrowserLauncher";
 import { ruleUrl } from "./ui/target";
 import {
+  getPreferences,
   projectNav,
   rememberProjectNav,
   resetLayout,
   setPreference,
+  stepTextSize,
   usePreferences,
 } from "./ui/preferences";
 import { matchShortcut, ShortcutSheet, shortcutKeys } from "./ui/shortcuts";
@@ -89,7 +91,7 @@ import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
-import { layoutFor, useViewport } from "./ui/layout";
+import { layoutFor, useViewport, useWorkWidth } from "./ui/layout";
 import { StartView } from "./views/StartView";
 
 export type ViewId = ToolView | "setup";
@@ -275,6 +277,7 @@ function AppShell({ initial }: AppProps) {
   const [kiroOpen, setKiroOpen] = useState(false);
   const viewport = useViewport();
   const mainRef = useRef<HTMLElement>(null);
+  const workWidth = useWorkWidth(mainRef);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
   useEffect(() => {
@@ -928,6 +931,14 @@ function AppShell({ initial }: AppProps) {
         case "back":
           goBack();
           break;
+        case "bigger":
+        case "smaller":
+        case "actualSize": {
+          const size = getPreferences().textSize;
+          const next = action.id === "actualSize" ? 100 : stepTextSize(size, action.id === "bigger" ? 1 : -1);
+          if (next !== size) setPreference("textSize", next);
+          break;
+        }
         case "tool": {
           const tool = toolsRef.current[action.index];
           if (tool !== undefined && !tool.disabled) {
@@ -1697,6 +1708,7 @@ function AppShell({ initial }: AppProps) {
         ref={mainRef}
         tabIndex={-1}
         className="main-pane"
+        data-work={workWidth ?? undefined}
         data-layout={layoutFor(activeView, activeView === "proxy" ? proxyTab : activeView === "target" ? targetTab : undefined)}
         data-ws={workspace || proxyLayout ? "true" : undefined}
       >

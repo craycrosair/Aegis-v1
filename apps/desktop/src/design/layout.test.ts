@@ -50,12 +50,18 @@ describe("responsive grammar", () => {
     for (const page of ["dashboard", "projects", "agents", "settings", "setup"]) expect(layoutFor(page)).toBe("page");
   });
 
-  it("keeps window-width rules off @media, which WebKitGTK can leave stale after a resize", () => {
-    const media: string[] = [];
+  it("measures sizes in script, not in @media or @container rules or viewport units", () => {
+    // WebKitGTK can leave @media stale after a resize, and at a text size above
+    // 100% counts device pixels in @container queries and vh/vw (layout.ts).
+    const found: string[] = [];
     for (const [file, css] of Object.entries(sheets)) {
-      for (const m of css.matchAll(/@media[^{]*\((?:min|max)-(?:width|height):[^)]*\)/g)) media.push(`${file}: ${m[0]}`);
+      for (const m of css.matchAll(/@media[^{]*\((?:min|max)-(?:width|height):[^)]*\)/g)) found.push(`${file}: ${m[0]}`);
+      for (const m of css.matchAll(/@container[^{]*/g)) found.push(`${file}: ${m[0]}`);
+      for (const m of css.matchAll(/(?<![\w-])\d+(?:\.\d+)?v[hw]\b/g)) {
+        if (!file.endsWith("tokens.css")) found.push(`${file}: ${m[0]}`);
+      }
     }
-    expect(media).toEqual([]);
+    expect(found).toEqual([]);
   });
 });
 

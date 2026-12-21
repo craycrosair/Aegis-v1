@@ -8,7 +8,7 @@
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  max-width: 50vw;
+  max-width: calc(50 * var(--vw));
   min-height: 0;
   width: var(--kiro-panel-width);
 }
@@ -188,7 +188,8 @@
 
 .kiro-card-head {
   align-items: center;
-  color: var(--accent-text);
+  /* Cyan is for what can be pressed; the card's heading is a label. */
+  color: var(--text-secondary);
   display: flex;
   font-size: var(--text-sm);
   font-weight: 600;
@@ -214,6 +215,16 @@
 .kiro-card-rejected {
   border-color: var(--border-error);
   color: var(--text-error);
+}
+
+/* Expired: nothing to decide any more, so the card steps back. */
+.kiro-card[data-state="expired"] {
+  border-left-color: var(--status-muted);
+}
+
+.kiro-card-expired {
+  border-color: var(--border-strong);
+  color: var(--status-muted);
 }
 
 .kiro-card-title {

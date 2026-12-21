@@ -38,6 +38,10 @@
   --kiro-panel-width: 400px;
   /* Reading width of a page view (prose, forms, the dashboard). */
   --page-width: 1000px;
+  /* One hundredth of the window's height in CSS pixels; layout.ts writes the
+     measured value, which stays right at any text size (page zoom). */
+  --vh: 1vh;
+  --vw: 1vw;
   --statusbar-height: 26px;
   --control-height: 28px;
   --row-height: 26px;
