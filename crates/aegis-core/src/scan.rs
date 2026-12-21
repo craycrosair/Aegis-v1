@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 use aegis_http::decode_content;
 use aegis_model::{
     ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
-    ScanIssue, ScanOccurrence, ScanTier, Scheme,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
@@ -288,6 +288,7 @@ impl Aegis {
                         point: f.point,
                         exchange_id: Some(ex),
                         evidence: f.evidence.as_deref().map(visible),
+                        evidence_exchange_id: None,
                     });
                 }
             }
@@ -742,6 +743,7 @@ impl Aegis {
                         point: Some(probe.target.clone()),
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
+                        evidence_exchange_id: Some(got.exchange_id),
                     });
                 }
             }
@@ -783,6 +785,22 @@ impl Aegis {
             Err(e) => return Some(e.message),
         };
         scope.admit(&destination).err().map(|e| e.to_string())
+    }
+
+    /// What each kind of finding is: background, usual fix and CWE.
+    #[must_use]
+    pub fn scan_issue_types(&self) -> Vec<ScanIssueType> {
+        aegis_proxy::ISSUE_TYPES
+            .iter()
+            .map(|t| ScanIssueType {
+                kind: t.kind.to_owned(),
+                name: t.name.to_owned(),
+                background: t.background.to_owned(),
+                remediation: t.remediation.to_owned(),
+                cwe: t.cwe,
+                cwe_url: t.cwe.map(aegis_proxy::cwe_url),
+            })
+            .collect()
     }
 
     /// Every finding the project holds, worst first.

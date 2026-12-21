@@ -17,8 +17,8 @@ use aegis_model::{
     MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
     ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
-    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
     UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
     UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
@@ -726,6 +726,14 @@ pub(crate) async fn scan_pause(
     paused: bool,
 ) -> Result<bool, AegisError> {
     Ok(aegis.scan_pause(&id, paused))
+}
+
+/// What each kind of scanner finding is: background, usual fix and CWE.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_types(
+    aegis: State<'_, Aegis>,
+) -> Result<Vec<ScanIssueType>, AegisError> {
+    Ok(aegis.scan_issue_types())
 }
 
 /// How far this project's running active scan has got, or `None` when none

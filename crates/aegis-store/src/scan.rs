@@ -55,6 +55,9 @@ pub struct NewFinding {
     pub point: Option<ScanPoint>,
     pub exchange_id: Option<i64>,
     pub evidence: Option<String>,
+    /// The probe exchange whose response holds the evidence (active
+    /// findings), when it is not `exchange_id`.
+    pub evidence_exchange_id: Option<i64>,
 }
 
 /// How much of a location an issue covers.
@@ -363,8 +366,8 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
         "INSERT INTO scan_issue
            (identity, kind, severity, confidence, title, detail, remediation,
             scheme, host, port, path, point_kind, point_name, exchange_id, evidence,
-            created_at, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+            created_at, last_seen_at, evidence_exchange_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17)
          ON CONFLICT (identity) DO UPDATE SET
             last_seen_at = excluded.last_seen_at,
             retest_clean_at = NULL,
@@ -374,7 +377,10 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             detail      = CASE WHEN {new} >= {old} THEN excluded.detail      ELSE scan_issue.detail END,
             remediation = CASE WHEN {new} >= {old} THEN excluded.remediation ELSE scan_issue.remediation END,
             exchange_id = CASE WHEN {new} >= {old} THEN excluded.exchange_id ELSE scan_issue.exchange_id END,
-            evidence    = CASE WHEN {new} >= {old} THEN excluded.evidence    ELSE scan_issue.evidence END",
+            evidence    = CASE WHEN {new} >= {old} THEN excluded.evidence    ELSE scan_issue.evidence END,
+            evidence_exchange_id = CASE WHEN {new} >= {old} THEN excluded.evidence_exchange_id
+                                        ELSE scan_issue.evidence_exchange_id END,
+            evidence_gone = CASE WHEN {new} >= {old} THEN 0 ELSE scan_issue.evidence_gone END",
         new = rank_sql("excluded"),
         old = rank_sql("scan_issue"),
     );
@@ -398,6 +404,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             f.exchange_id,
             f.evidence,
             at,
+            f.evidence_exchange_id,
         ])
         .map_err(map_sqlite_err)?;
     let issue_id: i64 = tx
@@ -430,14 +437,17 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
     let sql = format!(
         "INSERT INTO scan_occurrence
            (issue_id, key, exchange_id, target, severity, confidence, detail, evidence,
-            first_seen_at, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+            first_seen_at, last_seen_at, evidence_exchange_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
          ON CONFLICT (issue_id, key) DO UPDATE SET
             last_seen_at = excluded.last_seen_at,
             severity   = CASE WHEN {new} >= {old} THEN excluded.severity   ELSE scan_occurrence.severity END,
             confidence = CASE WHEN {new} >= {old} THEN excluded.confidence ELSE scan_occurrence.confidence END,
             detail     = CASE WHEN {new} >= {old} THEN excluded.detail     ELSE scan_occurrence.detail END,
-            evidence   = CASE WHEN {new} >= {old} THEN excluded.evidence   ELSE scan_occurrence.evidence END",
+            evidence   = CASE WHEN {new} >= {old} THEN excluded.evidence   ELSE scan_occurrence.evidence END,
+            evidence_exchange_id = CASE WHEN {new} >= {old} THEN excluded.evidence_exchange_id
+                                        ELSE scan_occurrence.evidence_exchange_id END,
+            evidence_gone = CASE WHEN {new} >= {old} THEN 0 ELSE scan_occurrence.evidence_gone END",
         new = rank_sql("excluded"),
         old = rank_sql("scan_occurrence"),
     );
@@ -453,6 +463,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             f.detail,
             f.evidence,
             at,
+            f.evidence_exchange_id,
         ])
         .map_err(map_sqlite_err)?;
     Ok(())
@@ -591,6 +602,7 @@ pub(crate) fn import_legacy(conn: &mut rusqlite::Connection) -> Result<(), Store
             point,
             exchange_id: ex,
             evidence,
+            evidence_exchange_id: None,
         };
         // Keep the old row's time as when the issue was first seen.
         upsert_issue(&tx, &f, at)?;
@@ -604,7 +616,7 @@ const ISSUE_COLUMNS: &str = "i.id, i.kind, i.severity, i.confidence, i.title, i.
     i.remediation, i.scheme, i.host, i.port, i.path, i.point_kind, i.point_name,
     i.exchange_id, i.evidence, i.dropped, i.created_at, i.last_seen_at,
     (SELECT COUNT(*) FROM scan_occurrence o WHERE o.issue_id = i.id),
-    i.retest_clean_at, i.dismissed_at";
+    i.retest_clean_at, i.dismissed_at, i.evidence_exchange_id, i.evidence_gone";
 
 fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreError>> {
     let severity: String = r.get(2)?;
@@ -647,6 +659,8 @@ fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreE
             last_seen_at: r.get(17).map_err(map_sqlite_err)?,
             retest_clean_at: r.get(19).map_err(map_sqlite_err)?,
             dismissed_at: r.get(20).map_err(map_sqlite_err)?,
+            evidence_exchange_id: r.get(21).map_err(map_sqlite_err)?,
+            evidence_deleted: r.get::<_, i64>(22).map_err(map_sqlite_err)? != 0,
         })
     };
     Ok(build())
@@ -768,7 +782,8 @@ impl ProjectDb {
         let mut stmt = reader
             .prepare_cached(&format!(
                 "SELECT id, issue_id, exchange_id, target, severity, confidence, detail,
-                        evidence, first_seen_at, last_seen_at
+                        evidence, first_seen_at, last_seen_at, evidence_exchange_id,
+                        evidence_gone
                    FROM scan_occurrence o WHERE issue_id = ?1
                   ORDER BY {} DESC, last_seen_at DESC, id DESC",
                 rank_sql("o")
@@ -787,13 +802,27 @@ impl ProjectDb {
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, i64>(8)?,
                     r.get::<_, i64>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
+                    r.get::<_, i64>(11)? != 0,
                 ))
             })
             .map_err(map_sqlite_err)?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, issue_id, exchange_id, target, sev, conf, detail, evidence, first, last) =
-                row.map_err(map_sqlite_err)?;
+            let (
+                id,
+                issue_id,
+                exchange_id,
+                target,
+                sev,
+                conf,
+                detail,
+                evidence,
+                first,
+                last,
+                evidence_exchange_id,
+                evidence_deleted,
+            ) = row.map_err(map_sqlite_err)?;
             out.push(ScanOccurrence {
                 id,
                 issue_id,
@@ -805,6 +834,8 @@ impl ProjectDb {
                 evidence,
                 first_seen_at: first,
                 last_seen_at: last,
+                evidence_exchange_id,
+                evidence_deleted,
             });
         }
         Ok(out)
@@ -848,6 +879,7 @@ mod tests {
             }),
             exchange_id: Some(1),
             evidence: None,
+            evidence_exchange_id: None,
         }
     }
 

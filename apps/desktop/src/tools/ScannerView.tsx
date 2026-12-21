@@ -83,7 +83,7 @@ function Occurrences(props: {
   projectId: ProjectId;
   issue: ScanIssue;
   chosen: number | null;
-  onChoose: (exchangeId: number | null) => void;
+  onChoose: (occurrence: ScanOccurrence) => void;
 }) {
   const { projectId, issue, onChoose } = props;
   const [state, setState] = useState<
@@ -126,7 +126,7 @@ function Occurrences(props: {
             className="btn btn-sm"
             aria-pressed={props.chosen === o.exchange_id && o.exchange_id !== null}
             disabled={o.exchange_id === null}
-            onClick={() => onChoose(o.exchange_id)}
+            onClick={() => onChoose(o)}
           >
             {o.exchange_id === null ? "Exchange deleted" : `#${o.exchange_id}`}
           </button>{" "}
@@ -212,12 +212,34 @@ export function progressLine(p: ActiveScanProgress): string {
   return `${where} · ${sent}: ${parts.join(", ")} · ${hits}`;
 }
 
+/**
+ * The part of an evidence text to mark in an exchange: its first line,
+ * without the "query parameter" style wording the checks put around a name.
+ */
+export function evidenceMark(evidence: string | null): string | undefined {
+  if (evidence === null) return undefined;
+  const first = evidence.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  const quoted = /`([^`]+)`/.exec(first);
+  const text = quoted?.[1] ?? first;
+  return text.length >= 3 ? text.slice(0, 200) : undefined;
+}
+
 /** The exchange a finding was found in, shown beside the finding. */
-function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exchangeId: number }) {
+function FindingEvidence({
+  projectId,
+  exchangeId,
+  highlight,
+  initialTab = "ev-request",
+}: {
+  projectId: ProjectId;
+  exchangeId: number;
+  highlight?: string;
+  initialTab?: "ev-request" | "ev-response";
+}) {
   const [state, setState] = useState<
     { id: number; view: ExchangeView } | { id: number; error: string } | null
   >(null);
-  const [tab, setTab] = useState("ev-request");
+  const [tab, setTab] = useState<string>(initialTab);
   useEffect(() => {
     let cancelled = false;
     historyExchange(projectId, exchangeId).then(
@@ -250,9 +272,17 @@ function FindingEvidence({ projectId, exchangeId }: { projectId: ProjectId; exch
       <Tabs label={`Exchange #${exchangeId}`} active={active} onChange={setTab} tabs={tabs} />
       <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`}>
         {active === "ev-request" ? (
-          <HttpView raw={messageText(view.request)} label={`Request of exchange #${exchangeId}`} />
+          <HttpView
+            raw={messageText(view.request)}
+            label={`Request of exchange #${exchangeId}`}
+            highlight={highlight}
+          />
         ) : view.response !== null ? (
-          <HttpView raw={messageText(view.response)} label={`Response of exchange #${exchangeId}`} />
+          <HttpView
+            raw={messageText(view.response)}
+            label={`Response of exchange #${exchangeId}`}
+            highlight={highlight}
+          />
         ) : null}
       </div>
     </div>
@@ -266,8 +296,14 @@ export function ScannerView(props: {
 }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  // The occurrence whose exchange the detail shows; the issue's strongest by default.
-  const [chosen, setChosen] = useState<{ issue: number; exchange: number | null } | null>(null);
+  // The occurrence whose exchanges the detail shows; the issue's strongest by default.
+  const [chosen, setChosen] = useState<{
+    issue: number;
+    exchange: number | null;
+    evidence: number | null;
+    evidenceDeleted: boolean;
+    text: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -430,8 +466,11 @@ export function ScannerView(props: {
   );
   const dismissedCount = findings.filter((f) => f.dismissed_at !== null).length;
   const open = findings.find((f) => f.id === selected) ?? null;
-  const shownExchange =
-    open === null ? null : chosen !== null && chosen.issue === open.id ? chosen.exchange : open.exchange_id;
+  const picked = open !== null && chosen !== null && chosen.issue === open.id ? chosen : null;
+  const shownExchange = open === null ? null : picked !== null ? picked.exchange : open.exchange_id;
+  const shownProbe = open === null ? null : picked !== null ? picked.evidence : open.evidence_exchange_id;
+  const probeDeleted = open === null ? false : picked !== null ? picked.evidenceDeleted : open.evidence_deleted;
+  const shownMark = evidenceMark(open === null ? null : picked !== null ? picked.text : open.evidence);
   // Dismissed issues last, then highest severity first; the engine's order
   // is kept within a level.
   const sorted = [...findings].sort(
@@ -803,15 +842,50 @@ export function ScannerView(props: {
                     projectId={props.projectId}
                     issue={open}
                     chosen={shownExchange}
-                    onChoose={(exchange) => setChosen({ issue: open.id, exchange })}
+                    onChoose={(o) =>
+                      setChosen({
+                        issue: open.id,
+                        exchange: o.exchange_id,
+                        evidence: o.evidence_exchange_id,
+                        evidenceDeleted: o.evidence_deleted,
+                        text: o.evidence,
+                      })
+                    }
                   />
                 </dd>
-                <dt>Exchange</dt>
+                {shownProbe !== null && (
+                  <>
+                    <dt>Probe that showed it</dt>
+                    <dd>
+                      <FindingEvidence
+                        key={`probe-${shownProbe}`}
+                        projectId={props.projectId}
+                        exchangeId={shownProbe}
+                        highlight={shownMark}
+                        initialTab="ev-response"
+                      />
+                    </dd>
+                  </>
+                )}
+                {shownProbe === null && probeDeleted && (
+                  <>
+                    <dt>Probe that showed it</dt>
+                    <dd className="muted">
+                      The probe's exchange was deleted from history. Scan again to see a new one.
+                    </dd>
+                  </>
+                )}
+                <dt>{shownProbe !== null || probeDeleted ? "Recorded request" : "Exchange"}</dt>
                 <dd>
                   {shownExchange === null ? (
                     <span className="muted">This finding is not tied to one exchange.</span>
                   ) : (
-                    <FindingEvidence projectId={props.projectId} exchangeId={shownExchange} />
+                    <FindingEvidence
+                      key={`base-${shownExchange}`}
+                      projectId={props.projectId}
+                      exchangeId={shownExchange}
+                      highlight={shownProbe === null && !probeDeleted ? shownMark : undefined}
+                    />
                   )}
                 </dd>
               </dl>

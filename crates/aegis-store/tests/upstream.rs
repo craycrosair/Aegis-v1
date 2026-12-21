@@ -199,6 +199,9 @@ fn down_migration_to_16_keeps_every_exchange() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        // Schema 18 sits on top of 17.
+        raw.execute_batch(include_str!("../migrations/down/project_0018.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0017.sql"))
             .unwrap();
         let version: i32 = raw

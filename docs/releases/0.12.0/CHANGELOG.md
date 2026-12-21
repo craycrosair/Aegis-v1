@@ -73,6 +73,11 @@ says so.
   text outside code and examples; an authenticated response that may be cached; stylesheets
   loaded over HTTP on an HTTPS page. A directory listing no longer counts twice. (Scanner and
   Collaborator)
+- An active finding keeps the probe that showed it: the Scanner's issue detail shows that probe's
+  response first, with the evidence marked, above the recorded request. A rescan keeps the newer
+  probe; the older one stays in history. If the probe is deleted from history, the detail says so
+  instead of pointing at nothing. Project schema 18 (additive; `migrations/down/project_0018.sql`
+  goes back to 17, checked against schema 17 table by table). (Scanner and Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names
