@@ -488,6 +488,26 @@ tr.selected td { background: var(--accent-dim); }
 }
 
 /* Intruder: a request template, payload sets and the results table. */
+.intruder-columns,
+.intruder-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.intruder-columns {
+  margin-top: var(--space-4);
+}
+/* Choices with a few short options stay as wide as their words. */
+.intruder-view select.text-input {
+  max-width: 22rem;
+}
+@container work (min-width: 1600px) {
+  .intruder-columns {
+    align-items: start;
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
 .intruder-target {
   display: flex;
   flex-wrap: wrap;
@@ -514,6 +534,9 @@ tr.selected td { background: var(--accent-dim); }
   display: flex;
   gap: var(--space-4);
   flex-wrap: wrap;
+}
+.intruder-grep > .form-field {
+  flex: 1 1 14rem;
 }
 .intruder-grep-opts {
   display: flex;

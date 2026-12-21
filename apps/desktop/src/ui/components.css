@@ -288,18 +288,10 @@
 
 .engagement-chip.is-live { color: var(--text-primary); }
 
+/* A still dot: the word beside it says the engagement is live, and a pulse
+   would pull the eye for the whole session. */
 .engagement-chip.is-live .engagement-dot {
-  animation: engagement-live 2.4s var(--ease) infinite;
   background: var(--status-ok);
-}
-
-@keyframes engagement-live {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .engagement-chip.is-live .engagement-dot { animation: none; }
 }
 
 @media (max-width: 1279px) {
