@@ -40,6 +40,10 @@ says so.
   Aelo. Forced colours are recorded as not verified. (`be41651`, Design)
 
 - Empty, loading and error states read true on every tab. (`f698193`, Design)
+- Scanner shows a live progress card, issue state tags and a compact list beside an open finding.
+  (`81c1058`, Design)
+- The message editor and viewer can show non-printing characters (bidi, zero-width, control)
+  as codes, so a spoofed request can be spotted (review A-3). (`a6d0013`, Design)
 
 ### Scanner
 
@@ -85,7 +89,8 @@ says so.
   anti-forgery cookies no longer count as a login; version strings and listed address ranges are
   not private-address disclosures; a scan that ends with an error no longer leaves its progress
   showing. Each finding kind now has a background, usual remediation and CWE where clear, in the
-  reports and the Burp export. (Scanner and Collaborator)
+  reports and the Burp export. (`1b62e26`, `2e9d1e4`, Scanner and Collaborator) The new passive
+  checks stay **not releasable** until the reviewer re-checks P-1 to P-5.
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -106,6 +111,11 @@ says so.
   `~/.local/state/aegis/logs/`; TLS failures read as sentences. Fixes F-11. (`53adf1a`,
   `bf4ea64`)
 - A race in WebSocket replay's close is fixed. (`759c5c6`)
+- Imported traffic shows in HTTP history, flagged "imported", and the Dashboard counts it.
+  (`523c2cf`)
+- Upstream proxy changes are audited, and editing an upstream's host or kind asks for its
+  password again (review U-1, U-2). Import reads only a regular file, checked without opening it
+  (review A-2). (`4b4085d`, `11880ef`)
 - Aegis's own connections set TCP_NODELAY: a new intercepted HTTPS connection on loopback went
   from a median 43.9 ms to 2.95 ms. Latency through the proxy (p50, p95, p99) is in
   `PERFORMANCE.md`. (`c152231`)

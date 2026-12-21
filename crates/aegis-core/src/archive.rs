@@ -145,12 +145,7 @@ impl Aegis {
             }
             let inner = self.inner()?.clone();
             blocking(move || {
-                let source = std::fs::File::open(&src).map_err(|e| {
-                    error(
-                        ErrorCode::InvalidInput,
-                        format!("could not read {}: {e}", src.display()),
-                    )
-                })?;
+                let source = open_regular_file(&src)?;
                 let staged = inner.store.stage().map_err(from_store)?;
                 let writer = staged.writer().map_err(from_store)?;
                 let manifest = {
@@ -211,8 +206,54 @@ impl Aegis {
     }
 }
 
+/// Opens `path` for reading only if it is a regular file. The type is read
+/// with `stat` first, which never waits, so a named pipe or device chosen in
+/// the file chooser is refused instead of blocking the import (review A-2),
+/// and checked again on the file that was opened.
+pub(crate) fn open_regular_file(path: &std::path::Path) -> Result<std::fs::File> {
+    let not_a_file = || {
+        error(
+            ErrorCode::InvalidInput,
+            format!(
+                "{} is not a regular file; choose the .aegis-project file itself",
+                path.display()
+            ),
+        )
+    };
+    let unreadable = |e: std::io::Error| {
+        error(
+            ErrorCode::InvalidInput,
+            format!("could not read {}: {e}", path.display()),
+        )
+    };
+    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
+        return Err(not_a_file());
+    }
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    if !file.metadata().map_err(unreadable)?.is_file() {
+        return Err(not_a_file());
+    }
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_regular_file_is_opened_for_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.aegis-project");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(super::open_regular_file(&file).is_ok());
+        for other in [dir.path(), std::path::Path::new("/dev/null")] {
+            let refused = super::open_regular_file(other).unwrap_err();
+            assert!(
+                refused.message.contains("not a regular file"),
+                "{refused:?}"
+            );
+        }
+        assert!(super::open_regular_file(&dir.path().join("missing")).is_err());
+    }
     use super::*;
 
     #[test]

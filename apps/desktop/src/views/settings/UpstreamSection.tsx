@@ -41,6 +41,8 @@ interface ProxyForm {
   port: string;
   cleartext: boolean;
   hadCredentials: boolean;
+  /** Where the saved upstream is, to tell when it moves. */
+  saved: { kind: UpstreamKind; host: string; port: string } | null;
   mode: CredentialMode;
   user: string;
   password: string;
@@ -54,6 +56,7 @@ const EMPTY_FORM: ProxyForm = {
   port: "",
   cleartext: false,
   hadCredentials: false,
+  saved: null,
   mode: "keep",
   user: "",
   password: "",
@@ -68,6 +71,7 @@ function formOf(proxy: UpstreamProxy): ProxyForm {
     port: String(proxy.proxy.port),
     cleartext: proxy.proxy.allow_cleartext_credentials,
     hadCredentials: proxy.has_credentials,
+    saved: { kind: proxy.proxy.kind, host: proxy.proxy.host, port: String(proxy.proxy.port) },
     mode: "keep",
     user: "",
     password: "",
@@ -92,6 +96,19 @@ function rowOf(rule: UpstreamRuleInput): RuleRow {
     port: rule.port === null ? "" : String(rule.port),
     upstream: rule.upstream,
   };
+}
+
+/**
+ * A stored password belongs to the upstream it was entered for: once the
+ * host, port or kind changes it cannot be kept (the engine refuses too).
+ */
+export function upstreamMoved(form: Pick<ProxyForm, "kind" | "host" | "port" | "saved">): boolean {
+  if (form.saved === null) return false;
+  return (
+    form.saved.kind !== form.kind ||
+    form.saved.host.trim().toLowerCase() !== form.host.trim().toLowerCase() ||
+    Number(form.saved.port) !== Number(form.port.trim())
+  );
 }
 
 function describeProxy(proxy: UpstreamProxy): string {
@@ -147,14 +164,15 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
       setFormError("Enter a port from 1 to 65535.");
       return;
     }
+    const mode = form.hadCredentials && upstreamMoved(form) && form.mode === "keep" ? "set" : form.mode;
     let credentials: UpstreamCredentialChange = { action: "keep" };
-    if (form.mode === "set") {
+    if (mode === "set") {
       if (form.user === "" || form.password === "") {
         setFormError("Enter both the user name and the password, or choose not to use one.");
         return;
       }
       credentials = { action: "set", user: form.user, password: form.password };
-    } else if (form.mode === "clear") {
+    } else if (mode === "clear") {
       credentials = { action: "clear" };
     }
     setSaving(true);
@@ -410,20 +428,27 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
             <legend className="settings-subsection-title">User name and password</legend>
             {form.hadCredentials ? (
               <>
+                {upstreamMoved(form) ? (
+                  <p className="muted" role="status">
+                    The host, port or kind changed, so the stored user name and password are not
+                    kept for the new upstream. Enter them again, or remove them.
+                  </p>
+                ) : (
+                  <label className="checkbox-label">
+                    <input
+                      type="radio"
+                      name="upstream-credentials"
+                      checked={form.mode === "keep"}
+                      onChange={() => setForm({ ...form, mode: "keep" })}
+                    />
+                    <span>Keep the ones in the keyring</span>
+                  </label>
+                )}
                 <label className="checkbox-label">
                   <input
                     type="radio"
                     name="upstream-credentials"
-                    checked={form.mode === "keep"}
-                    onChange={() => setForm({ ...form, mode: "keep" })}
-                  />
-                  <span>Keep the ones in the keyring</span>
-                </label>
-                <label className="checkbox-label">
-                  <input
-                    type="radio"
-                    name="upstream-credentials"
-                    checked={form.mode === "set"}
+                    checked={form.mode === "set" || (form.mode === "keep" && upstreamMoved(form))}
                     onChange={() => setForm({ ...form, mode: "set" })}
                   />
                   <span>Replace them</span>
@@ -448,7 +473,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                 <span>This upstream asks for a user name and password</span>
               </label>
             )}
-            {form.mode === "set" && (
+            {(form.mode === "set" || (form.mode === "keep" && form.hadCredentials && upstreamMoved(form))) && (
               <div className="form-grid">
                 <div className="form-field">
                   <label className="form-label" htmlFor="upstream-user">
