@@ -4,6 +4,7 @@
 
 mod agent_socket;
 mod commands;
+mod renderer;
 
 use std::{path::PathBuf, process::ExitCode, sync::Mutex};
 
@@ -65,6 +66,8 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn main() -> ExitCode {
+    // Before GTK, WebKit or any thread starts (see renderer.rs).
+    renderer::choose();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::INFO)

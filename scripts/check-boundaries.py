@@ -129,8 +129,11 @@ NEVER = {
 # 127.0.0.1 only. The exception is the standalone out-of-band callback server
 # (ADR-0037): a separate binary, off by default, whose whole purpose is to bind
 # DNS/HTTP/HTTPS listeners for interactions, so it is not on the product's
-# egress path; its loopback test drives it as a client.
+# egress path; its loopback test drives it as a client. The desktop's renderer
+# choice (F-04) replaces its own process with the same binary and arguments,
+# once, before any thread starts; it runs no other program.
 BAN_LIFTED = {
+    "apps/desktop/src-tauri/src/renderer.rs",
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",
