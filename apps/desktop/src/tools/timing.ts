@@ -25,3 +25,8 @@ export function formatHold(ms: number): string {
 export function holdFlag(row: Pick<HistoryRow, "hold_ms">): string {
   return row.hold_ms === null ? "" : `held ${formatHold(row.hold_ms)}`;
 }
+
+/** The flag shown for an exchange carried by an upstream proxy, or "" (ADR-0044). */
+export function upstreamFlag(row: Pick<HistoryRow, "upstream">): string {
+  return row.upstream === null ? "" : `via ${row.upstream}`;
+}

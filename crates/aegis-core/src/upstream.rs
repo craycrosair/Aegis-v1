@@ -24,7 +24,7 @@ use aegis_model::{
     ErrorCode, ProjectId, UpstreamCredentialChange, UpstreamCredentials, UpstreamProxy,
     UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings,
 };
-use aegis_net::{PolicyUnavailable, ProxyCredentials, Routes, UpstreamRoute, UpstreamSecret};
+use aegis_net::{PolicyUnavailable, ProxyCredentials, Routes, UpstreamSecret};
 use aegis_store::StoreError;
 
 use crate::{Aegis, Inner, Result, error};
@@ -144,37 +144,36 @@ pub(crate) async fn routes(
         .map_err(|_| PolicyUnavailable)??
     };
     let mut retry_after = None;
-    let mut proxies = Vec::with_capacity(settings.proxies.len());
-    for saved in settings.proxies {
-        let secret = if saved.has_credentials {
-            match inner
-                .upstream
-                .keyring
-                .fetch(&keyring_id(project, saved.id))
-                .await
-            {
-                Ok(bytes) => match decode(&bytes) {
-                    Some(credentials) => UpstreamSecret::Present(credentials),
-                    None => UpstreamSecret::Unavailable(
-                        "the keyring holds something Aegis cannot read; enter the password again"
-                            .to_owned(),
-                    ),
-                },
-                Err(e) => {
-                    retry_after = Some(Instant::now() + RETRY_UNAVAILABLE);
-                    UpstreamSecret::Unavailable(keyring_problem(&e))
-                }
+    let mut secrets = HashMap::with_capacity(settings.proxies.len());
+    for saved in &settings.proxies {
+        if !saved.has_credentials {
+            continue;
+        }
+        let secret = match inner
+            .upstream
+            .keyring
+            .fetch(&keyring_id(project, saved.id))
+            .await
+        {
+            Ok(bytes) => match decode(&bytes) {
+                Some(credentials) => UpstreamSecret::Present(credentials),
+                None => UpstreamSecret::Unavailable(
+                    "the keyring holds something Aegis cannot read; enter the password again"
+                        .to_owned(),
+                ),
+            },
+            Err(e) => {
+                retry_after = Some(Instant::now() + RETRY_UNAVAILABLE);
+                UpstreamSecret::Unavailable(keyring_problem(&e))
             }
-        } else {
-            UpstreamSecret::None
         };
-        proxies.push(UpstreamRoute {
-            id: saved.id,
-            proxy: saved.proxy,
-            secret,
-        });
+        secrets.insert(saved.id, secret);
     }
-    let routes = Arc::new(Routes::new(proxies, settings.rules).map_err(|_| PolicyUnavailable)?);
+    let routes = Routes::from_settings(settings, |saved| {
+        secrets.remove(&saved.id).unwrap_or(UpstreamSecret::None)
+    })
+    .map_err(|_| PolicyUnavailable)?;
+    let routes = Arc::new(routes);
     inner
         .upstream
         .routes
