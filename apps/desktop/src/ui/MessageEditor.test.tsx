@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keyboardProblems } from "../test/keyboardAudit";
+import { HttpView } from "./HttpView";
 import { HEX_LIMIT_BYTES, MessageEditor, findAll, hexDump, prettyMessage } from "./MessageEditor";
 
 afterEach(cleanup);
@@ -67,5 +68,57 @@ describe("MessageEditor", () => {
     render(<MessageEditor label="Big" value={"x".repeat(HEX_LIMIT_BYTES + 10)} readOnly />);
     fireEvent.click(screen.getByRole("button", { name: "Hex" }));
     expect(screen.getByLabelText("Big, hex view").textContent).toContain("Showing the first 64 KB");
+  });
+
+  it("shows hidden characters as codes until the text is edited, and never changes the bytes", () => {
+    const onChange = vi.fn();
+    // An override that makes "gpj.exe" read as "exe.jpg", and a zero-width space.
+    const spoof = "GET /file\u202Egpj.exe HTTP/1.1\nHost: lab\u200B.test\n\n";
+    render(<MessageEditor label="Request text" value={spoof} onChange={onChange} />);
+    const toggle = screen.getByRole("button", { name: "Request text: 2 non-printing, show them as codes" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const coded = screen.getByLabelText("Request text, non-printing characters shown as codes");
+    expect(coded.textContent).toBe("GET /file\\u{202E}gpj.exe HTTP/1.1\nHost: lab\\u{200B}.test\n\n");
+    const text = screen.getByLabelText("Request text") as HTMLTextAreaElement;
+    expect(text.hidden).toBe(true);
+    // The text area keeps the bytes as they are.
+    expect(text.value).toBe(spoof);
+
+    // Focusing the coded view opens the text for editing; leaving it shows the codes again.
+    fireEvent.focus(coded);
+    expect(text.hidden).toBe(false);
+    expect(screen.queryByLabelText("Request text, non-printing characters shown as codes")).toBeNull();
+    fireEvent.change(text, { target: { value: `${spoof}x` } });
+    expect(onChange).toHaveBeenCalledWith(`${spoof}x`);
+    fireEvent.blur(text);
+    expect(screen.getByLabelText("Request text, non-printing characters shown as codes")).toBeTruthy();
+
+    // Off: the text as the browser draws it, with the count still on the toggle.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByLabelText("Request text, non-printing characters shown as codes")).toBeNull();
+    expect(text.hidden).toBe(false);
+    expect(toggle.textContent).toContain("2 non-printing");
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("keeps the text area for text with nothing hidden, and a read-only view stays coded", () => {
+    const { unmount } = render(<MessageEditor label="Request text" value={"GET / HTTP/1.1\n"} onChange={vi.fn()} />);
+    expect((screen.getByLabelText("Request text") as HTMLTextAreaElement).hidden).toBe(false);
+    expect(screen.getByRole("button", { name: "Request text: show non-printing characters as codes" })).toBeTruthy();
+    unmount();
+    render(<MessageEditor label="Response text" value={"HTTP/1.1 200 OK\n\nab\u202Ecd"} readOnly />);
+    const coded = screen.getByLabelText("Response text, non-printing characters shown as codes");
+    fireEvent.focus(coded);
+    expect(screen.getByLabelText("Response text, non-printing characters shown as codes")).toBeTruthy();
+  });
+
+  it("codes hidden characters in the read-only message view", () => {
+    render(<HttpView raw={"GET /a\u202Eb HTTP/1.1\nX-Name: v\u200Bal\n\nbody\u2066"} label="Request" />);
+    const view = screen.getByLabelText("Request");
+    expect(view.textContent).toContain("GET /a\\u{202E}b HTTP/1.1");
+    expect(view.textContent).toContain("X-Name: v\\u{200B}al");
+    expect(view.textContent).toContain("body\\u{2066}");
+    expect(view.querySelectorAll(".np-char")).toHaveLength(3);
   });
 });

@@ -206,6 +206,27 @@ Screenshots: `ui-review/night/scanner-progress-1280x720.png` and
   sightings and confidence are in the finding.
 - Empty-state headings lose their full stops, as elsewhere.
 
+## Non-printing characters in the message editor (review A-3)
+
+The shared message editor (Repeater, Intercept, Intruder positions, Sequencer) and the read-only
+message view (History, Logger, Site map, Scanner evidence and the other `HttpView` panes) drew
+bidirectional overrides and zero-width characters as the browser renders them, so
+`GET /file`, U+202E, `gpj.exe` could read as a path ending in `exe.jpg`.
+
+- The editor's bar has a "¶" toggle, on by default. While the text is not being edited, each
+  hidden character shows as its `\u{…}` code (the escape Aelo's cards use), on an amber ground.
+  Focusing the text opens it for editing as it is; leaving it shows the codes again. When the text
+  holds any, the toggle reads "¶ 2 non-printing" in amber in every mode, so they are never
+  hidden without notice. Pretty view follows the toggle; Hex already shows bytes.
+- The read-only view always shows the codes.
+- Display only: the text area keeps the exact text, and what is sent, saved or copied from the
+  data is unchanged (tested: the value and `onChange` carry the original characters).
+- Screen readers: the coded view is named "…, non-printing characters shown as codes"; the toggle
+  names the count.
+- Screenshots: `ui-review/night/editor-nonprinting-1280x720.png` (codes) and
+  `editor-nonprinting-editing-1280x720.png` (editing, the override reorders the line; the count
+  stays on the toggle).
+
 ## WebKitGTK behaviour found
 
 Both seen on WebKitGTK 2.52.6 with software rendering under Xvfb:

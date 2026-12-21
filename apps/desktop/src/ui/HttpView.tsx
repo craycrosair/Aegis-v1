@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
+import { markHidden } from "./MarkedText";
 
-/** Raw HTTP text with line numbers and light syntax colour. Text only: never parsed as HTML. */
+/**
+ * Raw HTTP text with line numbers and light syntax colour. Text only: never
+ * parsed as HTML. Hidden characters show as `\u{…}` codes (MarkedText).
+ */
 export function HttpView({ raw, label }: { raw: string; label: string }) {
   const lines = raw.split("\n");
   const blank = lines.indexOf("");
@@ -10,7 +14,7 @@ export function HttpView({ raw, label }: { raw: string; label: string }) {
   return (
     <pre className="http" aria-label={label} tabIndex={0}>
       {lines.map((line, i) => {
-        let content: ReactNode = line;
+        let content: ReactNode = markHidden(line);
         if (i < bodyStart) {
           if (i === 0) {
             const req = /^([A-Z]+)( .*)$/.exec(line);
@@ -18,17 +22,17 @@ export function HttpView({ raw, label }: { raw: string; label: string }) {
             if (req) {
               content = (
                 <>
-                  <span className="m">{req[1]}</span>
-                  {req[2]}
+                  <span className="m">{markHidden(req[1] ?? "")}</span>
+                  {markHidden(req[2] ?? "")}
                 </>
               );
             } else if (res) {
               content = (
                 <>
-                  {res[1]}
+                  {markHidden(res[1] ?? "")}
                   <span className={`s${res[2]}`}>
                     {res[2]}
-                    {res[3]}
+                    {markHidden(res[3] ?? "")}
                   </span>
                 </>
               );
@@ -38,8 +42,8 @@ export function HttpView({ raw, label }: { raw: string; label: string }) {
             if (colon > 0) {
               content = (
                 <>
-                  <span className="hn">{line.slice(0, colon)}</span>:
-                  <span className="hv">{line.slice(colon + 1)}</span>
+                  <span className="hn">{markHidden(line.slice(0, colon))}</span>:
+                  <span className="hv">{markHidden(line.slice(colon + 1))}</span>
                 </>
               );
             }

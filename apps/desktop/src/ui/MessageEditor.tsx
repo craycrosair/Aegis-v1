@@ -6,9 +6,14 @@
 // and Hex are read-only views of the same text. At least `minLines` lines
 // tall, resizable, with find (Ctrl+F), wrap, a size count and an edited mark.
 // Enter is an ordinary newline; Ctrl+Enter runs the tool's main action.
-// Everything is shown as text, never as markup.
-import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+// Everything is shown as text, never as markup. Hidden characters (bidi
+// overrides, zero-width and control characters) show as `\u{…}` codes
+// while the text is not being edited, so text that reads one way cannot pass
+// for another; the bytes are never changed.
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { countHidden } from "../tools/text";
 import { Icon } from "./Icon";
+import { markHidden } from "./MarkedText";
 
 /** Pretty and Hex stop here, so a large body cannot stall the window. */
 export const VIEW_LIMIT_BYTES = 256 * 1024;
@@ -83,12 +88,22 @@ export function MessageEditor(props: {
   const [hit, setHit] = useState(0);
   // Whether the match at `hit` is selected yet; Enter shows it first, then the next.
   const [shownHit, setShownHit] = useState(false);
+  // Hidden characters as codes (on by default); they show while the text is not being edited.
+  const [showCodes, setShowCodes] = useState(true);
+  const [editing, setEditing] = useState(false);
   const ownRef = useRef<HTMLTextAreaElement | null>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const { value } = props;
   const bytes = useMemo(() => new TextEncoder().encode(value), [value]);
   const lines = value === "" ? 0 : value.split("\n").length;
   const matches = useMemo(() => findAll(value, needle), [value, needle]);
+  const hidden = useMemo(() => countHidden(value), [value]);
+  const marked = view === "raw" && showCodes && hidden > 0 && !editing && !finding;
+
+  // Leaving the coded view to edit puts the caret back in the text.
+  useEffect(() => {
+    if (editing && document.activeElement !== ownRef.current) ownRef.current?.focus();
+  }, [editing]);
 
   const { textareaRef } = props;
   const setRefs = useCallback(
@@ -177,6 +192,20 @@ export function MessageEditor(props: {
         >
           <Icon name="search" size={13} />
         </button>
+        <button
+          type="button"
+          className={`btn btn-ghost btn-sm${hidden > 0 ? " msg-editor-np" : ""}`}
+          aria-pressed={showCodes}
+          aria-label={
+            hidden === 0
+              ? `${props.label}: show non-printing characters as codes`
+              : `${props.label}: ${hidden} non-printing, show them as codes`
+          }
+          title="Show bidirectional, zero-width and control characters as \u{…} codes. The text sent is unchanged."
+          onClick={() => setShowCodes((on) => !on)}
+        >
+          {hidden === 0 ? "¶" : `¶ ${hidden} non-printing`}
+        </button>
         <span className="grow" />
         <span className="msg-editor-status muted" aria-live="off">
           {lines} {lines === 1 ? "line" : "lines"} · {bytes.length.toLocaleString()} bytes
@@ -217,8 +246,22 @@ export function MessageEditor(props: {
       <label className="sr-only" htmlFor={textId}>
         {props.label}
       </label>
+      {marked && (
+        <pre
+          className="msg-editor-view msg-editor-marked mono"
+          tabIndex={0}
+          aria-label={`${props.label}, non-printing characters shown as codes`}
+          data-lines={minLines}
+          onFocus={() => {
+            if (props.readOnly !== true) setEditing(true);
+          }}
+        >
+          {markHidden(value)}
+        </pre>
+      )}
       {view === "raw" ? (
         <textarea
+          hidden={marked}
           id={textId}
           ref={setRefs}
           className="text-area msg-editor-text mono"
@@ -232,6 +275,8 @@ export function MessageEditor(props: {
           value={value}
           onChange={(e) => props.onChange?.(e.target.value)}
           onKeyDown={onTextKey}
+          onFocus={() => setEditing(true)}
+          onBlur={() => setEditing(false)}
         />
       ) : (
         <pre
@@ -243,7 +288,11 @@ export function MessageEditor(props: {
           {view === "pretty"
             ? pretty === undefined
               ? `Too large to format here (over ${VIEW_LIMIT_BYTES / 1024} KB). Raw shows all of it.`
-              : (pretty ?? "Nothing to format: the body is not JSON. Raw shows it as it is.")
+              : pretty === null
+                ? "Nothing to format: the body is not JSON. Raw shows it as it is."
+                : showCodes
+                  ? markHidden(pretty)
+                  : pretty
             : `${hexDump(bytes.subarray(0, HEX_LIMIT_BYTES))}${
                 bytes.length > HEX_LIMIT_BYTES
                   ? `\n\nShowing the first ${HEX_LIMIT_BYTES / 1024} KB of ${bytes.length.toLocaleString()} bytes.`

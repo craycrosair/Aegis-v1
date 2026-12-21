@@ -94,8 +94,29 @@ const HIDDEN =
 
 /** Shows hidden characters as visible `\u{…}` escapes, keeping the rest. */
 export function visibleText(text: string): string {
-  return text.replace(
-    HIDDEN,
-    (c) => `\\u{${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") ?? ""}}`,
-  );
+  return text.replace(HIDDEN, hiddenCode);
+}
+
+/** The escape `visibleText` writes for one hidden character, such as `\u{202E}`. */
+export function hiddenCode(c: string): string {
+  return `\\u{${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") ?? ""}}`;
+}
+
+/** How many hidden characters the text holds. */
+export function countHidden(text: string): number {
+  return text.match(HIDDEN)?.length ?? 0;
+}
+
+/** The text cut into runs of ordinary text and single hidden characters, in order. */
+export function hiddenParts(text: string): { text: string; hidden: boolean }[] {
+  const parts: { text: string; hidden: boolean }[] = [];
+  let at = 0;
+  for (const m of text.matchAll(HIDDEN)) {
+    const i = m.index;
+    if (i > at) parts.push({ text: text.slice(at, i), hidden: false });
+    parts.push({ text: m[0], hidden: true });
+    at = i + m[0].length;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), hidden: false });
+  return parts;
 }
