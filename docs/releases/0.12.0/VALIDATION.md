@@ -43,6 +43,7 @@ coordinator), so `.gitleaksignore` keeps only its one verified entry for `bb855e
 |---|---|---|---|
 | 20 Dec 2026 | 0.11.0 from `8856ba7` | lintian | No errors; warnings: no manual pages for the three programs, first description line too long |
 | 21 Dec 2026 | Local test build of `4826e68` plus the packaging change (version still 0.11.0, not kept or distributed) | lintian | Clean: no errors or warnings. The package carries `aegis-desktop.1.gz`, `aegis-mcp.1.gz` and `aegis-oob.1.gz` and a description of six wrapped lines |
+| 21 Dec 2026 | 0.12.0 from `2b59aba`, `Aegis_0.12.0_amd64.deb`, 15,518,054 bytes, sha256 `0f94529fe9b80413ab1c2b120c6e55fe71986a02c4cde6842d9a98d41c3765ed` | lintian; `dpkg -I`; `aegis-desktop --version` | lintian clean. Version 0.12.0; Depends include `libc6 (>= 2.39)`, `libnss3-tools`, `bubblewrap` and `passt`; three programs and their manual pages. `aegis-desktop --version` prints 0.12.0. Unsigned; built after `cargo clean` |
 
 ## The owner's checks
 
