@@ -94,10 +94,15 @@ fn private_dir(path: &Path) -> Result<(), BrowserError> {
 
 /// Firefox preferences: the proxy for every scheme, no QUIC, no first-run
 /// pages, no background services that would fill history with noise.
+///
+/// Firefox sends `localhost`, 127.0.0.0/8 and `::1` around any proxy unless
+/// `network.proxy.allow_hijacking_localhost` is set (F-03), so a lab on this
+/// machine would never be recorded. The proxy itself refuses requests aimed
+/// at its own port, so this cannot loop.
 fn firefox_prefs(proxy: SocketAddr) -> String {
     let host = proxy.ip();
     let port = proxy.port();
-    let prefs: [(&str, String); 24] = [
+    let prefs: [(&str, String); 25] = [
         ("network.proxy.type", "1".to_owned()),
         ("network.proxy.http", format!("\"{host}\"")),
         ("network.proxy.http_port", port.to_string()),
@@ -106,6 +111,7 @@ fn firefox_prefs(proxy: SocketAddr) -> String {
         ("network.proxy.share_proxy_settings", "false".to_owned()),
         ("network.proxy.socks", "\"\"".to_owned()),
         ("network.proxy.no_proxies_on", "\"\"".to_owned()),
+        ("network.proxy.allow_hijacking_localhost", "true".to_owned()),
         ("network.http.http3.enable", "false".to_owned()),
         ("network.http.http3.enabled", "false".to_owned()),
         ("network.dns.echconfig.enabled", "false".to_owned()),
@@ -302,16 +308,7 @@ impl Browsers {
             BrowserKind::Chromium => {
                 let home = self.chromium_home();
                 private_dir(&home)?;
-                let mut args = vec![
-                    format!("--user-data-dir={}", profile.display()),
-                    format!("--proxy-server=http://{proxy}"),
-                    "--disable-quic".to_owned(),
-                    "--no-first-run".to_owned(),
-                    "--no-default-browser-check".to_owned(),
-                    "--password-store=basic".to_owned(),
-                    "--disable-background-networking".to_owned(),
-                ];
-                args.extend(url.map(str::to_owned));
+                let args = chromium_args(&profile, proxy, url);
                 let mut env = vec![("HOME".to_owned(), home.display().to_string())];
                 // X11 finds its cookie through HOME unless told where it is.
                 if std::env::var_os("XAUTHORITY").is_none()
@@ -332,6 +329,27 @@ impl Browsers {
             .insert(name(kind), child);
         Ok(())
     }
+}
+
+/// Chromium's command line.
+///
+/// Chromium never sends `localhost`, `*.localhost`, 127.0.0.0/8 or `[::1]`
+/// to a proxy unless the bypass list removes that rule with `<-loopback>`
+/// (F-03: the owner's 127.0.0.1 lab was not recorded in 0.11.0). The proxy
+/// refuses requests aimed at its own port, so this cannot loop.
+fn chromium_args(profile: &Path, proxy: SocketAddr, url: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        format!("--user-data-dir={}", profile.display()),
+        format!("--proxy-server=http://{proxy}"),
+        "--proxy-bypass-list=<-loopback>".to_owned(),
+        "--disable-quic".to_owned(),
+        "--no-first-run".to_owned(),
+        "--no-default-browser-check".to_owned(),
+        "--password-store=basic".to_owned(),
+        "--disable-background-networking".to_owned(),
+    ];
+    args.extend(url.map(str::to_owned));
+    args
 }
 
 /// Deletes every certificate stored under the Aegis nickname.
@@ -359,6 +377,35 @@ mod tests {
         assert!(prefs.contains("user_pref(\"network.proxy.ssl_port\", 8080);"));
         assert!(prefs.contains("user_pref(\"network.http.http3.enable\", false);"));
         assert!(prefs.contains("user_pref(\"security.enterprise_roots.enabled\", false);"));
+    }
+
+    #[test]
+    fn firefox_sends_loopback_targets_through_the_proxy() {
+        let prefs = firefox_prefs("127.0.0.1:8080".parse().unwrap());
+        assert!(prefs.contains("user_pref(\"network.proxy.allow_hijacking_localhost\", true);"));
+        assert!(prefs.contains("user_pref(\"network.proxy.no_proxies_on\", \"\");"));
+    }
+
+    #[test]
+    fn chromium_sends_loopback_targets_through_the_proxy() {
+        let args = chromium_args(
+            Path::new("/p"),
+            "127.0.0.1:8080".parse().unwrap(),
+            Some("http://127.0.0.1:3000/"),
+        );
+        assert!(args.contains(&"--proxy-server=http://127.0.0.1:8080".to_owned()));
+        assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_owned()));
+        // No other bypass rule is added.
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("--proxy-bypass-list"))
+                .count(),
+            1
+        );
+        assert_eq!(args.last().unwrap(), "http://127.0.0.1:3000/");
+        // An IPv6 loopback proxy is written so Chromium can parse it.
+        let v6 = chromium_args(Path::new("/p"), "[::1]:8080".parse().unwrap(), None);
+        assert!(v6.contains(&"--proxy-server=http://[::1]:8080".to_owned()));
     }
 
     #[test]

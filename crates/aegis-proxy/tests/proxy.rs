@@ -187,6 +187,72 @@ async fn a_dropped_request_never_reaches_the_server() {
     assert!(done[0].1.error.is_some());
 }
 
+/// F-09: a request and its response held by the operator are recorded with
+/// the hold apart from the total, so history never shows the operator's wait
+/// as the server's time. An exchange that was not held has no hold time.
+#[tokio::test]
+async fn time_held_in_intercept_is_recorded_apart_from_the_total() {
+    let origins = Origins::new();
+    let origin = h1_origin(None, |_| ok("served", &[])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    running.intercept.set(true, true);
+    let address = running.proxy.address();
+    let port = origin.port;
+    let browser = tokio::spawn(async move {
+        let mut stream = dial(address).await;
+        stream
+            .write_all(
+                format!("GET http://a.test:{port}/held HTTP/1.1\r\nHost: a.test:{port}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        read_response(&mut stream).await
+    });
+    let request = held(&running).await.expect("the request was not held");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    running
+        .intercept
+        .decide(request.id, Decision::Forward)
+        .unwrap();
+    let response = loop {
+        let item = held(&running).await.expect("the response was not held");
+        if item.direction == Direction::Response {
+            break item;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running
+        .intercept
+        .decide(response.id, Decision::Forward)
+        .unwrap();
+    let (head, _) = browser.await.unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let done = running.history.completed(1).await;
+    let hold = done[0].1.hold_ms.expect("no hold time recorded");
+    let total = done[0].1.duration_ms.unwrap();
+    assert!(hold >= 700, "hold {hold} ms");
+    assert!(total >= hold, "total {total} ms, hold {hold} ms");
+    // The server answered at once: what is left is small.
+    assert!(total - hold < 500, "total {total} ms, hold {hold} ms");
+
+    // Interception off: nothing held, no hold time.
+    running.intercept.set(false, false);
+    let mut stream = dial(address).await;
+    stream
+        .write_all(
+            format!("GET http://a.test:{port}/plain HTTP/1.1\r\nHost: a.test:{port}\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let (head, _) = read_response(&mut stream).await;
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let done = running.history.completed(2).await;
+    assert_eq!(done[1].1.hold_ms, None);
+}
+
 #[tokio::test]
 async fn requests_and_responses_can_be_edited() {
     let origins = Origins::new();
@@ -454,6 +520,32 @@ async fn requests_into_the_proxy_itself_are_refused() {
         .unwrap();
     let (head, _) = read_response(&mut stream).await;
     assert!(head.starts_with("HTTP/1.1 502"), "{head}");
+}
+
+/// F-03: what a browser sends once it stops bypassing the proxy for
+/// loopback. A lab addressed as 127.0.0.1 is recorded like any other host.
+#[tokio::test]
+async fn a_lab_addressed_by_its_loopback_ip_is_recorded() {
+    let origins = Origins::new();
+    let origin = h1_origin(None, |_| ok("local lab", &[])).await;
+    let running = start(&origins, &["127.0.0.1"], true).await;
+    let port = origin.port;
+    let mut stream = dial(running.proxy.address()).await;
+    stream
+        .write_all(
+            format!("GET http://127.0.0.1:{port}/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let (head, body) = read_response(&mut stream).await;
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert_eq!(body, b"local lab");
+    let done = running.history.completed(1).await;
+    assert_eq!(done[0].0.host, "127.0.0.1");
+    assert_eq!(done[0].0.port, port);
+    assert_eq!(done[0].0.path, "/login");
+    assert_eq!(done[0].1.status, Some(200));
 }
 
 #[tokio::test]
