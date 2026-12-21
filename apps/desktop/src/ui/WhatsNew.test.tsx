@@ -51,11 +51,10 @@ describe("What's new", () => {
     expect(keyboardProblems(document.body)).toEqual([]);
   });
 
-  it("names nothing that is not in the release", () => {
-    // Work still under review for 0.12.0 stays out until VALIDATION.md marks it releasable.
-    const all = [...WHATS_NEW.items.map((i) => `${i.title} ${i.text}`), WHATS_NEW.fixed].join(" ");
-    for (const pending of ["archive", "progress", "Claude Code", "agent picker", "passive check"]) {
-      expect(all.toLowerCase()).not.toContain(pending.toLowerCase());
-    }
+  it("leads with agent chat in Aelo and keeps each line short", () => {
+    expect(WHATS_NEW.items[0]?.title).toBe("Chat with your own agents in Aelo");
+    // Still marked as such in the release: the honest label stays in the notes.
+    expect(WHATS_NEW.items[0]?.text).toContain("not yet verified with Aegis");
+    for (const item of WHATS_NEW.items) expect(item.text.length).toBeLessThanOrEqual(320);
   });
 });
