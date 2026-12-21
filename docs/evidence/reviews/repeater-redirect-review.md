@@ -69,3 +69,23 @@ redirect to plain http and the scope to allow http.
   curl. The redirect line already shows where it goes.
 - A redirect-set cookie with `Domain` set to a public suffix (for example `com`) is not
   refused; the scope still limits where it can go.
+
+## Follow-up: `6fdf688` (Set-Cookie Expires)
+
+Reviewed 21 Dec 2026, read-only. **Releasable; R-1 is still open** (this commit does not
+touch it).
+
+- `cookie_date` follows RFC 6265 section 5.1.1: tokens split on the RFC's delimiter set,
+  first time, day, month and year found in any order; two-digit years 70 to 99 and 0 to 69
+  mapped; a year before 1601, a time out of range or a day the month does not have is
+  refused. `Max-Age` wins over `Expires`; a malformed value of either is ignored. A cookie
+  whose expiry is at or before this computer's clock removes that name from the next hop,
+  only where Domain, Path and Secure say it applies.
+- Scratch probe (not committed): 200,000 random strings of mixed ASCII and non-ASCII
+  through `cookie_date` and `parse_set_cookie`, no panic; slicing is only at ASCII digit
+  boundaries. Edge dates: `00:00:00 01 Jan 1970` gives 0, `23:59:59 31 dec 9999` gives
+  the right second, 31 April and a five-digit year are refused.
+- Tests run here: `redirect` unit tests 11 passed; the live redirect test passed.
+- Info: with the cookie setting unticked, a redirect that clears a cookie (for example a
+  logout) is not applied either, so the recorded cookie still goes on a same-host hop.
+  That is how the setting is described; noted so it is not mistaken for a bug.

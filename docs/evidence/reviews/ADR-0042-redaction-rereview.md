@@ -325,3 +325,18 @@ locks, after it has already raised `learned`. A second first read that runs `ai_
 that gap finds nothing new to prime and no `preparing` yet, and goes ahead. The gap is a
 few instructions with no I/O, and the concurrent probe above never hit it. Setting
 `preparing` in the same lock as `learning_older`, before `learned` moves, would close it.
+
+## Re-check of the priming race (`8240dd8` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **Fixed; releasable.**
+
+- `begin_learning` now sets `learning_older` and `preparing` in one lock, **before** any
+  exchange is read, and only for the session's first priming. When the priming ends, one
+  lock raises `learned` and either hands `preparing` to the background pass or clears it.
+  A second read that arrives during the first priming finds `preparing` set and waits in
+  `ai_prepared`. A first priming of an empty project clears both, so a later read primes
+  as a first one again. The gap described in my W-2 re-check is closed.
+- Tests run here: `aegis-core` `ai` integration tests 22 passed (including eight first
+  reads at once on four threads), the new unit tests (`a_read_while_the_first_priming_
+  runs_waits`, empty project) passed, `hosted` 3 passed. My own probe, eight concurrent
+  first reads on an eight-thread runtime, six runs: no leak, no timeout.
