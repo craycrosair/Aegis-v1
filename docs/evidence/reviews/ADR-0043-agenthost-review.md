@@ -345,3 +345,43 @@ open finding from these reviews.**
   Aegis, the operator signs in again in a terminal. The notice says so.
 
 `790e4d4` is a one-line VALIDATION status change and changes no code.
+
+## Sandbox check in "Your agents" (`58591a3` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **Releasable, with one Low (C-1) on the advice text.**
+
+- **Runs only on the operator's press.** `SandboxCheck` calls `ai_agent_sandbox_check`
+  from the button's `onClick` only, never on mount; the button is disabled while a check
+  runs. The command is declared, registered and granted like the others.
+- **No escalation.** It runs the fixed binaries `/usr/bin/bwrap` and `/usr/bin/pasta`
+  with fixed arguments and a cleared environment: `--unshare-user --unshare-pid
+  --unshare-net --die-with-parent --new-session`, `/usr` read-only, its own `/proc` and
+  `/dev`, and only `/usr/bin/true` or `/usr/bin/cat /proc/net/route` inside. Nothing from
+  the page or a project reaches the argument list. Processes are `kill_on_drop`, so a
+  timeout (10 s per step) leaves nothing running, and pasta is ended in every case. It
+  reads three `/proc/sys` files to explain a failure and writes none: it never changes a
+  system setting.
+- **Writes only to its own folder.** The scratch folder is
+  `<data>/agent-state/check` (0700), wiped before and after; it holds only pasta's pid
+  file. Project ids are UUIDs and agent session folders are
+  `agent-state/<uuid>/<agent>`, so `check` can never be a session's folder. The sandbox
+  itself has no writable bind.
+- **Audited** as `agent_sandbox_check`, Ok only when every step passed.
+- Tests run here, with bubblewrap and pasta installed (nothing skipped):
+  `aegis-agenthost` 20 + 13 + 1, `aegis-core` lib 71 and `hosted` 4, Aelo UI 21. All
+  pass; the crate's real check passed on this machine.
+
+### C-1 (Low): the AppArmor fix suggests switching off a system-wide protection
+
+When `kernel.apparmor_restrict_unprivileged_userns` is 1 (Ubuntu 24.04 and later), the
+fix text offers `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, and
+`/etc/sysctl.d/` to keep it. That turns the restriction off for every program on the
+machine, not only for bubblewrap, and the text does not say so. A security tool should
+not steer its user towards weakening the whole host. Fix: give only the narrow route, an
+AppArmor profile that lets `/usr/bin/bwrap` make user namespaces, or, if the global switch
+stays, say plainly that it affects every program. The `unprivileged_userns_clone` and
+`max_user_namespaces` fixes are the Debian and Kali defaults and are fine.
+
+Info: two checks started at once (only possible from a script, since the button is
+disabled while running) share the scratch folder, and one can wipe it while the other
+runs; that only makes the second report a failed network step.
