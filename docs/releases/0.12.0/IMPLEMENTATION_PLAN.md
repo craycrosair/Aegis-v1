@@ -1,0 +1,166 @@
+# Aegis 0.12.0: implementation plan
+
+Status: Phase 0 written 21 December 2026 by the integrator (research thread). The owner said go on
+21 December 2026, with the work split across parallel agents.
+
+## 1. Phase 0: where we start
+
+### What 0.11.0 is
+
+| | |
+|---|---|
+| Package | `Aegis_0.11.0_amd64.deb`, 14,684,788 bytes, sha256 `9c8880cc41513da37b02311b1fb7f8b53532a97c634fd68a633f4b161230c0be` |
+| Source | commit `8856ba7` on `claude/project-thread-765j5h` (includes design `1dc8f6c`) |
+| Not in 0.11.0 | design `4826e68` (E4: keyboard use on every remaining screen, reorder and hide tools), merged after the build |
+| Integration head at Phase 0 | `4826e68`, fast-forwarded onto `claude/project-thread-765j5h` |
+
+### Baseline checks at `4826e68`
+
+Run in the cloud workspace on 21 December 2026, from the repository root. Exit code 0 means passed.
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Rust format | `cargo fmt --all --check` | 0 | |
+| Rust lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | |
+| Rust tests | `cargo test --workspace --locked --no-fail-fast` | 0 | 538 passed, 0 failed, 5 ignored |
+| Dependency licences and bans | `cargo deny check` | 0 | |
+| Rust advisories | `cargo audit` | 0 | |
+| UI types | `npm --prefix apps/desktop run typecheck` | 0 | |
+| UI lint | `npm --prefix apps/desktop run lint` | 0 | |
+| UI tests | `cd apps/desktop && npx vitest run` | 0 | 524 passed in 29 files |
+| UI build | `npm --prefix apps/desktop run build` | 0 | |
+| npm advisories | `npm audit --prefix apps/desktop --audit-level=high` | 0 | 0 vulnerabilities |
+| Crate boundaries | `python3 scripts/check-boundaries.py` | 0 | |
+| Skills | `python3 scripts/check-skills.py` | 0 | |
+| No stubs | `python3 scripts/check-no-stub.py` | 0 | |
+| Third-party notices | `python3 scripts/third-party-notices.py --check` | 0 | |
+| Licensing | `bash scripts/check-licensing.sh` | 0 | |
+| Socket guards | `bash scripts/test-guards.sh` | 0 | |
+| Forgery | `bash scripts/test-forgery.sh` | 0 | |
+| Shell scripts | `shellcheck scripts/*.sh` | 0 | |
+| Secrets in history | `gitleaks git --no-banner --redact .` | 0 | |
+| Secrets in the tree | `gitleaks dir --no-banner --redact <git archive of HEAD>` | 0 | |
+| Network namespaces | `bash scripts/test-netns.sh` | 2 | **Not runnable here**: `RTNETLINK answers: Operation not supported` (the cloud workspace has no network namespaces). Runs on Kali |
+
+`scripts/check.sh` runs all of these in one go; it stops at `test-netns.sh` in this workspace.
+
+### Feature inventory
+
+Statuses: **Verified** (automated tests pass and the owner's 0.11.0 run used it without a finding),
+**Unverified** (automated tests pass; not yet used in a real window, or no owner result is
+recorded for it), **Partial** (part of the Burp feature exists), **Broken** (the owner's run found
+it not working), **Planned**, **Absent**, **Blocked**. "Broken in part" means the owner used the
+area and it worked, apart from the finding named.
+
+Source of the owner results: section 4 of the owner's 0.12.0 prompt (their hand test of 0.11.0 on
+Kali Rolling 2026.3, XFCE on X11, software-rendered WebKitGTK, 1920×982, every target a local
+service on 127.0.0.1), copied as written to the channel's shared folder as
+`aegis/docs/owner-test-0.11.0.md`. The owner counted 15 passes, 2 failures, 1 partial and 8 not
+tested. Their report lists what worked (4.1), what did not (4.2) and what was not tested (4.3); it
+does not number the 26 checks, so this table maps their wording to areas.
+
+The paths in the owner's 4.1 list must not be removed, mocked or made worse; the release gate
+holds them (see `VALIDATION.md`, "Paths that must keep working").
+
+| # | Area | Status | Evidence and notes |
+|---|---|---|---|
+| 1 | Proxy, HTTPS interception, HTTP/1.1 and HTTP/2 | Verified | Owner: proxy started on 127.0.0.1:8080 when a project opened; HTTPS to an in-scope local service intercepted; out-of-scope TLS passed through without being read. Proxy and engine tests |
+| 2 | CA creation, lock and unlock | Verified | Owner: CA created, locked and unlocked; private key encrypted and held in the desktop keyring |
+| 3 | Browser launched by Aegis | Broken in part | Owner: non-loopback traffic reached the proxy; Chromium sent 127.0.0.1 around it (F-03) |
+| 4 | Intercept (requests, responses, WebSocket) | Broken in part | Owner: request and response hold, edit and forward worked; hold time counted as latency (F-09). WebSocket hold not tested by the owner (blocked by F-03); cloud tests only |
+| 5 | HTTP history and search | Broken in part | Owner: 119 exchanges captured; path column hidden at 1100×720 (F-07) |
+| 6 | Dashboard | Broken in part | Owner: counts and severity summaries shown; dashboard said 118 recorded while History held 119 (F-15) |
+| 7 | Match and replace | Unverified | Owner: its editor was sized well; no test result recorded |
+| 8 | Repeater with environments | Verified | Owner: requests sent from Repeater; the MCP bridge opened a Repeater tab. Environments not exercised |
+| 9 | WebSocket history and replay | Unverified | Cloud tests only; owner's WebSocket checks blocked by F-03 |
+| 10 | Intruder | Broken in part | Owner: attack with three payloads and URL encoding worked; positions editor two lines high, Enter does not add a payload line (F-08) |
+| 11 | Session handling (cookie jar, macros, rules) | Unverified | Owner: not tested |
+| 12 | Passive and active scanner | Broken in part | Owner: passive and active scans of the local lab worked, reflected XSS found; one parameter gave 5 identical High and 11 Medium findings (F-10) |
+| 13 | Collaborator client and `aegis-oob` | Broken in part | Owner: DNS, HTTP and HTTPS callbacks tied to the payload. Poll address port and scheme handling (F-05). Reviewed and cleared before 0.11.0 |
+| 14 | Crawl | Partial | No JavaScript crawling |
+| 15 | Access control testing | Unverified | No owner result recorded |
+| 16 | Sequencer and Comparer | Verified | Owner: Sequencer analysed a planted weak token; Comparer took items and showed the diff. Sequencer base request editor two lines high (F-08) |
+| 17 | Decoder, Logger, Organizer | Unverified | Owner: not tested |
+| 18 | Site map | Unverified | Owner: not tested |
+| 19 | Scope | Broken in part | Owner: one-form scope rule for 127.0.0.1:8000 with private networks allowed worked; start screen wording does not match what scope does (F-06) |
+| 20 | Import and export (HAR, Burp XML, Burp issues, reports, project archives) | Broken | Owner: no dialog, file, error or log line for any export or for traffic import (F-02) |
+| 21 | Project lifecycle | Partial | Owner: one-form project creation worked; step-by-step setup and the port-in-use error not tested. Archives built; temporary project parked (B6 part 2) |
+| 22 | Kiro chat and models | Broken | Owner cannot chat with Kiro (F-13); a proposal arriving with the panel open does not show until it is reopened, and the pending count hides while it is open (F-12) |
+| 23 | MCP bridge and agent sharing | Broken in part | Owner, with Claude Code: status, project, scope, history and exchange reads, masked headers, out-of-scope proposals refused, approve and reject, request sent, Repeater tab opened. Request bodies reach the agent unmasked (F-01, critical) |
+| 24 | Window, keyboard, shutdown, command line, logs | Broken in part | Owner: Ctrl+L, Ctrl+K and Ctrl+1 to Ctrl+9 worked. Resize dead region (F-04); raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs (F-11). Theme controls not tested |
+| 25 | Upstream proxy | Planned | B4, ADR first |
+| 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Planned | C2 |
+| 27 | Extension runtime | Planned | D1, ADR-0039 accepted |
+| 28 | Race sending (request groups) | Blocked | Stopped by a platform safety check; not retried |
+| 29 | DOM and client-side testing, request smuggling, headless daemon and CLI | Absent | |
+| 30 | Kali verification of the current build | Partial | Owner's hand test of 0.11.0 only; no automated Kali run, and no accelerated-graphics or other-resolution coverage |
+
+## 2. The owner's 0.11.0 findings and who owns them
+
+Tested on Kali with software-rendered WebKitGTK against a local lab.
+
+| ID | Finding | Owner | Priority | Where to start |
+|---|---|---|---|---|
+| F-01 | Request bodies reach the agent unredacted | Trust and Kiro | P0 | `aegis-mcp` `aegis_get_exchange` masks secret headers only |
+| F-02 | Import and export dialogs do not open | Proxy and traffic | P0 | `apps/desktop/src-tauri/src/commands.rs` `ask_save_path` / `ask_open_path` (`rfd`); affects HAR, Burp XML, reports and project archives |
+| F-03 | Chromium sends loopback targets around the proxy | Proxy and traffic | P0 | `crates/aegis-browser/src/lib.rs`: no `--proxy-bypass-list=<-loopback>` |
+| F-04 | A region of the window stops responding after a resize | Design | P1 | |
+| F-05 | Collaborator port and scheme handling | Scanner and Collaborator | P0 | Poll address model in `aegis-core/src/oob.rs` |
+| F-06 | Scope wording does not match what scope does | Trust and Kiro | P0 | |
+| F-07 | History hides the path | Design | P1 | |
+| F-08 | Two-line editors; Enter does not add a line in Intruder payloads | Design | P1 | |
+| F-09 | Intercept hold time counted as latency | Proxy and traffic | P1 | |
+| F-10 | Duplicate findings | Scanner and Collaborator | P1 | |
+| F-11 | Raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs | Proxy and traffic | P1 | `apps/desktop/src-tauri/src/main.rs` has no argument handling |
+| F-12 | Kiro approval cards do not update on their own | Trust and Kiro | P0 | |
+| F-13 | The owner cannot chat with Kiro | Trust and Kiro | P0 | |
+| F-14 | lintian: no manual pages, long description line | Integrator | P2 | Fixed in Phase 0 (section 5) |
+| F-15 | Dashboard count one lower than History (118 against 119) | Proxy and traffic | P1 | Where the dashboard and History each count exchanges |
+
+## 3. Who does what
+
+| Agent | Branch | Owns |
+|---|---|---|
+| Design | `claude/project-thread-rweytu` | Workbench layout, editors, history columns, resize, every screen's look and keyboard use, `docs/design/**` |
+| Trust and Kiro | its own session branch | Redaction boundary for agents and models, MCP, Kiro chat and models, approval reactivity, scope wording |
+| Proxy and traffic | its own session branch | File dialogs, browser proxy settings, intercept timing, counts, shutdown, command line, logs, TLS error text |
+| Scanner and Collaborator | its own session branch | Finding de-duplication, Collaborator address model, insertion points (C2) |
+| Integrator and release (this thread) | `claude/project-thread-765j5h` | Merging, full gate after every merge, this plan, the 0.12.0 changelog and validation, independent reviews, packaging |
+
+Agents started from `4826e68`; on their next sync they take `a453890` (Phase 0 on top of
+`4826e68`), then the current head of `765j5h`. Agents push only their own branch; the integrator merges into `765j5h` and reports any
+collision or regression to the coordinator.
+
+## 4. Phases
+
+**P0, trust and reliability (first):** F-01, F-02, F-03, F-05, F-06, F-12, F-13. An independent
+security review starts when F-01 (redaction) and F-05 (Collaborator) land; nothing from those two
+ships before it passes.
+
+**P1, workbench layout:** F-04, F-07, F-08, F-09, F-10, F-11, F-15, and the Design agent's workbench
+layout work.
+
+**P2, depth and polish:** F-14, temporary project (B6 part 2), upstream proxy (B4), insertion
+points (C2), then the extension runtime (D1).
+
+## 5. Traceability
+
+Updated by the integrator at each merge. "Evidence" names the test or record that shows the fix.
+
+| Finding | Work item | Owner | Status | Evidence |
+|---|---|---|---|---|
+| F-01 | Redact request and response bodies before they reach an agent or a model | Trust and Kiro | Open | |
+| F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Open | |
+| F-03 | Chromium proxies loopback targets | Proxy and traffic | Open | |
+| F-04 | Resize leaves no dead region | Design | Open | |
+| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Open | |
+| F-06 | Scope wording matches behaviour | Trust and Kiro | Open | |
+| F-07 | Path visible in History | Design | Open | |
+| F-08 | Multi-line payload editors | Design | Open | |
+| F-09 | Hold time is not latency | Proxy and traffic | Open | |
+| F-10 | One finding per issue and location | Scanner and Collaborator | Open | |
+| F-11 | Clean shutdown, `--version`, Ctrl+Q, useful logs, readable TLS errors | Proxy and traffic | Open | |
+| F-12 | Approvals update without a reload | Trust and Kiro | Open | |
+| F-13 | Kiro chat works with the owner's model | Trust and Kiro | Open | |
+| F-14 | Manual pages and a wrapped description | Integrator | Fixed | `packaging/man/*.1`, `scripts/build-deb.sh`, lintian run in `VALIDATION.md` |
+| F-15 | Dashboard and History agree on the count | Proxy and traffic | Open | |

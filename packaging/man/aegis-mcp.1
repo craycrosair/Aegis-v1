@@ -1,0 +1,41 @@
+.\" SPDX-FileCopyrightText: 2026 The Aegis Authors
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AEGIS-MCP 1 "December 2026" "Aegis" "User Commands"
+.SH NAME
+aegis-mcp \- Model Context Protocol bridge to a running Aegis window
+.SH SYNOPSIS
+.B aegis-mcp
+.SH DESCRIPTION
+.B aegis-mcp
+speaks the Model Context Protocol on standard input and output, so an MCP
+client such as Claude Code can read the project shared in the Aegis window
+and propose requests. It forwards each call to the running
+.BR aegis-desktop (1)
+over the user's own Unix socket and reaches nothing else; it refuses a socket
+owned by another user.
+.PP
+Its tools are read-only except one:
+.BR aegis_status ,
+.BR aegis_project ,
+.BR aegis_search_history ,
+.BR aegis_get_exchange ,
+.BR aegis_check_scope
+and
+.BR aegis_action_status
+read; with
+.BR aegis_propose_request
+the client proposes one request to an in-scope target, which is sent only if
+the operator approves it in the Aegis window.
+.PP
+Logs go to standard error and never include tool arguments or results.
+.SH ENVIRONMENT
+.TP
+.B XDG_RUNTIME_DIR
+Where the socket is looked for, as
+.IR $XDG_RUNTIME_DIR/aegis/agent.sock .
+Without it the bridge cannot reach Aegis.
+.SH EXIT STATUS
+0 when the client closes the session; 1 when the session could not start or
+failed.
+.SH SEE ALSO
+.BR aegis-desktop (1)

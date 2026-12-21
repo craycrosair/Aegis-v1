@@ -36,7 +36,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Local-first web security testing workbench",
-    "longDescription": "Aegis records and changes the HTTP and HTTPS traffic of browsers it starts, for authorised security testing of web applications. It runs a proxy on the loopback interface, holds requests and responses for editing, keeps a searchable history per project and resends edited requests over HTTP/1.1 and HTTP/2. Scope rules decide which hosts Aegis may contact.",
+    "longDescription": "Aegis records and changes the HTTP, HTTPS and WebSocket traffic of\nbrowsers it starts, for authorised security testing of web applications.\nIt runs a proxy on the loopback interface, holds requests, responses and\nWebSocket messages for editing, keeps a searchable history per project,\nand resends requests with Repeater, Intruder and the scanner. Scope rules\ndecide which hosts Aegis may contact.",
     "copyright": "Copyright 2026 The Aegis Authors. Licensed under the Apache License 2.0.",
     "icon": [
       "icons/icon.png",

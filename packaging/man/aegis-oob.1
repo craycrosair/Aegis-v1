@@ -1,0 +1,67 @@
+.\" SPDX-FileCopyrightText: 2026 The Aegis Authors
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AEGIS-OOB 1 "December 2026" "Aegis" "User Commands"
+.SH NAME
+aegis-oob \- self-hosted out-of-band callback server for Aegis
+.SH SYNOPSIS
+.B aegis-oob
+.B \-\-domain
+.I DOMAIN
+.B \-\-answer\-ip
+.I IPV4
+.RI [ options ]
+.SH DESCRIPTION
+.B aegis-oob
+records DNS lookups and HTTP and HTTPS requests for names under
+.IR DOMAIN ,
+so Aegis's Collaborator can tell when a target reached a payload host it was
+given. It only observes: every A query is answered with
+.IR IPV4 ,
+HTTP and HTTPS requests get an empty 200, and nothing is written to disk.
+Callbacks are kept in memory and read by Aegis over a polling API on
+loopback, by challenge\-response: the secret is never sent over the
+connection, and every answer is signed. Reach a remote server's polling port
+through an SSH tunnel.
+.PP
+Deploy it on a host your domain's name server record delegates
+.I DOMAIN
+to. The default ports 53, 80 and 443 need the matching privileges.
+.SH OPTIONS
+.TP
+.BI \-\-domain " DOMAIN"
+This server's own domain; callback hosts sit under it. Required.
+.TP
+.BI \-\-answer\-ip " IPV4"
+The public IPv4 address of this server. Required.
+.TP
+.BI \-\-secret " SECRET"
+The polling secret, at least 32 characters. Without it,
+.B AEGIS_OOB_SECRET
+is used; without either, a random secret is made and printed once on
+standard output, never to the log.
+.TP
+.BI \-\-dns\-port " PORT"
+UDP DNS port (default 53).
+.TP
+.BI \-\-http\-port " PORT"
+TCP HTTP port (default 80).
+.TP
+.BI \-\-https\-port " PORT"
+TCP HTTPS port (default 443); the certificate is self\-signed.
+.TP
+.BI \-\-poll\-addr " ADDR"
+Address of the polling API (default 127.0.0.1:8666).
+.TP
+.BI \-\-max\-interactions " N"
+Callbacks kept in memory (default 10000); the oldest go first.
+.TP
+.BR \-h ", " \-\-help
+Show the usage and exit.
+.SH ENVIRONMENT
+.TP
+.B AEGIS_OOB_SECRET
+The polling secret when
+.B \-\-secret
+is not given.
+.SH SEE ALSO
+.BR aegis-desktop (1)
