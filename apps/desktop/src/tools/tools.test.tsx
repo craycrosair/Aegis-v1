@@ -1092,13 +1092,61 @@ describe("Site map", () => {
       original_response: null,
     } as unknown as ExchangeView);
     render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
-    const tree = await screen.findByRole("list", { name: "Site map" });
-    fireEvent.click(within(tree).getByRole("button", { name: "Expand https://shop.example.test" }));
-    fireEvent.click(within(tree).getByRole("button", { name: "Expand api/" }));
-    fireEvent.click(within(tree).getByRole("button", { name: "items" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show the latest GET https://shop.example.test/api/items" }));
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    const host = within(tree).getByRole("treeitem", { name: /^https:\/\/shop\.example\.test, 2 requests$/ });
+    // The mouse: the arrow opens a branch, the name selects it.
+    fireEvent.click(host.querySelector(".sitemap-toggle") as Element);
+    expect(host.getAttribute("aria-expanded")).toBe("true");
+    const api = within(tree).getByRole("treeitem", { name: /^api\// });
+    fireEvent.click(api.querySelector(".sitemap-toggle") as Element);
+    fireEvent.click(within(tree).getByRole("treeitem", { name: /^items,/ }).querySelector(".sitemap-label") as Element);
+    expect(within(tree).getByRole("treeitem", { name: /^items,/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(screen.getByRole("region", { name: "Endpoints under items" })).getByText(
+      "https://shop.example.test/api/items",
+    ));
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 9));
     expect(await screen.findByRole("button", { name: "Send to Repeater" })).toBeTruthy();
+  });
+
+  it("walks the tree and the endpoints with one tab stop each", async () => {
+    vi.mocked(siteMap).mockResolvedValue({
+      entries: [entry({ path: "/api/items", latest_id: 9 }), entry({ path: "/about", latest_id: 10 })],
+      truncated: false,
+    });
+    vi.mocked(historyExchange).mockResolvedValue({
+      row: row(9, { path: "/api/items" }),
+      request: { head: "GET /api/items HTTP/1.1\r\nHost: shop.example.test", body: null },
+      response: { head: "HTTP/1.1 200 OK", body: null },
+      original_request: null,
+      original_response: null,
+    } as unknown as ExchangeView);
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    const stops = () => Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]')).filter((t) => t.tabIndex === 0);
+    expect(stops()).toHaveLength(1);
+    const host = stops()[0] as HTMLElement;
+    host.focus();
+    fireEvent.keyDown(host, { key: "ArrowRight" });
+    expect(host.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(host, { key: "ArrowRight" });
+    const api = within(tree).getByRole("treeitem", { name: /^api\// });
+    expect(document.activeElement).toBe(api);
+    fireEvent.keyDown(api, { key: "ArrowRight" });
+    fireEvent.keyDown(api, { key: "ArrowDown" });
+    const items = within(tree).getByRole("treeitem", { name: /^items,/ });
+    expect(document.activeElement).toBe(items);
+    expect(stops()).toEqual([items]);
+    fireEvent.keyDown(items, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(api);
+    fireEvent.keyDown(api, { key: "ArrowLeft" });
+    expect(api.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(api, { key: "Enter" });
+    expect(api.getAttribute("aria-selected")).toBe("true");
+    const endpoints = screen.getByRole("region", { name: "Endpoints under api/" });
+    expect(endpoints.querySelectorAll("button")).toHaveLength(0);
+    fireEvent.keyDown(endpoints, { key: "ArrowDown" });
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 9));
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 
   it("explains an empty site map", async () => {
