@@ -154,6 +154,12 @@ design (agent host); it starts programs from Aegis, which the current invariants
 (`clippy.toml` bans `Command::new`), so it is proposed for the owner's decision before
 any code.
 
+A stored model key belongs to the server it was given for (pre-release review K-1): saving a
+model, or listing a server's models, with another provider or another scheme, host or port in
+the base URL is refused unless the key is typed again or removed, and the model form says so
+(`a_stored_key_does_not_follow_a_changed_base_url`; `aelo.test.tsx` "asks for the key again
+when the server address moves to another host"). Another path on the same server keeps it.
+
 ## 6b. Aelo hosts the operator's own agents (F-13, ADR-0043)
 
 The owner's ask, to chat with Claude Code, agy or another agent from the panel, is built

@@ -335,6 +335,20 @@ fn now_ms() -> i64 {
 /// The endpoint is this machine or a private address written as a literal.
 /// A name that only resolves to one is still treated as cloud: what a name
 /// resolves to can change.
+/// What the operator is told when a stored key would go to another server.
+const KEY_NOT_KEPT: &str = "the base URL's scheme, host or port, or the provider, changed, so the stored API key is not kept for it: enter the key again, or remove it";
+
+/// Whether `kind` and `base_url` name the same server a stored model's key
+/// was given for: the same provider and the same scheme, host and port.
+fn same_server(model: &StoredModel, kind: AiProviderKind, base_url: &str) -> bool {
+    let at = |url: &str| {
+        Destination::parse(url.trim())
+            .ok()
+            .map(|d| (d.scheme(), d.host().to_string(), d.port()))
+    };
+    model.kind == kind && at(&model.base_url).is_some() && at(&model.base_url) == at(base_url)
+}
+
 fn is_local(kind: AiProviderKind, base_url: &str) -> bool {
     if kind == AiProviderKind::Anthropic {
         return false;
@@ -1292,6 +1306,20 @@ impl Aegis {
             .as_ref()
             .map_or_else(|| format!("model-{}", uuid_like()), |m| m.id.clone());
         let mut has_key = existing.as_ref().is_some_and(|m| m.has_key);
+        let typed_key = input
+            .api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+        // A key belongs to the server it was given for (review K-1).
+        if has_key
+            && !input.clear_key
+            && !typed_key
+            && existing
+                .as_ref()
+                .is_some_and(|m| !same_server(m, input.kind, &input.base_url))
+        {
+            return Err(error(ErrorCode::InvalidInput, KEY_NOT_KEPT));
+        }
         if input.clear_key && has_key {
             match state.keyring.remove(&id).await {
                 Ok(()) | Err(KeyringError::NotFound) => has_key = false,
@@ -1421,7 +1449,23 @@ impl Aegis {
         let typed = input.api_key.clone().filter(|k| !k.trim().is_empty());
         let api_key = match (typed, &input.id) {
             (Some(key), _) => Some(key),
-            (None, Some(id)) => self.stored_key(state, id).await?,
+            (None, Some(id)) => {
+                // The stored key goes only to the server it was given for
+                // (review K-1).
+                let moved = state
+                    .stored
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .models
+                    .iter()
+                    .any(|m| {
+                        &m.id == id && m.has_key && !same_server(m, input.kind, &input.base_url)
+                    });
+                if moved {
+                    return Err(error(ErrorCode::InvalidInput, KEY_NOT_KEPT));
+                }
+                self.stored_key(state, id).await?
+            }
             (None, None) => None,
         };
         let provider = Provider {

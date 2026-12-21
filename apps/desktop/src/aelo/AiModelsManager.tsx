@@ -82,6 +82,28 @@ function toInput(draft: Draft): AiModelInput {
   };
 }
 
+/** The provider and the scheme, host and port a key is given for. */
+function serverOf(kind: AiProviderKind, baseUrl: string): string | null {
+  try {
+    const url = new URL(baseUrl.trim());
+    const port = url.port !== "" ? url.port : url.protocol === "https:" ? "443" : url.protocol === "http:" ? "80" : "";
+    return `${kind} ${url.protocol}//${url.hostname}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A stored key belongs to the server it was given for: once the provider or
+ * the base URL's scheme, host or port changes, it is not kept (the engine
+ * refuses too, review K-1).
+ */
+function keyNotKept(original: Draft, draft: Draft): boolean {
+  if (!original.has_key || draft.clear_key || draft.api_key.trim() !== "") return false;
+  const before = serverOf(original.kind, original.base_url);
+  return before === null || before !== serverOf(draft.kind, draft.base_url);
+}
+
 function ModelForm(props: {
   draft: Draft;
   onCancel: () => void;
@@ -101,6 +123,7 @@ function ModelForm(props: {
     };
   }, []);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const moved = keyNotKept(props.draft, draft);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -180,7 +203,16 @@ function ModelForm(props: {
             autoComplete="off"
             value={draft.api_key}
             disabled={draft.clear_key}
-            placeholder={draft.has_key ? "Stored in the keyring; type to replace" : "Not needed for local servers"}
+            placeholder={
+              moved
+                ? "Enter the key for the new address"
+                : draft.has_key
+                  ? "Stored in the keyring; type to replace"
+                  : "Not needed for local servers"
+            }
+            required={moved}
+            aria-invalid={moved}
+            aria-describedby={moved ? `${ids}-moved` : undefined}
             onChange={(e) => set({ api_key: e.target.value })}
           />
           {draft.has_key && (
@@ -194,6 +226,12 @@ function ModelForm(props: {
             </label>
           )}
         </div>
+        {moved && (
+          <p id={`${ids}-moved`} className="muted aelo-key-moved" role="note">
+            The provider or the base URL&apos;s scheme, host or port changed, so the stored key is not kept for it.
+            Enter the key again, or remove it.
+          </p>
+        )}
 
         <label className="form-label" htmlFor={`${ids}-model`}>
           Model

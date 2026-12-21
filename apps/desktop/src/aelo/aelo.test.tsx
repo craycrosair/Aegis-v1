@@ -347,6 +347,26 @@ describe("AiModelsManager", () => {
   });
 });
 
+describe("AiModelsManager, a moved server (review K-1)", () => {
+  it("asks for the key again when the server address moves to another host", async () => {
+    const cloud = { ...LOCAL_MODEL, id: "c1", name: "OpenAI", kind: "openai_compatible" as const, base_url: "https://api.openai.com/v1", model: "gpt-x", local: false, has_key: true };
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [cloud], agents: [], active: "c1" });
+    render(<AiModelsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit OpenAI" }));
+    const address = screen.getByLabelText("Server address");
+    // Another path on the same server keeps the key.
+    fireEvent.change(address, { target: { value: "https://api.openai.com/v2" } });
+    expect(screen.queryByText(/stored key is not kept/)).toBeNull();
+    // Another host does not.
+    fireEvent.change(address, { target: { value: "https://elsewhere.example/v1" } });
+    expect(screen.getByText(/stored key is not kept/)).toBeTruthy();
+    const key = screen.getByLabelText("API key") as HTMLInputElement;
+    expect(key.required).toBe(true);
+    fireEvent.change(key, { target: { value: "sk-new" } });
+    expect(screen.queryByText(/stored key is not kept/)).toBeNull();
+  });
+});
+
 describe("the watched chat", () => {
   function Shell(props: { open: boolean }) {
     const aelo = useWatchedChat(PROJECT);

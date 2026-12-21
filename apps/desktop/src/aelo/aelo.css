@@ -477,3 +477,9 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* Review K-1: the note that a stored key is not kept spans the form. */
+.aelo-key-moved {
+  grid-column: 1 / -1;
+  margin: 0;
+}

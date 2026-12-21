@@ -1324,3 +1324,84 @@ async fn older_history_is_learned_in_the_background() {
     .await;
     assert!(hidden.is_ok(), "the old cookie was never learned");
 }
+
+/// Review K-1: a stored API key belongs to the server it was given for.
+/// Changing the base URL's scheme, host or port, or the provider, without
+/// typing the key again is refused, in both saving and listing models.
+#[tokio::test]
+async fn a_stored_key_does_not_follow_a_changed_base_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(MemoryKeyring::default());
+    let aegis = engine(dir.path(), keyring.clone());
+    let saved = aegis
+        .ai_model_save(model(
+            "Cloud",
+            AiProviderKind::OpenaiCompatible,
+            "https://models.example/v1".into(),
+            Some("sk-secret-value"),
+        ))
+        .await
+        .unwrap();
+    let cloud = saved.models[0].id.clone();
+    let edit = |url: &str, kind: AiProviderKind, key: Option<&str>| {
+        let mut m = model("Cloud", kind, url.into(), key);
+        m.id = Some(cloud.clone());
+        m
+    };
+    for (url, kind) in [
+        (
+            "https://elsewhere.example/v1",
+            AiProviderKind::OpenaiCompatible,
+        ),
+        (
+            "https://models.example:8443/v1",
+            AiProviderKind::OpenaiCompatible,
+        ),
+        ("https://models.example/v1", AiProviderKind::Anthropic),
+    ] {
+        let refused = aegis
+            .ai_model_save(edit(url, kind, None))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput, "{url}");
+        assert!(refused.message.contains("not kept"), "{}", refused.message);
+        let refused = aegis
+            .ai_models_discover(edit(url, kind, None))
+            .await
+            .unwrap_err();
+        assert!(refused.message.contains("not kept"), "{}", refused.message);
+    }
+    // The model is as it was, key and address.
+    let settings = aegis.ai_settings().unwrap();
+    assert_eq!(settings.models[0].base_url, "https://models.example/v1");
+    assert!(settings.models[0].has_key);
+    // A new path on the same server, or a rename, keeps the key.
+    let kept = aegis
+        .ai_model_save(edit(
+            "https://models.example/v2",
+            AiProviderKind::OpenaiCompatible,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert!(kept.models[0].has_key);
+    // Typing the key again, or removing it, lets the address change.
+    let moved = aegis
+        .ai_model_save(edit(
+            "https://elsewhere.example/v1",
+            AiProviderKind::OpenaiCompatible,
+            Some("sk-new-key"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(moved.models[0].base_url, "https://elsewhere.example/v1");
+    assert_eq!(&*keyring.fetch(&cloud).await.unwrap(), b"sk-new-key");
+    let mut clear = edit(
+        "https://third.example/v1",
+        AiProviderKind::OpenaiCompatible,
+        None,
+    );
+    clear.clear_key = true;
+    let cleared = aegis.ai_model_save(clear).await.unwrap();
+    assert!(!cleared.models[0].has_key);
+}
