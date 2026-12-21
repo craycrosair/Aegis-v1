@@ -3,4 +3,4 @@
 /**
  * What an action would do.
  */
-export type AiActionKind = "send_request" | "add_scope_rule";
+export type AiActionKind = "send_request" | "add_scope_rule" | "agent_tool";

@@ -78,6 +78,18 @@ function EntryText({ text }: { text: string }) {
   );
 }
 
+const KIND_LABEL: Record<AiAction["kind"], string> = {
+  send_request: "Send request",
+  add_scope_rule: "Add scope rule",
+  agent_tool: "Agent's own tool",
+};
+
+const APPROVE_LABEL: Record<AiAction["kind"], string> = {
+  send_request: "Approve and send",
+  add_scope_rule: "Approve and add",
+  agent_tool: "Allow once",
+};
+
 const STATE_LABEL: Record<AiAction["state"], string> = {
   pending: "Waiting for you",
   done: "Done",
@@ -96,7 +108,7 @@ function ActionCard(props: {
   onDecide: (action: AiAction, approve: boolean) => void;
 }) {
   const { action } = props;
-  const kind = action.kind === "send_request" ? "Send request" : "Add scope rule";
+  const kind = KIND_LABEL[action.kind];
   return (
     <div className="aelo-card" data-state={action.state} role="group" aria-label={`${kind}: ${visibleText(action.title)}`}>
       <div className="aelo-card-head">
@@ -142,7 +154,7 @@ function ActionCard(props: {
             disabled={props.disabled}
             onClick={() => props.onDecide(action, true)}
           >
-            {action.kind === "send_request" ? "Approve and send" : "Approve and add"}
+            {APPROVE_LABEL[action.kind]}
           </button>
           <button type="button" className="btn btn-sm" disabled={props.disabled} onClick={() => props.onDecide(action, false)}>
             Reject

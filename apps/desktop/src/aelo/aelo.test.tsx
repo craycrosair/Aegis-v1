@@ -67,11 +67,11 @@ const ACTION: AiAction = {
 
 function chat(entries: ChatView["entries"] = [], extra: Partial<ChatView> = {}): ChatView {
   const pending = entries.filter((e) => e.action?.state === "pending").length;
-  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, ...extra };
+  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, ...extra };
 }
 
 beforeEach(() => {
-  vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], active: "m1" });
+  vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], agents: [], active: "m1" });
   vi.mocked(agentShared).mockResolvedValue(null);
   vi.mocked(aiChatGet).mockResolvedValue(chat());
 });
@@ -104,7 +104,7 @@ describe("AeloPanel", () => {
   });
 
   it("sends a message with what the open tool reports", async () => {
-    vi.mocked(aiChatSend).mockResolvedValue(chat([{ id: 1, role: "user", text: "hi", at: 1, action: null }]));
+    vi.mocked(aiChatSend).mockResolvedValue(chat([{ id: 1, role: "user", author: null, text: "hi", at: 1, action: null }]));
     function Tool() {
       useReportFocus({ exchange_id: 42 });
       return null;
@@ -139,13 +139,13 @@ describe("AeloPanel", () => {
 
   it("approves an action with the digest it shows", async () => {
     vi.mocked(aiChatGet).mockResolvedValue(
-      chat([{ id: 3, role: "aelo", text: "I can send this.", at: 1, action: ACTION }]),
+      chat([{ id: 3, role: "aelo", author: null, text: "I can send this.", at: 1, action: ACTION }]),
     );
     vi.mocked(aiActionDecide).mockResolvedValue(
       chat([
         {
           id: 3,
-          role: "aelo",
+          role: "aelo", author: null,
           text: "I can send this.",
           at: 1,
           action: { ...ACTION, state: "done", outcome: "200 OK", exchange_id: 9 },
@@ -162,9 +162,9 @@ describe("AeloPanel", () => {
   });
 
   it("rejects an action", async () => {
-    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "notice", text: "", at: 1, action: ACTION }]));
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "notice", author: null, text: "", at: 1, action: ACTION }]));
     vi.mocked(aiActionDecide).mockResolvedValue(
-      chat([{ id: 3, role: "notice", text: "", at: 1, action: { ...ACTION, state: "rejected" } }]),
+      chat([{ id: 3, role: "notice", author: null, text: "", at: 1, action: { ...ACTION, state: "rejected" } }]),
     );
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
@@ -175,7 +175,7 @@ describe("AeloPanel", () => {
   it("warns when a cloud model is picked and cloud is off for the project", async () => {
     vi.mocked(aiSettingsGet).mockResolvedValue({
       models: [{ ...LOCAL_MODEL, id: "c1", name: "OpenAI", local: false, has_key: true }],
-      active: "c1",
+      agents: [], active: "c1",
     });
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     expect(await screen.findByText("Cloud is off for this project")).toBeTruthy();
@@ -206,7 +206,7 @@ describe("AeloPanel", () => {
     await waitFor(() => expect(aiChatWatch).toHaveBeenCalledWith(PROJECT, 1));
     expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
     answer({
-      ...chat([{ id: 4, role: "agent", text: "An outside agent asks to send this request.", at: 1, action: { ...ACTION, author: "agent" } }]),
+      ...chat([{ id: 4, role: "agent", author: null, text: "An outside agent asks to send this request.", at: 1, action: { ...ACTION, author: "agent" } }]),
       revision: 2,
     });
     expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();
@@ -219,7 +219,7 @@ describe("AeloPanel", () => {
       chat([
         {
           id: 3,
-          role: "aelo",
+          role: "aelo", author: null,
           text: "",
           at: 1,
           action: {
@@ -228,7 +228,7 @@ describe("AeloPanel", () => {
             filled: [{ reference: "{{secret:abcdefghjk}}", field: "cookie sid", origin: "https://app.test:443" }],
           },
         },
-        { id: 5, role: "aelo", text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
+        { id: 5, role: "aelo", author: null, text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
       ]),
     );
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
@@ -243,7 +243,7 @@ describe("AeloPanel", () => {
       chat([
         {
           id: 3,
-          role: "agent",
+          role: "agent", author: null,
           text: "Send this\u202E please",
           at: 1,
           action: {
@@ -278,10 +278,10 @@ describe("AeloPanel", () => {
 
 describe("AiModelsManager", () => {
   it("adds a cloud model with its key and never shows the key again", async () => {
-    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], active: null });
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents: [], active: null });
     vi.mocked(aiModelSave).mockResolvedValue({
       models: [{ ...LOCAL_MODEL, id: "c1", name: "OpenAI", kind: "openai_compatible", base_url: "https://api.openai.com/v1", model: "gpt-x", local: false, has_key: true }],
-      active: "c1",
+      agents: [], active: "c1",
     });
     render(<AiModelsManager />);
     fireEvent.change(await screen.findByLabelText("Kind of model to add"), { target: { value: "openai" } });
@@ -324,7 +324,7 @@ describe("the watched chat", () => {
   }
 
   it("keeps the pending count while the panel is open, from one watch", async () => {
-    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "aelo", text: "", at: 1, action: ACTION }]));
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "aelo", author: null, text: "", at: 1, action: ACTION }]));
     render(<Shell open />);
     expect(await screen.findByText("pending 1")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();

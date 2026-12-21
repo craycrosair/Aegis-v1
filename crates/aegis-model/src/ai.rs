@@ -54,11 +54,29 @@ pub struct AiModelInput {
     pub clear_key: bool,
 }
 
-/// Every model and which one Aelo uses.
+/// One of the operator's own coding agents that Aegis can host (ADR-0043).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct HostedAgent {
+    /// Stable key, such as `claude-code`. Chosen as the active entry as
+    /// `agent:<key>`.
+    pub key: String,
+    /// The agent's own name, such as `Claude Code`.
+    pub name: String,
+    /// Where its program was found on `PATH`, if it was.
+    pub path: Option<String>,
+    /// How to install it and sign in.
+    pub setup: String,
+}
+
+/// Every model and agent, and which one Aelo uses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct AiSettings {
     pub models: Vec<AiModel>,
+    /// The operator's own agents, found or not.
+    pub agents: Vec<HostedAgent>,
+    /// A model id, or `agent:<key>` for a hosted agent.
     pub active: Option<String>,
 }
 
@@ -82,6 +100,8 @@ pub enum AiActionKind {
     SendRequest,
     /// Adds a rule to the project's scope.
     AddScopeRule,
+    /// Lets a hosted agent run one of its own tools, once, inside its sandbox.
+    AgentTool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -161,6 +181,8 @@ pub struct AiAction {
 pub struct ChatEntry {
     pub id: u32,
     pub role: ChatRole,
+    /// For an agent's entry, the agent's own name when Aegis knows it.
+    pub author: Option<String>,
     pub text: String,
     /// Unix milliseconds.
     #[ts(type = "number")]
@@ -194,4 +216,6 @@ pub struct ChatView {
     pub revision: u32,
     /// Actions waiting for the operator.
     pub pending: u32,
+    /// The hosted agent running for this project, by name, if any.
+    pub agent: Option<String>,
 }

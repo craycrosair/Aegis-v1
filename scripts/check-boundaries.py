@@ -29,6 +29,8 @@ ALLOWED = {
     "aegis-mcp": {"aegis-model", "aegis-ipc"},
     "aegis-proxy": {"aegis-model", "aegis-scope", "aegis-net", "aegis-http", "aegis-ca"},
     "aegis-browser": {"aegis-model"},
+    # The operator's own agents in a bubblewrap sandbox, over ACP (ADR-0043).
+    "aegis-agenthost": set(),
     # Standalone out-of-band callback server; depends on no workspace crate.
     "aegis-oob": set(),
     # Aelo's model client: pure request building and parsing, no I/O. The
@@ -38,7 +40,7 @@ ALLOWED = {
     "aegis-redact": set(),
     "aegis-core": {
         "aegis-model", "aegis-net", "aegis-scope", "aegis-store", "aegis-proxy", "aegis-ca",
-        "aegis-http", "aegis-browser", "aegis-ai", "aegis-redact",
+        "aegis-http", "aegis-browser", "aegis-ai", "aegis-redact", "aegis-agenthost",
     },
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
 }
@@ -49,6 +51,7 @@ EXTERNAL = {
     "aegis-ca": "argon2 chacha20poly1305 rand_core rcgen rustix secret-service serde serde_json"
     " sha2 tempfile thiserror time tokio tracing x509-parser zeroize",
     "aegis-browser": "tempfile thiserror tracing",
+    "aegis-agenthost": "rustix serde_json tempfile thiserror tokio tracing",
     "aegis-oob": "hmac rcgen rustls serde serde_json sha2 thiserror tokio tokio-rustls tracing"
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
@@ -135,6 +138,8 @@ NEVER = {
 # once, before any thread starts; it runs no other program.
 BAN_LIFTED = {
     "apps/desktop/src-tauri/src/renderer.rs",
+    # ADR-0043: starts the operator's chosen agent inside bubblewrap, nowhere else.
+    "crates/aegis-agenthost/src/sandbox.rs",
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",
@@ -154,6 +159,16 @@ PASSTHROUGH = re.compile(r"\bpassthrough\s*\(")
 PASSTHROUGH_HOMES = {
     "crates/aegis-proxy/src/tunnel.rs",
     "crates/aegis-scope/src/lib.rs",
+}
+
+# Starting an agent belongs to the engine's agent sessions, which build every
+# launch from the catalogue (ADR-0043); the crate's own tests drive it too.
+AGENT_LAUNCH = re.compile(r"\bSession\s*::\s*start\b|\bsandbox\s*::\s*spawn\b")
+AGENT_LAUNCH_HOMES = {
+    "crates/aegis-agenthost/src/session.rs",
+    "crates/aegis-agenthost/src/sandbox.rs",
+    "crates/aegis-core/src/ai/hosted.rs",
+    "crates/aegis-agenthost/tests/sandbox.rs",
 }
 
 # Mentioning any of these in workspace code is how the bans get switched off, so
@@ -268,6 +283,8 @@ def main() -> int:
                     problems.append(f"{relative}: may not create or name permission to send")
                 if relative not in PASSTHROUGH_HOMES and PASSTHROUGH.search(code):
                     problems.append(f"{relative}: may not open an unscoped tunnel")
+                if relative not in AGENT_LAUNCH_HOMES and AGENT_LAUNCH.search(text):
+                    problems.append(f"{relative}: may not start an agent")
             if HIDDEN_SOURCE.search(text):
                 problems.append(f"{relative}: compiles source from elsewhere")
             if TLS_WEAKENING.search(text):

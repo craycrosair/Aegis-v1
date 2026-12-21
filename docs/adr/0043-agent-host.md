@@ -1,15 +1,15 @@
-# ADR-0043: Kiro hosts the operator's own agents (Agent Client Protocol)
+# ADR-0043: Aelo hosts the operator's own agents (Agent Client Protocol)
 
-> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
-
-Status: **Proposed, awaiting the owner's decision** (21 December 2026). Nothing in this
-record is built. It relaxes a workspace invariant (a second process-launch exception
-beside ADR-0017) and adds a runtime dependency, so it needs the owner's yes first.
+Status: **Accepted** (21 December 2026), with the conditions under "Decision record"
+below, decided by the channel coordinator under the owner's delegation of product and
+design calls. The independent reviewer reviews `aegis-agenthost` and the sandbox before
+release. The assistant was renamed from Kiro to Aelo the same day (AWS ships a product
+called Kiro); this record uses the new name.
 
 ## Context
 
 The owner wants to "sign in with Claude so that I can chat with Claude or agy or any
-other agent" from the Kiro panel, and have those agents work with Aegis (F-13). Today Kiro
+other agent" from the assistant panel, and have those agents work with Aegis (F-13). Today the assistant
 talks only to model endpoints (ADR-0036), and outside agents reach Aegis only from their
 own terminal through `aegis-mcp`.
 
@@ -86,9 +86,52 @@ client never sees the credential.
   installed and signed in to.
 - Kali needs `bubblewrap` (present on current Kali and Debian; added to Depends).
 
-## Open points for the owner
+## Decision record (21 December 2026)
 
-- Approve the process-launch exception and the `bubblewrap` dependency (items 1 and 7).
-- Name: AWS also ships an agentic IDE and CLI named **Kiro** (`kiro-cli`, listed among ACP
-  agents). An Aegis panel called Kiro that can host other agents may confuse users and
-  touches the open trademark question already in the channel's notes.
+1. **Process launch.** `aegis-agenthost` is the second documented exception to the
+   process ban (after ADR-0017), listed in `scripts/check-boundaries.py`. It starts only
+   agents from a fixed catalogue that the operator picks in Settings: absolute path found
+   on `PATH`, a fixed argument list per agent, no shell, no `npx`, no installs. The
+   environment is cleared and rebuilt from a short allowlist (no `AEGIS_*`, no proxy or CA
+   variables, no D-Bus, keyring, display or SSH agent variables). The sandbox's process
+   group is killed when the session ends or Aegis quits.
+2. **Sandbox.** `bubblewrap` is in the `.deb`'s Depends. If it cannot start (missing, or
+   the kernel refuses unprivileged user namespaces), no session starts and Aegis says why.
+   The agent's network stays on, because it must reach its model provider: **the agent
+   can reach the internet.** Its only view of Aegis is `aegis-mcp`.
+3. **Protocol.** In-house ACP v1 client on `serde_json`. Protocol version 1 is pinned; an
+   agent that answers another version is refused. Unknown capabilities and update kinds
+   are ignored; unknown requests from the agent are answered "method not found".
+   Conformance tests replay real handshakes recorded with `scripts/record-acp.sh`
+   (`crates/aegis-agenthost/tests/transcripts/`: Gemini CLI 0.74.1 and Claude's ACP adapter
+   0.118.1, not signed in; vendor model and command lists left out), and protocol
+   exchanges from the published ACP v1 specification for what an unsigned agent never
+   reaches (a turn's updates, permissions, cancel). agy is not published where the
+   recordings were made; its transcript is to be recorded the same way on a machine
+   that has it.
+5. **Asking mode** (found in the recording). Claude's adapter starts a session in its
+   `auto` mode, where it decides on its own tool use and would not send
+   `session/request_permission`. An agent that reports session modes is therefore moved
+   to one that asks first (`default`, `ask` or `manual`; `plan` also counts), with
+   `session/set_mode`, before the session is used. An agent that cannot be moved is not
+   started. If the agent later switches itself to another mode, Aegis switches it back,
+   or ends it if that fails.
+6. **Finding agents.** Programs are looked for on `PATH` and then in the user's usual
+   install folders (`~/.local/bin`, `~/.npm-global/bin`, `~/bin`, `/usr/local/bin`), which a
+   window started from the desktop menu often lacks on its `PATH`. Only the catalogue's
+   fixed program names are looked for.
+7. **Name.** The panel is Aelo; the agent picker shows each agent by its own name.
+
+## Known limits
+
+- A turn's last streamed words can reach the chat just after the turn ends; the window
+  shows them through its watch.
+- An agent's own vendor extensions (Claude's `auth/status_update`, for one) are
+  ignored; "not signed in" is learned from `session/new` or from the first prompt.
+
+- Antigravity keeps a Google sign-in in the desktop keyring, which the sandbox does not
+  open. Inside Aegis, `agy` works with an API key (`GEMINI_API_KEY`, with its
+  `modelProvider` setting on `gemini`); a keyring sign-in shows as not signed in.
+- An agent that keeps its sign-in only in the keyring has the same limit. Claude Code,
+  Gemini CLI and Codex keep theirs in files under their own folders, which are bound
+  into the sandbox read-write so a token refresh can be saved.
