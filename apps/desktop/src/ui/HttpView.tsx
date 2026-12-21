@@ -4,10 +4,21 @@ import type { ReactNode } from "react";
 import { markHidden } from "./MarkedText";
 
 /**
+ * Where `needle` sits in `line`, compared without case, or null. A needle
+ * shorter than three characters marks nothing.
+ */
+export function findMark(line: string, needle: string): [number, number] | null {
+  if (needle.length < 3) return null;
+  const at = line.toLowerCase().indexOf(needle.toLowerCase());
+  return at < 0 ? null : [at, at + needle.length];
+}
+
+/**
  * Raw HTTP text with line numbers and light syntax colour. Text only: never
  * parsed as HTML. Hidden characters show as `\u{…}` codes (MarkedText).
+ * `highlight`, when given, is marked wherever a line holds it.
  */
-export function HttpView({ raw, label }: { raw: string; label: string }) {
+export function HttpView({ raw, label, highlight }: { raw: string; label: string; highlight?: string }) {
   const lines = raw.split("\n");
   const blank = lines.indexOf("");
   const bodyStart = blank === -1 ? lines.length : blank;
@@ -48,6 +59,16 @@ export function HttpView({ raw, label }: { raw: string; label: string }) {
               );
             }
           }
+        }
+        const mark = highlight === undefined ? null : findMark(line, highlight);
+        if (mark !== null) {
+          content = (
+            <>
+              {markHidden(line.slice(0, mark[0]))}
+              <mark className="http-mark">{markHidden(line.slice(mark[0], mark[1]))}</mark>
+              {markHidden(line.slice(mark[1]))}
+            </>
+          );
         }
         return (
           <div className="http-line" key={i}>

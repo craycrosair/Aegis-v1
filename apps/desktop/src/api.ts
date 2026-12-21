@@ -21,6 +21,7 @@ import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
 import type { ActiveScanProgress } from "./bindings/ActiveScanProgress";
+import type { ScanIssueType } from "./bindings/ScanIssueType";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -375,6 +376,11 @@ export function scanActive(
  */
 export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
+}
+
+/** What each kind of scanner finding is: background, usual fix and CWE. */
+export function scanIssueTypes(): Promise<ScanIssueType[]> {
+  return invoke<ScanIssueType[]>("scan_issue_types");
 }
 
 /**

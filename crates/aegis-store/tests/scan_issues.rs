@@ -14,6 +14,7 @@ const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
 const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
 const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
 const DOWN_17: &str = include_str!("../migrations/down/project_0017.sql");
+const DOWN_18: &str = include_str!("../migrations/down/project_0018.sql");
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -76,6 +77,7 @@ fn reflected(path: &str, ex: i64, param: &str) -> NewFinding {
         }),
         exchange_id: Some(ex),
         evidence: Some(format!("{path} evidence")),
+        evidence_exchange_id: None,
     }
 }
 
@@ -94,6 +96,7 @@ fn framing(path: &str, ex: i64) -> NewFinding {
         point: None,
         exchange_id: Some(ex),
         evidence: None,
+        evidence_exchange_id: None,
     }
 }
 
@@ -284,6 +287,7 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_18).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
@@ -342,6 +346,7 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_18).unwrap();
         raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
@@ -552,6 +557,7 @@ fn down_migration_to_15_keeps_every_issue() {
         db.scan_issue_set_dismissed(id, true).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_18).unwrap();
     raw.execute_batch(DOWN_17).unwrap();
     raw.execute_batch(DOWN_16).unwrap();
     let version: i32 = raw
@@ -567,4 +573,124 @@ fn down_migration_to_15_keeps_every_issue() {
     let again = fx.db().scan_findings().unwrap();
     assert_eq!(again.len(), 1);
     assert!(again[0].dismissed_at.is_none());
+}
+
+/// Migration 18: the probe exchange behind an active finding's evidence is
+/// kept on the issue and its sighting, follows the strongest sighting, and
+/// when it is deleted from history the link goes and the issue says so.
+#[test]
+fn the_probe_exchange_is_kept_and_its_deletion_is_said() {
+    let fx = fixture();
+    let db = fx.db();
+    let base = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let probe = fx.exchange("http", "127.0.0.1", 8080, "/s?q=aegz1");
+    let mut f = reflected("/s?q=1", base, "q");
+    f.evidence_exchange_id = Some(probe);
+    db.scan_upsert(std::slice::from_ref(&f)).unwrap();
+    let issue = db.scan_findings().unwrap().remove(0);
+    assert_eq!(issue.exchange_id, Some(base));
+    assert_eq!(issue.evidence_exchange_id, Some(probe));
+    assert!(!issue.evidence_deleted);
+    let occ = db.scan_occurrences(issue.id).unwrap();
+    assert_eq!(occ[0].evidence_exchange_id, Some(probe));
+
+    // Deleting the probe from history leaves no id pointing at nothing.
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute("DELETE FROM exchange WHERE id = ?1", [probe])
+        .unwrap();
+    drop(raw);
+    let gone = db.scan_findings().unwrap().remove(0);
+    assert_eq!(gone.evidence_exchange_id, None);
+    assert!(gone.evidence_deleted);
+    assert_eq!(gone.exchange_id, Some(base), "the recorded request stays");
+    let occ = db.scan_occurrences(issue.id).unwrap();
+    assert_eq!(occ[0].evidence_exchange_id, None);
+    assert!(occ[0].evidence_deleted);
+
+    // A rescan's new probe takes its place, on the same issue and sighting.
+    let again = fx.exchange("http", "127.0.0.1", 8080, "/s?q=aegz2");
+    f.evidence_exchange_id = Some(again);
+    db.scan_upsert(std::slice::from_ref(&f)).unwrap();
+    let back = db.scan_findings().unwrap().remove(0);
+    assert_eq!(back.id, issue.id);
+    assert_eq!(back.evidence_exchange_id, Some(again));
+    assert!(!back.evidence_deleted);
+    assert_eq!(back.occurrences, 1);
+}
+
+/// Going from schema 18 back to 17 drops only the probe links.
+#[test]
+fn down_migration_to_17_keeps_every_issue() {
+    let fx = fixture();
+    {
+        let db = fx.db();
+        let base = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+        let mut f = reflected("/s?q=1", base, "q");
+        f.evidence_exchange_id = Some(base);
+        db.scan_upsert(std::slice::from_ref(&f)).unwrap();
+    }
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_18).unwrap();
+    let version: i32 = raw
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 17);
+    let n: i64 = raw
+        .query_row("SELECT COUNT(*) FROM scan_occurrence", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1);
+    // Deleting an exchange still works without the trigger.
+    raw.execute("DELETE FROM exchange", []).unwrap();
+    drop(raw);
+    assert_eq!(fx.db().scan_findings().unwrap().len(), 1);
+}
+
+/// The schema as SQLite keeps it: every table, index and trigger with its SQL.
+fn schema_of(conn: &Connection) -> Vec<(String, String, Option<String>)> {
+    let mut stmt = conn
+        .prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn down_migration_18_leaves_exactly_schema_17() {
+    let dir = tempfile::tempdir().unwrap();
+    // Schema 17 as the migrations build it, without 18.
+    let fresh = Connection::open(dir.path().join("fresh.sqlite")).unwrap();
+    for (n, sql) in [
+        include_str!("../migrations/project_0001.sql"),
+        include_str!("../migrations/project_0002.sql"),
+        include_str!("../migrations/project_0003.sql"),
+        include_str!("../migrations/project_0004.sql"),
+        include_str!("../migrations/project_0005.sql"),
+        include_str!("../migrations/project_0006.sql"),
+        include_str!("../migrations/project_0007.sql"),
+        include_str!("../migrations/project_0008.sql"),
+        include_str!("../migrations/project_0009.sql"),
+        include_str!("../migrations/project_0010.sql"),
+        include_str!("../migrations/project_0011.sql"),
+        include_str!("../migrations/project_0012.sql"),
+        include_str!("../migrations/project_0013.sql"),
+        include_str!("../migrations/project_0014.sql"),
+        include_str!("../migrations/project_0015.sql"),
+        include_str!("../migrations/project_0016.sql"),
+        include_str!("../migrations/project_0017.sql"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        fresh
+            .execute_batch(sql)
+            .unwrap_or_else(|e| panic!("migration {}: {e}", n + 1));
+    }
+    // A project at 18, taken back down.
+    let fx = fixture();
+    drop(fx.db());
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_18).unwrap();
+    assert_eq!(schema_of(&raw), schema_of(&fresh));
 }

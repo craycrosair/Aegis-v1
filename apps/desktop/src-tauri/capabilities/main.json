@@ -75,6 +75,7 @@
     "allow-scan-pause",
     "allow-scan-issue-dismiss",
     "allow-scan-progress",
+    "allow-scan-issue-types",
     "allow-scan-active",
     "allow-scan-clear",
     "allow-scan-findings",

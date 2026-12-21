@@ -906,6 +906,13 @@ pub struct ScanIssue {
     /// When the operator dismissed the issue; cleared when they reopen it.
     #[ts(type = "number | null")]
     pub dismissed_at: Option<i64>,
+    /// The probe exchange whose response holds the evidence, for an active
+    /// finding: the exact request sent and its answer. None for a passive
+    /// finding, whose evidence is in `exchange_id`.
+    #[ts(type = "number | null")]
+    pub evidence_exchange_id: Option<i64>,
+    /// The probe exchange behind the evidence was deleted from history.
+    pub evidence_deleted: bool,
 }
 
 /// One sighting of an issue: the exchange it was seen in, the exact request
@@ -930,6 +937,12 @@ pub struct ScanOccurrence {
     pub first_seen_at: i64,
     #[ts(type = "number")]
     pub last_seen_at: i64,
+    /// The probe exchange whose response holds this sighting's evidence,
+    /// for an active finding.
+    #[ts(type = "number | null")]
+    pub evidence_exchange_id: Option<i64>,
+    /// That probe exchange was deleted from history.
+    pub evidence_deleted: bool,
 }
 
 /// Where in a response the Sequencer pulls the token to analyse.
@@ -1171,6 +1184,23 @@ pub struct ActiveScanProgress {
     pub hits: u32,
     /// The scan is paused and sends nothing until resumed.
     pub paused: bool,
+}
+
+/// What one kind of scanner finding is, in general.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanIssueType {
+    /// The finding kind, as in `ScanIssue::kind`.
+    pub kind: String,
+    pub name: String,
+    /// What the weakness is and why it matters.
+    pub background: String,
+    /// The usual way to fix it.
+    pub remediation: String,
+    /// The CWE entry that names it, only where the mapping is clear.
+    pub cwe: Option<u32>,
+    /// That entry's address on MITRE's site.
+    pub cwe_url: Option<String>,
 }
 
 /// One reason probes failed, and how many failed for it.

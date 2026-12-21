@@ -75,4 +75,14 @@ retest_clean_at: number | null,
 /**
  * When the operator dismissed the issue; cleared when they reopen it.
  */
-dismissed_at: number | null, };
+dismissed_at: number | null, 
+/**
+ * The probe exchange whose response holds the evidence, for an active
+ * finding: the exact request sent and its answer. None for a passive
+ * finding, whose evidence is in `exchange_id`.
+ */
+evidence_exchange_id: number | null, 
+/**
+ * The probe exchange behind the evidence was deleted from history.
+ */
+evidence_deleted: boolean, };

@@ -19,6 +19,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanIssueTypes: vi.fn(() => Promise.resolve([])),
   scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
@@ -47,6 +48,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     last_seen_at: 0,
     retest_clean_at: null,
     dismissed_at: null,
+    evidence_exchange_id: null,
+    evidence_deleted: false,
     ...over,
   };
 }

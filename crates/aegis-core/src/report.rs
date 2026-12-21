@@ -608,6 +608,8 @@ mod tests {
             last_seen_at: 0,
             retest_clean_at: None,
             dismissed_at: None,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         }
     }
 
@@ -623,6 +625,8 @@ mod tests {
             evidence: Some(evidence.to_string()),
             first_seen_at: 0,
             last_seen_at: 0,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         }
     }
 

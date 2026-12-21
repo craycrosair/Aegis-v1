@@ -1817,6 +1817,8 @@ mod tests {
             last_seen_at: 0,
             retest_clean_at: None,
             dismissed_at: None,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         };
         let seen = |target: &str| aegis_model::ScanOccurrence {
             id: 1,
@@ -1829,6 +1831,8 @@ mod tests {
             evidence: None,
             first_seen_at: 0,
             last_seen_at: 0,
+            evidence_exchange_id: None,
+            evidence_deleted: false,
         };
         let xml = write_burp_issues(
             &[IssueEvidence {

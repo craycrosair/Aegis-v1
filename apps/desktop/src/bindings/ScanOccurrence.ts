@@ -14,4 +14,13 @@ exchange_id: number | null,
 /**
  * The request target as sent, query string included.
  */
-target: string, severity: ScanSeverity, confidence: ScanConfidence, detail: string, evidence: string | null, first_seen_at: number, last_seen_at: number, };
+target: string, severity: ScanSeverity, confidence: ScanConfidence, detail: string, evidence: string | null, first_seen_at: number, last_seen_at: number, 
+/**
+ * The probe exchange whose response holds this sighting's evidence,
+ * for an active finding.
+ */
+evidence_exchange_id: number | null, 
+/**
+ * That probe exchange was deleted from history.
+ */
+evidence_deleted: boolean, };

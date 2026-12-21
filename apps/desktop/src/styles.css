@@ -1266,6 +1266,12 @@ input[type="radio"]:focus-visible {
   white-space: pre-wrap;
 }
 
+.http-mark {
+  background: var(--caution-bg);
+  color: inherit;
+  border-radius: 2px;
+  outline: 1px solid var(--caution-border);
+}
 .http-line {
   display: grid;
   grid-template-columns: 40px 1fr;
