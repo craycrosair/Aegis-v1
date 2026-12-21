@@ -262,6 +262,9 @@ where
                 return;
             };
             counted.connections.fetch_add(1, Ordering::SeqCst);
+            // As production servers do; with Nagle on, a TLS server's split
+            // writes wait on the client's delayed ACK.
+            let _ = stream.set_nodelay(true);
             let seen = counted.clone();
             let respond = respond.clone();
             let tls = tls.clone();
@@ -426,9 +429,35 @@ pub async fn dial(address: SocketAddr) -> TcpStream {
     TcpStream::connect(address).await.unwrap()
 }
 
+/// The same with Nagle's algorithm off, as Chromium, Firefox and curl open
+/// their connections (for the latency measurement).
+pub async fn dial_nodelay(address: SocketAddr) -> TcpStream {
+    let stream = TcpStream::connect(address).await.unwrap();
+    stream.set_nodelay(true).unwrap();
+    stream
+}
+
 /// Sends CONNECT and returns the stream and the proxy's answer head.
 pub async fn connect(proxy: SocketAddr, authority: &str) -> (TcpStream, String) {
     let mut stream = dial(proxy).await;
+    stream
+        .write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).await.unwrap() == 0 {
+            break;
+        }
+        head.push(byte[0]);
+    }
+    (stream, String::from_utf8_lossy(&head).into_owned())
+}
+
+/// [`connect`] on a connection with Nagle's algorithm off.
+pub async fn connect_nodelay(proxy: SocketAddr, authority: &str) -> (TcpStream, String) {
+    let mut stream = dial_nodelay(proxy).await;
     stream
         .write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
         .await
