@@ -60,6 +60,35 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Exchanges whose secrets go into a project's vault before an agent reads
 /// anything, newest first, so their values are hidden wherever they turn up.
 const LEARN_EXCHANGES: usize = 500;
+/// Where learning stands before a priming reads anything: the learned mark,
+/// and whether this is the session's first priming. The first one marks the
+/// project as preparing, under the same lock as the mark that it has
+/// started, so a read arriving while it primes waits.
+fn begin_learning(state: &AiState, project: &ProjectId) -> (i64, bool) {
+    let (since, first) = state.read_chat_mut(project, |chat| {
+        let first = chat.learned == 0 && !chat.learning_older;
+        if first {
+            chat.learning_older = true;
+            chat.preparing = Some((0, 0));
+            chat.revision = chat.revision.wrapping_add(1);
+        }
+        (chat.learned, first)
+    });
+    if first {
+        state.changed.notify_waiters();
+    }
+    (since, first)
+}
+
+/// What a priming read: the newest and oldest exchange it learned, whether
+/// there are older ones, and how many.
+struct Primed {
+    newest: i64,
+    oldest: i64,
+    more: bool,
+    older: u32,
+}
+
 /// How long a model or agent read waits for the background learning before
 /// it is told to ask again.
 const PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -1539,15 +1568,63 @@ impl Aegis {
     /// redaction by place and shape, which runs anyway.
     pub(crate) fn ai_learn(&self, project: &ProjectId) {
         let Ok(state) = self.ai() else { return };
-        let since = state.read_chat(project, |chat| chat.learned);
+        // The first priming of a session marks the project as preparing
+        // before it reads anything, under the same lock as the mark that it
+        // has started, so a read that arrives meanwhile waits in
+        // `ai_prepared` instead of going ahead (re-check info item, 5be96a8).
+        let (since, first) = begin_learning(state, project);
+        let primed = self.prime(state, project, since);
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        // One lock: the learned mark moves, and the preparation either goes
+        // on in the background or ends, together.
+        let background = state.read_chat_mut(project, |chat| {
+            if let Some(p) = &primed {
+                chat.learned = chat.learned.max(p.newest);
+            }
+            if !first {
+                return None;
+            }
+            chat.revision = chat.revision.wrapping_add(1);
+            match (&primed, &runtime) {
+                (Some(p), Some(_)) if p.more => {
+                    chat.preparing = Some((0, p.older));
+                    Some(p.oldest)
+                }
+                _ => {
+                    chat.preparing = None;
+                    // Nothing captured yet: the next read is a first one.
+                    if primed.is_none() {
+                        chat.learning_older = false;
+                    }
+                    None
+                }
+            }
+        });
+        if first {
+            state.changed.notify_waiters();
+        }
+        // The rest of the history is learned in the background, newest
+        // first, off the path of any answer, until it is all read or the
+        // learning limit is reached (re-check N-6 follow-up).
+        if let (Some(oldest), Some(runtime)) = (background, runtime) {
+            let aegis = self.clone();
+            let project = project.clone();
+            runtime.spawn_blocking(move || aegis.ai_learn_older(&project, oldest));
+        }
+    }
+
+    /// Learns the newest [`LEARN_EXCHANGES`] exchanges captured after
+    /// `since`, newest first, up to the vault's learning limit (re-check
+    /// N-6). `None` when there were none.
+    fn prime(&self, state: &AiState, project: &ProjectId, since: i64) -> Option<Primed> {
         let mut rows = Vec::new();
         let mut cursor = None;
         let mut more = false;
         let mut total: Option<i64> = None;
         'pages: while rows.len() < LEARN_EXCHANGES {
-            let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) else {
-                return;
-            };
+            let page = self
+                .history(project, HistoryQuery::default(), cursor, 100)
+                .ok()?;
             total = total.or(page.total);
             let mut fresh = false;
             for row in page.rows {
@@ -1568,38 +1645,21 @@ impl Aegis {
                 more = true;
             }
         }
-        let Some(newest) = rows.iter().map(|r| r.id).max() else {
-            return;
-        };
-        // Newest first, and only up to the vault's learning limit, so a new
-        // session never starts full (re-check N-6): what is left out is
-        // learned when it is read, or by the background pass below.
+        let newest = rows.iter().map(|r| r.id).max()?;
         for row in &rows {
             if !state.with_vault(project, |v| v.may_learn()) {
                 break;
             }
             self.learn_exchange(state, project, row);
         }
-        state.read_chat_mut(project, |chat| chat.learned = chat.learned.max(newest));
-        // The first priming of a session stops at the newest exchanges. The
-        // rest of the history is learned in the background, newest first, off
-        // the path of any answer, until it is all read or the learning limit
-        // is reached (re-check N-6 follow-up).
-        let oldest = rows.iter().map(|r| r.id).min().unwrap_or(newest);
-        let start = more
-            && since == 0
-            && state.read_chat_mut(project, |chat| {
-                !std::mem::replace(&mut chat.learning_older, true)
-            });
-        if start && let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let primed = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-            let total = total.map_or(0, |t| t.saturating_sub(primed));
-            let total = u32::try_from(total).unwrap_or(u32::MAX);
-            state.with_chat(project, |chat| chat.preparing = Some((0, total)));
-            let aegis = self.clone();
-            let project = project.clone();
-            runtime.spawn_blocking(move || aegis.ai_learn_older(&project, oldest));
-        }
+        let read = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        let older = total.map_or(0, |t| t.saturating_sub(read));
+        Some(Primed {
+            newest,
+            oldest: rows.iter().map(|r| r.id).min().unwrap_or(newest),
+            more,
+            older: u32::try_from(older).unwrap_or(u32::MAX),
+        })
     }
 
     /// Learns every exchange older than `below`, newest first, until the
@@ -1641,10 +1701,19 @@ impl Aegis {
     /// learned. Returns what to tell the operator or agent while it runs.
     pub(crate) async fn ai_prepared(&self, project: &ProjectId) -> std::result::Result<(), String> {
         self.ai_learn(project);
+        self.wait_prepared(project, PREPARE_WAIT).await
+    }
+
+    /// Waits up to `wait` for the project's preparation to finish.
+    async fn wait_prepared(
+        &self,
+        project: &ProjectId,
+        wait: std::time::Duration,
+    ) -> std::result::Result<(), String> {
         let Ok(state) = self.ai() else {
             return Ok(());
         };
-        let deadline = tokio::time::Instant::now() + PREPARE_WAIT;
+        let deadline = tokio::time::Instant::now() + wait;
         loop {
             let Some((done, total)) = state.read_chat(project, |chat| chat.preparing) else {
                 return Ok(());
@@ -2683,6 +2752,45 @@ fn getrandom_fill(bytes: &mut [u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Re-check info item (5be96a8): a read that arrives while the
+    /// session's first priming runs, before the learned mark moves, waits
+    /// for the preparation instead of going ahead.
+    #[tokio::test]
+    async fn a_read_while_the_first_priming_runs_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = crate::Aegis::open(dir.path());
+        let id = aegis.create_project("A").unwrap().id;
+        let state = aegis.ai().unwrap();
+        // The first priming has begun and not yet moved the learned mark.
+        let (since, first) = begin_learning(state, &id);
+        assert!(first && since == 0);
+        // A second read runs its own learning and then waits.
+        aegis.ai_learn(&id);
+        let waited = aegis
+            .wait_prepared(&id, std::time::Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(
+            waited.contains("preparing this project's redaction"),
+            "{waited}"
+        );
+        assert!(aegis.ai_chat(&id).unwrap().preparing.is_some());
+        // And it is not taken for a first priming of its own.
+        assert!(!begin_learning(state, &id).1);
+    }
+
+    /// The first priming of a project with nothing captured yet ends its
+    /// preparation, and the next read primes as a first one again.
+    #[tokio::test]
+    async fn a_first_priming_of_an_empty_project_ends_its_preparation() {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = crate::Aegis::open(dir.path());
+        let id = aegis.create_project("A").unwrap().id;
+        aegis.ai_learn(&id);
+        assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
+        assert!(begin_learning(aegis.ai().unwrap(), &id).1);
+    }
 
     #[test]
     fn the_digest_binds_bytes_project_scope_and_expiry() {
