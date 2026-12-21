@@ -122,3 +122,93 @@ the upstream can already read and change the traffic, which the ADR says.
   `aegis-proxy`: clean. `check-boundaries.py`: passed.
 - The probes above were a scratch test in `aegis-net`'s unit tests using the existing
   scripted-upstream helper; not committed, tree restored.
+
+## Settings, wiring and pacing: `c896725`, `74fea1f`, `ffd5c1d` (2026-12-21)
+
+- Reviewed on `claude/project-thread-m3x86k`: `c896725` (store and engine: settings,
+  keyring passwords, history "via"), `74fea1f` (Settings > Upstream proxies, four desktop
+  commands, fixes for L-1 to L-4) and `ffd5c1d` (the per-host rate for every request Aegis
+  sends). `94f7894` (documentation) was read for consistency only.
+
+### Verdict
+
+**Releasable, with two Low findings.** Credentials stay in the keyring and out of the
+database, exports, archives, logs and IPC replies; rules still cannot widen scope; nothing
+falls back to a direct connection; the new commands are scoped like the others; L-1 to
+L-4 are fixed; and the rate limiter now holds for every tool send, re-decides on a scope
+change while waiting, and holds no lock across an await.
+
+| # | Severity | Finding |
+|---|----------|---------|
+| U-1 | Low | Saving, deleting an upstream proxy and replacing the rules are not audited, while scope, match-and-replace, session and Collaborator settings changes are (`audited("scope_add_rule", …)` and the like). A change that redirects all target traffic should leave the same trail. |
+| U-2 | Low | Editing an upstream with "keep the password" and a new host or kind keeps the stored password for the new destination. The clear-text rule still applies at dial time, so an HTTP or SOCKS5 upstream off this machine is refused unless ticked, but an HTTPS upstream's password goes to the new host inside TLS without a prompt. Clear the password (or ask) when host or kind changes. |
+| U-3 | Info | The rate is kept per host name as written, so the same server reached by name and by IP address gets two budgets. |
+
+### Credentials
+
+- **Storage:** migration 17 has no credential column; `has_credentials` only says the
+  keyring holds them. Keyring items use their own purpose (`upstream-proxy-credentials`,
+  label "Aegis upstream proxy"), apart from model API keys, keyed by project and proxy id.
+  Set removes then stores; Clear and delete remove the item and say so if the keyring
+  refuses; deleting a project removes its items. A proxy id reused after a delete starts
+  with `has_credentials` false, so a stale item is never read.
+- **Archives and imports:** the database is copied, so settings travel and passwords do
+  not; an imported project's upstream refuses with "enter it again" (fails closed) rather
+  than connecting without it.
+- **IPC:** `upstream_settings` and `upstream_proxy_save` return `UpstreamProxy`, which has
+  `has_credentials` and no user name or password. The password reaches the engine only in
+  `upstream_proxy_save`'s argument.
+- **Logs:** `UpstreamCredentialChange`'s `Debug` prints `Set { .. }`; the one new
+  `info!` logs project, proxy id and kind; `ProxyCredentials` prints nothing. A keyring
+  failure is reported with the keyring's reason, never the secret.
+- **History and exports:** an exchange records only the upstream's name (at most 64
+  characters).
+
+### Scope, fallback and the commands
+
+- Routes are built only by `Routes::from_settings`, from stored settings, and
+  `check-boundaries.py` allows that call only in `aegis-net` and the engine's
+  `upstream.rs`; `scripts/test-guards.sh` shows the check failing on a planted call.
+  Route fields are private to `aegis-net`. Scope is decided before a route is picked, as
+  in the engine part above.
+- Settings that cannot be read give `PolicyUnavailable` and nothing is sent; an
+  unreadable or locked keyring gives an upstream that refuses (retried after 60 s);
+  every settings change drops the cached routes.
+- `upstream_settings`, `upstream_proxy_save`, `upstream_proxy_delete` and
+  `upstream_rules_set` are registered in `build.rs` and allowed in the main window's
+  capability only, like every other command.
+
+### L-1 to L-4
+
+All fixed: the ADR's Consequences and the settings screen say target names are still
+looked up from this machine; SOCKS 0x01 reads "a general failure", 0xFF after a password
+offer reads "accepts neither no password nor a user name and password", an unoffered
+method 0x02 is "asks for a user name and password", 0x05 is its own "the target refused
+its connection", and the ADR lists the same mapping; routes are built only as above;
+the bindings drift check covers the new types.
+
+### Per-host rate for every tool send (`ffd5c1d`)
+
+- `Egress::open` keeps the browser path unthrottled; `open_paced(…, Pacing::Tool, …)` is
+  used by Repeater's send path, which Intruder, the scanner, Sequencer, Crawl, macros,
+  access checks and approved Aelo sends go through, and by WebSocket replay; requests made
+  with `Egress::send` already waited for the same limiter. The only remaining
+  callers of `open` are the proxy's own connection handlers (`h1.rs`, `conn.rs`).
+- **Scope change while waiting:** the wait is a `select!` between the limiter and the
+  scope's revocation signal; on a change the loop reads the scope again and admits the
+  destination again before waiting again, and nothing is reserved by a wait that was
+  dropped (a slot is taken only when the wait returns). Covered by
+  `a_tool_open_waiting_for_its_turn_is_decided_again_after_a_scope_change`.
+- **Deadlock:** the limiter's mutex is taken and released before every sleep, never
+  held across an await; the stream slot is taken after the wait, so a slow host holds
+  none; the whole open, wait included, is under the project's timeout.
+- **Bypass:** a tool cannot choose browser pacing (the pacing is fixed at each call
+  site); the rate is bounded to 0.1 to 100 per second by the schema, so the limiter's
+  `1 / rate` never divides by zero. Traffic that reaches the proxy listener from outside
+  Aegis is browser traffic by definition, which ties to the ADR-0043 finding M-2 (a
+  hosted agent on the host's loopback).
+
+Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `74fea1f`: 663
+passed, 0 failed; at `ffd5c1d`: 666 passed, 0 failed. `check-boundaries.py` and
+`scripts/test-guards.sh` pass at `74fea1f`. The desktop crate (GTK) and the UI tests were
+not run here.
