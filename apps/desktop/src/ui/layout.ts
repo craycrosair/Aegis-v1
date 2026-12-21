@@ -2,9 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The workbench's responsive grammar, in one place. Every width decision in
-// the shell and the tools reads these names; styles.css repeats the same
-// numbers in its @media and @container rules (marked "layout.ts") because CSS
-// cannot import them. design/layout.test.ts checks that the two agree.
+// the shell and the tools reads these names. The shell's own rules (rail and
+// top bar) read the window class that useViewport() writes on the shell as
+// data-viewport and data-short; the tools' rules are @container rules on the
+// content area, which repeat these numbers because CSS cannot import them.
+// design/layout.test.ts checks that the two agree.
+//
+// Why not @media for the shell: on WebKitGTK (seen on 2.52 with software
+// rendering under Xvfb) a window resize can leave viewport media queries
+// evaluated for the old width until something else on the page changes,
+// so the rail stayed icons-only in a 1600 px window. An attribute written
+// from the measured width has no such lag.
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 /**
@@ -43,6 +51,43 @@ export function breakpointFor(width: number): Breakpoint | null {
   if (width >= BREAKPOINTS.standard) return "standard";
   if (width >= BREAKPOINTS.compact) return "compact";
   return null;
+}
+
+/** The window class the shell's rules read: a breakpoint, or narrow below `compact`. */
+export type ViewportClass = Breakpoint | "narrow";
+
+/** Windows shorter than this get the tighter rail (a 1024x600 laptop). */
+export const SHORT_HEIGHT = 720;
+
+function measureViewport(): { width: ViewportClass; short: boolean } {
+  const el = document.documentElement;
+  const w = el.clientWidth || window.innerWidth;
+  const h = el.clientHeight || window.innerHeight;
+  return { width: breakpointFor(w) ?? "narrow", short: h < SHORT_HEIGHT };
+}
+
+/**
+ * The window's class, kept current on resize. Read from the laid-out root
+ * element (and on the window's resize event), not from media queries.
+ */
+export function useViewport(): { width: ViewportClass; short: boolean } {
+  const [state, setState] = useState(measureViewport);
+  useEffect(() => {
+    const update = () =>
+      setState((prev) => {
+        const next = measureViewport();
+        return prev.width === next.width && prev.short === next.short ? prev : next;
+      });
+    window.addEventListener("resize", update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(document.documentElement);
+    update();
+    return () => {
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+    };
+  }, []);
+  return state;
 }
 
 /**

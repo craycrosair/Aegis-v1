@@ -36,6 +36,8 @@
   --topbar-height: 46px;
   --tabbar-height: 38px;
   --kiro-panel-width: 400px;
+  /* Reading width of a page view (prose, forms, the dashboard). */
+  --page-width: 1000px;
   --statusbar-height: 26px;
   --control-height: 28px;
   --row-height: 26px;

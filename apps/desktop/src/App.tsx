@@ -89,7 +89,7 @@ import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
-import { layoutFor } from "./ui/layout";
+import { layoutFor, useViewport } from "./ui/layout";
 import { StartView } from "./views/StartView";
 
 export type ViewId = ToolView | "setup";
@@ -274,6 +274,7 @@ function AppShell({ initial }: AppProps) {
     select?: number;
   } | null>(null);
   const [kiroOpen, setKiroOpen] = useState(false);
+  const viewport = useViewport();
   const [pendingPoll, setPendingPoll] = useState<{
     id: ProjectId;
     count: number;
@@ -1524,6 +1525,8 @@ function AppShell({ initial }: AppProps) {
       className="app-shell"
       data-kiro={kiroOpen ? "open" : "closed"}
       data-rail={prefs.railCollapsed ? "icons" : "labels"}
+      data-viewport={viewport.width}
+      data-short={viewport.short ? "true" : undefined}
     >
       <header className="topbar">
         <div className="brand">

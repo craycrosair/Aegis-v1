@@ -4,8 +4,9 @@
 // The responsive grammar lives in ui/layout.ts; CSS cannot import it, so every
 // width in an @media or @container rule must be one of its breakpoints (as a
 // min-width) or one pixel below it (as a max-width).
-import { describe, expect, it } from "vitest";
-import { BREAKPOINTS, breakpointFor, layoutFor } from "../ui/layout";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BREAKPOINTS, breakpointFor, layoutFor, useViewport } from "../ui/layout";
 
 const sheets = import.meta.glob(["../**/*.css"], { query: "?raw", import: "default", eager: true }) as Record<
   string,
@@ -48,4 +49,38 @@ describe("responsive grammar", () => {
     expect(layoutFor("target", "scope")).toBe("page");
     for (const page of ["dashboard", "projects", "agents", "settings", "setup"]) expect(layoutFor(page)).toBe("page");
   });
+
+  it("keeps window-width rules off @media, which WebKitGTK can leave stale after a resize", () => {
+    const media: string[] = [];
+    for (const [file, css] of Object.entries(sheets)) {
+      for (const m of css.matchAll(/@media[^{]*\((?:min|max)-(?:width|height):[^)]*\)/g)) media.push(`${file}: ${m[0]}`);
+    }
+    expect(media).toEqual([]);
+  });
 });
+
+describe("window class", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function size(width: number, height: number) {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width);
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(height);
+  }
+
+  it("follows the window as it is resized", () => {
+    size(1024, 600);
+    const { result } = renderHook(() => useViewport());
+    expect(result.current).toEqual({ width: "compact", short: true });
+    size(1600, 900);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(result.current).toEqual({ width: "wide", short: false });
+    size(900, 720);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(result.current).toEqual({ width: "narrow", short: false });
+  });
+});
+

@@ -86,10 +86,9 @@ body {
   --rail-width: 52px;
 }
 
-@media (max-width: 1279px) {
-  .app-shell {
-    --rail-width: 52px;
-  }
+/* Below the standard width (layout.ts useViewport): icons only. */
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) {
+  --rail-width: 52px;
 }
 
 .topbar {
@@ -267,39 +266,35 @@ body {
   width: 1px;
 }
 
-@media (max-width: 1279px) {
-  .tool-tab {
-    justify-content: center;
-    padding: 0;
-  }
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .tool-tab {
+  justify-content: center;
+  padding: 0;
+}
 
-  .tool-tab .nav-text {
-    clip: rect(0 0 0 0);
-    height: 1px;
-    overflow: hidden;
-    position: absolute;
-    width: 1px;
-  }
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .tool-tab .nav-text {
+  clip: rect(0 0 0 0);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  width: 1px;
+}
 
-  /* The choice only matters where there is room for names. */
-  .rail-foot {
-    display: none;
-  }
+/* The choice only matters where there is room for names. */
+.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .rail-foot {
+  display: none;
 }
 
 /* Short windows (a 1024x600 laptop): every tool still fits without scrolling. */
-@media (max-height: 719px) {
-  .tool-tab {
-    height: var(--row-height);
-  }
+.app-shell[data-short] .tool-tab {
+  height: var(--row-height);
+}
 
-  .tabbar-sep {
-    margin-block: 3px;
-  }
+.app-shell[data-short] .tabbar-sep {
+  margin-block: 3px;
+}
 
-  .rail {
-    padding-block: var(--space-1);
-  }
+.app-shell[data-short] .rail {
+  padding-block: var(--space-1);
 }
 
 .main-pane:focus { outline: none; } /* programmatic focus target only, never a tab stop */
@@ -352,7 +347,7 @@ body {
 /* Page mode: reading and settings screens keep a readable measure, centred. */
 .view-container {
   margin-inline: auto;
-  max-width: 1000px;
+  max-width: var(--page-width);
 }
 
 .view-container-wide {
@@ -374,7 +369,8 @@ body {
   align-items: flex-end;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
   justify-content: space-between;
   margin-bottom: var(--space-5);
   padding-bottom: var(--space-3);
@@ -390,6 +386,23 @@ body {
 .view-header .view-sub {
   color: var(--text-secondary);
   margin: 2px 0 0;
+  max-width: 90ch;
+}
+
+/* A description beside the title goes under it, left-aligned, so a long one
+   reads as a line of text rather than a block pushed to the far edge. Any
+   actions stay on the title's line, at the end. */
+.view-header:has(> .view-sub) {
+  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+}
+
+.view-header > .view-sub {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .section {
@@ -847,6 +860,17 @@ input[type="radio"] {
   gap: var(--space-2);
 }
 
+/* In a row of fields the free-text one takes the room; numbers stay short. */
+.form-row > .form-field.grow,
+.intruder-target > .form-field.grow {
+  flex: 1 1 10rem;
+}
+
+.form-row input[type="number"].text-input,
+.intruder-target input[type="number"].text-input {
+  width: 7rem;
+}
+
 .form-field {
   display: flex;
   flex-direction: column;
@@ -979,6 +1003,12 @@ input[type="radio"] {
 
 .verdict-box { margin-top: var(--space-3); }
 .section-alert { margin-bottom: var(--space-3); }
+
+/* On a page, a notice above the view lines up with the view's column. */
+.main-pane[data-layout="page"] > .section-alert {
+  margin-inline: auto;
+  max-width: var(--page-width);
+}
 .section-status { margin-top: var(--space-2); }
 
 /* ---------- Empty states ---------- */
@@ -1614,10 +1644,8 @@ input[type="radio"] {
 }
 
 /* Small windows: less padding round the open tool (layout.ts compact). */
-@media (max-width: 959px) {
-  .main-pane {
-    padding: var(--space-4);
-  }
+.app-shell[data-viewport="narrow"] .main-pane[data-layout="page"]:not([data-ws="true"]) {
+  padding: var(--space-4);
 }
 
 /* ---------- Forced colours (Windows High Contrast and equivalents) ----------
