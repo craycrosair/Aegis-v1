@@ -1270,9 +1270,10 @@ async fn an_unreachable_local_model_gets_a_useful_message() {
     );
 }
 
-/// Re-check N-6 follow-up: priming learns the newest 500 exchanges; the rest
-/// of the history is learned in the background, so a secret seen only in an
-/// older exchange is hidden when a newer one echoes it in an ordinary place.
+/// Re-check N-6 follow-up and W-2: priming learns the newest 500 exchanges;
+/// the rest of the history is learned in the background, and model and agent
+/// reads wait for it, so a secret seen only in an older exchange is hidden
+/// when a newer one echoes it in an ordinary place, from the first read on.
 #[tokio::test]
 async fn older_history_is_learned_in_the_background() {
     let dir = tempfile::tempdir().unwrap();
@@ -1312,17 +1313,14 @@ async fn older_history_is_learned_in_the_background() {
         .unwrap()
         .rows[0]
         .id;
-    let hidden = tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        loop {
-            let read = aegis.agent_exchange(newest).await.unwrap();
-            if read.contains("echo {{secret:") && !read.contains("old-session-cookie-7788") {
-                return read;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await;
-    assert!(hidden.is_ok(), "the old cookie was never learned");
+    // The very first read waits until the older history is learned (re-check
+    // W-2): the cookie never reaches the agent, not even in the moments after
+    // the newest exchanges are primed.
+    let read = aegis.agent_exchange(newest).await.unwrap();
+    assert!(read.contains("echo {{secret:"), "{read}");
+    assert!(!read.contains("old-session-cookie-7788"), "{read}");
+    // Finished: the panel no longer shows the preparation.
+    assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
 }
 
 /// Review K-1: a stored API key belongs to the server it was given for.

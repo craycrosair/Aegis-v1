@@ -221,4 +221,17 @@ pub struct ChatView {
     pub pending: u32,
     /// The hosted agent running for this project, by name, if any.
     pub agent: Option<String>,
+    /// Aegis is still learning this project's older traffic for redaction;
+    /// nothing goes to a model or agent until it has finished.
+    pub preparing: Option<AiPreparing>,
+}
+
+/// How far Aegis has got learning a project's older traffic for redaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct AiPreparing {
+    /// Older exchanges read so far.
+    pub done: u32,
+    /// Older exchanges to read, at most.
+    pub total: u32,
 }

@@ -71,7 +71,7 @@ const ACTION: AiAction = {
 
 function chat(entries: ChatView["entries"] = [], extra: Partial<ChatView> = {}): ChatView {
   const pending = entries.filter((e) => e.action?.state === "pending").length;
-  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, ...extra };
+  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, preparing: null, ...extra };
 }
 
 beforeEach(() => {
@@ -312,6 +312,17 @@ describe("AeloPanel", () => {
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);
     fireEvent.keyDown(await screen.findByLabelText("Message Aelo"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("preparing redaction (re-check W-2)", () => {
+  it("shows how far Aegis has got before anything goes to a model or agent", async () => {
+    vi.mocked(aiChatGet).mockResolvedValue(chat([], { preparing: { done: 150, total: 4000 } }));
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/preparing this project's redaction: 150 of 4,000/)).toBeTruthy();
+    const bar = screen.getByLabelText("Preparing redaction") as HTMLProgressElement;
+    expect(bar.value).toBe(150);
+    expect(bar.max).toBe(4000);
   });
 });
 

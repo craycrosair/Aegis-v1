@@ -363,7 +363,10 @@ impl Aegis {
         message: String,
     ) -> Result<ChatView> {
         let state = self.ai()?;
-        self.ai_learn(project);
+        if let Err(waiting) = self.ai_prepared(project).await {
+            notice(state, project, waiting);
+            return Ok(state.view(project));
+        }
         if let Some(view) = self.ai_vault_full(project) {
             return Ok(view);
         }
