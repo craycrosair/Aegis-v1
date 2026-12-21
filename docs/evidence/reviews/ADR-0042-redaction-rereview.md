@@ -203,3 +203,43 @@ list in Known limits whatever stays (eviction behaviour, encodings from N-3).
   field and once from a JSON field; one eviction probe.
 - New engine-level tests: N-1 and N-2 above.
 - Scratch tests were not committed; the tree at `5b0cfd1` was restored after the runs.
+
+## Re-check of N-1 to N-5 at `92eeebf` (2026-12-21)
+
+- Reviewed: `92eeebf` on `claude/project-thread-kacl8s` ("decoded forms of encoded
+  secrets, no eviction (fail closed when full), more encodings, Repeater fill list").
+  The branch also carries the agent-host commits `dfb3f51`, `180a5fd` and `f5a0544`,
+  which are under their own review (ADR-0043) and are not covered here.
+
+### Verdict
+
+**Releasable.** N-1 to N-5 are fixed, and both reproductions from this document now
+come out hidden through the engine. One new Low finding is below; it withholds rather
+than leaks.
+
+| Finding | Status | Evidence |
+|---------|--------|----------|
+| N-1 High | Fixed | A value written percent-encoded is now also looked for decoded (with and without `+` as a space) and in every form of the decoded text. Engine reproduction (form password `p%40ss%26W0rd%3C9%3E`, Aelo's Repeater tab, operator send, target echoes `p@ss&W0rd<9>`): the echo is hidden. Crate probe learned from a form field: raw, lower-case percent and base64 inside `user:…` all hidden. |
+| N-2 Medium | Fixed (fail closed) | Nothing is evicted. The cap is 16,384; past it, `hide` and `mask` return the withheld marker for the project's whole text. Engine reproduction with 16,500 token fields in one response: the echoed session cookie does not appear; the exchange reads as the withheld marker. |
+| N-3 Low | Fixed for the serializer forms | Hidden now: Go `\u0026`/`\u003c`/`\u003e`, Python `\u00e4`, `&#38;`, `&#x26;`/`&#x3C;`, `&apos;`, double percent-encoding. Still shown, as the amended Known limits now say: case changes, hex, reversed, every character percent-encoded, and 4 to 7 character values in encoded forms. |
+| N-4 Low | Fixed | ADR-0042 item 8 lists the forms; Known limits lists the transforms not found and the full-vault behaviour; the "hidden everywhere" sentence is gone. One inaccuracy remains, see N-6. |
+| N-5 Info | Fixed | Repeater lists, under the editor, each hidden value a send would fill in (reference, field, origin; never the value) through `ai_references_describe`; `visibleText` now also escapes U+00AD, U+034F, U+115F, U+1160, U+3164, U+FFA0, variation selectors and more. |
+
+The 74-shape probe still misses only the 2 documented limits, and B1 and B2 stay closed.
+`cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `92eeebf`: 657 passed,
+0 failed.
+
+### N-6 (Low): restarting does not clear a full vault
+
+The withheld marker, the chat notice and ADR-0042's Known limits tell the operator to
+restart Aegis. But on the first agent-facing answer after a restart, the vault is primed
+again from the project's newest 500 exchanges, so the response that filled it fills it
+again. In the engine reproduction above, a new engine on the same data folder answered
+`agent_exchange` with the same withheld marker. Aelo and every outside agent stay off
+for that project until more than 500 newer exchanges push the large one out of the
+priming window, and a hostile target can cause this with one response.
+
+Fix direction: either bound what one message may add to the vault (withhold that one
+message's text, beyond a few hundred values, rather than learning them all), or let
+priming skip a message that alone would fill the vault and keep it withheld when read.
+Then make the marker, the notice and the ADR say what actually clears the state.
