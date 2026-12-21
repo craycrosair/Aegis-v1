@@ -9,8 +9,8 @@
 //! The next request keeps the method and body for 307 and 308. A 303 becomes
 //! GET (HEAD stays HEAD), and so does a POST answered with 301 or 302, as
 //! browsers do; the body and its headers then go. When the redirect leaves
-//! the host, the `Cookie` header goes, and when it leaves the origin, so do
-//! `Authorization` and `Proxy-Authorization`. Cookies the redirect sets are
+//! the host, or goes from https to http, the `Cookie` header goes, and when
+//! it leaves the origin, so do `Authorization` and `Proxy-Authorization`. Cookies the redirect sets are
 //! added only when the operator has ticked that setting; one that Max-Age or
 //! Expires says has expired removes the cookie of that name instead.
 
@@ -346,6 +346,11 @@ fn next_hop_at(
 
     let same_host = current.host() == next.host();
     let same_origin = current.origin() == next.origin();
+    // The recorded Cookie header can hold Secure cookies, which must never go
+    // in cleartext, and it does not say which they are: an https to http
+    // redirect drops it whole (review R-1).
+    let downgrade = current.scheme() == Scheme::Https && next.scheme() == Scheme::Http;
+    let keep_cookies = same_host && !downgrade;
     let http2 = entry.http_version == "HTTP/2" && next.scheme() == Scheme::Https;
     let protocol = if http2 {
         RepeaterProtocol::Http2
@@ -374,7 +379,7 @@ fn next_hop_at(
             "content-type" | "content-encoding" if becomes_get => continue,
             "authorization" | "proxy-authorization" if !same_origin => continue,
             "cookie" => {
-                if same_host {
+                if keep_cookies {
                     for pair in value.split(';') {
                         if let Some((k, v)) = pair.split_once('=') {
                             cookie_pairs.push((k.trim().to_owned(), v.trim().to_owned()));
@@ -814,13 +819,35 @@ mod tests {
     }
 
     #[test]
-    fn a_scheme_change_on_the_same_host_keeps_cookies_but_not_credentials() {
-        let d = detail(
+    fn a_downgrade_to_http_on_the_same_host_sends_no_cookie_or_credentials() {
+        // Review R-1: the recorded Cookie header may hold Secure cookies.
+        let response = "HTTP/1.1 301 Moved\r\nLocation: http://app.test/\r\n\
+                        Set-Cookie: secure=1; Secure\r\n\
+                        Set-Cookie: plain=1\r\n\r\n";
+        let d = detail(POST, None, 301, response);
+        let hop = next_hop(&d, true).unwrap().unwrap();
+        assert!(hop.same_host);
+        let t = text(&hop);
+        assert!(!t.contains("a=1"), "{t}");
+        assert!(!t.contains("secure=1"), "{t}");
+        assert!(!t.contains("Authorization"), "{t}");
+        // A cookie the redirect sets without Secure may go to http, as in a
+        // browser.
+        assert!(t.contains("Cookie: plain=1\r\n"), "{t}");
+        let t = text(&next_hop(&d, false).unwrap().unwrap());
+        assert!(!t.contains("Cookie"), "{t}");
+    }
+
+    #[test]
+    fn an_upgrade_to_https_on_the_same_host_keeps_cookies_but_not_credentials() {
+        let mut d = detail(
             POST,
             None,
             301,
-            "HTTP/1.1 301 Moved\r\nLocation: http://app.test/\r\n\r\n",
+            "HTTP/1.1 301 Moved\r\nLocation: https://app.test/\r\n\r\n",
         );
+        d.entry.scheme = Scheme::Http;
+        d.entry.port = 80;
         let t = text(&next_hop(&d, false).unwrap().unwrap());
         assert!(t.contains("Cookie: a=1"), "{t}");
         assert!(!t.contains("Authorization"), "{t}");
