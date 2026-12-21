@@ -1402,13 +1402,14 @@ pub(crate) async fn project_export_archive(
 }
 
 /// Adds the project in an encrypted archive the operator chooses as a new
-/// project (ADR-0041). Returns `None` when cancelled.
+/// project (ADR-0041), with what the archive brought for the operator to see
+/// before it opens. Returns `None` when cancelled.
 #[tauri::command]
 pub(crate) async fn project_import_archive(
     app: tauri::AppHandle,
     aegis: State<'_, Aegis>,
     passphrase: String,
-) -> Result<Option<Project>, AegisError> {
+) -> Result<Option<aegis_model::ImportedProject>, AegisError> {
     let passphrase = aegis_core::Zeroizing::new(passphrase);
     let Some(path) = ask_open_path(
         &app,

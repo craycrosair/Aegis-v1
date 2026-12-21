@@ -85,6 +85,7 @@ interface RuleRow {
   host: string;
   port: string;
   upstream: number | null;
+  enabled: boolean;
 }
 
 let nextKey = 1;
@@ -95,6 +96,7 @@ function rowOf(rule: UpstreamRuleInput): RuleRow {
     host: rule.host,
     port: rule.port === null ? "" : String(rule.port),
     upstream: rule.upstream,
+    enabled: rule.enabled,
   };
 }
 
@@ -236,6 +238,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
         host: row.host_match === "any" ? "" : row.host,
         port,
         upstream: row.upstream,
+        enabled: row.enabled,
       });
     }
     const asked = projectId;
@@ -537,8 +540,8 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
       <div>
         <h3 className="settings-subsection-title">Rules</h3>
         <p className="muted">
-          Tried in order; the first that matches a target decides. A target no rule matches is
-          connected directly.
+          Tried in order; the first that matches a target decides. A rule that is off is skipped, and a
+          target no rule matches is connected directly.
         </p>
         {rulesError !== null && (
           <div className="notice notice-error section-alert" role="alert">
@@ -550,6 +553,12 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
           <ol className="upstream-rules">
             {rules.map((row, index) => (
               <li key={row.key} className="settings-row">
+                <input
+                  type="checkbox"
+                  aria-label={`Rule ${index + 1} on`}
+                  checked={row.enabled}
+                  onChange={(e) => updateRule(row.key, { enabled: e.target.checked })}
+                />
                 <select
                   className="text-input"
                   aria-label={`Rule ${index + 1} matches`}
@@ -645,6 +654,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                   host: "",
                   port: null,
                   upstream: proxies[0]?.id ?? null,
+                  enabled: true,
                 }),
               ]);
             }}

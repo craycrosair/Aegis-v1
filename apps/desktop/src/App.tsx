@@ -1487,7 +1487,7 @@ function AppShell({ initial }: AppProps) {
         onImportArchive={async (passphrase) => {
           const imported = await projectImportArchive(passphrase);
           if (imported !== null) {
-            handleImportedProject(imported);
+            handleImportedProject(imported.project);
             pendingNav.current = null;
           }
           return imported;

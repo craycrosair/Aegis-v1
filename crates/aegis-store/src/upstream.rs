@@ -67,7 +67,8 @@ impl ProjectDb {
         {
             let mut stmt = tx
                 .prepare(
-                    "SELECT host_match, host, port, upstream_id FROM upstream_rule ORDER BY position",
+                    "SELECT host_match, host, port, upstream_id, enabled FROM upstream_rule \
+                     ORDER BY position",
                 )
                 .map_err(map_sqlite_err)?;
             let rows = stmt
@@ -77,11 +78,12 @@ impl ProjectDb {
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<i64>>(2)?,
                         row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, i64>(4)?,
                     ))
                 })
                 .map_err(map_sqlite_err)?;
             for row in rows {
-                let (host_match, host, port, upstream) = row.map_err(map_sqlite_err)?;
+                let (host_match, host, port, upstream, enabled) = row.map_err(map_sqlite_err)?;
                 let rule = UpstreamRuleInput {
                     host_match: UpstreamHostMatch::parse(&host_match).ok_or(StoreError::Corrupt)?,
                     host,
@@ -90,6 +92,7 @@ impl ProjectDb {
                         .transpose()
                         .map_err(|_| StoreError::Corrupt)?,
                     upstream,
+                    enabled: enabled != 0,
                 }
                 .validated(&ids)
                 .map_err(|_| StoreError::Corrupt)?;
@@ -242,14 +245,15 @@ impl ProjectDb {
             .map_err(map_sqlite_err)?;
         for (position, rule) in (0_i64..).zip(&checked) {
             tx.execute(
-                "INSERT INTO upstream_rule (position, host_match, host, port, upstream_id) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO upstream_rule (position, host_match, host, port, upstream_id, enabled) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 rusqlite::params![
                     position,
                     rule.host_match.as_str(),
                     rule.host,
                     rule.port.map(i64::from),
                     rule.upstream,
+                    i64::from(rule.enabled),
                 ],
             )
             .map_err(map_sqlite_err)?;

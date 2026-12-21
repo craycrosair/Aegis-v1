@@ -151,15 +151,18 @@ impl Routes {
         })
     }
 
-    /// The upstream the first matching rule names, or `None` for a direct
-    /// connection (a rule that says so, or no rule at all).
+    /// The upstream the first matching rule that is on names, or `None` for
+    /// a direct connection (a rule that says so, or no rule at all).
     #[must_use]
     pub fn pick(&self, host: &Host, port: u16) -> Option<Arc<UpstreamRoute>> {
         let host = match host {
             Host::Domain(name) => name.clone(),
             Host::Ip(ip) => ip.to_canonical().to_string(),
         };
-        let rule = self.rules.iter().find(|rule| rule.matches(&host, port))?;
+        let rule = self
+            .rules
+            .iter()
+            .find(|rule| rule.enabled && rule.matches(&host, port))?;
         let id = rule.upstream?;
         self.proxies.iter().find(|p| p.id == id).cloned()
     }
@@ -627,12 +630,14 @@ mod tests {
                 host: "direct.example.com".into(),
                 port: None,
                 upstream: None,
+                enabled: true,
             },
             UpstreamRuleInput {
                 host_match: UpstreamHostMatch::Domain,
                 host: "example.com".into(),
                 port: Some(443),
                 upstream: Some(1),
+                enabled: true,
             },
         ];
         let routes = Routes::new(
@@ -649,12 +654,35 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_is_off_is_skipped_as_if_it_were_not_there() {
+        let any = |upstream, enabled| UpstreamRuleInput {
+            host_match: UpstreamHostMatch::Any,
+            host: String::new(),
+            port: None,
+            upstream,
+            enabled,
+        };
+        let host = Host::Domain("a.example.com".to_owned());
+        let proxies = || vec![route(UpstreamKind::Http, UpstreamSecret::None, false)];
+        // Off, and nothing after it: direct.
+        let routes = Routes::new(proxies(), vec![any(Some(1), false)]).unwrap();
+        assert!(routes.pick(&host, 443).is_none());
+        // Off, then a direct rule on: the direct rule decides.
+        let routes = Routes::new(proxies(), vec![any(Some(1), false), any(None, true)]).unwrap();
+        assert!(routes.pick(&host, 443).is_none());
+        // A direct rule off does not stop a later rule from choosing the upstream.
+        let routes = Routes::new(proxies(), vec![any(None, false), any(Some(1), true)]).unwrap();
+        assert_eq!(routes.pick(&host, 443).unwrap().id, 1);
+    }
+
+    #[test]
     fn a_rule_naming_a_missing_proxy_refuses_the_whole_route() {
         let rules = vec![UpstreamRuleInput {
             host_match: UpstreamHostMatch::Any,
             host: String::new(),
             port: None,
             upstream: Some(9),
+            enabled: true,
         }];
         assert!(Routes::new(Vec::new(), rules).is_err());
     }

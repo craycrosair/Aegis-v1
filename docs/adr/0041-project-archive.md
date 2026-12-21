@@ -42,6 +42,17 @@ tested for the CA key file.
    host shows the save or open dialog, so the page never names a path. Archives are
    written readable by their owner only.
 
+6. **What changes traffic arrives turned off** (0.12.0, review A-1). An archive could
+   otherwise put rules into force that the operator never saw: an upstream proxy that
+   carries their traffic to someone else's machine, match-and-replace rules that change
+   what is sent, session rules, or a Collaborator server that receives callbacks. On
+   import, match-and-replace rules, upstream rules (schema 19), session-handling rules
+   and the Collaborator setting are turned off, and no upstream proxy claims a password,
+   since no archive carries a keyring secret. Scope arrives as it was saved. Before the
+   project opens, the import lists the scope rules, the match-and-replace rules, each
+   upstream proxy with the host and port it would send traffic to, the session rules and
+   the Collaborator server, and says where each turned-off item is turned on.
+
 ## Consequences
 
 - The plan's `age` and tar plus zstd are replaced by the existing primitives; no new

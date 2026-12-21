@@ -130,7 +130,7 @@ accept (loopback) ─► read first request line (bounded)
   host the new scope would include (decision D4).
 - **Upstream proxies** (ADR-0044) are a second hop inside `aegis-net`, not a
   second dialer: after scope decides and every address is checked, the project's
-  rules (first match wins, no match is direct) may route the connection through
+  rules (first match that is on wins, no match is direct) may route the connection through
   an HTTP, HTTPS or SOCKS5 upstream, which is asked for one checked IP literal
   (`dial::connect_upstream`, under the target's lease). TLS to the target is
   still verified against its name inside the tunnel. Routes are built only by

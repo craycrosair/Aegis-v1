@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type FormEvent } from "react";
 import { formatError, formatTimestamp, type LoadState } from "../App";
+import type { ImportedProject } from "../bindings/ImportedProject";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
@@ -10,6 +11,7 @@ import { Icon } from "../ui/Icon";
 import { parseTarget } from "../ui/target";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
+import { ImportSummary } from "./ImportSummary";
 
 /** Where the workspace opens after the start screen. */
 export type Landing = "traffic" | "scope" | "setup";
@@ -25,10 +27,10 @@ interface StartViewProps {
   onAddRule: (projectId: ProjectId, rule: ScopeRuleInput) => Promise<void>;
   /**
    * Asks for an archive file in the system dialog and adds the project in it
-   * (ADR-0041). Resolves to the new project, or null when the dialog is
-   * cancelled.
+   * (ADR-0041). Resolves to the new project and what the archive brought, or
+   * null when the dialog is cancelled.
    */
-  onImportArchive: (passphrase: string) => Promise<Project | null>;
+  onImportArchive: (passphrase: string) => Promise<ImportedProject | null>;
   /**
    * Leaves the start screen once a project is open. A new project with a target
    * lands on its live traffic; one without lands on its scope. An opened project
@@ -69,6 +71,9 @@ export function StartView({
   const [archivePass, setArchivePass] = useState("");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveProblem, setArchiveProblem] = useState<string | null>(null);
+  // An imported project waits here, with what its archive brought, until the
+  // operator has read it and opens it (ADR-0041 rule 6).
+  const [brought, setBrought] = useState<ImportedProject | null>(null);
   const archivePassRef = useRef<HTMLInputElement>(null);
   // Back returns the keyboard to the button that opened the form.
   const { root: cardRef, focusNext } = useFocusNext<HTMLDivElement>();
@@ -99,6 +104,7 @@ export function StartView({
     setImporting(false);
     setArchivePass("");
     setArchiveProblem(null);
+    setBrought(null);
   };
 
   const importArchive = async (e: FormEvent) => {
@@ -111,9 +117,9 @@ export function StartView({
     }
     setArchiveBusy(true);
     setArchiveProblem(null);
-    let project: Project | null;
+    let imported: ImportedProject | null;
     try {
-      project = await onImportArchive(archivePass);
+      imported = await onImportArchive(archivePass);
     } catch (err: unknown) {
       setArchiveProblem(`Nothing was imported: ${formatError(err)}`);
       setArchiveBusy(false);
@@ -121,12 +127,17 @@ export function StartView({
       archivePassRef.current?.select();
       return;
     }
-    if (project === null) {
+    setArchiveBusy(false);
+    if (imported === null) {
       // The file dialog was closed: nothing to report.
-      setArchiveBusy(false);
       return;
     }
     setArchivePass("");
+    setBrought(imported);
+  };
+
+  const openImported = async (project: Project) => {
+    setArchiveBusy(true);
     notify(
       "info",
       `Imported ${project.name}. Secrets kept in the keyring, such as model keys and a callback server secret, are not in archives; enter them again in this project.`,
@@ -137,6 +148,7 @@ export function StartView({
     } catch (err: unknown) {
       // The project is added; it is listed and can be opened from the list.
       setImporting(false);
+      setBrought(null);
       setArchiveBusy(false);
       setError(`Imported ${project.name}, but it could not be opened: ${formatError(err)}`);
     }
@@ -213,7 +225,25 @@ export function StartView({
           </div>
         )}
 
-        {importing ? (
+        {importing && brought !== null ? (
+          <div className="start-create" role="group" aria-labelledby="start-imported-title">
+            <h2 id="start-imported-title">Imported {brought.project.name}</h2>
+            <ImportSummary imported={brought} />
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={archiveBusy}
+                onClick={() => void openImported(brought.project)}
+              >
+                {archiveBusy ? "Opening…" : "Open project"}
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={archiveBusy} onClick={leaveImport}>
+                Back
+              </button>
+            </div>
+          </div>
+        ) : importing ? (
           <form className="start-create" onSubmit={(e) => void importArchive(e)} aria-labelledby="start-import-title" noValidate>
             <h2 id="start-import-title">Import project archive</h2>
             <p className="muted start-import-lead">

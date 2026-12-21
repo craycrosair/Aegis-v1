@@ -34,6 +34,7 @@ fn rule(host_match: UpstreamHostMatch, host: &str, upstream: Option<i64>) -> Ups
         host: host.to_owned(),
         port: None,
         upstream,
+        enabled: true,
     }
 }
 
@@ -218,4 +219,53 @@ fn down_migration_to_16_keeps_every_exchange() {
     assert!(db.upstream_settings().unwrap().proxies.is_empty());
     assert_eq!(db.exchange_entry(id).unwrap().upstream, None);
     assert_eq!(db.exchange_entry(id).unwrap().status, Some(204));
+}
+
+/// migrations/down/project_0019.sql: schema 18 cannot hold a rule that is
+/// off, so those go rather than come back on; the rest stay in order.
+#[test]
+fn down_migration_to_18_drops_only_the_rules_that_were_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let db = store
+        .open_project(&store.create_project("down19").unwrap().id)
+        .unwrap();
+    let corp = db.save_upstream_proxy(None, &proxy("corp"), false).unwrap();
+    let mut off = rule(UpstreamHostMatch::Exact, "off.test", Some(corp.id));
+    off.enabled = false;
+    db.set_upstream_rules(&[
+        rule(UpstreamHostMatch::Exact, "first.test", Some(corp.id)),
+        off,
+        rule(UpstreamHostMatch::Any, "", None),
+    ])
+    .unwrap();
+    let project = db.id().clone();
+    drop(db);
+    let path = dir
+        .path()
+        .join("projects")
+        .join(project.as_str())
+        .join("project.db");
+    {
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0019.sql"))
+            .unwrap();
+        let version: i32 = raw
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 18);
+        let hosts: Vec<String> = raw
+            .prepare("SELECT host FROM upstream_rule ORDER BY position")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(hosts, ["first.test", ""]);
+    }
+    // Opening it again upgrades it, with the kept rules on.
+    let db = store.open_project(&project).unwrap();
+    let rules = db.upstream_settings().unwrap().rules;
+    assert_eq!(rules.len(), 2);
+    assert!(rules.iter().all(|r| r.enabled));
 }

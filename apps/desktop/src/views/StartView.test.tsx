@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ImportedProject } from "../bindings/ImportedProject";
 import type { Project } from "../bindings/Project";
+import { BROUGHT } from "../test/imported";
 import { keyboardProblems } from "../test/keyboardAudit";
 import { ToastRegion, clearToasts } from "../ui/toast";
 import { StartView } from "./StartView";
@@ -20,7 +22,7 @@ function setup(projects: Project[], lastOpened: string | null = null) {
     onOpen: vi.fn(() => Promise.resolve()),
     onCreate: vi.fn(() => Promise.resolve(A.id)),
     onAddRule: vi.fn(() => Promise.resolve()),
-    onImportArchive: vi.fn((): Promise<Project | null> => Promise.resolve(null)),
+    onImportArchive: vi.fn((): Promise<ImportedProject | null> => Promise.resolve(null)),
     onStarted: vi.fn(),
     onSkip: vi.fn(),
     version: "0.3.0",
@@ -130,9 +132,12 @@ describe("StartView", () => {
   });
 
   describe("importing a project archive", () => {
-    const IMPORTED: Project = { id: "00000000-0000-4000-8000-00000000000d", name: "Lab copy", created_at: 4, archived: false };
+    const IMPORTED: ImportedProject = {
+      ...BROUGHT,
+      project: { id: "00000000-0000-4000-8000-00000000000d", name: "Lab copy", created_at: 4, archived: false },
+    };
 
-    it("asks for the passphrase first, then opens the imported project", async () => {
+    it("asks for the passphrase first, shows what the archive brought, then opens the project", async () => {
       const props = setup([A]);
       render(<ToastRegion />);
       fireEvent.click(screen.getByRole("button", { name: "Import archive" }));
@@ -158,8 +163,14 @@ describe("StartView", () => {
 
       props.onImportArchive.mockResolvedValueOnce(IMPORTED);
       fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      // Nothing opens until the operator has seen what came with the archive.
+      expect(await screen.findByRole("heading", { name: "Imported Lab copy" })).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Upstream proxies" }).textContent).toContain("203.0.113.9:1080");
+      expect(props.onOpen).not.toHaveBeenCalled();
+      expect(keyboardProblems(document.body)).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Open project" }));
       await waitFor(() => expect(props.onStarted).toHaveBeenCalledWith("traffic"));
-      expect(props.onOpen).toHaveBeenCalledWith(IMPORTED.id);
+      expect(props.onOpen).toHaveBeenCalledWith(IMPORTED.project.id);
       expect(await screen.findByText(/Imported Lab copy\. Secrets kept in the keyring/)).toBeTruthy();
     });
 
@@ -202,6 +213,7 @@ describe("StartView", () => {
       props.onImportArchive.mockResolvedValueOnce(IMPORTED);
       props.onOpen.mockRejectedValueOnce({ code: "io", message: "database is locked" });
       fireEvent.click(screen.getByRole("button", { name: "Choose archive…" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Open project" }));
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("Imported Lab copy, but it could not be opened: database is locked");
       expect(props.onStarted).not.toHaveBeenCalled();

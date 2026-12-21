@@ -7,7 +7,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use aegis_ca::{ArchiveError, MIN_PASSPHRASE_CHARS, Zeroizing, open_archive, seal_archive};
-use aegis_model::{ErrorCode, Project, ProjectId};
+use aegis_model::{ErrorCode, ImportedProject, Project, ProjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::live::blocking;
@@ -135,7 +135,7 @@ impl Aegis {
         &self,
         src: PathBuf,
         passphrase: Zeroizing<String>,
-    ) -> Result<Project> {
+    ) -> Result<ImportedProject> {
         let result = async {
             if passphrase.is_empty() {
                 return Err(error(
@@ -198,12 +198,41 @@ impl Aegis {
                         ),
                         other => from_store(other),
                     })
+                    .and_then(|project| brought(&inner.store, project))
             })
             .await
         }
         .await;
         self.audited("project_import", None, result)
     }
+}
+
+/// What an imported project brought that decides what Aegis sends or where,
+/// read back from the project as it now is (ADR-0041 rule 6).
+fn brought(store: &aegis_store::Store, project: Project) -> Result<ImportedProject> {
+    let read = || -> std::result::Result<ImportedProject, aegis_store::StoreError> {
+        let db = store.open_project(&project.id)?;
+        let (_, scope) = db.scope()?;
+        let oob = db.oob_settings()?;
+        Ok(ImportedProject {
+            scope,
+            match_rules: db.match_rules()?,
+            upstream: db.upstream_settings()?,
+            session_rules: db.session_rules()?.into_iter().map(|r| r.name).collect(),
+            collaborator: (!oob.poll_url.is_empty()).then_some(oob.poll_url),
+            project: project.clone(),
+        })
+    };
+    read().map_err(|e| {
+        error(
+            ErrorCode::Internal,
+            format!(
+                "the project was imported as {}, with its match-and-replace, upstream and session rules and its Collaborator server turned off, but what it brought could not be listed: {}",
+                project.name,
+                from_store(e).message
+            ),
+        )
+    })
 }
 
 /// Opens `path` for reading only if it is a regular file. The type is read

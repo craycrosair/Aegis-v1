@@ -18,4 +18,9 @@ port: number | null,
 /**
  * The upstream to use, or `None` to connect directly.
  */
-upstream: number | null, };
+upstream: number | null, 
+/**
+ * A rule that is off is skipped, as if it were not in the list. Rules
+ * read from a project archive arrive off (ADR-0041 rule 6).
+ */
+enabled: boolean, };

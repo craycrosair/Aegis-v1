@@ -29,7 +29,7 @@ const SAVED: UpstreamSettings = {
       has_credentials: true,
     },
   ],
-  rules: [{ host_match: "domain", host: "corp.example.test", port: null, upstream: 4 }],
+  rules: [{ host_match: "domain", host: "corp.example.test", port: null, upstream: 4, enabled: true }],
 };
 
 beforeEach(() => {
@@ -143,11 +143,13 @@ describe("Upstream proxy settings (ADR-0044)", () => {
 
     fireEvent.change(screen.getByLabelText("Rule 2 port, empty for any"), { target: { value: "8443" } });
     fireEvent.click(screen.getByRole("button", { name: "Move rule 2 up" }));
+    // A rule can be turned off without being removed.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rule 2 on" }));
     fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
     await waitFor(() => expect(api.upstreamRulesSet).toHaveBeenCalledTimes(1));
     expect(api.upstreamRulesSet).toHaveBeenCalledWith("p1", [
-      { host_match: "any", host: "", port: 8443, upstream: null },
-      { host_match: "domain", host: "corp.example.test", port: null, upstream: 4 },
+      { host_match: "any", host: "", port: 8443, upstream: null, enabled: true },
+      { host_match: "domain", host: "corp.example.test", port: null, upstream: 4, enabled: false },
     ]);
     await screen.findByText(/Rules saved/);
   });

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectExportArchive, projectImportArchive } from "../api";
 import type { Project } from "../bindings/Project";
+import { BROUGHT } from "../test/imported";
 import { keyboardProblems } from "../test/keyboardAudit";
 import { ProjectArchive } from "./ProjectArchive";
 
@@ -48,9 +49,9 @@ describe("ProjectArchive", () => {
     expect((screen.getByLabelText(/^Passphrase \(at least/) as HTMLInputElement).value).toBe("");
   });
 
-  it("adds a project from an archive and says what is not in it", async () => {
-    const added: Project = { id: "p9", name: "acme (2)", created_at: 1, archived: false };
-    vi.mocked(projectImportArchive).mockResolvedValue(added);
+  it("adds a project from an archive, says what is not in it and lists what it brought", async () => {
+    const added: Project = BROUGHT.project;
+    vi.mocked(projectImportArchive).mockResolvedValue(BROUGHT);
     const onImported = vi.fn();
     render(<ProjectArchive projects={[ACME]} currentProjectId={null} onImported={onImported} />);
     const choose = screen.getByRole("button", { name: "Choose archive…" });
@@ -60,6 +61,8 @@ describe("ProjectArchive", () => {
     fireEvent.click(choose);
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(added));
     expect((await screen.findByText(/Added “acme \(2\)”/)).textContent).toContain("keyring");
+    // Before the project is opened, the operator sees where its upstream would send traffic.
+    expect(screen.getByRole("list", { name: "Upstream proxies" }).textContent).toContain("203.0.113.9:1080");
   });
 
   it("shows why an archive was refused, and nothing when the dialog is cancelled", async () => {

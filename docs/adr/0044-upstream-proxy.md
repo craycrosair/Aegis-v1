@@ -104,7 +104,9 @@ cannot pin DNS resolution."
    (name, kind, host, port, the clear-text acknowledgement, at most 10) and
    `upstream_rule` (ordered, at most 100), additive with a down migration.
    Archives (ADR-0041) carry the settings and not the credentials; the importer
-   says the credentials have to be entered again.
+   says the credentials have to be entered again. Migration `project_0019` adds
+   `upstream_rule.enabled`: a rule that is off is skipped. Rules read from an archive
+   arrive off (ADR-0041 rule 6).
 
 ## Consequences
 
