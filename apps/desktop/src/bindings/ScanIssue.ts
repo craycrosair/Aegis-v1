@@ -64,4 +64,15 @@ created_at: number,
 /**
  * When the issue was last seen.
  */
-last_seen_at: number, };
+last_seen_at: number, 
+/**
+ * When an active scan last re-tested this exact place with this check,
+ * had every probe answered, and found nothing: "Not found in last scan".
+ * Never set by a passive scan or an out-of-band check; cleared when the
+ * issue is seen again or reopened.
+ */
+retest_clean_at: number | null, 
+/**
+ * When the operator dismissed the issue; cleared when they reopen it.
+ */
+dismissed_at: number | null, };

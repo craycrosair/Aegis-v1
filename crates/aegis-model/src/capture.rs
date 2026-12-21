@@ -889,6 +889,15 @@ pub struct ScanIssue {
     /// When the issue was last seen.
     #[ts(type = "number")]
     pub last_seen_at: i64,
+    /// When an active scan last re-tested this exact place with this check,
+    /// had every probe answered, and found nothing: "Not found in last scan".
+    /// Never set by a passive scan or an out-of-band check; cleared when the
+    /// issue is seen again or reopened.
+    #[ts(type = "number | null")]
+    pub retest_clean_at: Option<i64>,
+    /// When the operator dismissed the issue; cleared when they reopen it.
+    #[ts(type = "number | null")]
+    pub dismissed_at: Option<i64>,
 }
 
 /// One sighting of an issue: the exchange it was seen in, the exact request
