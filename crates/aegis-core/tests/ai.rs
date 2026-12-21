@@ -1269,3 +1269,58 @@ async fn an_unreachable_local_model_gets_a_useful_message() {
         last.text
     );
 }
+
+/// Re-check N-6 follow-up: priming learns the newest 500 exchanges; the rest
+/// of the history is learned in the background, so a secret seen only in an
+/// older exchange is hidden when a newer one echoes it in an ordinary place.
+#[tokio::test]
+async fn older_history_is_learned_in_the_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let entry = |n: usize, headers: &str, body: &str| {
+        format!(
+            r#"{{"startedDateTime":"2026-12-15T10:00:00.000Z","time":1,
+            "request":{{"method":"GET","url":"https://app.test/p{n}","httpVersion":"HTTP/1.1","headers":[{headers}]}},
+            "response":{{"status":200,"statusText":"OK","httpVersion":"HTTP/1.1",
+              "headers":[{{"name":"Content-Type","value":"text/plain"}}],
+              "content":{{"size":{},"mimeType":"text/plain","text":"{body}"}}}}}}"#,
+            body.len()
+        )
+    };
+    // The oldest exchange sends a session cookie; 600 ordinary ones follow;
+    // the newest response echoes the cookie in ordinary text.
+    let mut entries = vec![entry(
+        0,
+        r#"{"name":"Cookie","value":"sid=old-session-cookie-7788"}"#,
+        "ok",
+    )];
+    for n in 1..=600 {
+        entries.push(entry(n, "", "ok"));
+    }
+    entries.push(entry(601, "", "echo old-session-cookie-7788"));
+    let har = format!(
+        r#"{{"log":{{"version":"1.2","creator":{{"name":"test","version":"1"}},"entries":[{}]}}}}"#,
+        entries.join(",")
+    );
+    let report = aegis.history_import(&id, None, har).await.unwrap();
+    assert_eq!(report.imported, 602);
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let newest = aegis
+        .history(&id, aegis_model::HistoryQuery::default(), None, 1)
+        .unwrap()
+        .rows[0]
+        .id;
+    let hidden = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let read = aegis.agent_exchange(newest).await.unwrap();
+            if read.contains("echo {{secret:") && !read.contains("old-session-cookie-7788") {
+                return read;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(hidden.is_ok(), "the old cookie was never learned");
+}

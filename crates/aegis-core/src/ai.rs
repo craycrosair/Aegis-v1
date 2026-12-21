@@ -159,6 +159,9 @@ struct Chat {
     vault: Vault,
     /// The newest exchange whose secrets are in the vault.
     learned: i64,
+    /// Learning of the exchanges older than the first priming has started
+    /// in the background (re-check N-6 follow-up).
+    learning_older: bool,
     /// The operator was told that the vault is full.
     told_full: bool,
     /// Told to Aelo with the operator's next message.
@@ -1478,6 +1481,7 @@ impl Aegis {
         let since = state.read_chat(project, |chat| chat.learned);
         let mut rows = Vec::new();
         let mut cursor = None;
+        let mut more = false;
         'pages: while rows.len() < LEARN_EXCHANGES {
             let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) else {
                 return;
@@ -1486,15 +1490,19 @@ impl Aegis {
             for row in page.rows {
                 if row.id > since {
                     fresh = true;
-                    rows.push(row);
                     if rows.len() >= LEARN_EXCHANGES {
+                        more = true;
                         break 'pages;
                     }
+                    rows.push(row);
                 }
             }
             match page.next {
                 Some(next) if fresh => cursor = Some(next),
                 _ => break,
+            }
+            if rows.len() >= LEARN_EXCHANGES {
+                more = true;
             }
         }
         let Some(newest) = rows.iter().map(|r| r.id).max() else {
@@ -1502,28 +1510,71 @@ impl Aegis {
         };
         // Newest first, and only up to the vault's learning limit, so a new
         // session never starts full (re-check N-6): what is left out is
-        // learned when it is read.
+        // learned when it is read, or by the background pass below.
         for row in &rows {
             if !state.with_vault(project, |v| v.may_learn()) {
                 break;
             }
-            let Ok(view) = self.exchange(project, row.id) else {
-                continue;
-            };
-            let origin = origin_of(row.scheme, &row.host, row.port);
-            let mut messages = vec![message_of(&view.request.head, view.request.body.as_ref())];
-            if let Some(r) = &view.response {
-                messages.push(message_of(&r.head, r.body.as_ref()));
-            }
-            messages.extend(view.original_request);
-            messages.extend(view.original_response);
-            state.with_vault(project, |v| {
-                for m in &messages {
-                    learn_message(m, origin.as_ref(), v);
-                }
-            });
+            self.learn_exchange(state, project, row);
         }
         state.read_chat_mut(project, |chat| chat.learned = chat.learned.max(newest));
+        // The first priming of a session stops at the newest exchanges. The
+        // rest of the history is learned in the background, newest first, off
+        // the path of any answer, until it is all read or the learning limit
+        // is reached (re-check N-6 follow-up).
+        let oldest = rows.iter().map(|r| r.id).min().unwrap_or(newest);
+        let start = more
+            && since == 0
+            && state.read_chat_mut(project, |chat| {
+                !std::mem::replace(&mut chat.learning_older, true)
+            });
+        if start && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let aegis = self.clone();
+            let project = project.clone();
+            runtime.spawn_blocking(move || aegis.ai_learn_older(&project, oldest));
+        }
+    }
+
+    /// Learns every exchange older than `below`, newest first, until the
+    /// history ends or the vault reaches its learning limit.
+    fn ai_learn_older(&self, project: &ProjectId, below: i64) {
+        let Ok(state) = self.ai() else { return };
+        let mut cursor = None;
+        let mut learned = 0_usize;
+        while let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) {
+            for row in page.rows.iter().filter(|r| r.id < below) {
+                if !state.with_vault(project, |v| v.may_learn()) {
+                    tracing::debug!(learned, "background learning stopped at the limit");
+                    return;
+                }
+                self.learn_exchange(state, project, row);
+                learned += 1;
+            }
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        tracing::debug!(learned, "background learning read the whole history");
+    }
+
+    /// Puts one exchange's secrets into the project's vault.
+    fn learn_exchange(&self, state: &AiState, project: &ProjectId, row: &aegis_model::HistoryRow) {
+        let Ok(view) = self.exchange(project, row.id) else {
+            return;
+        };
+        let origin = origin_of(row.scheme, &row.host, row.port);
+        let mut messages = vec![message_of(&view.request.head, view.request.body.as_ref())];
+        if let Some(r) = &view.response {
+            messages.push(message_of(&r.head, r.body.as_ref()));
+        }
+        messages.extend(view.original_request);
+        messages.extend(view.original_response);
+        state.with_vault(project, |v| {
+            for m in &messages {
+                learn_message(m, origin.as_ref(), v);
+            }
+        });
     }
 
     /// When the project's vault is full, nothing more goes to a model or agent
