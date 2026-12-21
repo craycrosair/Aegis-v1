@@ -84,11 +84,11 @@ holds them (see `VALIDATION.md`, "Paths that must keep working").
 | 18 | Site map | Unverified | Owner: not tested |
 | 19 | Scope | Broken in part | Owner: one-form scope rule for 127.0.0.1:8000 with private networks allowed worked; start screen wording does not match what scope does (F-06) |
 | 20 | Import and export (HAR, Burp XML, Burp issues, reports, project archives) | Broken | Owner: no dialog, file, error or log line for any export or for traffic import (F-02) |
-| 21 | Project lifecycle | Partial | Owner: one-form project creation worked; step-by-step setup and the port-in-use error not tested. Archives built; temporary project parked (B6 part 2) |
+| 21 | Project lifecycle | Partial | Owner: one-form project creation worked; step-by-step setup and the port-in-use error not tested. Archives built; temporary project parked (B6 part 2) Archive import not releasable until A-1 (KNOWN_GAPS SEC-10) is fixed |
 | 22 | Aelo chat and models | Broken | Owner cannot chat with Aelo (F-13); a proposal arriving with the panel open does not show until it is reopened, and the pending count hides while it is open (F-12) |
 | 23 | MCP bridge and agent sharing | Broken in part | Owner, with Claude Code: status, project, scope, history and exchange reads, masked headers, out-of-scope proposals refused, approve and reject, request sent, Repeater tab opened. Request bodies reach the agent unmasked (F-01, critical) |
 | 24 | Window, keyboard, shutdown, command line, logs | Broken in part | Owner: Ctrl+L, Ctrl+K and Ctrl+1 to Ctrl+9 worked. Resize dead region (F-04); raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs (F-11). Theme controls not tested |
-| 25 | Upstream proxy | Partial | B4 (ADR-0044): HTTP, HTTPS and SOCKS5 upstreams with settings, keyring passwords and wiring (`fb988b5`, `1914f8f`, `c896725`, `74fea1f`). Under independent review, **not releasable** yet. Cloud tests only |
+| 25 | Upstream proxy | Partial | B4 (ADR-0044): HTTP, HTTPS and SOCKS5 upstreams with settings, keyring passwords and wiring; per-host rate on every send (`fb988b5`, `1914f8f`, `c896725`, `74fea1f`, `ffd5c1d`). Review passed with two Lows: releasable. Cloud tests only |
 | 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Unverified | C2 done in the cloud: parameters, JSON values and numbers, XML, multipart, cookies, headers and path segments, with light, normal and thorough depth (`fd922e7`, `e617959`). Cloud tests only |
 | 27 | Extension runtime | Planned | D1, ADR-0039 accepted |
 | 28 | Race sending (request groups) | Blocked | Stopped by a platform safety check; not retried |

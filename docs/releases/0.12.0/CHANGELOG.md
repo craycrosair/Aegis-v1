@@ -39,6 +39,8 @@ says so.
   measured from the content area, not the window. Screenshots in `UI_UX_REVIEW.md` retaken with
   Aelo. Forced colours are recorded as not verified. (`be41651`, Design)
 
+- Empty, loading and error states read true on every tab. (`f698193`, Design)
+
 ### Scanner
 
 - One issue per root cause: an issue is the check, the origin, the path without its query
@@ -65,7 +67,7 @@ says so.
   issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
   with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator) **Not releasable yet:** the
   independent reviewer found that a firewall block page, 429 or 503 could count as clean (S-1);
-  fixed in `7baf58b` with S-2 to S-4, awaiting the reviewer's re-check.
+  fixed in `7baf58b` with S-2 to S-4, and the re-check passed: **releasable**.
 - A running active scan shows its progress: which request of how many, probes sent, answered,
   refused and failed, and findings so far, all counted by the engine; no time estimate. The window
   asks twice a second while a scan runs. (Scanner and Collaborator)
@@ -123,7 +125,8 @@ says so.
 - New passive checks, reading recorded traffic only: a password in a URL query (named, never
   echoed), private IP addresses in response headers or page text, and cacheable answers to
   authenticated requests; mixed content now covers stylesheets; a directory listing is reported
-  once. (`eb5b259`)
+  once. (`eb5b259`) **Not releasable yet:** the reviewer found that reports print the password
+  from a URL (P-1) and three Lows; fixes with the Scanner and Collaborator agent.
 
 ### Collaborator
 
@@ -170,7 +173,10 @@ says so.
 
 - ADR-0044 (upstream proxy, work package B4) is accepted and built: handshakes in `aegis-net`
   (`fb988b5`, `1914f8f`), settings with passwords in the keyring, history and wiring
-  (`c896725`, `74fea1f`). **Under independent review, not releasable yet.** Migration `project_0016` is reserved for the Scanner and Collaborator agent.
+  (`c896725`, `74fea1f`), and the per-host rate now holds for every request any tool sends
+  (`ffd5c1d`). The review passed with two Lows: **releasable**. Separately, importing a project
+  archive applies its upstreams, scope and match rules at once (A-1, Medium), so **archive import
+  is not releasable** until that is fixed. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
   (`a0a2e31`, `18a0985`)
 
 - Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.

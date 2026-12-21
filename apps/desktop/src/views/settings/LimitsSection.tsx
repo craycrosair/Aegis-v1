@@ -13,7 +13,6 @@ interface LimitsSectionProps {
 
 interface LimitFieldErrors {
   rate?: string;
-  redirects?: string;
   timeout?: string;
 }
 
@@ -21,6 +20,8 @@ interface LimitFieldProps {
   id: string;
   label: string;
   rangeHint: string;
+  /** What the limit applies to, read with the field. */
+  help: string;
   step: string;
   min: string;
   max: string;
@@ -30,9 +31,10 @@ interface LimitFieldProps {
 }
 
 function LimitField({
-  id, label, rangeHint, step, min, max, value, error, onChange,
+  id, label, rangeHint, help, step, min, max, value, error, onChange,
 }: LimitFieldProps) {
   const errorId = `${id}-error`;
+  const helpId = `${id}-help`;
   return (
     <div className="form-field">
       <label className="form-label" htmlFor={id}>
@@ -46,10 +48,13 @@ function LimitField({
         max={max}
         className="text-input mono"
         aria-invalid={error !== undefined ? true : undefined}
-        aria-describedby={error !== undefined ? errorId : undefined}
+        aria-describedby={error !== undefined ? errorId : helpId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
+      <span id={helpId} className="muted field-hint">
+        {help}
+      </span>
       {error !== undefined && (
         <span id={errorId} className="field-error">
           {error}
@@ -71,7 +76,6 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
   }, []);
 
   const [ratePerSecText, setRatePerSecText] = useState(String(detail.settings.rate_per_sec));
-  const [maxRedirectsText, setMaxRedirectsText] = useState(String(detail.settings.max_redirects));
   const [timeoutSecsText, setTimeoutSecsText] = useState(String(detail.settings.timeout_secs));
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -85,25 +89,20 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
     setSettingsSaved(false);
 
     const rateTrimmed = ratePerSecText.trim();
-    const redirectsTrimmed = maxRedirectsText.trim();
     const timeoutTrimmed = timeoutSecsText.trim();
 
     const rate = Number(rateTrimmed);
-    const redirects = Number(redirectsTrimmed);
     const timeout = Number(timeoutTrimmed);
 
     const nextErrors: LimitFieldErrors = {};
     if (rateTrimmed === "" || !Number.isFinite(rate) || rate < 0.1 || rate > 100) {
       nextErrors.rate = "Enter a number from 0.1 to 100.";
     }
-    if (redirectsTrimmed === "" || !Number.isInteger(redirects) || redirects < 0 || redirects > 20) {
-      nextErrors.redirects = "Enter a whole number from 0 to 20.";
-    }
     if (timeoutTrimmed === "" || !Number.isInteger(timeout) || timeout < 1 || timeout > 300) {
       nextErrors.timeout = "Enter a whole number from 1 to 300.";
     }
 
-    if (nextErrors.rate !== undefined || nextErrors.redirects !== undefined || nextErrors.timeout !== undefined) {
+    if (nextErrors.rate !== undefined || nextErrors.timeout !== undefined) {
       setFieldErrors(nextErrors);
       setSettingsError("Enter valid numbers for all request limits.");
       return;
@@ -113,7 +112,8 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
     try {
       await onSaveSettings(projectId, {
         rate_per_sec: rate,
-        max_redirects: redirects,
+        // Kept as stored: nothing in this build follows redirects.
+        max_redirects: detail.settings.max_redirects,
         timeout_secs: timeout,
       });
       if (!mountedRef.current) return;
@@ -131,8 +131,8 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
   return (
     <div className="settings-stack">
       <p className="muted">
-        These limits apply to the network layer, and no feature sends requests in
-        this build.
+        These limits apply to this project&apos;s requests. No tool follows redirects: each
+        records a redirect as the server sent it.
       </p>
 
       <form
@@ -152,6 +152,7 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
             id="settings-rate"
             label="Requests per second per host"
             rangeHint="0.1–100"
+            help="Every request Aegis sends itself waits its turn: Repeater, Intruder, the active scanner, Sequencer, Crawl, session macros, access checks and WebSocket replay. Your browser's traffic through the proxy is not slowed. A host that several projects send to never sees more than the highest of their rates."
             step="any"
             min="0.1"
             max="100"
@@ -167,27 +168,10 @@ export function LimitsSection({ detail, onSaveSettings }: LimitsSectionProps) {
           />
 
           <LimitField
-            id="settings-redirects"
-            label="Maximum redirects"
-            rangeHint="0–20"
-            step="1"
-            min="0"
-            max="20"
-            value={maxRedirectsText}
-            error={fieldErrors.redirects}
-            onChange={(value) => {
-              setMaxRedirectsText(value);
-              setSettingsSaved(false);
-              if (fieldErrors.redirects !== undefined) {
-                setFieldErrors((prev) => ({ ...prev, redirects: undefined }));
-              }
-            }}
-          />
-
-          <LimitField
             id="settings-timeout"
             label="Timeout seconds"
             rangeHint="1–300"
+            help="The longest one request Aegis sends may take, waiting for its turn included. For your browser's traffic through the proxy, the longest Aegis waits to connect to the target."
             step="1"
             min="1"
             max="300"
