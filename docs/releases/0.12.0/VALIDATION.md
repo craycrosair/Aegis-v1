@@ -18,6 +18,7 @@ records the result here.
 | 21 Dec 2026 | `86e5e30` (scanner `2538ede`, design `224cfc7`, ADR-0043, proxy `759c5c6`, reviewer records) | 634 passed, 0 failed, 5 ignored | 558 passed in 35 files | 19 of 20 exit 0 | gitleaks 8.28.0 here; `test-netns.sh` not runnable here |
 | 21 Dec 2026 | design `1ecb34f` merged on the Aelo rename `3f05291` (with scanner `fd922e7`, design `fd3060d`, proxy `416dbe5`) | 644 passed, 0 failed, 6 ignored | 565 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
 | 21 Dec 2026 | `d8643d5` (scanner `e617959`, rest of C2) | 651 passed, 0 failed, 6 ignored | 566 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
+| 21 Dec 2026 | proxy `18a0985` and scanner `2d49d59` on `d813df2` | 654 passed, 0 failed, 7 ignored | 574 passed in 35 files | 19 of 20 exit 0 | Proxy's `c152231` failed `cargo fmt --check`; fixed by the integrator (`ac3dd11`). `test-netns.sh` not runnable here |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
@@ -50,16 +51,60 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-02 file dialogs | Root cause reproduced under Xvfb (rfd's blocking GTK dialog waits on its own GTK thread while the main thread holds GTK: no dialog, no error); fix shows GTK's chooser on the main thread without blocking, shown under Xvfb with the main loop alive. `file_dialog.rs` tests: private 0600 write, replace whole, permission denied, full disk (`/dev/full`), missing folder, import size limit; `TrafficTransfer.test.tsx` pick, cancel, error | Export HAR, Burp XML, scanner HTML/XML/Burp issues, project archive, traffic import and archive import each open a dialog; cancel says nothing; a read-only folder and a full disk give a sentence and a log line | Fixed in cloud, Kali check pending |
 | F-03 Chromium loopback | `aegis-browser` `chromium_sends_loopback_targets_through_the_proxy` (`--proxy-bypass-list=<-loopback>`, IPv6 proxy form), `firefox_sends_loopback_targets_through_the_proxy` (`network.proxy.allow_hijacking_localhost`); `aegis-proxy` `a_lab_addressed_by_its_loopback_ip_is_recorded`. HTTPS and WebSocket on loopback upstreams: existing proxy tests | Chromium and Firefox from Aegis load `http://127.0.0.1:8000`, an HTTPS loopback page and a WebSocket; each appears in History | Fixed in cloud, Kali check pending (no Chromium in the cloud) |
 | F-04 resize | `renderer.rs` tests (`76085af`); `design/layout.test.ts` (`936cf71`, `c4917b7`); real window under Xvfb at the six sizes (`UI_UX_REVIEW.md`) | Owner narrows to about 1024x600 and widens again on the VMware machine | Not reproduced in the cloud. DMA-BUF renderer off on VMware and VirtualBox; stale `@media` after a resize found and removed. Kali pending |
-| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent check and its addendum on the residual fixes passed (`ADR-0038-collaborator-port-check.md`); releasable; Kali pending |
+| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | Steps in "Owner checks for F-05 and F-10" below | Fixed in the cloud; independent check and its addendum on the residual fixes passed (`ADR-0038-collaborator-port-check.md`); releasable; Kali pending |
 | F-06 scope wording | `Scope.test.tsx` (`bc1543b`) | Owner reads the start screen | Fixed in the cloud, Kali pending |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`); Path seen at all six sizes in a real window (`UI_UX_REVIEW.md`) | Owner opens History at 1100x720 | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Intruder and Sequencer seen in a real window | Owner types payloads with Enter and a multi-line Positions request | Fixed in the cloud, Kali pending |
 | F-09 hold time | Migration `project_0015` (`exchange.hold_ms`, additive); `aegis-proxy` `time_held_in_intercept_is_recorded_apart_from_the_total` (HTTP/1.1 request and response hold); `aegis-store` `hold_time_is_stored_apart_from_the_total`; `timing.test.ts` (162 s total with 160.5 s held shows 1,500 ms) | Hold a request about 2 minutes: History's ms column shows the server's time and Flags says "held 2 min …" | Fixed in cloud, Kali check pending; HTTP/2 hold measured the same way, no separate test |
-| F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | | Fixed in the cloud, Kali pending |
+| F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | Steps in "Owner checks for F-05 and F-10" below | Fixed in the cloud, Kali pending |
 | F-11 shutdown, command line, logs | `main.rs` `version_and_help_are_answered_without_a_window`; `logging.rs` private log, previous run kept, cap, no symlink, second start does not move the live log; `aegis-net` `bad_certificates_are_rejected_and_nothing_is_sent` (typed `TlsFailure`, no library text shown); under Xvfb: window close, SIGTERM and Ctrl+Q each log an orderly shutdown and remove `agent.sock`; a second start logs "another Aegis is already running" and leaves the first's socket; no GLib, GDK or X11 errors on close (software rendering, no window manager) | `aegis-desktop --version` and `--help` print and exit; close, Ctrl+Q and logout leave no socket in `$XDG_RUNTIME_DIR/aegis`; `~/.local/state/aegis/logs/aegis.log` has the run; a bad certificate reads as a sentence | Fixed in cloud, Kali check pending (VMware SVGA, XFCE) |
 | F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `aelo.test.tsx` (`bc1543b`) | Owner proposes from Claude Code with the panel open | Fixed in the cloud, Kali pending |
 | F-13 Aelo chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
 | F-15 dashboard count | `aegis-store` history page and its count read in one transaction (`history_cursors_survive_a_round_trip_through_the_ui` checks `total`); Dashboard takes rows and count from that one read (`Projects.test.tsx`), History shows the same total (`timing.test.ts`) | With traffic flowing, Dashboard and History show the same number | Fixed in cloud, Kali check pending |
+
+### Owner checks for F-05 and F-10
+
+Steps for the owner on Kali with the 0.12.0 package, against a lab they own on this machine. The
+lab below listens on `127.0.0.1:8000` and puts the `q` parameter of `/search` into its page without
+encoding, like the 0.11.0 run; use your own lab and port and change the numbers to match. Nothing
+here reaches another machine: `oob.lab.test` is a reserved name that does not resolve on the
+internet, and every callback is sent by hand from this machine.
+
+**F-05: Collaborator poll address (ports and schemes)**
+
+1. Start the callback server on unprivileged ports and keep the terminal open:
+   `aegis-oob --domain oob.lab.test --answer-ip 127.0.0.1 --dns-port 5353 --http-port 8081 --https-port 8443 --poll-addr 127.0.0.1:8666`.
+   It prints `aegis-oob: poll address for Aegis: http://127.0.0.1:8666` and a secret.
+2. In Aegis, make a project whose scope includes host `127.0.0.1`, port `8000`, with private
+   addresses allowed. Give the rule a port: a rule for every port of 127.0.0.1 covers the poll
+   port too, and the poll is then refused on purpose.
+3. Open Collaborator. Paste `127.0.0.1:8666` as the poll address: no error shows while typing.
+   Enter `oob.lab.test` as the payload domain and the printed secret, tick "Use a callback server",
+   and Save. Expected: "Saved. The client is on." This is the case 0.11.0 refused.
+4. Change the poll address to `http://127.0.0.1:8666` and Save: also accepted. Then try
+   `127.0.0.1:8000` (the lab's port) and `localhost:8000`: each is refused on save with a sentence
+   saying the scope covers that port. Put `127.0.0.1:8666` back and Save.
+5. Click New payload and copy its host (`<token>.oob.lab.test`). From a terminal:
+   `dig @127.0.0.1 -p 5353 <host>`, then `curl -H "Host: <host>" http://127.0.0.1:8081/`, then
+   `curl -k --resolve <host>:8443:127.0.0.1 https://<host>:8443/`.
+6. Click Poll now. Expected: one DNS, one HTTP and one HTTPS callback, each naming that payload
+   host; the status line says when it polled and how many were new.
+7. Stop `aegis-oob` (Ctrl+C) and click Poll now. Expected: an error saying the server could not be
+   reached, and the status line now reads "Last good poll at …". Start it again with the same
+   command and secret, and Poll now: the error goes and a warning says the server started again.
+
+**F-10: one finding per issue and place**
+
+1. In a project with the lab in scope, browse through the Aegis proxy to `/search?q=one`,
+   `/search?q=two`, `/search?q=three`, `/search?q=four` and `/search?q=five`.
+2. Scanner: click Scan history, then Active scan GET history (depth Normal).
+3. Expected: one "Input reflected" issue at `/search · parameter q`, Seen 5 times, where 0.11.0 had
+   five; one "No framing protection" issue at every page, where 0.11.0 had eleven. Select the
+   reflected issue: Occurrences lists five exchanges, and clicking one shows that exchange.
+4. Run Active scan GET history again. Expected: the same issues, the same Seen counts, nothing
+   new in the list.
+5. Open the project you tested 0.11.0 with. Expected: its old findings are there, grouped the same
+   way, with nothing lost.
 
 ### Paths that must keep working
 
@@ -118,6 +163,8 @@ only; none of it has been seen in a real window yet.
 | Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
 | C2 insertion points: parameters, JSON values, cookies, headers and path segments chosen per scan; payloads encoded for each place; `Host` and framing headers never touched; the scope read again for each request before its probes | `active.rs` `c2_points_cover_headers_cookies_json_and_path_but_never_routing`, `c2_payloads_keep_each_part_of_the_request_well_formed`; `live.rs` `active_scan_probes_the_insertion_points_chosen`, `active_scan_probes_a_selected_post_but_not_a_broad_scan`; `ScannerView.test.tsx` | Passes |
 | C2 bodies and tiers: multipart form fields (file parts skipped, a boundary inside a value cannot end the part), XML element text and attributes (escaped; document types, declarations, bad nesting and deep nesting give no points), JSON numbers sent as strings; light, normal and thorough tiers | `active.rs` `c2_json_numbers_become_strings_holding_the_payload`, `c2_multipart_fields_are_points_and_files_are_not`, `c2_xml_text_and_attributes_are_points`, `c2_xml_with_declarations_or_bad_nesting_gives_no_points`, `scan_tiers_choose_how_many_payloads_each_point_gets`, `a_windows_traversal_probe_looks_for_win_ini_not_passwd`; `live.rs` `active_scan_reaches_xml_multipart_and_json_numbers_at_each_tier`; `ScannerView.test.tsx` depth test | Passes |
+| Issue identity across rescans: a rescan keeps each issue's id and occurrence; a newly broken input is a new issue, never merged into an old one; the same name in another kind of input, or a path differing in case, percent-encoding or a trailing slash, is another issue; query strings, fragments and the absolute form are one place; an issue keeps its id after its exchanges are deleted. A fixed input's issue is not closed (no closed state yet): it stays listed, not sighted again | `scan_issues.rs` `changed_places_never_merge_and_equal_places_always_do`, `an_issue_keeps_its_id_when_its_exchanges_go_and_it_is_seen_again`, `rescans_keep_identity_and_the_strongest_sighting`; `live.rs` `rescans_keep_each_issue_and_never_merge_a_changed_input_into_it`, `one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans` | Passes |
+| Scanner and Collaborator states say what is true: findings or settings that could not be read say so with Try again (never "Loading…" or "Reading settings…" forever, never "No callbacks yet" when they were not read); a failed refresh keeps the last list and says so; a finished scan that found nothing says so; a stopping scan says it is stopping; a timed poll never stacks behind one still waiting; after a failed poll the time shown is the last good poll; a failed payload is reported under Payloads | `ScannerView.test.tsx` "ScannerView states" and pause tests; `CollaboratorView.test.tsx` settings, callbacks, payload, last-good-poll and stacked-poll tests | Passes |
 
 ## Independent reviews
 

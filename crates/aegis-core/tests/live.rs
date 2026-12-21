@@ -1664,6 +1664,117 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
     assert_eq!(xss_again[0].occurrences, 5);
 }
 
+/// A lab origin that reflects only the parameter `which` names, unencoded:
+/// switching it between scans stands for the owner fixing one input and
+/// another one breaking.
+async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let which = which.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("");
+                let name = format!("{}=", *which.lock().unwrap());
+                let value = target
+                    .split_once('?')
+                    .and_then(|(_, qs)| qs.split('&').find_map(|p| p.strip_prefix(name.as_str())))
+                    .unwrap_or("")
+                    .replace("%3C", "<")
+                    .replace("%3E", ">")
+                    .replace("%22", "\"")
+                    .replace("%27", "'")
+                    .replace("%20", " ");
+                let body = format!("<html><body>Result {value}</body></html>");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// Issue identity across rescans when the target changes: the input that
+/// still reflects keeps its issue, a newly broken input is a new issue and is
+/// never merged into the old one, and an input that no longer reflects is not
+/// sighted again. There is no closed state yet: the fixed input's issue stays
+/// listed with its last sighting unchanged, which is what this asserts.
+#[tokio::test]
+async fn rescans_keep_each_issue_and_never_merge_a_changed_input_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("q"));
+    let port = switchable_reflect_origin(which.clone()).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let answer = through(proxy, get(port, "/find?q=one&r=two")).await;
+    assert!(answer.contains("Result one"), "{answer}");
+    completed(&aegis, &id, 1).await;
+    let reflected = |all: &[aegis_model::ScanIssue]| -> Vec<(String, i64, i64, u32)> {
+        let mut v: Vec<_> = all
+            .iter()
+            .filter(|f| f.kind == "reflected-input")
+            .map(|f| {
+                (
+                    f.point.as_ref().unwrap().name.clone(),
+                    f.id,
+                    f.last_seen_at,
+                    f.occurrences,
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+
+    let first = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let first = reflected(&first.findings);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].0, "q");
+
+    // The same target scanned again: the same issue, the same occurrence.
+    let second = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let second = reflected(&second.findings);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1, first[0].1, "a rescan keeps the issue's id");
+    assert_eq!(second[0].3, 1);
+    assert!(second[0].2 >= first[0].2);
+
+    // The owner fixes q and r breaks. The rescan finds r as its own issue.
+    *which.lock().unwrap() = "r";
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let third = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let third = reflected(&third.findings);
+    assert_eq!(third.len(), 2, "{third:?}");
+    let q = third.iter().find(|i| i.0 == "q").unwrap();
+    let r = third.iter().find(|i| i.0 == "r").unwrap();
+    assert_eq!(q.1, first[0].1, "the fixed input keeps its issue");
+    assert_eq!(q.2, second[0].2, "and is not sighted again");
+    assert_eq!(q.3, 1);
+    assert_ne!(r.1, q.1, "a newly broken input is a new issue");
+    assert!(r.2 > q.2);
+    assert_eq!(r.3, 1);
+}
+
 /// An origin that answers slowly, so a scan is still running when it is
 /// stopped.
 async fn slow_origin() -> u16 {

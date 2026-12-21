@@ -399,4 +399,80 @@ describe("CollaboratorView", () => {
     );
     expect(keyboardProblems(document.body)).toEqual([]);
   });
+
+  it("says the settings were not read, keeps Save off and reads them again", async () => {
+    vi.mocked(oobSettings)
+      .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
+      .mockResolvedValueOnce(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    render(<CollaboratorView projectId="p1" />);
+    expect(await screen.findByText("Settings not read")).toBeTruthy();
+    expect(screen.queryByText("Reading settings…")).toBeNull();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    const problem = screen.getByText(/settings could not be read/).closest("[role=alert]") as HTMLElement;
+    fireEvent.click(within(problem).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Client on")).toBeTruthy();
+    expect(screen.queryByText(/settings could not be read/)).toBeNull();
+  });
+
+  it("never says there are no callbacks when they could not be read", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions)
+      .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
+      .mockResolvedValueOnce([callback({ id: 7 })]);
+    render(<CollaboratorView projectId="p1" />);
+    expect(await screen.findByText(/Kept callbacks could not be loaded/)).toBeTruthy();
+    expect(screen.queryByText("No callbacks yet")).toBeNull();
+    const problem = screen.getByText(/Kept callbacks could not be loaded/).closest("[role=alert]") as HTMLElement;
+    fireEvent.click(within(problem).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("region", { name: "Callbacks received" })).toBeTruthy();
+  });
+
+  it("shows a failed payload under Payloads, not under the server settings", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPayloadNew).mockRejectedValue({ code: "internal", message: "no room" });
+    render(<CollaboratorView projectId="p1" />);
+    const button = await screen.findByRole("button", { name: "New payload" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const alert = await screen.findByText(/No payload was made: /);
+    const section = alert.closest("section") as HTMLElement;
+    expect(within(section).getByRole("heading", { name: "Payloads" })).toBeTruthy();
+  });
+
+  it("names the last good poll once a later one fails", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(ON);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobPoll)
+      .mockResolvedValueOnce({ added: [], ignored: 0, warnings: [] })
+      .mockRejectedValueOnce({ code: "unavailable", message: "connection refused" });
+    render(<CollaboratorView projectId="p1" />);
+    const pollNow = await screen.findByRole("button", { name: "Poll now" });
+    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(pollNow);
+    expect(await screen.findByText(/^Polled at /)).toBeTruthy();
+    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(pollNow);
+    expect(await screen.findByText(/^Last good poll at /)).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("connection refused");
+  });
+
+  it("does not stack a timed poll behind one still waiting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(oobSettings).mockResolvedValue(ON);
+      vi.mocked(oobInteractions).mockResolvedValue([]);
+      vi.mocked(oobPoll).mockReturnValue(new Promise(() => {}));
+      render(<CollaboratorView projectId="p1" />);
+      const pollNow = await screen.findByRole("button", { name: "Poll now" });
+      await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(pollNow);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(oobPoll).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Polling…" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

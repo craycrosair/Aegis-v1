@@ -40,6 +40,11 @@ pub(crate) async fn connect(
                 if (peer.ip().to_canonical(), peer.port()) != (address.ip(), address.port()) {
                     return Err(io::Error::other("connected to an unexpected address"));
                 }
+                // Small writes go out at once. With Nagle on, the request
+                // that follows a TLS handshake's last flight waited for the
+                // server's delayed ACK: about 40 ms on every new HTTPS
+                // connection through the proxy (PERFORMANCE.md).
+                let _ = stream.set_nodelay(true);
                 return Ok((Guarded::new(stream, lease.clone()), address));
             }
             Ok(Ok(Err(e))) => last = e,
@@ -69,6 +74,7 @@ pub(crate) async fn connect_tunnel(
                 if (peer.ip().to_canonical(), peer.port()) != (address.ip(), address.port()) {
                     return Err(io::Error::other("connected to an unexpected address"));
                 }
+                let _ = stream.set_nodelay(true);
                 return Ok((stream, address));
             }
             Ok(Err(e)) => last = e,

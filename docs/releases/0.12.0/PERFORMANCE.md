@@ -31,9 +31,36 @@ done about it. Nothing here is an estimate.
 | Agent status is polled every 5 seconds | One IPC call that checks a socket file exists (`BRIDGE_POLL_INTERVAL_MS = 5000` in `App.tsx`) | **Not changed.** Not measurable against the rest of the app. |
 | There is no body storage quota | Not a gap: each project keeps at most 2 GiB of bodies (`PROJECT_BODY_CAP`, ADR-0014). Past that an exchange is still recorded with its body marked not stored | **Not changed.** The hypothesis was wrong. |
 
+## Time the proxy adds to a request
+
+Measured with `measure_added_latency` in `crates/aegis-proxy/tests/proxy.rs`
+(ignored; `cargo test --release -p aegis-proxy --test proxy measure_added_latency
+-- --ignored --nocapture`). The same GET with a 4 KiB body, sent straight to a
+loopback origin and then through Aegis: 2,000 requests on one kept-alive
+connection, 500 on a new connection each. Interception off, history kept in
+memory. Client and origin turn Nagle's algorithm off, as Chromium, Firefox,
+curl and production servers do. Same cloud machine as above.
+
+| Case | Direct p50 / p95 / p99 | Through Aegis p50 / p95 / p99 | Added p50 / p95 / p99 |
+|---|---|---|---|
+| HTTP, kept alive | 37 / 49 / 73 µs | 166 / 299 / 455 µs | 129 / 250 / 382 µs |
+| HTTP, new connection each | 65 / 187 / 206 µs | 190 / 324 / 494 µs | 125 / 137 / 288 µs |
+| HTTPS intercepted, kept alive | 45 / 65 / 87 µs | 70 / 93 / 127 µs | 25 / 28 / 40 µs |
+| HTTPS intercepted, new connection each | 1.29 / 1.96 / 2.42 ms | 2.95 / 4.17 / 5.66 ms | 1.66 / 2.20 / 3.24 ms |
+
+**Fixed while measuring:** Aegis's own connections to targets left Nagle's
+algorithm on. On a new HTTPS connection the request that followed the TLS
+handshake's last flight waited for the server's delayed ACK, so every new
+intercepted HTTPS connection gained about 42 ms (p50 43.9 ms through Aegis
+against 1.4 ms direct, same run). `aegis-net`'s dialer now sets `TCP_NODELAY`
+on target, tunnel and service connections: 2.95 ms.
+
+The proxy turns off TLS session tickets to the browser (each connection is
+decided afresh), so a client that keeps Nagle's algorithm on can still wait
+about 40 ms for the proxy's delayed ACK on its first request. Browsers and
+curl turn it off; no change was made for such clients.
+
 ## Still to measure
 
-- The same harness on the owner's Kali machine, to compare with the cloud.
-- End-to-end proxy throughput (browser to proxy to target and back) and the
-  latency the proxy adds per request. No number is given for either here
-  because neither was measured.
+- Both harnesses on the owner's Kali machine, to compare with the cloud.
+- Throughput under many parallel browser connections, and HTTP/2.
