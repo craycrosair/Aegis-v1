@@ -223,3 +223,55 @@ that need it, or a byte budget for the queue.
   with an npm prefix equal to the home folder; then a detached-child check after
   `stop()`.
 - Scratch files were not committed; the tree at `dfb3f51` was left as it was.
+
+## Re-review of the fixes: `24ee815` and merge `4143db5` (2026-12-21)
+
+- Reviewed: the whole agent host as it stands at `4143db5` on
+  `claude/project-thread-kacl8s` (`dfb3f51`, `180a5fd`, `f5a0544`, the fixes in `24ee815`,
+  and the engine pieces restored in the merge with `765j5h` `de08663`). Installed here
+  for the real-sandbox runs: `bubblewrap` and `passt` (both in the `.deb`'s Depends).
+
+### Verdict
+
+**Releasable.** H-1, H-2, M-1 and M-2 are closed, and I confirmed each by running my
+probe agent again in the real sandbox laid out by the host's own `Launch`. M-3 is handled
+and described honestly in the ADR. L-1, L-2 and I-1 are fixed. One new Low finding (V-1)
+is below; it does not block release.
+
+| Finding | Status | Evidence |
+|---------|--------|----------|
+| H-1 High | Fixed | Settings folders are private copies under `<data>/agent-state/<project>/<agent>`, filled at start, emptied at start and end, never written back; `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point the agents there. My probe wrote to `~/.claude/settings.json`, `~/.claude.json` and `~/.claude/.claude.json` inside the sandbox; on the host all three were unchanged. Only the sign-in files are real (see V-1). |
+| H-2 High | Fixed | The npm-prefix-in-home layout now binds only `…/node_modules/@agentclientprotocol/claude-agent-acp`; the probe could not see `~/secret.txt` in either layout. Any bind that is or holds the home folder, touches Aegis's data folder, or touches `~/.ssh`, `~/.gnupg`, cloud, container, keyring or browser folders is refused with a message; a script's interpreter is bound by its own install folder. `aegis-mcp` is bound as one file. |
+| M-1 Medium | Fixed | The socket folder is `--ro-bind`; the probe's unlink failed with "Read-only file system" and the host's socket stayed. The connection itself still works (covered by the crate's sandbox test). |
+| M-2 Medium | Fixed | `--unshare-net` plus `pasta --config-net --no-map-gw` with no forwarded ports, the agent held by `--block-fd` until the network is up, and no session if `pasta` fails or is missing. From inside: a host listener on `127.0.0.1` and one on `0.0.0.0` reached through the host's own address both refused; an abstract socket on the host refused; no `/tmp/.X11-unix`, no `DISPLAY`; `/etc/resolv.conf` points at pasta's DNS forwarder only. The agent still reaches the internet, as documented. |
+| M-3 Medium | Handled | Modes are set and watched both as session modes and as `configOptions` in the `mode` category (`session/set_config_option`, `config_option_update`), switched back or the agent ended. An agent with no modes starts with a plain notice; ADR-0043 item 5 now says what asking modes are and are not, and that the sandbox and `aegis-mcp` approvals are the controls. |
+| L-1 Low | Fixed | The card shows the whole title and input; a request over 64 KiB is refused rather than shown in part. |
+| L-2 Low | Fixed | At most 1 MiB per agent message and 32 waiting (a compile-time check keeps the product under 64 MiB); a reply keeps at most 256 KiB in the chat. |
+| I-1 Info | Fixed | The real-sandbox test skips only when `bwrap` or `pasta` is not installed and fails when they are installed but cannot run; an agent that ends on its own is tidied up like a Stop (sandbox, `pasta`, private folder, sharing). |
+
+**Restored engine pieces.** `ai_chat_cancel` ends the project's permission cards and
+sends `session/cancel`; `ai_agent_stop` and the new "ended on its own" path share one
+`end_hosted`, which stops the session (process group, `pasta` by checked name, private
+folder), drops waiting cards, puts the earlier sharing back and audits the stop, and
+ignores a stale end for a session that has already been replaced. `ai_agents_stop_all`
+stops every hosted agent at quit.
+
+### V-1 (Low): the real sign-in files can be replaced
+
+The sign-in files (`.claude/.credentials.json`, `.gemini/oauth_creds.json`,
+`.codex/auth.json`) are the operator's real files, bound read-write so a token refresh
+is kept. My probe appended to `.claude/.credentials.json` inside the sandbox and the
+host file changed. A prompt-injected agent can therefore write another account's
+token there; the next time the operator runs that agent in a terminal, outside any
+sandbox, it works under that other account, and whatever the operator does with it
+goes to an account someone else controls. Nothing in the file runs, so this is not an
+escape, and it needs the operator not to notice a changed account.
+
+Fix direction: give the agent a private copy of the sign-in file and copy it back at
+the end only when it still names the same account (or only its token fields changed);
+otherwise, add it to ADR-0043's Known limits.
+
+Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `4143db5`, with
+`bubblewrap` and `passt` installed: 730 passed, 0 failed. `cargo clippy -D warnings` on
+`aegis-agenthost` and `aegis-core`: clean. `check-boundaries.py`: passed (17 crates). My
+probe was a scratch test (not committed).

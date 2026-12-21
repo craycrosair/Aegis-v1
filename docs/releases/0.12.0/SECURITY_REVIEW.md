@@ -90,6 +90,7 @@ found N-1 to N-5. All are addressed:
 | N-3 Low: serializer and template encodings | `\u` escapes (Go and Python style), numeric HTML entities, `&apos;`, double percent-encoding | `known.rs` `serializer_and_template_encodings_are_found` |
 | N-4 Low: ADR overstated the guarantee | ADR-0042 item 8 and Known limits now say exactly what is looked for and what is not | ADR text |
 | N-5 Info: Repeater fill had no list; some invisible characters | Repeater lists, before Send, each hidden value a tab will fill (reference, field, origin), or why Send would be refused (`ai_references_describe`); `visibleText` also shows soft hyphen, Hangul fillers, variation selectors and other characters fonts draw as nothing | `tools.test.tsx` `lists the hidden values a tab's Send will fill in, by reference only` and `visibleText`; the N-1 test checks the engine list |
+| N-6 Low (second re-check): one response fills the vault; restart does not clear it | One message may add at most 512 new values; a larger one is withheld on its own with a labelled marker and adds nothing, however often it is read; priming takes the newest exchanges first and stops at 8,192 values, so a restart clears a full vault; the marker, chat notice and ADR say so | `one_oversized_response_is_withheld_alone_and_survives_a_restart` (the reviewer's 16,500-field case, then a restart on the same data); `one_message_with_too_many_values_is_withheld_alone`; `learning_ahead_of_reads_stops_at_half_the_vault` |
 
 ### Limits (also in ADR-0042)
 
@@ -97,8 +98,10 @@ Pattern matching misses a secret with an ordinary name and no recognisable shape
 has never been seen elsewhere, a pair inside an opaque encoding whose value has never
 been seen, a form name encoded twice, and secrets in a body cut before the name that
 marks it. Hiding by value finds the listed encodings only, skips values under 4
-characters and covers the newest 500 exchanges plus new ones. Past 16,384 hidden values
-in a session, nothing more is shown to models or agents until a restart. Search timing still depends on how many rows it drops. Equal
+characters and covers the newest 500 exchanges (up to 8,192 values) plus new ones. One
+message with more than 512 values to hide is shown to models and agents only as a
+marker. Past 16,384 hidden values in a session, nothing more is shown to models or
+agents until a restart, which clears it. Search timing still depends on how many rows it drops. Equal
 values from one origin share a reference. Redaction lowers exposure; the approval and
 scope gates remain the controls.
 

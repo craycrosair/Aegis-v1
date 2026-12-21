@@ -159,6 +159,14 @@ says so.
 
 ### Aelo, agents and approvals
 
+- Aelo can host the operator's own installed agents (Claude Code and Gemini CLI; Codex and
+  Antigravity listed as not yet verified) over the Agent Client Protocol, each with its own
+  sign-in, in a bubblewrap sandbox with its own network namespace (`pasta`); agents reach Aegis
+  only through `aegis-mcp`, redacted, scope-gated and approved. The package now depends on
+  `bubblewrap` and `passt`. The independent review found two sandbox escapes; both were fixed and
+  the re-review passed: **releasable**, with one Low open (KNOWN_GAPS SEC-12). Rest of F-13.
+  (`dfb3f51`, `180a5fd`, `f5a0544`, `24ee815`, Trust and Aelo)
+
 - One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
   credential headers, cookies, query values, form, JSON, multipart and XML bodies, URL
   passwords and known token shapes are masked before anything reaches Aelo or an MCP agent;
@@ -170,7 +178,8 @@ says so.
   direction-changing characters; the search limit applies after hiding; when the vault is full
   every answer is withheld instead of forgetting values; Repeater lists the hidden values a send
   will fill. The re-check passed: **releasable**. One Low remains (a full vault stays full after a
-  restart, KNOWN_GAPS SEC-8). (`69d5428`, `5b0cfd1`, `92eeebf`)
+  restart), since fixed: one message adds at most 512 values and a larger one is withheld on its
+  own (`b0729db`, re-checked). (`69d5428`, `5b0cfd1`, `92eeebf`)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)

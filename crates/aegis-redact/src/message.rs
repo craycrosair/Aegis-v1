@@ -113,8 +113,10 @@ pub(crate) fn embedded(text: &str, origin: Option<&Origin>, vault: &mut Vault) -
 /// hidden, then token shapes, then every value the vault holds.
 #[must_use]
 pub fn redact_url(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
-    let out = url_pass(url, origin, vault);
-    vault.mask(&out, origin)
+    match vault.bounded(|v| url_pass(url, origin, v)) {
+        Some(out) => vault.mask(&out, origin),
+        None => crate::WITHHELD_LARGE.to_owned(),
+    }
 }
 
 fn url_pass(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
@@ -141,12 +143,17 @@ fn url_pass(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
 /// names, `name=value` pairs and token shapes.
 #[must_use]
 pub fn redact_text(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
-    let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        out.push_str(&header_line(line, origin, vault).unwrap_or_else(|| line.to_owned()));
+    let pass = |vault: &mut Vault| {
+        let mut out = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            out.push_str(&header_line(line, origin, vault).unwrap_or_else(|| line.to_owned()));
+        }
+        patterns::scrub(&out, origin, vault)
+    };
+    match vault.bounded(pass) {
+        Some(out) => vault.mask(&out, origin),
+        None => crate::WITHHELD_LARGE.to_owned(),
     }
-    let out = patterns::scrub(&out, origin, vault);
-    vault.mask(&out, origin)
 }
 
 /// Splits a line into its content and its line ending.
@@ -403,15 +410,18 @@ fn body(
 /// names, order, casing and line endings are kept.
 #[must_use]
 pub fn redact_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
-    let out = message_pass(text, origin, vault);
-    vault.mask(&out, origin)
+    match vault.bounded(|v| message_pass(text, origin, v)) {
+        Some(out) => vault.mask(&out, origin),
+        None => crate::WITHHELD_LARGE.to_owned(),
+    }
 }
 
 /// Puts the secrets of a message into the vault without showing it, so their
 /// values are hidden wherever they turn up later, including in a message
-/// that an agent reads first.
+/// that an agent reads first. A message with more than
+/// [`crate::MAX_NEW_PER_MESSAGE`] new values adds none.
 pub fn learn_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) {
-    let _ = message_pass(text, origin, vault);
+    let _ = vault.bounded(|v| message_pass(text, origin, v));
 }
 
 fn message_pass(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {

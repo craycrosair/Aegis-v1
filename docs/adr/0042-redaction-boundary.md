@@ -49,6 +49,11 @@ design; this ADR records how it is built.
    on restart. A vault never forgets a value: it holds at most 16,384, and once a value
    arrives beyond that, every redaction for that project withholds its whole text and
    the chat tells the operator to restart Aegis (re-review N-2). Nothing is evicted.
+   One message (a request, a response, a URL or a piece of text) may add at most 512 new
+   values: a message that holds more is replaced, on its own, by a marker that says so,
+   and adds nothing, however often it is read (re-check N-6). Learning ahead of reads
+   stops at 8,192 values and takes the newest exchanges first, so a restart starts well
+   below the limit and does clear a full vault.
 5. **Putting values back** (`resolve_request`) happens when a proposal is made, before
    the card is shown, so the approval covers the bytes that will be sent. A reference
    resolves only for the origin (scheme, host, port) it was captured from, and only in a
@@ -119,9 +124,14 @@ design; this ADR records how it is built.
   newer one and every exchange an agent reads; an older value seen nowhere since is
   found by place and shape only. A value that happens to equal ordinary text is hidden
   there too.
+- One message with more than 512 different values to hide is shown to models and
+  agents only as a marker; the operator still sees it in Aegis. A hostile target can
+  cause this on purpose for its own responses; it withholds, it does not leak.
 - A project whose traffic holds more than 16,384 different hidden values in one
-  session stops showing anything to models and agents until Aegis restarts. A hostile
-  target can cause this on purpose; it withholds, it does not leak.
+  session, across many messages, stops showing anything to models and agents until
+  Aegis restarts. A restart clears it, because a new session learns at most 8,192
+  values ahead of reads. Values in older exchanges that priming left out are found by
+  place and shape until those exchanges are read.
 - A search reads up to 1,000 rows to fill a page of visible matches; how long it takes
   still depends on how many rows it had to drop.
 - Short ordinary-looking names that are often secret but often not (`code`, `state`,

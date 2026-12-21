@@ -243,3 +243,36 @@ Fix direction: either bound what one message may add to the vault (withhold that
 message's text, beyond a few hundred values, rather than learning them all), or let
 priming skip a message that alone would fill the vault and keep it withheld when read.
 Then make the marker, the notice and the ADR say what actually clears the state.
+
+## Re-check of N-6 at `b0729db` (2026-12-21)
+
+- Reviewed: `b0729db` on `claude/project-thread-kacl8s` ("one oversized message is
+  withheld on its own"): at most 512 new values per message, a message over that shown to
+  models and agents only as a marker and none of its values kept, and priming that takes
+  the newest exchanges first and stops at 8,192 values (half the vault).
+
+**N-6: fixed.** My engine reproduction (16,500 token fields in one response, then an echo
+of the session cookie in a later response, then a new engine on the same data folder):
+the large response's body reads as the "more than 512 different values" marker, the
+request above it still shows the cookie's reference, the echo is hidden before and after
+the restart, and the rest of the project stays readable. The per-message bound wraps every
+entry point (`redact_message`, `redact_text`, `redact_url`, `learn_message` and the final
+`mask`), the oversized message's references are removed again so nothing half-learned
+stays, and the compile-time check keeps 8,192 plus a few messages' worth below 16,384.
+`aegis-redact` 69 tests and `aegis-core`'s `ai` tests pass at `b0729db`.
+
+**The stated trade-off.** Priming learns the newest 500 exchanges (up to 8,192 values), so
+a secret that appears in a recognised place only in an older exchange is hidden by place
+and shape alone until that exchange is read. If a newer response echoes it in an ordinary
+place, the model sees it. ADR-0042's Known limits say so.
+
+My judgement: **acceptable for 0.12.0, with a follow-up.** It needs three things at once: the
+secret's only recognised sighting is older than the newest 500 exchanges, it was never seen
+again in a recognised place (a session cookie or API key in use appears in every recent
+request, so it is learned), and the target echoes it in an ordinary place. Learning
+secret-named values from every exchange at startup, as suggested, would make startup
+time grow with the whole history and still stop at the cap; I would not block on it. The
+follow-up I recommend instead: keep learning in the background after the first answer,
+newest first, through the rest of the history until the 8,192-value budget is used,
+off the path of any answer, and say in the ADR when it has finished. That closes most of
+the gap without slowing anything the operator waits for.

@@ -61,8 +61,21 @@ pub const MAX_SECRETS: usize = 16_384;
 pub const WITHHELD_BINARY: &str = "[body withheld by Aegis: it is not text]";
 /// What replaces text when redaction itself cannot run. Fails closed.
 pub const WITHHELD_UNAVAILABLE: &str = "[withheld by Aegis: redaction is unavailable]";
-/// What replaces text once the vault is full. Fails closed.
+/// What replaces text once the vault is full. Fails closed. A restart clears
+/// it: priming a new session learns at most [`LEARN_LIMIT`] values.
 pub const WITHHELD_FULL: &str = "[withheld by Aegis: this project has more hidden values than Aegis keeps in one session; restart Aegis to start a new one]";
+/// Most new values one message (a request, a response, a URL or a piece of
+/// text) may add to the vault. A message that holds more is withheld on its
+/// own ([`WITHHELD_LARGE`]) and adds nothing, so one response cannot fill the
+/// vault (re-check N-6).
+pub const MAX_NEW_PER_MESSAGE: usize = 512;
+/// What replaces one message that holds more than [`MAX_NEW_PER_MESSAGE`]
+/// values to hide. Fails closed for that message only.
+pub const WITHHELD_LARGE: &str = "[withheld by Aegis: this message holds more than 512 different values to hide, more than Aegis takes from one message; it is shown only in Aegis itself]";
+/// Learning ahead of reads (priming a session from recent traffic) stops
+/// once the vault holds this many values, so a new session always starts well
+/// below [`MAX_SECRETS`].
+pub const LEARN_LIMIT: usize = MAX_SECRETS / 2;
 
 /// Handle characters: lower-case letters and digits without look-alikes.
 const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
@@ -203,6 +216,12 @@ pub struct Vault {
     by_value: HashMap<(Option<Origin>, String), String>,
     /// A value arrived after [`MAX_SECRETS`]: every redaction now withholds.
     full: bool,
+    /// Values added by the message being redacted, not yet looked for
+    /// elsewhere: kept if the message stays within [`MAX_NEW_PER_MESSAGE`],
+    /// taken out again if it does not.
+    pending: Option<Vec<String>>,
+    /// The message being redacted went past [`MAX_NEW_PER_MESSAGE`].
+    over: bool,
     keys: std::collections::hash_map::RandomState,
     counter: u64,
     known: known::Known,
@@ -230,6 +249,8 @@ impl Vault {
             by_handle: HashMap::new(),
             by_value: HashMap::new(),
             full: false,
+            pending: None,
+            over: false,
             keys: std::collections::hash_map::RandomState::new(),
             counter: 0,
             known: known::Known::default(),
@@ -286,6 +307,14 @@ impl Vault {
         if let Some(handle) = self.by_value.get(&key) {
             return reference(handle);
         }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.len() >= MAX_NEW_PER_MESSAGE)
+        {
+            self.over = true;
+            return WITHHELD_LARGE.to_owned();
+        }
         if self.by_handle.len() >= MAX_SECRETS {
             self.full = true;
             return WITHHELD_FULL.to_owned();
@@ -300,8 +329,45 @@ impl Vault {
             },
         );
         self.by_value.insert(key, handle.clone());
-        self.known.add(&handle, value);
+        match &mut self.pending {
+            Some(pending) => pending.push(handle.clone()),
+            None => self.known.add(&handle, value),
+        }
         reference(&handle)
+    }
+
+    /// Runs one message's pass with at most [`MAX_NEW_PER_MESSAGE`] new
+    /// values. Within the limit, the new values are kept and looked for from
+    /// then on; past it, they are taken out again and `None` is returned, so
+    /// the message is withheld and the vault is as it was.
+    pub(crate) fn bounded(&mut self, pass: impl FnOnce(&mut Self) -> String) -> Option<String> {
+        if self.pending.is_some() {
+            return Some(pass(self));
+        }
+        self.pending = Some(Vec::new());
+        self.over = false;
+        let out = pass(self);
+        let added = self.pending.take().unwrap_or_default();
+        if std::mem::take(&mut self.over) {
+            for handle in added {
+                if let Some(secret) = self.by_handle.remove(&handle) {
+                    self.by_value.remove(&(secret.origin, secret.value));
+                }
+            }
+            return None;
+        }
+        for handle in added {
+            if let Some(value) = self.by_handle.get(&handle).map(|s| s.value.clone()) {
+                self.known.add(&handle, &value);
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether ahead-of-read learning may still add values.
+    #[must_use]
+    pub fn may_learn(&self) -> bool {
+        !self.full && self.by_handle.len() < LEARN_LIMIT
     }
 
     /// Hides every value this vault holds wherever it appears in `text`, as
@@ -309,6 +375,11 @@ impl Vault {
     /// reference for `origin` when it has one. An encoded copy gets a
     /// reference of its own, which fills in the encoded bytes. Fails closed.
     pub(crate) fn mask(&mut self, text: &str, origin: Option<&Origin>) -> String {
+        self.bounded(|v| v.mask_all(text, origin))
+            .unwrap_or_else(|| WITHHELD_LARGE.to_owned())
+    }
+
+    fn mask_all(&mut self, text: &str, origin: Option<&Origin>) -> String {
         if self.full {
             return WITHHELD_FULL.to_owned();
         }
@@ -454,6 +525,62 @@ mod tests {
             crate::redact_message("GET / HTTP/1.1\r\n\r\n", None, &mut v),
             WITHHELD_FULL
         );
+    }
+
+    #[test]
+    fn one_message_with_too_many_values_is_withheld_alone() {
+        let mut v = Vault::new();
+        let cookie = crate::redact_message(
+            "GET / HTTP/1.1\r\nCookie: sid=session-cookie-9911\r\n\r\n",
+            None,
+            &mut v,
+        );
+        assert!(!cookie.contains("session-cookie-9911"));
+        // The reviewer's case: 16,500 token fields in one response.
+        let mut body = String::from("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
+        for i in 0..16_500 {
+            body.push_str(&format!("{{\"token\":\"t{i:06}x\"}},"));
+        }
+        body.push_str("{}]");
+        for _ in 0..3 {
+            assert_eq!(crate::redact_message(&body, None, &mut v), WITHHELD_LARGE);
+            crate::learn_message(&body, None, &mut v);
+            // Nothing from it was kept, however often it is read.
+            assert_eq!(v.len(), 1);
+            assert!(!v.is_full());
+        }
+        // The rest still reads, with what was learned before still hidden.
+        let echo = crate::redact_message(
+            "HTTP/1.1 200 OK\r\n\r\necho session-cookie-9911",
+            None,
+            &mut v,
+        );
+        assert!(echo.contains("echo {{secret:"), "{echo}");
+        // Up to the limit, a message's values are kept.
+        let mut fits = String::from("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
+        for i in 0..MAX_NEW_PER_MESSAGE - 1 {
+            fits.push_str(&format!("{{\"token\":\"f{i:06}x\"}},"));
+        }
+        fits.push_str("{}]");
+        let shown = crate::redact_message(&fits, None, &mut v);
+        assert!(!shown.contains("f000001x") && shown.contains("{{secret:"));
+        assert_eq!(v.len(), MAX_NEW_PER_MESSAGE);
+        assert_eq!(
+            v.mask("again f000007x", None).matches("{{secret:").count(),
+            1
+        );
+        assert!(WITHHELD_LARGE.contains(&MAX_NEW_PER_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn learning_ahead_of_reads_stops_at_half_the_vault() {
+        let mut v = Vault::new();
+        for i in 0..LEARN_LIMIT {
+            v.hide(&format!("value-{i:06}"), None, Field::UrlPassword);
+        }
+        assert!(!v.may_learn());
+        // One exchange is four messages at most, so priming never fills the vault.
+        const { assert!(LEARN_LIMIT + 4 * MAX_NEW_PER_MESSAGE < MAX_SECRETS) };
     }
 
     #[test]
