@@ -16,10 +16,10 @@ use aegis_model::{
     ChatContext, ChatEntry, ChatRole, ChatView, CrawlReport, EnvVariable, EnvironmentView,
     Environments, ErrorCode, ExchangeAnnotation, ExchangeView, ExtractedVar, HeldDecision,
     HeldDetail, HeldDirection, HeldItem, Highlight, HistoryImportReport, HistoryPage, HistoryQuery,
-    HistoryRow, HistorySource, HostKind, ImportPreview, ImportedRequest, IntruderAttack,
-    IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource, MacroExtractor,
-    MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget, MatchTestResult, MessageView,
-    OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
+    HistoryRow, HistorySource, HostKind, HostedAgent, ImportPreview, ImportedRequest,
+    IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource,
+    MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget, MatchTestResult,
+    MessageView, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
     OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet, PayloadSource,
     Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
     RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanError,
@@ -35,7 +35,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 124], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 125], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -103,6 +103,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 124], ts_rs::ExportErr
         ("AiModelInput.ts", AiModelInput::export_to_string(&cfg)?),
         ("AiProviderKind.ts", AiProviderKind::export_to_string(&cfg)?),
         ("AiSettings.ts", AiSettings::export_to_string(&cfg)?),
+        ("HostedAgent.ts", HostedAgent::export_to_string(&cfg)?),
         ("ChatContext.ts", ChatContext::export_to_string(&cfg)?),
         ("ChatEntry.ts", ChatEntry::export_to_string(&cfg)?),
         ("ChatRole.ts", ChatRole::export_to_string(&cfg)?),

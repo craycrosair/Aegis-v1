@@ -20,6 +20,7 @@ aegis-model.workspace = true
 aegis-net.workspace = true
 aegis-proxy.workspace = true
 aegis-redact.workspace = true
+aegis-agenthost.workspace = true
 aegis-scope.workspace = true
 aegis-store.workspace = true
 base64 = "0.23"

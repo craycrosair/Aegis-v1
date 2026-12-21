@@ -64,7 +64,7 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | Steps in "Owner checks for F-05 and F-10" below | Fixed in the cloud, Kali pending |
 | F-11 shutdown, command line, logs | `main.rs` `version_and_help_are_answered_without_a_window`; `logging.rs` private log, previous run kept, cap, no symlink, second start does not move the live log; `aegis-net` `bad_certificates_are_rejected_and_nothing_is_sent` (typed `TlsFailure`, no library text shown); under Xvfb: window close, SIGTERM and Ctrl+Q each log an orderly shutdown and remove `agent.sock`; a second start logs "another Aegis is already running" and leaves the first's socket; no GLib, GDK or X11 errors on close (software rendering, no window manager) | `aegis-desktop --version` and `--help` print and exit; close, Ctrl+Q and logout leave no socket in `$XDG_RUNTIME_DIR/aegis`; `~/.local/state/aegis/logs/aegis.log` has the run; a bad certificate reads as a sentence | Fixed in cloud, Kali check pending (VMware SVGA, XFCE) |
 | F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `aelo.test.tsx` (`bc1543b`) | Owner proposes from Claude Code with the panel open | Fixed in the cloud, Kali pending |
-| F-13 Aelo chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
+| F-13 Aelo chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message`; agent host: `aegis-agenthost` tests, `aegis-core/tests/hosted.rs`, `aelo.test.tsx` | Owner chats with their model, then picks Claude Code (or agy) in Aelo's picker, approves one of its tool uses and presses Stop | Built in the cloud; independent review of the agent host queued; Kali pending |
 | F-15 dashboard count | `aegis-store` history page and its count read in one transaction (`history_cursors_survive_a_round_trip_through_the_ui` checks `total`); Dashboard takes rows and count from that one read (`Projects.test.tsx`), History shows the same total (`timing.test.ts`) | With traffic flowing, Dashboard and History show the same number | Fixed in cloud, Kali check pending |
 | B4 upstream proxy (ADR-0044) | `aegis-net` `tests/upstream.rs` (HTTP CONNECT, HTTPS and SOCKS5 fixtures on loopback: the checked address only, TLS to the target still verified, a rule never widens scope, own listener refused, clear-text password refused off this machine, scope change ends the tunnel, unresolvable names never handed on) and unit tests (typed answers, bounded parsing); `aegis-store` `tests/upstream.rs` (migration 17 and its down migration); `aegis-core` `repeater_goes_through_the_projects_upstream_proxy` (password from the keyring and absent from the project database, history records the upstream, a rule change applies to the next send); `UpstreamSection.test.tsx`; `test-guards.sh` route-building guard | With an SSH SOCKS port (`ssh -D 1080`) to a lab machine: add it under Settings > Upstream proxies with an "every host" rule, send from Repeater, and see "via <name>" in History's Flags | Built in the cloud (`fb988b5`, `c896725`, `74fea1f`); engine part passed independent review, settings and wiring under re-check; Kali pending |
 
@@ -134,6 +134,30 @@ column is filled from the owner's next hand test; until then the cloud gate is t
 | Collaborator DNS, HTTP and HTTPS callbacks tied to the payload | Passed, with F-05 | |
 | Ctrl+L, Ctrl+K, Ctrl+1 to Ctrl+9 | Passed | |
 | Claude Code over MCP: reads, masked headers, out-of-scope refusal, approve and reject, request sent, Repeater tab opened | Passed, with F-01 | |
+
+### Hosted agents: recordings the owner can add (ADR-0043)
+
+The conformance tests replay real session starts recorded from Gemini CLI 0.74.1 and Claude's ACP
+adapter 0.118.1. Antigravity (`agy`) and Codex (`codex-acp`) could not be installed where those were
+recorded, so Aelo's agent picker labels them **not yet verified with Aegis** until a recording
+exists. On a machine where the agent is installed (it need not be signed in):
+
+1. In the Aegis source folder, run the recorder with the agent's ACP command:
+   `scripts/record-acp.sh antigravity agy acp` (or `scripts/record-acp.sh codex-acp codex-acp`).
+   It starts the agent with an empty home folder, sends the same handshake Aegis sends, and
+   writes `crates/aegis-agenthost/tests/transcripts/<name>.jsonl`.
+2. Read the file. It must hold no path, name or token of yours; vendor model and command lists
+   are left out by the script.
+3. In `crates/aegis-agenthost/src/catalog.rs`, set that agent's `transcript` to the file's name,
+   and add a replay test beside `recorded_gemini_cli_needs_signing_in` in
+   `crates/aegis-agenthost/tests/conformance.rs`. The picker then drops the label.
+
+| Agent | Recording | Status |
+|---|---|---|
+| Claude Code (`claude-agent-acp`) | `transcripts/claude-agent-acp.jsonl` | Replayed; it starts in "auto" mode, which Aegis switches to asking first |
+| Gemini CLI (`gemini --acp`) | `transcripts/gemini-cli.jsonl` | Replayed; unsigned, it answers "sign in" |
+| Antigravity (`agy acp`) | none yet | Not yet verified with Aegis |
+| Codex (`codex-acp`) | none yet | Not yet verified with Aegis |
 
 ### Not tested in 0.11.0
 

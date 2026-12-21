@@ -20,4 +20,8 @@ revision: number,
 /**
  * Actions waiting for the operator.
  */
-pending: number, };
+pending: number, 
+/**
+ * The hosted agent running for this project, by name, if any.
+ */
+agent: string | null, };

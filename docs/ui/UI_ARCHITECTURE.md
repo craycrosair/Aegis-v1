@@ -195,6 +195,13 @@ edits or removes them in Settings, Aelo models. Keys are stored in the OS keyrin
 (Secret Service), never in files or the UI. Local is the default; cloud models
 are refused for a project until "Allow cloud models" is switched on for it.
 
+Agents (ADR-0043): the same picker lists the operator's own coding agents under
+"Your agents", each by its own name, with "not installed" (disabled) or "not yet
+verified with Aegis" where that applies. A picked agent answers in the panel,
+signed in with its own account, from its sandbox; its words are labelled with its
+name, its own tool use comes as an "Allow once" card, Cancel stops its turn and
+"Stop <agent>" ends it. Options shows what each agent needs to be installed.
+
 Actions: when Aelo proposes to send a request or add a scope rule, the panel shows
 an approval card with the exact request and its SHA-256 digest. Approval is bound
 to that digest; the scope gate still applies after approval, and a proposal for an

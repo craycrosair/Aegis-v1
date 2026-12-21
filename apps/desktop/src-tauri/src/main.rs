@@ -98,11 +98,37 @@ fn agent_bridge_status(channel: State<'_, AgentChannel>) -> BridgeStatus {
     }
 }
 
+/// The `aegis-mcp` bridge program, by absolute path: beside this program (a
+/// development build), or where the package installs it.
+fn aegis_mcp_program() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("aegis-mcp")));
+    beside
+        .into_iter()
+        .chain([std::path::PathBuf::from("/usr/bin/aegis-mcp")])
+        .find(|p| {
+            p.is_absolute()
+                && std::fs::metadata(p)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
 /// A failure here disables the agent channel only; the app stays usable.
 fn start_agent_channel(aegis: Aegis) -> AgentChannel {
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
     let started = agent_socket::bind(runtime_dir.as_deref()).and_then(|(listener, guard)| {
         let listener = tauri::async_runtime::block_on(async { agent_socket::register(listener) })?;
+        // Agents that Aelo hosts reach the project through this socket, by
+        // way of aegis-mcp started inside their sandbox (ADR-0043).
+        if let (Some(runtime_dir), Some(socket_dir), Some(mcp)) = (
+            runtime_dir.clone(),
+            aegis_ipc::socket_dir(runtime_dir.as_deref()),
+            aegis_mcp_program(),
+        ) {
+            aegis.set_agent_bridge(mcp, runtime_dir, socket_dir);
+        }
         let task = tauri::async_runtime::spawn(agent_socket::run(listener, aegis));
         Ok((guard, task))
     });
@@ -392,7 +418,9 @@ fn main() -> ExitCode {
             commands::ai_chat_get,
             commands::ai_chat_send,
             commands::ai_chat_clear,
+            commands::ai_chat_cancel,
             commands::ai_references_describe,
+            commands::ai_agent_stop,
             commands::ai_chat_watch,
             commands::ai_preview_exchange,
             commands::ai_action_decide,

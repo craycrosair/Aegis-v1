@@ -1,0 +1,22 @@
+[package]
+name = "aegis-agenthost"
+description = "Starts the operator's own coding agents (Claude Code, Antigravity, Gemini CLI, Codex) in a bubblewrap sandbox and speaks the Agent Client Protocol to them (ADR-0043)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustix = { workspace = true, features = ["pipe"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
