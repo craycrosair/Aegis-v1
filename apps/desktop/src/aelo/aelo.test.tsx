@@ -257,7 +257,7 @@ describe("AeloPanel", () => {
       ]),
     );
     const { container } = render(
-      <KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />,
+      <AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />,
     );
     await screen.findByRole("button", { name: "Approve and send" });
     const shown = container.textContent ?? "";

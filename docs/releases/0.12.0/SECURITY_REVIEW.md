@@ -62,12 +62,31 @@ delimiter of its place. A reference from text with no origin never resolves.
 | Binary bodies are withheld; folded and duplicate headers, `%`-encoded names | `message.rs` unit tests |
 | A hidden cookie is not hidden twice | `patterns.rs` `a_hidden_cookie_is_not_hidden_twice` |
 
+### Response to the independent review (21 Dec 2026)
+
+`docs/evidence/reviews/ADR-0042-redaction-review.md` found one High, two Medium, three
+Low and one Info. All seven are fixed, each with a test that fails on the code reviewed
+(checked against 3f05291 before the fix):
+
+| Finding | Fix | Test |
+|---|---|---|
+| R-1 High: a hidden value read back after it is moved to a plainly named place, or echoed | Hiding by value (ADR-0042 item 8): every value the vault holds, and its encoded forms, hidden wherever it appears; the vault learns the newest 500 exchanges first; `open_in_repeater` keeps references, filled only on the operator's Repeater send for the tab's origin | `aegis-core/tests/ai.rs` `a_hidden_value_moved_into_repeater_cannot_be_read_back` (the reviewer's B1), `an_echoed_secret_is_hidden_even_from_an_exchange_never_read`; `lib.rs` `known_values_are_hidden_wherever_they_appear`; `known.rs` unit tests |
+| R-2 Medium: missed names and formats | ADR-0042 item 9 | `aegis-redact/tests/corpus.rs` `no_shape_in_the_review_corpus_leaks`: the review's 74 shapes less the two documented limits; 16 leak before the fix, none after; unit tests in `keys.rs`, `json.rs`, `markup.rs`, `message.rs` |
+| R-3 Medium: hidden characters on the approval card | The card's title, request, filled fields, origins and outcome, and every chat entry, go through `visibleText` | `aelo.test.tsx` `shows direction and invisible characters in a card as visible escapes` |
+| R-4 Low: search limit before the visibility filter | The limit counts visible rows; up to 1,000 rows are read to fill it | `a_search_limit_does_not_confirm_a_hidden_value` (B2) |
+| R-5 Low: strings that skipped the last pass | Tool errors, agent error frames, action status and the approved-send report pass it | `errors_for_agents_hide_known_values` |
+| R-6 Low: the ten-card limit under two locks | Counted and queued under one lock | `the_card_limit_holds_under_concurrent_proposals` (a guard: the race was too narrow to fail reliably before) |
+| R-7 Info: forwarding headers and absolute-form targets | References refused there (ADR-0042 item 10) | `resolve.rs` `forbidden_places_are_refused` |
+
 ### Limits (also in ADR-0042)
 
-Pattern matching misses a secret with an ordinary name and no recognisable shape,
-secrets inside base64 or other encodings, and secrets in a body cut before the name that
-marks it. Equal values from one origin share a reference. Redaction lowers exposure;
-the approval and scope gates remain the controls.
+Pattern matching misses a secret with an ordinary name and no recognisable shape that
+has never been seen elsewhere, a pair inside an opaque encoding whose value has never
+been seen, a form name encoded twice, and secrets in a body cut before the name that
+marks it. Hiding by value skips values under 4 characters and covers the newest 500
+exchanges plus new ones. Search timing still depends on how many rows it drops. Equal
+values from one origin share a reference. Redaction lowers exposure; the approval and
+scope gates remain the controls.
 
 ## 3. Approval integrity
 

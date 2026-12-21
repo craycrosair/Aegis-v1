@@ -590,7 +590,9 @@ mod tests {
 
     #[test]
     fn yaml_and_graphql() {
-        let out = run("HTTP/1.1 200 OK\r\nContent-Type: text/yaml\r\n\r\ndb:\n  host: x\n  password: y-1\n");
+        let out = run(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/yaml\r\n\r\ndb:\n  host: x\n  password: y-1\n",
+        );
         assert!(!out.contains("y-1"), "{out}");
         let out = run(
             "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"query\":\"mutation { login(user:\\\"a\\\", password:\\\"y-2\\\") { ok } }\"}",

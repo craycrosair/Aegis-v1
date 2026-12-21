@@ -294,7 +294,8 @@ impl Known {
             let entry = &self.entries[i];
             !entry.owners.is_empty()
                 && (!entry.bounded
-                    || !word(text[..start].chars().next_back()) && !word(text[end..].chars().next()))
+                    || !word(text[..start].chars().next_back())
+                        && !word(text[end..].chars().next()))
         });
         found.sort_by(|a, b| a.0.cmp(&b.0).then((b.1 - b.0).cmp(&(a.1 - a.0))));
         let mut hits: Vec<Hit> = Vec::new();

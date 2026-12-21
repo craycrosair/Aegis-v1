@@ -36,7 +36,8 @@ use aegis_model::{
 };
 use aegis_net::{Egress, ServiceCall, ServiceMethod};
 use aegis_redact::{
-    Filled, Origin, Vault, redact_message, redact_text, redact_url, resolve_request,
+    Filled, Origin, REFERENCE_START, Vault, learn_message, redact_message, redact_text, redact_url,
+    resolve_request,
 };
 use aegis_scope::{AddressClass, Destination, Host, classify};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,11 @@ const MAX_BODY_CHARS: usize = 4_000;
 const MAX_TURNS: usize = 60;
 const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Exchanges whose secrets go into a project's vault before an agent reads
+/// anything, newest first, so their values are hidden wherever they turn up.
+const LEARN_EXCHANGES: usize = 500;
+/// Rows a history search reads to fill one page of visible matches.
+const SEARCH_SCAN: u32 = 1_000;
 /// Actions that may wait for the operator at once, per project.
 pub const MAX_PENDING_ACTIONS: usize = 10;
 /// How long an action can be approved after it was proposed.
@@ -143,6 +149,8 @@ struct Chat {
     /// Real values behind the references the models and agents saw.
     /// Kept across a clear, because an agent may still hold references.
     vault: Vault,
+    /// The newest exchange whose secrets are in the vault.
+    learned: i64,
     /// Told to Aelo with the operator's next message.
     notes: Vec<String>,
 }
@@ -257,6 +265,12 @@ impl AiState {
         f(chats.entry(project.clone()).or_default())
     }
 
+    /// Changes a chat's bookkeeping, which the window does not show.
+    fn read_chat_mut<T>(&self, project: &ProjectId, f: impl FnOnce(&mut Chat) -> T) -> T {
+        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
+        f(chats.entry(project.clone()).or_default())
+    }
+
     /// The project's vault. Hiding a value is not a change the window shows.
     fn with_vault<T>(&self, project: &ProjectId, f: impl FnOnce(&mut Vault) -> T) -> T {
         let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
@@ -344,6 +358,23 @@ fn body_start(text: &str) -> Option<usize> {
 }
 
 /// A message with only its body cut to `max` characters.
+/// A stored message as one text: its head, the blank line, and its body
+/// (decoded where it has a content coding; empty when it is not text).
+fn message_of(head: &str, body: Option<&BodyView>) -> String {
+    let text = match body {
+        Some(b) if !b.binary => b.decoded.clone().unwrap_or_else(|| b.raw.clone()),
+        _ => String::new(),
+    };
+    let gap = if head.ends_with("\r\n\r\n") || head.ends_with("\n\n") {
+        ""
+    } else if head.ends_with('\n') {
+        "\r\n"
+    } else {
+        "\r\n\r\n"
+    };
+    format!("{head}{gap}{text}")
+}
+
 fn clip_body(text: &str, max: usize) -> String {
     match body_start(text) {
         Some(at) => format!("{}{}", &text[..at], clip(&text[at..], max)),
@@ -486,8 +517,15 @@ impl Tools {
     /// The last pass over every answer: token shapes and secret pairs, in
     /// case a tool let one through. Fails closed.
     fn shown(&self, text: &str) -> String {
+        self.aegis.ai_learn(&self.project);
         self.vault(|v| redact_text(text, None, v))
             .unwrap_or_else(|_| aegis_redact::WITHHELD_UNAVAILABLE.to_owned())
+    }
+
+    /// An error for a model or agent, through the same last pass: a send
+    /// error can quote part of the request it failed on.
+    fn shown_error(&self, e: aegis_model::AegisError) -> aegis_model::AegisError {
+        error(e.code, self.shown(&e.message))
     }
 
     fn note(&self, text: String) {
@@ -589,17 +627,32 @@ impl Tools {
             annotated: None,
             source: None,
         };
-        let page = self.aegis.history(
-            &self.project,
-            query,
-            None,
-            u32::try_from(limit).unwrap_or(25),
-        )?;
         let terms = text.as_deref().map(query_terms).unwrap_or_default();
         let wanted_url = url_contains.map(|u| u.to_lowercase());
         let mut out = String::from("id | method | url | status | type | response bytes\n");
         let mut shown = 0;
-        for r in page.rows {
+        // The limit counts rows the agent may see. Rows that match only on a
+        // hidden value are dropped first, then the page is filled from older
+        // rows, so the page's size says nothing about hidden values (review
+        // R-4). A fixed number of rows is read whatever the outcome.
+        let mut rows = Vec::new();
+        let mut cursor = None;
+        let mut scanned = 0_u32;
+        while scanned < SEARCH_SCAN {
+            let page = self
+                .aegis
+                .history(&self.project, query.clone(), cursor, 100)?;
+            scanned += u32::try_from(page.rows.len()).unwrap_or(u32::MAX).max(1);
+            rows.extend(page.rows);
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        for r in rows {
+            if shown >= limit {
+                break;
+            }
             let origin = origin_of(r.scheme, &r.host, r.port);
             let path = self.vault(|v| redact_url(&r.path, origin.as_ref(), v))?;
             // Filters are judged on what the agent may read, not on hidden values.
@@ -652,22 +705,11 @@ impl Tools {
         origin: Option<&Origin>,
         body_chars: usize,
     ) -> Result<String> {
-        let (text, note) = match body {
-            None => (String::new(), None),
-            Some(b) if b.binary => (
-                String::new(),
-                Some(format!("[binary body, {} bytes, not shown]", b.size)),
-            ),
-            Some(b) => (b.decoded.clone().unwrap_or_else(|| b.raw.clone()), None),
-        };
-        let gap = if head.ends_with("\r\n\r\n") || head.ends_with("\n\n") {
-            ""
-        } else if head.ends_with('\n') {
-            "\r\n"
-        } else {
-            "\r\n\r\n"
-        };
-        let redacted = self.vault(|v| redact_message(&format!("{head}{gap}{text}"), origin, v))?;
+        let note = body
+            .filter(|b| b.binary)
+            .map(|b| format!("[binary body, {} bytes, not shown]", b.size));
+        let message = message_of(head, body);
+        let redacted = self.vault(|v| redact_message(&message, origin, v))?;
         let mut out = clip_body(&redacted, body_chars);
         if let Some(note) = note {
             out.push_str(&note);
@@ -800,14 +842,6 @@ impl Tools {
     ) -> Result<u32> {
         let state = self.state()?;
         let scope_revision = self.aegis.ai_sweep(&self.project)?;
-        if state.read_chat(&self.project, Chat::pending) >= MAX_PENDING_ACTIONS {
-            return Err(error(
-                ErrorCode::LimitExceeded,
-                format!(
-                    "{MAX_PENDING_ACTIONS} actions already wait for the operator; wait for a decision before proposing more"
-                ),
-            ));
-        }
         let id = state.id();
         let expires_at =
             now_ms().saturating_add(i64::try_from(ACTION_LIFETIME.as_millis()).unwrap_or(0));
@@ -843,16 +877,28 @@ impl Tools {
             AiAuthor::Aelo => ChatRole::Aelo,
             AiAuthor::Agent => ChatRole::Agent,
         };
+        // Counted and queued under one lock, so agents proposing at the same
+        // moment cannot queue more than the limit between them (review R-6).
+        let entry = state.id();
         state.with_chat(&self.project, |chat| {
+            if chat.pending() >= MAX_PENDING_ACTIONS {
+                return Err(error(
+                    ErrorCode::LimitExceeded,
+                    format!(
+                        "{MAX_PENDING_ACTIONS} actions already wait for the operator; wait for a decision before proposing more"
+                    ),
+                ));
+            }
             chat.plans.insert(id, plan);
             chat.entries.push(ChatEntry {
-                id: state.id(),
+                id: entry,
                 role,
                 text: note,
                 at: now_ms(),
                 action: Some(action),
             });
-        });
+            Ok(())
+        })?;
         self.aegis.audit(
             match self.author {
                 AiAuthor::Aelo => crate::AuditActor::Operator,
@@ -900,7 +946,14 @@ impl Tools {
             }
             "list_repeater_tabs" => self.repeater_list(),
             "open_in_repeater" => {
-                let tab = self.proposed(&arguments, "Aelo: ")?.tab;
+                // The tab keeps the references as the model wrote them. They
+                // are filled in only when the operator sends it, so nothing
+                // hidden can be read back from Repeater (review R-1).
+                let proposed = self.proposed(&arguments, "Aelo: ")?;
+                let tab = RepeaterTabView {
+                    request: proposed.shown,
+                    ..proposed.tab
+                };
                 let aegis = self.aegis.clone();
                 let project = self.project.clone();
                 let saved = crate::live::blocking(move || {
@@ -1055,7 +1108,7 @@ impl Toolbox for Tools {
             },
             ToolSpec {
                 name: "open_in_repeater",
-                description: "Saves a request as a new Repeater tab for the operator. Sends nothing.",
+                description: "Saves a request as a new Repeater tab for the operator. Sends nothing. References stay as you wrote them; Aegis fills them in only when the operator sends the tab.",
                 parameters: json!({"type": "object", "properties": {"target": target, "request": request, "http2": {"type": "boolean"}}, "required": ["target", "request"]}),
             },
             ToolSpec {
@@ -1079,7 +1132,7 @@ impl Toolbox for Tools {
         Box::pin(async move {
             match self.run_tool(name, arguments).await {
                 Ok(text) => clip(&self.shown(&text), MAX_TOOL_CHARS),
-                Err(e) => format!("Error: {}", e.message),
+                Err(e) => format!("Error: {}", self.shown(&e.message)),
             }
         })
     }
@@ -1353,6 +1406,92 @@ impl Aegis {
 
     // ---- Chat -----------------------------------------------------------------
 
+    /// Puts the secrets of the project's newest exchanges into its vault, so
+    /// that their values are hidden wherever they turn up in what a model or
+    /// agent reads, even in an exchange read before the one they came from
+    /// (review R-1). Reads up to [`LEARN_EXCHANGES`] exchanges the first
+    /// time, then only those captured since. Best effort: a failure leaves the
+    /// redaction by place and shape, which runs anyway.
+    pub(crate) fn ai_learn(&self, project: &ProjectId) {
+        let Ok(state) = self.ai() else { return };
+        let since = state.read_chat(project, |chat| chat.learned);
+        let mut rows = Vec::new();
+        let mut cursor = None;
+        'pages: while rows.len() < LEARN_EXCHANGES {
+            let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) else {
+                return;
+            };
+            let mut fresh = false;
+            for row in page.rows {
+                if row.id > since {
+                    fresh = true;
+                    rows.push(row);
+                    if rows.len() >= LEARN_EXCHANGES {
+                        break 'pages;
+                    }
+                }
+            }
+            match page.next {
+                Some(next) if fresh => cursor = Some(next),
+                _ => break,
+            }
+        }
+        let Some(newest) = rows.iter().map(|r| r.id).max() else {
+            return;
+        };
+        for row in rows.iter().rev() {
+            let Ok(view) = self.exchange(project, row.id) else {
+                continue;
+            };
+            let origin = origin_of(row.scheme, &row.host, row.port);
+            let mut messages = vec![message_of(&view.request.head, view.request.body.as_ref())];
+            if let Some(r) = &view.response {
+                messages.push(message_of(&r.head, r.body.as_ref()));
+            }
+            messages.extend(view.original_request);
+            messages.extend(view.original_response);
+            state.with_vault(project, |v| {
+                for m in &messages {
+                    learn_message(m, origin.as_ref(), v);
+                }
+            });
+        }
+        state.read_chat_mut(project, |chat| chat.learned = chat.learned.max(newest));
+    }
+
+    /// Fills the references in a request the operator sends from Repeater,
+    /// for the tab's own origin only. An agent can put references in a tab
+    /// but never read the values back: they are filled in only here, on the
+    /// operator's send (review R-1).
+    pub(crate) fn ai_fill_references(
+        &self,
+        project: &ProjectId,
+        scheme: Scheme,
+        host: &str,
+        port: u16,
+        request: &str,
+    ) -> Result<String> {
+        if !request.contains(REFERENCE_START) {
+            return Ok(request.to_owned());
+        }
+        let origin = origin_of(scheme, host, port).ok_or_else(|| {
+            error(
+                ErrorCode::InvalidInput,
+                "the request holds a hidden value, and its host is not one Aegis can match it to",
+            )
+        })?;
+        let (filled, _) = self
+            .ai()?
+            .with_vault(project, |v| resolve_request(request, &origin, v))
+            .map_err(|e| {
+                error(
+                    ErrorCode::InvalidInput,
+                    format!("Aegis cannot fill in a hidden value in this request: {e}"),
+                )
+            })?;
+        Ok(filled)
+    }
+
     /// Expires pending actions that were not decided in time, or whose scope
     /// changed since they were proposed. Returns the current scope revision.
     pub(crate) fn ai_sweep(&self, project: &ProjectId) -> Result<i64> {
@@ -1548,6 +1687,7 @@ impl Aegis {
     }
 
     fn context_text(&self, project: &ProjectId, context: &ChatContext) -> String {
+        self.ai_learn(project);
         let tools = Tools {
             aegis: self.clone(),
             project: project.clone(),
@@ -1631,6 +1771,7 @@ impl Aegis {
             Ok(key) => key,
             Err(e) => return Ok(notice(e.message)),
         };
+        self.ai_learn(project);
         let (turns, generation) = {
             let result = state.with_chat(project, |chat| {
                 if chat.busy {
@@ -1845,6 +1986,7 @@ impl Aegis {
                                 "HTTP {} in {} ms, {} bytes",
                                 response.status, result.duration_ms, response.body_size
                             );
+                            self.ai_learn(project);
                             let shown = state.with_vault(project, |v| {
                                 redact_message(&response.text, origin.as_ref(), v)
                             });
@@ -1919,6 +2061,11 @@ impl Aegis {
                 crate::AuditOutcome::Failed
             },
         );
+        // What goes back to the model or agent passes the last pass too: a
+        // send error can quote part of the request (review R-5). The card
+        // keeps the outcome as the engine wrote it, for the operator.
+        self.ai_learn(project);
+        let report = state.with_vault(project, |v| redact_text(&report, None, v));
         let idle = state.with_chat(project, |chat| {
             if let Some(action) = chat.action_mut(action_id) {
                 action.state = result_state;
@@ -2045,7 +2192,10 @@ impl Aegis {
 
     async fn agent_tool(&self, action: &str, tool: &str, arguments: Value) -> Result<String> {
         let tools = self.agent_tools(action)?;
-        let text = tools.run_tool(tool, arguments).await?;
+        let text = tools
+            .run_tool(tool, arguments)
+            .await
+            .map_err(|e| tools.shown_error(e))?;
         Ok(clip(&tools.shown(&text), MAX_AGENT_CHARS))
     }
 
@@ -2091,18 +2241,20 @@ impl Aegis {
     ) -> Result<String> {
         let tools = self.agent_tools("agent_propose_request")?;
         let arguments = json!({ "target": target, "request": request, "http2": http2 });
-        let proposed = tools.proposed(&arguments, "Agent: ")?;
+        let proposed = tools
+            .proposed(&arguments, "Agent: ")
+            .map_err(|e| tools.shown_error(e))?;
         let tab = &proposed.tab;
         let url = format!("{}://{}:{}", scheme_name(tab.scheme), tab.host, tab.port);
         let verdict = self.check_scope(&tools.project, &url)?;
         if !verdict.allowed {
-            return Err(error(
+            return Err(tools.shown_error(error(
                 ErrorCode::OutOfScope,
                 format!(
                     "{url} is not in the shared project's scope: {}",
                     verdict.reason
                 ),
-            ));
+            )));
         }
         let first = proposed.shown.lines().next().unwrap_or_default().to_owned();
         let note = format!(
@@ -2110,16 +2262,18 @@ impl Aegis {
             why.map(|w| format!(" Its reason, in its own words: {}", clip(&w, 300)))
                 .unwrap_or_default()
         );
-        let id = tools.propose(
-            AiActionKind::SendRequest,
-            format!("Agent request: {first}  →  {url}"),
-            proposed.shown.clone(),
-            note,
-            Plan::Send {
-                tab: proposed.tab.clone(),
-            },
-            &proposed.filled,
-        )?;
+        let id = tools
+            .propose(
+                AiActionKind::SendRequest,
+                format!("Agent request: {first}  →  {url}"),
+                proposed.shown.clone(),
+                note,
+                Plan::Send {
+                    tab: proposed.tab.clone(),
+                },
+                &proposed.filled,
+            )
+            .map_err(|e| tools.shown_error(e))?;
         Ok(format!(
             "Action {id} is waiting for the operator in the Aegis window. Check it with \
              aegis_action_status. Nothing has been sent."
@@ -2156,7 +2310,7 @@ impl Aegis {
                 " Recorded as exchange {exchange}; read it with aegis_get_exchange."
             );
         }
-        Ok(out)
+        Ok(tools.shown(&out))
     }
 }
 

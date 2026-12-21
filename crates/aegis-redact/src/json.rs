@@ -289,9 +289,8 @@ fn redact_at(
                     // `"name": "password"`: the sibling `value` is the secret.
                     *named = true;
                     out.push_str(&text[i..end]);
-                } else if let Some(inner) = nested
-                    .then(|| nested_string(raw, origin, vault))
-                    .flatten()
+                } else if let Some(inner) =
+                    nested.then(|| nested_string(raw, origin, vault)).flatten()
                 {
                     out.push('"');
                     out.push_str(&inner);
@@ -375,8 +374,9 @@ mod tests {
 
     #[test]
     fn documents_inside_string_values_are_redacted_once() {
-        let out = run(r#"{"data":"{\"password\":\"n-1\",\"a\":1}","body":"user=a&pw=n-2","x":"plain"}"#)
-            .unwrap();
+        let out =
+            run(r#"{"data":"{\"password\":\"n-1\",\"a\":1}","body":"user=a&pw=n-2","x":"plain"}"#)
+                .unwrap();
         for s in ["n-1", "n-2"] {
             assert!(!out.contains(s), "{out}");
         }
@@ -386,7 +386,8 @@ mod tests {
 
     #[test]
     fn name_value_lists_hide_the_named_value() {
-        let out = run(r#"[{"name":"user","value":"bob"},{"name":"password","value":"n-3"}]"#).unwrap();
+        let out =
+            run(r#"[{"name":"user","value":"bob"},{"name":"password","value":"n-3"}]"#).unwrap();
         assert!(out.contains(r#""value":"bob""#), "{out}");
         assert!(!out.contains("n-3"), "{out}");
     }

@@ -318,7 +318,10 @@ impl Vault {
             let owner = hit
                 .owners
                 .iter()
-                .find(|o| self.get(&o.handle).is_some_and(|s| s.origin.as_ref() == origin))
+                .find(|o| {
+                    self.get(&o.handle)
+                        .is_some_and(|s| s.origin.as_ref() == origin)
+                })
                 .or_else(|| hit.owners.first());
             let Some(owner) = owner else { continue };
             let Some(secret) = self.get(&owner.handle).cloned() else {
@@ -442,7 +445,10 @@ mod tests {
         // Encoded copies get references of their own.
         let r2 = v.hide("two words/here", Some(&o), Field::Json("note".into()));
         let out = v.mask("q=two+words%2Fhere b=cmVhbC1zZXNzaW9uLTE=", Some(&o));
-        assert!(!out.contains("words") && !out.contains("cmVhbC1zZXNzaW9uLTE"), "{out}");
+        assert!(
+            !out.contains("words") && !out.contains("cmVhbC1zZXNzaW9uLTE"),
+            "{out}"
+        );
         assert!(out.ends_with("}}="), "{out}");
         assert_ne!(r2, r);
         assert_eq!(reference_spans(&out).len(), 2, "{out}");

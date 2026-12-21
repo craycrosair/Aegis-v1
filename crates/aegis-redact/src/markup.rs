@@ -117,7 +117,11 @@ pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> 
                 return whole.to_owned();
             }
             let at = body.start() - caps.get(0).map_or(0, |m| m.start());
-            let hidden = vault.hide(body.as_str(), origin, Field::Markup(name.as_str().to_owned()));
+            let hidden = vault.hide(
+                body.as_str(),
+                origin,
+                Field::Markup(name.as_str().to_owned()),
+            );
             format!("{}{}{}", &whole[..at], hidden, &whole[at + body.len()..])
         })
         .into_owned();

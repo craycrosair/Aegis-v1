@@ -169,8 +169,7 @@ fn pairs(text: &str, pair: &Regex, origin: Option<&Origin>, vault: &mut Vault) -
         let Some(caps) = pair.captures_at(text, at) else {
             break;
         };
-        let (Some(whole), Some(name), Some(value)) = (caps.get(0), caps.get(2), caps.get(5))
-        else {
+        let (Some(whole), Some(name), Some(value)) = (caps.get(0), caps.get(2), caps.get(5)) else {
             break;
         };
         // Always move forward: to the end of a hidden value, or to the start
