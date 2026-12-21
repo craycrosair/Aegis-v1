@@ -15,6 +15,7 @@ import type { OobSettingsInput } from "./bindings/OobSettingsInput";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
+import type { ActiveScanProgress } from "./bindings/ActiveScanProgress";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -368,6 +369,14 @@ export function scanActive(
  */
 export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
+}
+
+/**
+ * How far this project's running active scan has got, counted by the engine,
+ * or null when none is running.
+ */
+export function scanProgress(id: ProjectId): Promise<ActiveScanProgress | null> {
+  return invoke<ActiveScanProgress | null>("scan_progress", { id });
 }
 
 /**

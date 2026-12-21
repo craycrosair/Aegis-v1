@@ -64,6 +64,18 @@ says so.
   `migrations/down/project_0016.sql` goes back to 15, checked byte for byte against schema 15). The Burp issues export leaves dismissed
   issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
   with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator)
+- A running active scan shows its progress: which request of how many, probes sent, answered,
+  refused and failed, and findings so far, all counted by the engine; no time estimate. The window
+  asks twice a second while a scan runs. (Scanner and Collaborator)
+- Passive checks: a password in the URL; a private IP address in a response header or in page
+  text outside code and examples; an authenticated response that may be cached; stylesheets
+  loaded over HTTP on an HTTPS page. A directory listing no longer counts twice. (Scanner and
+  Collaborator)
+- Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
+  last scan", and the scan log says which answers did not count; chunked request bodies offer no
+  insertion points; multipart uploads named with `filename*` are left alone and quoted field names
+  holding `;` are read whole; XML namespace declarations are not insertion points. (Scanner and
+  Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
