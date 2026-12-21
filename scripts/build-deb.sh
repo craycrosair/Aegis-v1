@@ -36,6 +36,11 @@ shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$repo/target/release/aegis-desktop" 
 if [[ -f packaging/debian/changelog ]]; then
   gzip -9nc packaging/debian/changelog > target/release/changelog.gz
 fi
+# One manual page for each shipped program (lintian: no-manual-page).
+mkdir -p target/release/man
+for page in packaging/man/*.1; do
+  gzip -9nc "$page" > "target/release/man/$(basename "$page").gz"
+done
 
 python3 -I - "$shlibs" "$work/overlay.json" <<'PY'
 import json, os, sys
@@ -65,6 +70,9 @@ overlay = {"bundle": {"linux": {"deb": {
 if os.path.exists("target/release/changelog.gz"):
     overlay["bundle"]["linux"]["deb"]["files"][
         "/usr/share/doc/aegis/changelog.gz"] = "../../../target/release/changelog.gz"
+for page in sorted(os.listdir("target/release/man")):
+    overlay["bundle"]["linux"]["deb"]["files"][
+        f"/usr/share/man/man1/{page}"] = f"../../../target/release/man/{page}"
 with open(out, "w") as f:
     json.dump(overlay, f, indent=2)
 print("Depends:", ", ".join(depends))
