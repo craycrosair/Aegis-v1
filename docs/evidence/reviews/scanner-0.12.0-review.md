@@ -203,3 +203,19 @@ and step down from `PROJECT_SCHEMA_VERSION` one schema at a time, so they keep w
 schemas are added. A side benefit for M-1 in `misc-0.12.0-review.md`: the step-down
 panics if any `down/project_NNNN.sql` between the target and the current schema is
 missing, so a numbering gap fails the suite. `aegis-store`: 92 passed here.
+
+## Follow-up: `02f4277` (where a host scan starts)
+
+Reviewed 21 Dec 2026, read-only. **Releasable.** UI only: no file under `crates/` changed
+between `c9b4afc` and `02f4277`, so the crawl, its scope gate on every request and the
+active phase are exactly as reviewed above.
+
+- `crawlStart` picks `/` when the site map has `/` in scope, otherwise the in-scope
+  endpoint nearest the root (fewest path segments, then shortest, GET first). No in-scope
+  endpoint under the host means no button. The Scanner shows and crawls from that start.
+  Links out of the admitted folder are refused by the scope gate as before.
+- Tests run here: `ScannerView.test.tsx` and `tools.test.tsx`, 99, pass.
+- Info: the scheme and port still come from the host's first endpoint, not from the
+  endpoint chosen as the start. On a host seen on both http and https with only one in
+  scope, the crawl can start on the other and be refused. Taking them from the chosen
+  start entry would fix it.

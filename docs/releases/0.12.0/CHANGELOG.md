@@ -103,8 +103,8 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   settings. After a failed poll it waits longer before the next, doubling up to five minutes; a
   poll that works goes back to every 10 seconds. A poll that brings callbacks makes the Scanner read
   its findings again, so a late callback shows as a finding without a rescan. The status bar shows
-  the last poll time and whether the last poll failed. **Under independent review, not releasable
-  yet.** (Scanner and Collaborator)
+  the last poll time and whether the last poll failed. The review passed: **releasable**
+  (`b1df85c`). (Scanner and Collaborator)
 - Scan this host: select an in-scope host at the top of the Target site map and choose Scan this
   host. The Scanner crawls from the host's root (or, when the scope admits only part of the host,
   from the in-scope page nearest the root that the site map knows), following links on that host only with the scope
@@ -206,6 +206,9 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   will fill. The re-check passed: **releasable**. One Low remains (a full vault stays full after a
   restart), since fixed: one message adds at most 512 values and a larger one is withheld on its
   own (`b0729db`, re-checked). (`69d5428`, `5b0cfd1`, `92eeebf`)
+- The first read for Aelo after a project opens waits while older traffic is learned, also when
+  several reads arrive at once, so none goes out before its values are known to be hidden
+  (`8240dd8`, re-checked). (Trust and Aelo)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)
@@ -239,8 +242,8 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   (`fb988b5`, `1914f8f`), settings with passwords in the keyring, history and wiring
   (`c896725`, `74fea1f`), and the per-host rate now holds for every request any tool sends
   (`ffd5c1d`). The review passed with two Lows: **releasable**. Separately, importing a project
-  archive applies its upstreams, scope and match rules at once (A-1, Medium), so **archive import
-  is not releasable** until that is fixed. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
+  archive applies its upstreams, scope and match rules at once (A-1, Medium); that is fixed in `c316982`
+  (migration `project_0019`) and re-checked, so archive import is releasable.
   (`a0a2e31`, `18a0985`)
 
 - Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.
