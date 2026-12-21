@@ -276,3 +276,25 @@ follow-up I recommend instead: keep learning in the background after the first a
 newest first, through the rest of the history until the 8,192-value budget is used,
 off the path of any answer, and say in the ADR when it has finished. That closes most of
 the gap without slowing anything the operator waits for.
+
+## Re-check of the N-6 follow-up: background learning (`3b6ad28` on `claude/project-thread-kacl8s`)
+
+Reviewed 21 Dec 2026, read-only. **Does what was recommended; releasable.**
+
+- After the first priming (newest 500 exchanges), when there were more, one blocking task
+  walks the rest of the history newest first, 100 rows a page, learning only exchanges
+  older than the oldest primed one, and stops when `may_learn()` says the vault is at its
+  learning limit (8,192). It starts once per project per run (`learning_older`), off the
+  path of any answer, and ends quietly if the project is closed or the history cannot be
+  read.
+- `learn_exchange` is the same code the priming uses, so each message keeps the
+  512-new-values cap from `b0729db`.
+- The 602-exchange cookie case passed here (`older_history_is_learned_in_the_background`;
+  all 21 `aegis-core` `ai` tests pass). Instrumented once (scratch, not committed): the
+  **first** agent read of the newest exchange, 100 ms after sharing, still showed the old
+  cookie; the next read, 200 ms after sharing, showed `{{secret:…}}`. So the old secret is
+  exposed only to reads made before the background pass reaches it, and that window grows
+  with the size of the history. This is the trade-off accepted in the N-6 re-check.
+- Info: to close even that window, the first agent read of a project could wait for the
+  background pass (with a short bound) or Aegis could say in the Agents screen that older
+  history is still being learned. Not needed for 0.12.0.

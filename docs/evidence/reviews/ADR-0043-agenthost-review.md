@@ -275,3 +275,52 @@ Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `4143d
 `bubblewrap` and `passt` installed: 730 passed, 0 failed. `cargo clippy -D warnings` on
 `aegis-agenthost` and `aegis-core`: clean. `check-boundaries.py`: passed (17 crates). My
 probe was a scratch test (not committed).
+
+## Re-check of V-1 (`7c346e2` on `claude/project-thread-kacl8s`, tip `790e4d4`)
+
+Reviewed 21 Dec 2026, read-only. **V-1 is fixed for Claude Code; a narrower form stays
+for Codex and Gemini CLI (W-1, Low).** Agent hosting stays releasable.
+
+What changed, checked in the code and in the real sandbox (bubblewrap 0.9.0, pasta):
+
+- No real file under home is bound read-write any more. Each sign-in file is copied
+  (regular files of at most 1 MiB, never through a link) into the session folder, 0600,
+  and the agent signs in from that copy. The crate's real-sandbox test passed here: the
+  agent wrote to its sign-in file inside, and the operator's
+  `.claude/.credentials.json` stayed `{}`; `stop()` reported one plain notice. All
+  `aegis-agenthost` tests pass (20 + 13 + 1).
+- At session end `SignIn::finish` writes the copy back only if the real file is unchanged
+  since the start and the copy names the same account, by a new 0600 file created with
+  `O_EXCL` and renamed over the real one. Claude Code's file names no account, so it is
+  never written back. A changed real file wins. A symlinked real file is never copied in.
+- If the agent swaps its copy for a link between the check and the read, Aegis reads some
+  other file as the copy, but it only ever writes bytes that parse as the same account,
+  which the agent could have written itself. No new reach.
+
+### W-1 (Low): the account check does not cover the tokens that are used
+
+`account()` compares, for Codex, `tokens.account_id`, the `sub` and `email` claims of
+`tokens.id_token` (read without checking the signature) and `OPENAI_API_KEY`; for
+Google, the `id_token` claims and `refresh_token`. It does not compare the tokens the CLI
+actually sends. Scratch test (not committed), calling `SignIn::finish` directly:
+
+- **Codex:** original `account_id` and `id_token` kept, `access_token` and
+  `refresh_token` replaced with another account's: **written back with no notice**. The
+  operator's next `codex` in a terminal then runs on the substituted tokens, and its next
+  refresh makes the file another account's for good. This is V-1 unchanged for Codex.
+- **Gemini CLI:** same `refresh_token` and `id_token`, `access_token` replaced and
+  `expiry_date` pushed far ahead: **written back with no notice**. The substituted access
+  token is used until it is refused; the refresh token is still the operator's, so this
+  window is bounded by that token's own life.
+
+Fix: there is little to gain from writing back at all. Google keeps its refresh token, so
+the operator's own file keeps working without the copy. For Codex, either never write back
+(as for Claude Code, at the cost of signing in again if its refresh token rotates), or
+also require the same `refresh_token` and the same account claims inside `access_token`.
+I suggest "never write back" for all three in 0.12.0, which removes the comparison code
+too. Severity stays Low: it needs a prompt-injected agent, Codex and Gemini are marked
+"not yet verified with Aegis", and nothing runs from the file.
+
+Info: because Claude Code's refreshed sign-in is always dropped, an operator whose
+refresh token was rotated inside the session will be asked to sign in again in a
+terminal; the notice says so.
