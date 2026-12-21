@@ -46,11 +46,11 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-01 redaction | `aegis-redact` tests; `aegis-core` `request_bodies_and_response_secrets_never_reach_the_agent` (`bc1543b`) | Owner repeats the MCP read of `pass=password123` | Fixed in the cloud; independent review and Kali pending |
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
-| F-04 resize | | | Open |
+| F-04 resize | `renderer.rs` tests (`76085af`); `design/layout.test.ts` (`936cf71`, `c4917b7`); real window under Xvfb at the six sizes (`UI_UX_REVIEW.md`) | Owner narrows to about 1024x600 and widens again on the VMware machine | Not reproduced in the cloud. DMA-BUF renderer off on VMware and VirtualBox; stale `@media` after a resize found and removed. Kali pending |
 | F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent check passed (`ADR-0038-collaborator-port-check.md`), its two residuals fixed (ADR-0038 fifth amendment, `2538ede`), reviewer's quick check of those pending; Kali pending |
 | F-06 scope wording | `Scope.test.tsx` (`bc1543b`) | Owner reads the start screen | Fixed in the cloud, Kali pending |
-| F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
-| F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
+| F-07 History path | `columnLayout.test.tsx` (`c563530`); Path seen at all six sizes in a real window (`UI_UX_REVIEW.md`) | Owner opens History at 1100x720 | Fixed in the cloud, Kali pending |
+| F-08 payload editors | `MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Intruder and Sequencer seen in a real window | Owner types payloads with Enter and a multi-line Positions request | Fixed in the cloud, Kali pending |
 | F-09 hold time | | | Open |
 | F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | | Fixed in the cloud, Kali pending |
 | F-11 shutdown, command line, logs | | | Open |
