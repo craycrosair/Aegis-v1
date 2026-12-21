@@ -776,6 +776,8 @@ pub enum ScanPointKind {
     Json,
     /// A segment of the URL path, by position.
     PathSegment,
+    /// Element text or an attribute value inside an XML body, by path.
+    Xml,
 }
 
 /// The input or response part an issue is tied to, such as parameter `q` or
@@ -794,10 +796,12 @@ pub struct ScanPoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct ScanInsertionPoints {
-    /// Query-string and form-body parameter values.
+    /// Query-string, form-body and multipart form-field values.
     pub params: bool,
-    /// String values inside a JSON request body.
+    /// String and number values inside a JSON request body.
     pub json: bool,
+    /// Element text and attribute values inside an XML request body.
+    pub xml: bool,
     /// Cookie values in the `Cookie` header.
     pub cookies: bool,
     /// Request header values, other than `Host`, `Cookie` and the headers
@@ -808,18 +812,34 @@ pub struct ScanInsertionPoints {
 }
 
 impl Default for ScanInsertionPoints {
-    /// Parameters and JSON values, as before 0.12.0 offered: the inputs an
+    /// Parameters and values in JSON and XML bodies: the inputs an
     /// application most often reads. Headers, cookies and path segments are
     /// chosen per scan.
     fn default() -> Self {
         Self {
             params: true,
             json: true,
+            xml: true,
             cookies: false,
             headers: false,
             path_segments: false,
         }
     }
+}
+
+/// How much an active scan sends at each insertion point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanTier {
+    /// Only the checks read from how the value comes back (reflection,
+    /// database errors, redirects, header injection): the fewest requests.
+    Light,
+    /// Every check, one payload each.
+    #[default]
+    Normal,
+    /// Every check, with further payloads for the same weaknesses (quote and
+    /// backslash variants for database errors, a Windows path for traversal).
+    Thorough,
 }
 
 /// One logical issue: one root cause at one place, however many times the

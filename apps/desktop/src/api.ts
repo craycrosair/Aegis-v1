@@ -14,6 +14,7 @@ import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
+import type { ScanTier } from "./bindings/ScanTier";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -350,11 +351,13 @@ export function scanActive(
   id: ProjectId,
   exchangeIds?: number[],
   points?: ScanInsertionPoints,
+  tier?: ScanTier,
 ): Promise<ActiveScanReport> {
   return invoke<ActiveScanReport>("scan_active", {
     id,
     exchange_ids: exchangeIds ?? null,
     points: points ?? null,
+    tier: tier ?? null,
   });
 }
 

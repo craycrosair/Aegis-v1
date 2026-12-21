@@ -48,8 +48,11 @@ says so.
 - Insertion points (first part of C2): an active scan chooses where payloads go among query and
   body parameters, JSON values by path, cookies, headers and path segments; each payload is
   encoded for its place; `Host` and framing headers are never touched; the scope is read again for
-  each request. XML, multipart, JSON numbers and scan tiers are left. (`fd922e7`, Scanner and
-  Collaborator)
+  each request. (`fd922e7`, Scanner and Collaborator)
+- Rest of C2: multipart form fields, XML element text and attribute values and JSON numbers are
+  insertion points too (XML on by default with parameters and JSON); an XML body with a document
+  type or that does not nest is left alone. Active scans take a depth: light, normal or thorough.
+  (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)

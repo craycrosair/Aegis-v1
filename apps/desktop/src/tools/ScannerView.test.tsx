@@ -156,7 +156,7 @@ describe("ScannerView", () => {
       "POST https://lab.test/login",
     );
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "normal"));
     await screen.findByText("Active scan of 1 request: 3 answered, 4 refused by scope.");
     expect(screen.getByText("refused by scope: lab.test")).toBeTruthy();
   });
@@ -173,7 +173,7 @@ describe("ScannerView", () => {
     render(<ScannerView projectId="p1" />);
     await waitFor(() => expect(scanFindings).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined, DEFAULT_POINTS));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined, DEFAULT_POINTS, "normal"));
     await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
   });
 
@@ -239,18 +239,36 @@ describe("ScannerView insertion points", () => {
     fireEvent.click(within(group).getByRole("checkbox", { name: "Path segments" }));
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
     await waitFor(() =>
-      expect(scanActive).toHaveBeenCalledWith("p1", [42], {
-        ...DEFAULT_POINTS,
-        cookies: true,
-        path_segments: true,
-      }),
+      expect(scanActive).toHaveBeenCalledWith(
+        "p1",
+        [42],
+        {
+          ...DEFAULT_POINTS,
+          cookies: true,
+          path_segments: true,
+        },
+        "normal",
+      ),
     );
-    for (const name of ["Parameters", "JSON values", "Cookies", "Path segments"]) {
+    for (const name of ["Parameters", "JSON values", "XML values", "Cookies", "Path segments"]) {
       fireEvent.click(within(group).getByRole("checkbox", { name }));
     }
     expect(screen.getByText("Choose at least one place for payloads.")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Active scan this request" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+  });
+});
+
+describe("ScannerView depth", () => {
+  it("sends the depth chosen and says what it sends", async () => {
+    vi.mocked(scanActive).mockResolvedValue(report({ answered: 1 }));
+    render(<ScannerView projectId="p1" seed={{ row, nonce: 4 }} />);
+    const depth = screen.getByRole("combobox", { name: /Active scan depth/ }) as HTMLSelectElement;
+    expect(depth.value).toBe("normal");
+    fireEvent.change(depth, { target: { value: "thorough" } });
+    expect(screen.getByText(/a Windows traversal path/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "thorough"));
   });
 });
 
