@@ -412,9 +412,16 @@ impl Aegis {
                 recorder: Arc::new(StoreRecorder::new(db, inner.record_slots.clone())),
                 intercept: intercept.clone(),
             };
-            let proxy = Proxy::start(deps, inner.key(), port)
-                .await
-                .map_err(|e| error(ErrorCode::Network, e.to_string()))?;
+            let proxy = Proxy::start(deps, inner.key(), port).await.map_err(|e| {
+                tracing::warn!(port, error = %e, "the proxy could not start");
+                let code = match e {
+                    aegis_proxy::ProxyError::PortInUse { .. } => ErrorCode::InvalidInput,
+                    aegis_proxy::ProxyError::PortNeedsRights { .. } => ErrorCode::PermissionDenied,
+                    aegis_proxy::ProxyError::Bind { .. } => ErrorCode::Network,
+                };
+                error(code, e.to_string())
+            })?;
+            tracing::info!(port = proxy.address().port(), "proxy started");
             *inner.proxy.lock().unwrap_or_else(PoisonError::into_inner) = Some(Running {
                 project: id.clone(),
                 proxy: Arc::new(proxy),

@@ -19,7 +19,10 @@ export const FINDINGS_POLL_MS = 10000;
 const LATEST_ROWS = 8;
 const TOP_FINDINGS = 5;
 
-const EVERYTHING: HistoryQuery = {
+// The same query HTTP history runs (proxied traffic only; Repeater and the
+// other tools' requests are in Logger), so "N recorded" here and the count in
+// History are one number (F-15).
+const PROXIED: HistoryQuery = {
   host: null,
   method: null,
   status: null,
@@ -33,7 +36,7 @@ const EVERYTHING: HistoryQuery = {
   tag: null,
   highlight: null,
   annotated: null,
-  source: null,
+  source: "proxy",
 };
 
 type Live<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
@@ -83,7 +86,7 @@ export function EngagementPanels(props: {
   const id = detail.project.id;
   // The latest rows and the recorded count come from one read, the same query
   // History counts with, so the two screens cannot disagree (F-15).
-  const traffic = usePoll(() => historyQuery(id, EVERYTHING, null, LATEST_ROWS), TRAFFIC_POLL_MS, id);
+  const traffic = usePoll(() => historyQuery(id, PROXIED, null, LATEST_ROWS), TRAFFIC_POLL_MS, id);
   const findings = usePoll(() => scanFindings(id), FINDINGS_POLL_MS, id);
   const page = traffic.status === "ready" ? traffic.data : null;
   const recorded = page?.total ?? null;
