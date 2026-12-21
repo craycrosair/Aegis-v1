@@ -1591,7 +1591,8 @@ input[type="radio"] {
 .repeater-tabs {
   background: transparent;
   border-bottom: 0;
-  flex: 1;
+  /* New tab follows the last tab; the toolbar's spacer takes the rest. */
+  flex: 0 1 auto;
   min-width: 0;
   padding: 0;
 }
