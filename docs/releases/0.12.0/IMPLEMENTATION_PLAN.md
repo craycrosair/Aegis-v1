@@ -89,7 +89,7 @@ holds them (see `VALIDATION.md`, "Paths that must keep working").
 | 23 | MCP bridge and agent sharing | Broken in part | Owner, with Claude Code: status, project, scope, history and exchange reads, masked headers, out-of-scope proposals refused, approve and reject, request sent, Repeater tab opened. Request bodies reach the agent unmasked (F-01, critical) |
 | 24 | Window, keyboard, shutdown, command line, logs | Broken in part | Owner: Ctrl+L, Ctrl+K and Ctrl+1 to Ctrl+9 worked. Resize dead region (F-04); raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs (F-11). Theme controls not tested |
 | 25 | Upstream proxy | Planned | B4, ADR first |
-| 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Planned | C2 |
+| 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Partial | C2 first part (`fd922e7`): query and body parameters, JSON values by path, cookies, headers and path segments, chosen per scan, with the scope read again for each request. Left: XML, multipart, JSON numbers, scan tiers. Cloud tests only |
 | 27 | Extension runtime | Planned | D1, ADR-0039 accepted |
 | 28 | Race sending (request groups) | Blocked | Stopped by a platform safety check; not retried |
 | 29 | DOM and client-side testing, request smuggling, headless daemon and CLI | Absent | |
