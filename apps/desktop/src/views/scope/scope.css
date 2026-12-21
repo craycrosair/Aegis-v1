@@ -258,31 +258,31 @@
   overflow-wrap: anywhere;
 }
 
-@container work (min-width: 1280px) {
-  .scope-forms-grid {
-    align-items: start;
-    gap: var(--space-3);
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  }
+/* Content area from 1280 px (layout.ts useWorkWidth). */
+.main-pane:is([data-work="standard"], [data-work="wide"], [data-work="xl"]) .scope-forms-grid {
+  align-items: start;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
 
-@container work (max-width: 959px) {
-  .scope-add-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 
-  .scope-field-host,
-  .scope-field-note,
-  .scope-field-note-wide {
-    grid-column: 1 / -1;
-  }
-
-  .scope-field-private {
-    grid-column: 1 / 2;
-  }
-
-  .scope-add-submit {
-    grid-column: -2 / -1;
-    justify-self: end;
-  }
+/* Content area under 960 px (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] .scope-add-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+.main-pane[data-work="narrow"] .scope-field-host,
+.main-pane[data-work="narrow"] .scope-field-note,
+.main-pane[data-work="narrow"] .scope-field-note-wide {
+  grid-column: 1 / -1;
+}
+
+.main-pane[data-work="narrow"] .scope-field-private {
+  grid-column: 1 / 2;
+}
+
+.main-pane[data-work="narrow"] .scope-add-submit {
+  grid-column: -2 / -1;
+  justify-self: end;
+}
+

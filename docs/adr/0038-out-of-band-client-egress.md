@@ -263,8 +263,35 @@ host and port is named by the poll check); `aegis-core` live
 `a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`; the unchanged review
 regressions R2, R3 and RR-2 to RR-6 pass.
 
-**The client is not for release until an independent re-check of this amendment is recorded
-in `docs/evidence/reviews/`.**
+The independent check (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`) passed
+with two Low residuals, both fixed in the fifth amendment.
+
+## Fifth amendment, 21 December 2026: the check's residuals
+
+- **Every loopback address and `localhost` are one host (check P-1).** A lab that listens on
+  loopback usually answers on every loopback address, so for a poll address on this machine an
+  include rule that names any loopback address or range (`127.0.0.0/8`, `::1`, IPv4-mapped
+  loopback) or `localhost` (or a name below it) on the poll's port refuses the poll, whichever
+  loopback address or name the poll is written with (`Scope::names_loopback_on_port`). With
+  `127.0.0.1:8000` in scope, `127.0.0.2:8000`, `[::1]:8000` and `localhost:8000` are refused;
+  any loopback address on another port is allowed. The dial-time check refuses every loopback
+  address on such a port too. A lab named only by a name that resolves to loopback
+  (`juice.test:8000`) is not known to be on loopback from the scope alone; that case stays as
+  the check describes, one nonce request at most.
+- **The poll name is checked at Save (check P-2).** Saving resolves the poll address once
+  through `Egress::service_check`, which applies every check a poll applies before it connects
+  (the endpoint rules and the refusals above) without connecting, so a name that every poll
+  would refuse is refused at Save with the same reason. Each poll still checks again on the
+  addresses it dials, so a rebinding answer after Save is refused there.
+
+Tests: `aegis-scope`
+`every_loopback_address_and_localhost_count_as_one_host_on_a_covered_port`; `aegis-core` live
+`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together` (P-1 and P-2 forms),
+`a_poll_name_resolving_off_this_machine_is_refused_before_it_is_dialled` (refused at Save, and a
+rebinding answer refused at the poll).
+
+With these fixed, the client is releasable again (the coordinator's decision of
+21 December 2026 on the check).
 
 ## History
 

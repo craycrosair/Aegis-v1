@@ -180,23 +180,23 @@ describe("App", () => {
     expect(screen.queryByRole("navigation", { name: "Tools" })).toBeNull();
   });
 
-  it("keeps Kiro closed until the Kiro button or Ctrl+L opens it", async () => {
+  it("keeps Aelo closed until the Aelo button or Ctrl+L opens it", async () => {
     render(<App />);
     await enterWorkspace();
     await screen.findByText("0.1.0");
-    const toggle = screen.getByRole("button", { name: "Kiro (Ctrl+L)" });
+    const toggle = screen.getByRole("button", { name: "Aelo (Ctrl+L)" });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByRole("complementary", { name: /Kiro/ })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: /Aelo/ })).toBeNull();
 
     fireEvent.keyDown(window, { key: "l", ctrlKey: true });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findByRole("complementary", { name: /Kiro/ })).toBeTruthy();
+    expect(await screen.findByRole("complementary", { name: /Aelo/ })).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "l", ctrlKey: true });
-    expect(screen.queryByRole("complementary", { name: /Kiro/ })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: /Aelo/ })).toBeNull();
 
     fireEvent.click(toggle);
-    expect(await screen.findByRole("complementary", { name: /Kiro/ })).toBeTruthy();
+    expect(await screen.findByRole("complementary", { name: /Aelo/ })).toBeTruthy();
   });
 
   it("keeps Decoder work while another tool is open", async () => {

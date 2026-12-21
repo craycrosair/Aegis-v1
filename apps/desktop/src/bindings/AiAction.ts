@@ -5,7 +5,7 @@ import type { AiAuthor } from "./AiAuthor";
 import type { AiFilledSecret } from "./AiFilledSecret";
 
 /**
- * An action Kiro proposed. Nothing happens until the operator approves this
+ * An action Aelo proposed. Nothing happens until the operator approves this
  * exact content: approval names the digest shown, and a different digest is
  * refused.
  */

@@ -8,14 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { agentBridgeStatus, appInfo } from "../api";
 import { CommandPalette } from "./CommandPalette";
-import { KiroResize } from "./KiroResize";
+import { AeloResize } from "./AeloResize";
 import { MenuButton } from "./Menu";
 import { VirtualTable } from "../tools/VirtualTable";
 import { keyboardProblems } from "../test/keyboardAudit";
 import {
   DEFAULT_PREFERENCES,
-  KIRO_WIDTH_MAX,
-  KIRO_WIDTH_MIN,
+  AELO_WIDTH_MAX,
+  AELO_WIDTH_MIN,
   STORAGE_KEY,
   getPreferences,
   parsePreferences,
@@ -69,13 +69,18 @@ describe("preferences", () => {
     expect(parsePreferences(null)).toEqual(DEFAULT_PREFERENCES);
     expect(parsePreferences("not json")).toEqual(DEFAULT_PREFERENCES);
     const parsed = parsePreferences(
-      JSON.stringify({ theme: "day", density: "huge", guidance: "yes", kiroWidth: 5000, projects: { a: { view: "scanner", proxyTab: 7 } } }),
+      JSON.stringify({ theme: "day", density: "huge", guidance: "yes", aeloWidth: 5000, projects: { a: { view: "scanner", proxyTab: 7 } } }),
     );
     expect(parsed.theme).toBe("day");
     expect(parsed.density).toBe("compact");
     expect(parsed.guidance).toBe(true);
-    expect(parsed.kiroWidth).toBe(720);
+    expect(parsed.aeloWidth).toBe(720);
     expect(parsed.projects).toEqual({ a: { view: "scanner" } });
+  });
+
+  it("keeps the panel width saved before the assistant was renamed", () => {
+    expect(parsePreferences(JSON.stringify({ kiroWidth: 480 })).aeloWidth).toBe(480);
+    expect(parsePreferences(JSON.stringify({ kiroWidth: 480, aeloWidth: 520 })).aeloWidth).toBe(520);
   });
 
   it("stores a change and puts theme and density on the root element", () => {
@@ -122,7 +127,9 @@ describe("shortcuts", () => {
 
   it("maps the documented keys", () => {
     expect(matchShortcut(key("k", { ctrlKey: true }))).toEqual({ id: "palette" });
-    expect(matchShortcut(key("l", { ctrlKey: true }))).toEqual({ id: "kiro" });
+    expect(matchShortcut(key("l", { ctrlKey: true }))).toEqual({ id: "aelo" });
+    expect(matchShortcut(key("q", { ctrlKey: true }))).toEqual({ id: "quit" });
+    expect(matchShortcut(key("Q", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(matchShortcut(key("3", { ctrlKey: true }))).toEqual({ id: "tool", index: 2 });
     expect(matchShortcut(key(",", { ctrlKey: true }))).toEqual({ id: "settings" });
     expect(matchShortcut(key("/", { ctrlKey: true }))).toEqual({ id: "sheet" });
@@ -327,29 +334,29 @@ describe("CommandPalette", () => {
   });
 });
 
-describe("KiroResize", () => {
+describe("AeloResize", () => {
   it("changes and remembers the panel width from the keyboard, within its limits", () => {
-    render(<KiroResize />);
-    const edge = screen.getByRole("separator", { name: "Kiro panel width" });
+    render(<AeloResize />);
+    const edge = screen.getByRole("separator", { name: "Aelo panel width" });
     expect(keyboardProblems(document.body)).toEqual([]);
-    const start = getPreferences().kiroWidth;
+    const start = getPreferences().aeloWidth;
     fireEvent.keyDown(edge, { key: "ArrowLeft" });
-    expect(getPreferences().kiroWidth).toBe(start + 16);
+    expect(getPreferences().aeloWidth).toBe(start + 16);
     fireEvent.keyDown(edge, { key: "ArrowRight" });
     fireEvent.keyDown(edge, { key: "ArrowRight" });
-    expect(getPreferences().kiroWidth).toBe(start - 16);
+    expect(getPreferences().aeloWidth).toBe(start - 16);
     fireEvent.keyDown(edge, { key: "End" });
-    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MAX);
+    expect(getPreferences().aeloWidth).toBe(AELO_WIDTH_MAX);
     fireEvent.keyDown(edge, { key: "ArrowLeft" });
-    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MAX);
+    expect(getPreferences().aeloWidth).toBe(AELO_WIDTH_MAX);
     fireEvent.keyDown(edge, { key: "Home" });
-    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MIN);
-    expect(document.documentElement.style.getPropertyValue("--kiro-panel-width")).toBe(
-      `${KIRO_WIDTH_MIN}px`,
+    expect(getPreferences().aeloWidth).toBe(AELO_WIDTH_MIN);
+    expect(document.documentElement.style.getPropertyValue("--aelo-panel-width")).toBe(
+      `${AELO_WIDTH_MIN}px`,
     );
     // A reload reads the same width back from storage.
     reloadPreferences();
-    expect(getPreferences().kiroWidth).toBe(KIRO_WIDTH_MIN);
+    expect(getPreferences().aeloWidth).toBe(AELO_WIDTH_MIN);
   });
 });
 

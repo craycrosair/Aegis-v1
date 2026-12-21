@@ -266,8 +266,14 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([callback({ id: 5 })]);
     vi.mocked(oobClear).mockResolvedValue(1);
+    vi.mocked(oobPoll).mockResolvedValue({ added: [], ignored: 0, warnings: [] });
     render(<CollaboratorView projectId="p1" />);
     await screen.findByRole("region", { name: "Callbacks received" });
+    // Focus goes to Poll now after clearing only when it can take focus: it is
+    // disabled until the settings have loaded (the callbacks can arrive first,
+    // which under load made this test depend on which promise settled first).
+    const pollNow = screen.getByRole("button", { name: "Poll now" }) as HTMLButtonElement;
+    await waitFor(() => expect(pollNow.disabled).toBe(false));
     const clearButton = screen.getByRole("button", { name: "Clear callbacks" });
     fireEvent.click(clearButton);
     expect(clearButton.getAttribute("aria-expanded")).toBe("true");
@@ -282,9 +288,7 @@ describe("CollaboratorView", () => {
     // After clearing, focus goes on to Poll now rather than to the page.
     fireEvent.click(clearButton);
     fireEvent.click(screen.getByRole("button", { name: "Clear them" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Poll now" })), {
-      timeout: 3000,
-    });
+    await waitFor(() => expect(document.activeElement).toBe(pollNow));
   });
 
   it("collects server warnings in one list that can be dismissed", async () => {

@@ -11,7 +11,7 @@
 //! Each probe carries a per-point unique id so a reflection cannot be confused
 //! with text the page already held.
 
-use aegis_model::{ScanConfidence, ScanSeverity};
+use aegis_model::{ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity};
 
 /// Most query parameters one request is probed at, so a request with a huge
 /// query does not expand without bound.
@@ -108,15 +108,22 @@ impl Check {
 }
 
 /// Where in the request a point lives. Query and form-body values are both
-/// percent-encoded the same way; the difference matters only to the caller,
-/// which recomputes Content-Length when a body point changes.
+/// name/value parameters; the others are the C2 insertion points (0.12.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Where {
     Query,
     Body,
+    /// A request header's value.
+    Header,
+    /// One cookie's value in the `Cookie` header.
+    Cookie,
+    /// A string value in a JSON body, named by its path (`$.user.name`).
+    Json,
+    /// One segment of the URL path, named by its position from 1.
+    PathSegment,
 }
 
-/// One parameter in a request, with the byte range of its raw value so a probe
+/// One input in a request, with the byte range of its raw value so a probe
 /// can replace just that span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Point {
@@ -126,11 +133,46 @@ pub struct Point {
     value_end: usize,
 }
 
+impl Point {
+    /// The point as the store keys an issue: parameters (query or body) are
+    /// one kind, since most frameworks read them through one lookup.
+    #[must_use]
+    pub fn scan_point(&self) -> ScanPoint {
+        let kind = match self.location {
+            Where::Query | Where::Body => ScanPointKind::Param,
+            Where::Header => ScanPointKind::Header,
+            Where::Cookie => ScanPointKind::Cookie,
+            Where::Json => ScanPointKind::Json,
+            Where::PathSegment => ScanPointKind::PathSegment,
+        };
+        ScanPoint {
+            kind,
+            name: self.name.clone(),
+        }
+    }
+
+    /// How a finding names the point: the parameter name alone, as before,
+    /// or the kind of input and its name.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.location {
+            Where::Query | Where::Body => self.name.clone(),
+            Where::Header => format!("header {}", self.name),
+            Where::Cookie => format!("cookie {}", self.name),
+            Where::Json => format!("JSON value {}", self.name),
+            Where::PathSegment => format!("path segment {}", self.name),
+        }
+    }
+}
+
 /// A request to send and how to read its answer.
 #[derive(Debug, Clone)]
 pub struct Probe {
     pub check: Check,
+    /// The point as findings name it ([`Point::label`]).
     pub point: String,
+    /// The point as the store keys an issue.
+    pub target: ScanPoint,
     /// The request bytes to send.
     pub request: Vec<u8>,
     /// The unique marker a reflection check looks for, when it has one.
@@ -214,40 +256,363 @@ fn parse_pairs(base: usize, slice: &[u8], location: Where, points: &mut Vec<Poin
     }
 }
 
+/// Headers that frame, route or authorise the connection, never used as an
+/// insertion point: a payload there could change where or how the request
+/// goes rather than what the application reads. `Cookie` has its own points.
+const NOT_HEADER_POINTS: &[&str] = &[
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "proxy-authorization",
+    "upgrade",
+    "te",
+    "trailer",
+    "expect",
+    "cookie",
+];
+
 /// The insertion points of a request: every query parameter, and — for a
 /// form-urlencoded body — every body parameter too, each with the byte range
 /// of its value.
 pub fn insertion_points(request: &[u8]) -> Vec<Point> {
+    insertion_points_for(request, &ScanInsertionPoints::default())
+}
+
+/// The insertion points of a request that `which` chooses, at most
+/// [`MAX_INSERTION_POINTS`]: parameters first, then JSON values, cookies,
+/// headers and path segments.
+pub fn insertion_points_for(request: &[u8], which: &ScanInsertionPoints) -> Vec<Point> {
     let mut points = Vec::new();
-    if let Some((start, end)) = target_span(request)
-        && let Some(q) = request[start..end].iter().position(|&b| b == b'?')
-    {
-        let query_start = start + q + 1;
-        parse_pairs(
-            query_start,
-            &request[query_start..end],
-            Where::Query,
-            &mut points,
-        );
+    let head_end = body_start(request).unwrap_or(request.len());
+    let head = &request[..head_end];
+    if which.params {
+        if let Some((start, end)) = target_span(request)
+            && let Some(q) = request[start..end].iter().position(|&b| b == b'?')
+        {
+            let query_start = start + q + 1;
+            parse_pairs(
+                query_start,
+                &request[query_start..end],
+                Where::Query,
+                &mut points,
+            );
+        }
+        if points.len() < MAX_INSERTION_POINTS
+            && let Some(bs) = body_start(request)
+            && request_header(head, "content-type").is_some_and(|v| {
+                v.to_ascii_lowercase()
+                    .contains("application/x-www-form-urlencoded")
+            })
+        {
+            parse_pairs(bs, &request[bs..], Where::Body, &mut points);
+        }
     }
-    if points.len() < MAX_INSERTION_POINTS
+    if which.json
+        && points.len() < MAX_INSERTION_POINTS
         && let Some(bs) = body_start(request)
-        && request_header(&request[..bs], "content-type").is_some_and(|v| {
-            v.to_ascii_lowercase()
-                .contains("application/x-www-form-urlencoded")
+        && request_header(head, "content-type").is_some_and(|v| {
+            let v = v.to_ascii_lowercase();
+            v.contains("application/json") || v.contains("+json")
         })
     {
-        let body = &request[bs..];
-        parse_pairs(bs, body, Where::Body, &mut points);
+        json_points(bs, &request[bs..], &mut points);
     }
+    if which.cookies {
+        for (line_start, line) in head_lines(head) {
+            if points.len() >= MAX_INSERTION_POINTS {
+                break;
+            }
+            let Some((name, value_at)) = header_value_at(line) else {
+                continue;
+            };
+            if !name.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
+            let value_start = line_start + value_at;
+            let value = &request[value_start..line_start + line.len()];
+            let mut i = 0usize;
+            for pair in value.split(|&b| b == b';') {
+                let len = pair.len();
+                let lead = pair.iter().take_while(|b| **b == b' ').count();
+                if let Some(eq) = pair.iter().position(|&b| b == b'=') {
+                    let name = String::from_utf8_lossy(&pair[lead..eq]).into_owned();
+                    let end = pair.len() - pair.iter().rev().take_while(|b| **b == b' ').count();
+                    if !name.is_empty() && eq < end {
+                        points.push(Point {
+                            name,
+                            location: Where::Cookie,
+                            value_start: value_start + i + eq + 1,
+                            value_end: value_start + i + end,
+                        });
+                    }
+                }
+                i += len + 1;
+                if points.len() >= MAX_INSERTION_POINTS {
+                    break;
+                }
+            }
+        }
+    }
+    if which.headers {
+        for (line_start, line) in head_lines(head) {
+            if points.len() >= MAX_INSERTION_POINTS {
+                break;
+            }
+            let Some((name, value_at)) = header_value_at(line) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if NOT_HEADER_POINTS.contains(&lower.as_str()) || name.starts_with(':') {
+                continue;
+            }
+            points.push(Point {
+                name: name.to_owned(),
+                location: Where::Header,
+                value_start: line_start + value_at,
+                value_end: line_start + line.len(),
+            });
+        }
+    }
+    if which.path_segments
+        && let Some((start, end)) = target_span(request)
+        && request.get(start) == Some(&b'/')
+    {
+        // Origin-form targets only: an absolute-form target's authority is
+        // never a point.
+        let path_end = request[start..end]
+            .iter()
+            .position(|&b| b == b'?' || b == b'#')
+            .map_or(end, |p| start + p);
+        let mut at = start + 1;
+        let mut n = 0usize;
+        for segment in request[start + 1..path_end].split(|&b| b == b'/') {
+            if !segment.is_empty() && points.len() < MAX_INSERTION_POINTS {
+                n += 1;
+                points.push(Point {
+                    name: n.to_string(),
+                    location: Where::PathSegment,
+                    value_start: at,
+                    value_end: at + segment.len(),
+                });
+            } else if !segment.is_empty() {
+                break;
+            }
+            at += segment.len() + 1;
+        }
+    }
+    points.truncate(MAX_INSERTION_POINTS);
     points
 }
 
-/// Replaces a point's value with `raw`, percent-encoded.
+/// The header lines of a head (the start line skipped), each with the byte
+/// offset it starts at and without its line ending.
+fn head_lines(head: &[u8]) -> Vec<(usize, &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    for (i, raw) in head.split(|&b| b == b'\n').enumerate() {
+        let len = raw.len();
+        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if i > 0 && !line.is_empty() {
+            out.push((at, line));
+        }
+        at += len + 1;
+    }
+    out
+}
+
+/// A header line's name and the offset of its value (after the colon and
+/// any spaces), when the line is a header with a non-empty value.
+fn header_value_at(line: &[u8]) -> Option<(&str, usize)> {
+    let colon = line.iter().position(|&b| b == b':')?;
+    let name = std::str::from_utf8(&line[..colon]).ok()?.trim();
+    let lead = line[colon + 1..]
+        .iter()
+        .take_while(|b| **b == b' ' || **b == b'\t')
+        .count();
+    let at = colon + 1 + lead;
+    (!name.is_empty() && at < line.len()).then_some((name, at))
+}
+
+/// Appends a point for each string value in a JSON body that begins at byte
+/// `base` of the request, named by its path. Anything that is not well-formed
+/// JSON gives no points.
+fn json_points(base: usize, body: &[u8], points: &mut Vec<Point>) {
+    let mut found = Vec::new();
+    let mut walk = JsonWalk {
+        bytes: body,
+        at: 0,
+        found: &mut found,
+    };
+    walk.skip_ws();
+    if walk.value("$", 0).is_none() {
+        return;
+    }
+    walk.skip_ws();
+    if walk.at != body.len() {
+        return;
+    }
+    for (path, start, end) in found {
+        if points.len() >= MAX_INSERTION_POINTS {
+            break;
+        }
+        points.push(Point {
+            name: path,
+            location: Where::Json,
+            value_start: base + start,
+            value_end: base + end,
+        });
+    }
+}
+
+/// A small JSON reader that records where each string value's characters
+/// lie (between its quotes) and the path that leads to it.
+struct JsonWalk<'a, 'b> {
+    bytes: &'a [u8],
+    at: usize,
+    found: &'b mut Vec<(String, usize, usize)>,
+}
+
+/// Deepest nesting read; deeper bodies give no points.
+const MAX_JSON_DEPTH: usize = 32;
+
+impl JsonWalk<'_, '_> {
+    fn skip_ws(&mut self) {
+        while self
+            .bytes
+            .get(self.at)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, b: u8) -> Option<()> {
+        (self.bytes.get(self.at) == Some(&b)).then(|| self.at += 1)
+    }
+
+    /// A string's content span, after its opening quote.
+    fn string(&mut self) -> Option<(usize, usize)> {
+        self.eat(b'"')?;
+        let start = self.at;
+        loop {
+            match *self.bytes.get(self.at)? {
+                b'"' => {
+                    let end = self.at;
+                    self.at += 1;
+                    return Some((start, end));
+                }
+                b'\\' => self.at += 2,
+                c if c < 0x20 => return None,
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    fn value(&mut self, path: &str, depth: usize) -> Option<()> {
+        if depth > MAX_JSON_DEPTH {
+            return None;
+        }
+        match *self.bytes.get(self.at)? {
+            b'"' => {
+                let (start, end) = self.string()?;
+                self.found.push((path.to_owned(), start, end));
+                Some(())
+            }
+            b'{' => {
+                self.at += 1;
+                self.skip_ws();
+                if self.eat(b'}').is_some() {
+                    return Some(());
+                }
+                loop {
+                    self.skip_ws();
+                    let (ks, ke) = self.string()?;
+                    let key = String::from_utf8_lossy(&self.bytes[ks..ke]).into_owned();
+                    self.skip_ws();
+                    self.eat(b':')?;
+                    self.skip_ws();
+                    self.value(&format!("{path}.{key}"), depth + 1)?;
+                    self.skip_ws();
+                    if self.eat(b',').is_none() {
+                        return self.eat(b'}');
+                    }
+                }
+            }
+            b'[' => {
+                self.at += 1;
+                self.skip_ws();
+                if self.eat(b']').is_some() {
+                    return Some(());
+                }
+                let mut i = 0usize;
+                loop {
+                    self.skip_ws();
+                    self.value(&format!("{path}[{i}]"), depth + 1)?;
+                    i += 1;
+                    self.skip_ws();
+                    if self.eat(b',').is_none() {
+                        return self.eat(b']');
+                    }
+                }
+            }
+            _ => {
+                // A number, true, false or null: read to the next delimiter.
+                let start = self.at;
+                while self
+                    .bytes
+                    .get(self.at)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.'))
+                {
+                    self.at += 1;
+                }
+                (self.at > start).then_some(())
+            }
+        }
+    }
+}
+
+/// A JSON string's content for `raw`: quotes, backslashes and control
+/// characters escaped, so the body stays well-formed JSON.
+fn json_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 8);
+    for c in raw.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A header value for `raw`: as written, except bytes that would end or
+/// corrupt the header line, percent-encoded.
+fn header_safe(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b < 0x20 || b == 0x7f {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(char::from(b));
+        }
+    }
+    out
+}
+
+/// Replaces a point's value with `raw`, encoded for where the point is.
 fn place(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(request.len() + raw.len());
+    let value = match point.location {
+        Where::Query | Where::Body | Where::Cookie | Where::PathSegment => percent_encode(raw),
+        Where::Header => header_safe(raw),
+        Where::Json => json_escape(raw),
+    };
+    let mut out = Vec::with_capacity(request.len() + value.len());
     out.extend_from_slice(&request[..point.value_start]);
-    out.extend_from_slice(percent_encode(raw).as_bytes());
+    out.extend_from_slice(value.as_bytes());
     out.extend_from_slice(&request[point.value_end..]);
     out
 }
@@ -285,9 +650,13 @@ pub fn with_value(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
 /// Builds the probes for one request. `seq` makes each reflection marker unique
 /// across the whole run.
 pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
-    let points = insertion_points(request);
+    probes_at(request, &insertion_points(request), seq)
+}
+
+/// Builds the probes for the given points of one request.
+pub fn probes_at(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> {
     let mut out = Vec::new();
-    for point in &points {
+    for point in points {
         let id = *seq;
         *seq += 1;
         let marker = format!("aegz{id}");
@@ -296,14 +665,16 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
         let reflected_value = format!("{marker}\"'<>");
         out.push(Probe {
             check: Check::ReflectedHtml,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, &reflected_value),
             marker: marker.clone(),
         });
         // SQL error: a single quote.
         out.push(Probe {
             check: Check::SqlError,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, "aegis'\""),
             marker: String::new(),
         });
@@ -314,7 +685,8 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
         );
         out.push(Probe {
             check: Check::Ssti,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, &ssti),
             marker: marker.clone(),
         });
@@ -323,7 +695,8 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
         let cmdi = format!("{marker}$(({CMDI_A}*{CMDI_B}))");
         out.push(Probe {
             check: Check::CommandInjection,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, &cmdi),
             marker: marker.clone(),
         });
@@ -333,21 +706,24 @@ pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
         let crlf = format!("{marker}\r\naegiscrlf-{marker}: 1");
         out.push(Probe {
             check: Check::HeaderInjection,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, &crlf),
             marker: marker.clone(),
         });
         // Path traversal: climb to a file every Unix host has and read it back.
         out.push(Probe {
             check: Check::PathTraversal,
-            point: point.name.clone(),
+            point: point.label(),
+            target: point.scan_point(),
             request: place(request, point, TRAVERSAL_UNIX),
             marker: String::new(),
         });
         if REDIRECT_NAMES.contains(&point.name.to_ascii_lowercase().as_str()) {
             out.push(Probe {
                 check: Check::OpenRedirect,
-                point: point.name.clone(),
+                point: point.label(),
+                target: point.scan_point(),
                 request: place(request, point, REDIRECT_PROBE),
                 marker: String::new(),
             });
@@ -593,6 +969,33 @@ pub fn detect(
         // Decided by callbacks, not by the response.
         Check::OobSsrf | Check::OobCommand => None,
     }
+}
+
+/// [`detect`], judged against the response the base request got before any
+/// probe (`baseline`, content-decoded). A database error or a system file
+/// that the page already showed was not caused by the probe, so it is not
+/// reported: the confidence of those checks rests on the probe making the
+/// difference. Checks keyed to a unique marker need no baseline.
+pub fn detect_against(
+    probe: &Probe,
+    status: Option<u16>,
+    response_head: &[u8],
+    response_body: &[u8],
+    baseline: Option<&[u8]>,
+) -> Option<Hit> {
+    let hit = detect(probe, status, response_head, response_body)?;
+    let Some(base) = baseline else {
+        return Some(hit);
+    };
+    let already = match probe.check {
+        Check::SqlError => {
+            let base = String::from_utf8_lossy(base).to_ascii_lowercase();
+            SQL_ERRORS.iter().any(|sig| base.contains(*sig))
+        }
+        Check::PathTraversal => looks_like_passwd(&String::from_utf8_lossy(base)).is_some(),
+        _ => false,
+    };
+    (!already).then_some(hit)
 }
 
 #[cfg(test)]
@@ -868,5 +1271,169 @@ mod tests {
             "{text}"
         );
         assert_eq!(Check::OobCommand.kind(), "command-injection-oob");
+    }
+
+    #[test]
+    fn an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe() {
+        let req = b"GET /item?id=1 HTTP/1.1\r\nHost: lab.test\r\n\r\n";
+        let mut seq = 0;
+        let all = probes(req, &mut seq);
+        let sql = all.iter().find(|p| p.check == Check::SqlError).unwrap();
+        let trav = all
+            .iter()
+            .find(|p| p.check == Check::PathTraversal)
+            .unwrap();
+        let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let err = b"<p>SQLSTATE[42000]: syntax error</p>";
+        let passwd = b"root:x:0:0:root:/root:/bin/bash\n";
+        // The probe made the difference: reported.
+        assert!(detect_against(sql, Some(500), html, err, Some(b"<p>ok</p>")).is_some());
+        assert!(detect_against(trav, Some(200), html, passwd, Some(b"<p>ok</p>")).is_some());
+        // The page showed it anyway: not reported.
+        assert!(detect_against(sql, Some(500), html, err, Some(err)).is_none());
+        assert!(detect_against(trav, Some(200), html, passwd, Some(passwd)).is_none());
+        // Without a recorded response the check stands on the probe alone.
+        assert!(detect_against(sql, Some(500), html, err, None).is_some());
+    }
+
+    fn all() -> ScanInsertionPoints {
+        ScanInsertionPoints {
+            params: true,
+            json: true,
+            cookies: true,
+            headers: true,
+            path_segments: true,
+        }
+    }
+
+    fn names(points: &[Point]) -> Vec<(Where, String)> {
+        points
+            .iter()
+            .map(|p| (p.location, p.name.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn c2_points_cover_headers_cookies_json_and_path_but_never_routing() {
+        let req = b"POST /api/v1/users?x=1 HTTP/1.1\r\nHost: lab.test\r\n\
+User-Agent: ua\r\nCookie: sid=abc; theme=dark\r\nContent-Type: application/json\r\n\
+Content-Length: 41\r\n\r\n{\"user\":{\"name\":\"amy\",\"age\":3},\"t\":[\"a\"]}";
+        let points = insertion_points_for(req, &all());
+        assert_eq!(
+            names(&points),
+            [
+                (Where::Query, "x".to_owned()),
+                (Where::Json, "$.user.name".to_owned()),
+                (Where::Json, "$.t[0]".to_owned()),
+                (Where::Cookie, "sid".to_owned()),
+                (Where::Cookie, "theme".to_owned()),
+                (Where::Header, "User-Agent".to_owned()),
+                (Where::Header, "Content-Type".to_owned()),
+                (Where::PathSegment, "1".to_owned()),
+                (Where::PathSegment, "2".to_owned()),
+                (Where::PathSegment, "3".to_owned()),
+            ]
+        );
+        // Each span is exactly the value it names.
+        let text =
+            |p: &Point| String::from_utf8_lossy(&req[p.value_start..p.value_end]).into_owned();
+        let got: Vec<_> = points.iter().map(text).collect();
+        assert_eq!(
+            got,
+            [
+                "1",
+                "amy",
+                "a",
+                "abc",
+                "dark",
+                "ua",
+                "application/json",
+                "api",
+                "v1",
+                "users"
+            ]
+        );
+        // Host, Cookie as a whole and framing headers are never points.
+        assert!(!points.iter().any(|p| {
+            p.location == Where::Header
+                && ["host", "cookie", "content-length"]
+                    .contains(&p.name.to_ascii_lowercase().as_str())
+        }));
+        // The default is parameters and JSON values only, as before.
+        assert_eq!(
+            names(&insertion_points(req)),
+            [
+                (Where::Query, "x".to_owned()),
+                (Where::Json, "$.user.name".to_owned()),
+                (Where::Json, "$.t[0]".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn c2_payloads_keep_each_part_of_the_request_well_formed() {
+        let req = b"POST /a/b HTTP/1.1\r\nHost: lab.test\r\nX-Id: 7\r\nCookie: sid=abc\r\n\
+Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
+        let points = insertion_points_for(req, &all());
+        let find = |w: Where| points.iter().find(|p| p.location == w).unwrap();
+        let payload = "x\"\\</a>\r\nInjected: 1";
+        // JSON: escaped so the body still parses and holds the payload.
+        let sent = with_value(req, find(Where::Json), payload);
+        let body = &sent[sent.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..];
+        assert_eq!(body, br#"{"q":"x\"\\</a>\u000d\u000aInjected: 1"}"#);
+        // And the reader takes it back as one string value at the same path.
+        let again = insertion_points_for(&sent, &all());
+        assert!(
+            again
+                .iter()
+                .any(|p| p.location == Where::Json && p.name == "$.q")
+        );
+        // Header: no line break gets through.
+        let sent = with_value(req, find(Where::Header), payload);
+        let head = String::from_utf8_lossy(&sent);
+        assert!(!head.contains("\r\nInjected: 1"), "{head}");
+        assert!(
+            head.contains("X-Id: x\"\\</a>%0D%0AInjected: 1\r\n"),
+            "{head}"
+        );
+        // Cookie and path: encoded so the value stays one cookie, one segment.
+        let sent = with_value(req, find(Where::Cookie), "a; b=c");
+        assert!(String::from_utf8_lossy(&sent).contains("Cookie: sid=a%3B%20b%3Dc\r\n"));
+        let sent = with_value(req, find(Where::PathSegment), "../x");
+        assert!(sent.starts_with(b"POST /..%2Fx/b HTTP/1.1\r\n"));
+        // The host line is untouched by every probe of every point.
+        let mut seq = 0;
+        for probe in probes_at(req, &points, &mut seq) {
+            assert!(
+                probe.request.starts_with(b"POST /")
+                    && String::from_utf8_lossy(&probe.request).contains("\r\nHost: lab.test\r\n"),
+                "{}",
+                String::from_utf8_lossy(&probe.request)
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_json_and_absolute_targets_give_no_such_points() {
+        let req =
+            b"POST http://lab.test/a HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"q\":";
+        let points = insertion_points_for(req, &all());
+        assert!(
+            !points
+                .iter()
+                .any(|p| matches!(p.location, Where::Json | Where::PathSegment)),
+            "{points:?}"
+        );
+    }
+
+    #[test]
+    fn probe_labels_and_issue_points_name_the_input() {
+        let req = b"GET / HTTP/1.1\r\nHost: lab.test\r\nCookie: sid=1\r\n\r\n";
+        let points = insertion_points_for(req, &all());
+        let mut seq = 0;
+        let probes = probes_at(req, &points, &mut seq);
+        let cookie = probes.iter().find(|p| p.point == "cookie sid").unwrap();
+        assert_eq!(cookie.target.kind, ScanPointKind::Cookie);
+        assert_eq!(cookie.target.name, "sid");
     }
 }

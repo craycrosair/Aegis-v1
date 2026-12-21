@@ -14,8 +14,8 @@ pub enum NetError {
     Resolve,
     #[error("could not connect")]
     Connect,
-    #[error("TLS failed: {0}")]
-    Tls(String),
+    #[error("{0}")]
+    Tls(TlsFailure),
     #[error("the server's HTTP response could not be read")]
     Http,
     #[error("the request timed out")]
@@ -36,6 +36,84 @@ pub enum NetError {
     Endpoint(crate::EndpointError),
     #[error("the service sent a response larger than Aegis accepts")]
     ResponseTooLarge,
+}
+
+/// Why a TLS handshake failed, as a stable kind with a plain sentence.
+///
+/// The TLS library's own text (`invalid peer certificate: UnknownIssuer`)
+/// is written to the log at debug level only; people see these sentences,
+/// and history records them (F-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum TlsFailure {
+    #[error("the server's certificate is for a different host name")]
+    NameMismatch,
+    #[error("the server's certificate has expired")]
+    Expired,
+    #[error("the server's certificate is not valid yet; check this computer's clock")]
+    NotYetValid,
+    #[error("the server's certificate is not signed by an authority this computer trusts")]
+    UntrustedIssuer,
+    #[error("the server's certificate has an invalid signature")]
+    BadSignature,
+    #[error("the server's certificate has been revoked")]
+    Revoked,
+    #[error("the server's certificate uses something Aegis cannot check")]
+    UnsupportedCertificate,
+    #[error("the server presented no certificate")]
+    NoCertificate,
+    #[error("the server and Aegis share no TLS version or cipher")]
+    ProtocolMismatch,
+    #[error("the server refused the TLS handshake")]
+    ServerRefused,
+    #[error("the TLS handshake failed")]
+    HandshakeFailed,
+    #[error("the host name cannot be used with TLS")]
+    InvalidHostName,
+    #[error("TLS could not be set up")]
+    Setup,
+}
+
+impl TlsFailure {
+    /// A stable identifier for logs and tests; never changes once shipped.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NameMismatch => "tls.name_mismatch",
+            Self::Expired => "tls.expired",
+            Self::NotYetValid => "tls.not_yet_valid",
+            Self::UntrustedIssuer => "tls.untrusted_issuer",
+            Self::BadSignature => "tls.bad_signature",
+            Self::Revoked => "tls.revoked",
+            Self::UnsupportedCertificate => "tls.unsupported_certificate",
+            Self::NoCertificate => "tls.no_certificate",
+            Self::ProtocolMismatch => "tls.protocol_mismatch",
+            Self::ServerRefused => "tls.server_refused",
+            Self::HandshakeFailed => "tls.handshake_failed",
+            Self::InvalidHostName => "tls.invalid_host_name",
+            Self::Setup => "tls.setup",
+        }
+    }
+
+    /// Classifies a TLS library error.
+    #[must_use]
+    pub fn from_rustls(error: &rustls::Error) -> Self {
+        use rustls::CertificateError as C;
+        match error {
+            rustls::Error::InvalidCertificate(c) => match c {
+                C::NotValidForName | C::NotValidForNameContext { .. } => Self::NameMismatch,
+                C::Expired | C::ExpiredContext { .. } => Self::Expired,
+                C::NotValidYet | C::NotValidYetContext { .. } => Self::NotYetValid,
+                C::UnknownIssuer => Self::UntrustedIssuer,
+                C::BadSignature => Self::BadSignature,
+                C::Revoked => Self::Revoked,
+                _ => Self::UnsupportedCertificate,
+            },
+            rustls::Error::NoCertificatesPresented => Self::NoCertificate,
+            rustls::Error::PeerIncompatible(_) => Self::ProtocolMismatch,
+            rustls::Error::AlertReceived(_) => Self::ServerRefused,
+            _ => Self::HandshakeFailed,
+        }
+    }
 }
 
 impl NetError {

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-// The open project's Kiro chat, kept current by the engine: one watch call is
+// The open project's Aelo chat, kept current by the engine: one watch call is
 // always waiting, and it returns as soon as anything changes (a message, a
 // card an agent proposes, a card that expires). No polling.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -12,7 +12,7 @@ const RETRY_MS = 2000;
 /** A watch that answers at once with nothing new is not called again at once. */
 const MIN_GAP_MS = 1000;
 
-export interface KiroChat {
+export interface AeloChat {
   chat: ChatView | null;
   /** Shows a view a command returned, unless a newer one is already shown. */
   update: (view: ChatView) => void;
@@ -26,7 +26,7 @@ function notBehind(next: number, shown: number | null): boolean {
   return ((next - shown) >>> 0) < 0x80000000;
 }
 
-export function useWatchedChat(projectId: ProjectId | null, enabled = true): KiroChat {
+export function useWatchedChat(projectId: ProjectId | null, enabled = true): AeloChat {
   const [state, setState] = useState<{ id: ProjectId; chat: ChatView } | null>(null);
   const shown = useRef<{ id: ProjectId; revision: number } | null>(null);
 
@@ -73,20 +73,20 @@ export function useWatchedChat(projectId: ProjectId | null, enabled = true): Kir
   return { chat: state !== null && state.id === projectId ? state.chat : null, update };
 }
 
-const KiroChatContext = createContext<(KiroChat & { projectId: ProjectId | null }) | null>(null);
+const AeloChatContext = createContext<(AeloChat & { projectId: ProjectId | null }) | null>(null);
 
 /** Shares the window's one watched chat with the panel. */
-export function KiroChatProvider(props: { projectId: ProjectId | null; value: KiroChat; children: ReactNode }) {
+export function AeloChatProvider(props: { projectId: ProjectId | null; value: AeloChat; children: ReactNode }) {
   return (
-    <KiroChatContext.Provider value={{ ...props.value, projectId: props.projectId }}>
+    <AeloChatContext.Provider value={{ ...props.value, projectId: props.projectId }}>
       {props.children}
-    </KiroChatContext.Provider>
+    </AeloChatContext.Provider>
   );
 }
 
 /** The chat from the window when it watches this project, or a watch of its own. */
-export function useKiroChat(projectId: ProjectId | null): KiroChat {
-  const shared = useContext(KiroChatContext);
+export function useAeloChat(projectId: ProjectId | null): AeloChat {
+  const shared = useContext(AeloChatContext);
   const mine = shared !== null && shared.projectId === projectId;
   const own = useWatchedChat(projectId, !mine);
   return mine ? shared : own;

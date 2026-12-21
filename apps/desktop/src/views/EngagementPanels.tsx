@@ -3,10 +3,10 @@
 //
 // The Dashboard's live view of one engagement: the newest traffic, the
 // findings and the scope. Everything shown comes from the engine
-// (history_query, project_summary, scan_findings and the project's rules) and refreshes
+// (history_query, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
 import { useEffect, useRef, useState } from "react";
-import { historyQuery, projectSummary, scanFindings } from "../api";
+import { historyQuery, scanFindings } from "../api";
 import { formatError } from "../App";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { ProjectDetail } from "../bindings/ProjectDetail";
@@ -19,7 +19,10 @@ export const FINDINGS_POLL_MS = 10000;
 const LATEST_ROWS = 8;
 const TOP_FINDINGS = 5;
 
-const EVERYTHING: HistoryQuery = {
+// The same query HTTP history runs (proxied traffic only; Repeater and the
+// other tools' requests are in Logger), so "N recorded" here and the count in
+// History are one number (F-15).
+const PROXIED: HistoryQuery = {
   host: null,
   method: null,
   status: null,
@@ -33,7 +36,7 @@ const EVERYTHING: HistoryQuery = {
   tag: null,
   highlight: null,
   annotated: null,
-  source: null,
+  source: "proxy",
 };
 
 type Live<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
@@ -81,12 +84,13 @@ export function EngagementPanels(props: {
 }) {
   const { detail, proxy, actions } = props;
   const id = detail.project.id;
-  const traffic = usePoll(() => historyQuery(id, EVERYTHING, null, LATEST_ROWS).then((p) => p.rows), TRAFFIC_POLL_MS, id);
+  // The latest rows and the recorded count come from one read, the same query
+  // History counts with, so the two screens cannot disagree (F-15).
+  const traffic = usePoll(() => historyQuery(id, PROXIED, null, LATEST_ROWS), TRAFFIC_POLL_MS, id);
   const findings = usePoll(() => scanFindings(id), FINDINGS_POLL_MS, id);
-  // The recorded count, read without reopening the project.
-  const summary = usePoll(() => projectSummary(id), TRAFFIC_POLL_MS, id);
-  const recorded = summary.status === "ready" ? summary.data.history_count : detail.history_count;
-  const rows = traffic.status === "ready" ? traffic.data : null;
+  const page = traffic.status === "ready" ? traffic.data : null;
+  const recorded = page?.total ?? null;
+  const rows = page?.rows ?? null;
   const issues = findings.status === "ready" ? findings.data : null;
   const includes = detail.rules.filter((r) => r.rule.action === "include");
   const excludes = detail.rules.length - includes.length;
@@ -98,7 +102,7 @@ export function EngagementPanels(props: {
           <header>
             <h2 id="eng-traffic">Latest traffic</h2>
             <span className="eng-count muted">
-              {recorded.toLocaleString()} recorded
+              {recorded === null ? "" : `${recorded.toLocaleString()} recorded`}
             </span>
             <button type="button" className="btn-link" onClick={actions.openHistory}>
               HTTP history

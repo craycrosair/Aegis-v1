@@ -53,6 +53,7 @@ const VIEW: ExchangeView = {
     source: "proxy",
     started_at: 0,
     duration_ms: 1,
+    hold_ms: null,
     scheme: "https",
     host: "lab.test",
     port: 443,

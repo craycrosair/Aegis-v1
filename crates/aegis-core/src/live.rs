@@ -412,9 +412,16 @@ impl Aegis {
                 recorder: Arc::new(StoreRecorder::new(db, inner.record_slots.clone())),
                 intercept: intercept.clone(),
             };
-            let proxy = Proxy::start(deps, inner.key(), port)
-                .await
-                .map_err(|e| error(ErrorCode::Network, e.to_string()))?;
+            let proxy = Proxy::start(deps, inner.key(), port).await.map_err(|e| {
+                tracing::warn!(port, error = %e, "the proxy could not start");
+                let code = match e {
+                    aegis_proxy::ProxyError::PortInUse { .. } => ErrorCode::InvalidInput,
+                    aegis_proxy::ProxyError::PortNeedsRights { .. } => ErrorCode::PermissionDenied,
+                    aegis_proxy::ProxyError::Bind { .. } => ErrorCode::Network,
+                };
+                error(code, e.to_string())
+            })?;
+            tracing::info!(port = proxy.address().port(), "proxy started");
             *inner.proxy.lock().unwrap_or_else(PoisonError::into_inner) = Some(Running {
                 project: id.clone(),
                 proxy: Arc::new(proxy),
@@ -443,6 +450,55 @@ impl Aegis {
         }
         let result = self.proxy_status(id);
         self.audited("proxy_stop", Some(id), result)
+    }
+
+    /// Stops everything that runs in the background before the app exits:
+    /// cancels running tool jobs, closes WebSocket replays and stops the
+    /// proxy (which passes on anything held in Intercept unchanged and waits
+    /// for its connections, recording included, to end). Safe to call more
+    /// than once.
+    pub async fn shutdown(&self) {
+        let Ok(inner) = self.inner() else { return };
+        let inner = inner.clone();
+        let mut cancelled = 0usize;
+        for map in [
+            &inner.intruder_cancels,
+            &inner.scan_cancels,
+            &inner.sequencer_cancels,
+            &inner.crawl_cancels,
+        ] {
+            for (_, token) in map.lock().unwrap_or_else(PoisonError::into_inner).drain() {
+                token.cancel();
+                cancelled += 1;
+            }
+        }
+        for (_, (_, token)) in inner
+            .macro_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+        {
+            token.cancel();
+            cancelled += 1;
+        }
+        inner.ws_replays.close_all();
+        let running = {
+            let _one_at_a_time = inner.proxy_ops.lock().await;
+            inner
+                .proxy
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        };
+        let proxy = running.is_some();
+        if let Some(running) = running {
+            running.proxy.stop().await;
+        }
+        tracing::info!(
+            cancelled_jobs = cancelled,
+            proxy_stopped = proxy,
+            "engine stopped"
+        );
     }
 
     /// Call after a scope change: closes tunnels the new scope now includes,
@@ -642,6 +698,7 @@ impl Aegis {
         Ok(HistoryPage {
             rows: page.entries.into_iter().map(row).collect(),
             next: page.next.map(|c| c.to_token()),
+            total: page.total,
         })
     }
 

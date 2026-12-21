@@ -8,14 +8,14 @@ use std::sync::PoisonError;
 
 use aegis_http::decode_content;
 use aegis_model::{
-    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, ScanOccurrence, ScanPoint,
-    ScanPointKind, Scheme,
+    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints, ScanIssue,
+    ScanOccurrence, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveProbe, Origin, PassiveObserved, active_detect, active_probes, insertion_points,
-    oob_values, passive_scan, with_value,
+    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
+    insertion_points_for, oob_values, passive_scan, with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding};
 
@@ -47,7 +47,14 @@ struct Base {
     port: u16,
     path: String,
     request: Vec<u8>,
+    /// The recorded response's body, content-decoded and capped, so a check
+    /// can tell what the probe caused from what the page always shows.
+    baseline: Option<Vec<u8>>,
 }
+
+/// Most of a recorded response body kept as a probe baseline. A signature
+/// past it is not seen, so the check reports rather than stays silent.
+const BASELINE_LIMIT: usize = aegis_proxy::MAX_PASSIVE_BODY;
 
 /// Traffic the tools generate themselves, which the active scanner skips so it
 /// never probes its own or Intruder's requests.
@@ -173,6 +180,24 @@ impl Aegis {
         }
     }
 
+    /// Pauses or resumes this project's running active scan. A paused scan
+    /// sends nothing more until it is resumed or stopped; the probe already
+    /// in flight finishes. Returns whether a scan was running.
+    pub fn scan_pause(&self, id: &ProjectId, paused: bool) -> bool {
+        let Ok(inner) = self.inner() else {
+            return false;
+        };
+        inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|switch| {
+                switch.send_replace(paused);
+                true
+            })
+    }
+
     /// Actively probes the chosen recorded requests (or recent history when
     /// none is named): for each insertion point it sends crafted values
     /// through the scope gate as Scanner, reads the answer, and records a
@@ -186,8 +211,11 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
+        points: Option<ScanInsertionPoints>,
     ) -> Result<ActiveScanReport> {
-        let result = self.scan_active_inner(id, exchange_ids).await;
+        let result = self
+            .scan_active_inner(id, exchange_ids, points.unwrap_or_default())
+            .await;
         self.audited("scan_active", Some(id), result)
     }
 
@@ -195,6 +223,7 @@ impl Aegis {
         &self,
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
+        which: ScanInsertionPoints,
     ) -> Result<ActiveScanReport> {
         // A user-named selection is probed at its own method; a broad scan is
         // held to idempotent GETs.
@@ -259,6 +288,20 @@ impl Aegis {
                     if let Some(body) = &detail.request_body {
                         request.extend_from_slice(&body.data);
                     }
+                    let baseline = detail.response_head.as_ref().map(|head| {
+                        let raw = detail
+                            .response_body
+                            .as_ref()
+                            .map(|b| b.data.as_slice())
+                            .unwrap_or_default();
+                        let coding = header(head, "content-encoding");
+                        let mut body = decode_content(coding.as_deref(), raw, DECODE_LIMIT)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| raw.to_vec());
+                        body.truncate(BASELINE_LIMIT);
+                        body
+                    });
                     bases.push(Base {
                         exchange_id: ex,
                         scheme: entry.scheme,
@@ -266,6 +309,7 @@ impl Aegis {
                         port: entry.port,
                         path: entry.path,
                         request,
+                        baseline,
                     });
                 }
                 Ok(bases)
@@ -291,6 +335,12 @@ impl Aegis {
                 old.cancel();
             }
         }
+        let (pause_switch, mut paused) = tokio::sync::watch::channel(false);
+        inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), pause_switch);
 
         let mut findings = Vec::new();
         let mut seq: u64 = 0;
@@ -301,9 +351,20 @@ impl Aegis {
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
         'outer: for base in &bases {
-            let mut probes = active_probes(&base.request, &mut seq);
+            let points = insertion_points_for(&base.request, &which);
+            let mut probes = active_probes_at(&base.request, &points, &mut seq);
+            // The scope is read again for each request before any of its
+            // probes is built into a send: a request the scope no longer
+            // admits is skipped whole (each probe is still checked when sent).
+            if let Some(reason) = self.scope_refuses(&db, base) {
+                tally.refused = tally
+                    .refused
+                    .saturating_add(u32::try_from(probes.len()).unwrap_or(u32::MAX));
+                tally.error(format!("refused by scope: {reason}"));
+                continue;
+            }
             if let Some(domain) = &oob_domain {
-                for point in insertion_points(&base.request) {
+                for point in &points {
                     for (check, _) in oob_values("") {
                         if sent + probes.len() >= MAX_ACTIVE_REQUESTS {
                             break;
@@ -313,7 +374,7 @@ impl Aegis {
                             domain.clone(),
                             base.exchange_id,
                             check.kind(),
-                            point.name.clone(),
+                            point.label(),
                         );
                         let host = blocking(move || {
                             crate::oob::plant(&db, &domain, exchange_id, kind, &name)
@@ -327,14 +388,23 @@ impl Aegis {
                         planted += 1;
                         probes.push(ActiveProbe {
                             check,
-                            point: point.name.clone(),
-                            request: with_value(&base.request, &point, &value),
+                            point: point.label(),
+                            target: point.scan_point(),
+                            request: with_value(&base.request, point, &value),
                             marker: String::new(),
                         });
                     }
                 }
             }
             for probe in probes {
+                // Held here while paused: nothing is sent until it resumes
+                // or is stopped.
+                while *paused.borrow_and_update() {
+                    tokio::select! {
+                        () = cancel.cancelled() => break,
+                        changed = paused.changed() => if changed.is_err() { break },
+                    }
+                }
                 if cancel.is_cancelled() {
                     tally.cancelled = true;
                     break 'outer;
@@ -395,7 +465,13 @@ impl Aegis {
                     .ok()
                     .flatten();
                 let body = decoded.as_deref().unwrap_or(raw_body);
-                if let Some(hit) = active_detect(&probe, Some(response.status), head, body) {
+                if let Some(hit) = active_detect_against(
+                    &probe,
+                    Some(response.status),
+                    head,
+                    body,
+                    base.baseline.as_deref(),
+                ) {
                     findings.push(NewFinding {
                         kind: probe.check.kind().to_string(),
                         severity: hit.severity,
@@ -407,10 +483,7 @@ impl Aegis {
                         host: base.host.clone(),
                         port: Some(base.port),
                         path: base.path.clone(),
-                        point: Some(ScanPoint {
-                            kind: ScanPointKind::Param,
-                            name: probe.point.clone(),
-                        }),
+                        point: Some(probe.target.clone()),
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
                     });
@@ -420,6 +493,11 @@ impl Aegis {
 
         inner
             .scan_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        inner
+            .scan_pauses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
@@ -433,6 +511,25 @@ impl Aegis {
         let mut report = tally.into_report(exchanges, findings);
         report.oob_planted = planted;
         Ok(report)
+    }
+
+    /// Why the scope, read now, refuses a request the scan is about to
+    /// probe, if it does.
+    fn scope_refuses(&self, db: &aegis_store::ProjectDb, base: &Base) -> Option<String> {
+        let scheme = match base.scheme {
+            Scheme::Http => "http",
+            Scheme::Https => "https",
+        };
+        let url = format!("{scheme}://{}:{}{}", base.host, base.port, base.path);
+        let destination = match aegis_scope::Destination::parse(&url) {
+            Ok(d) => d,
+            Err(e) => return Some(format!("{url} is not a valid address ({e})")),
+        };
+        let scope = match self.inner().and_then(|inner| inner.scope(db)) {
+            Ok(scope) => scope,
+            Err(e) => return Some(e.message),
+        };
+        scope.admit(&destination).err().map(|e| e.to_string())
     }
 
     /// Every finding the project holds, worst first.

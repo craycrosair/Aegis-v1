@@ -51,17 +51,49 @@ fn extractor_of(source: &TokenSource) -> Result<TokenExtractor> {
     })
 }
 
+/// Fewest tokens for any reading.
+const MIN_TOKENS: usize = 20;
+/// Fewest tokens for a rating of strength; below it only a weakness is
+/// reported, never that the tokens are good.
+const RATE_TOKENS: usize = 200;
+
+/// One honest sentence on what the sample shows. A weakness is said when the
+/// sample shows one (repeats, or little variation even after the small-sample
+/// correction). Strength is never claimed from a small sample, and even a
+/// large one only shows an upper bound: positions are measured one at a time,
+/// so a hash of a predictable value looks as varied as a random token.
 fn verdict_for(analysis: &TokenAnalysisRaw) -> String {
-    if analysis.count < 20 {
-        return "Not enough tokens for a confident estimate".to_string();
+    let n = analysis.count;
+    if n < MIN_TOKENS {
+        return format!(
+            "Not enough tokens: {n} collected. Collect at least {MIN_TOKENS} for a first look and {RATE_TOKENS} or more to rate them."
+        );
     }
-    let bits = analysis.total_bits;
+    if analysis.distinct < n {
+        let repeats = n - analysis.distinct;
+        return format!(
+            "Poor: {repeats} of the {n} tokens repeat an earlier one, so tokens are reused or drawn from a small set."
+        );
+    }
+    let bits = analysis.corrected_bits;
     if bits < 32.0 {
-        "Poor: the tokens vary little and may be predictable".to_string()
-    } else if bits < 64.0 {
-        "Reasonable: some entropy, but weaker than a random 128-bit token".to_string()
+        return format!(
+            "Poor: the tokens vary little, about {bits:.0} bits by position across {n} tokens, and may be predictable."
+        );
+    }
+    if n < RATE_TOKENS {
+        return format!(
+            "Inconclusive: no weakness shown in {n} tokens, but that is too few to rate them. Collect {RATE_TOKENS} or more."
+        );
+    }
+    if bits < 64.0 {
+        format!(
+            "Weak: about {bits:.0} bits by position across {n} tokens, less than a random 128-bit token."
+        )
     } else {
-        "Good: the tokens carry a lot of entropy".to_string()
+        format!(
+            "No weakness found in {n} tokens: they vary like up to {bits:.0} bits by position. That is an upper bound; it cannot tell random tokens from a hash of a predictable value."
+        )
     }
 }
 
@@ -206,5 +238,76 @@ impl Aegis {
             verdict,
             truncated: cfg.count > MAX_SEQUENCER_REQUESTS,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deterministic stream of well-mixed bytes (SplitMix64), so the tests
+    /// need no randomness source.
+    fn mixed(seed: u64, n: usize, len: usize) -> Vec<String> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                (0..len)
+                    .map(|_| {
+                        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                        let mut z = x;
+                        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                        z ^= z >> 31;
+                        char::from(b"0123456789abcdef"[(z & 15) as usize])
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn verdict(tokens: &[String]) -> String {
+        verdict_for(&analyze_tokens(tokens))
+    }
+
+    #[test]
+    fn a_small_sample_is_never_rated_good() {
+        assert!(verdict(&mixed(1, 5, 32)).starts_with("Not enough tokens: 5"));
+        let twenty = verdict(&mixed(2, 20, 32));
+        assert!(twenty.starts_with("Inconclusive"), "{twenty}");
+        let hundred = verdict(&mixed(3, 150, 32));
+        assert!(hundred.starts_with("Inconclusive"), "{hundred}");
+    }
+
+    #[test]
+    fn a_large_random_sample_is_an_upper_bound_not_a_guarantee() {
+        let v = verdict(&mixed(4, 400, 32));
+        assert!(v.starts_with("No weakness found in 400 tokens"), "{v}");
+        assert!(v.contains("upper bound"), "{v}");
+    }
+
+    #[test]
+    fn a_short_random_sample_is_not_called_predictable() {
+        // 20 random 12-hex-character tokens hold 48 bits each; the plain
+        // per-position sum reads low on so few, the corrected one does not.
+        let tokens = mixed(5, 20, 12);
+        let raw = analyze_tokens(&tokens);
+        assert!(raw.corrected_bits > raw.total_bits);
+        assert!(raw.corrected_bits <= 12.0 * 4.0 + 1e-9);
+        assert!(
+            verdict(&tokens).starts_with("Inconclusive"),
+            "{}",
+            verdict(&tokens)
+        );
+    }
+
+    #[test]
+    fn repeats_and_counters_are_poor_whatever_the_sample_size() {
+        let mut repeated = mixed(6, 300, 32);
+        repeated[10] = repeated[3].clone();
+        let v = verdict(&repeated);
+        assert!(v.starts_with("Poor: 1 of the 300 tokens repeat"), "{v}");
+        let counter: Vec<String> = (0..300).map(|i| format!("sess{i:08}")).collect();
+        let v = verdict(&counter);
+        assert!(v.starts_with("Poor: the tokens vary little"), "{v}");
     }
 }

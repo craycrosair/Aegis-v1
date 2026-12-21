@@ -76,6 +76,8 @@ pub(crate) struct Exchange<'a> {
     /// Scheme, host and port this connection was decided for.
     pub(crate) origin: &'a Destination,
     pub(crate) cancel: &'a CancellationToken,
+    /// Time the current exchange has waited in Intercept for the operator.
+    pub(crate) held_ms: crate::record::HoldClock,
 }
 
 fn wants_close(head: &RequestHead) -> bool {
@@ -149,7 +151,8 @@ impl Exchange<'_> {
         }
     }
 
-    async fn finish(&self, id: i64, response: RecordedResponse) {
+    async fn finish(&self, id: i64, mut response: RecordedResponse) {
+        response.hold_ms = self.held_ms.total();
         if let Err(e) = self.shared.recorder.complete(id, response).await {
             self.shared.report(e.to_string());
         }
@@ -186,6 +189,7 @@ impl Exchange<'_> {
         CW: AsyncWrite + Unpin,
     {
         let started = Instant::now();
+        self.held_ms.reset();
         if !self.still_in_scope().await {
             // Decided under an older scope; the browser reconnects and the
             // new scope decides. Nothing is sent or recorded.
@@ -249,6 +253,8 @@ impl Exchange<'_> {
                 binary_body: !is_text(&decoded),
             };
             let origin = self.origin.clone();
+            let operator = self.shared.intercept.enabled(Direction::Request);
+            let held_from = Instant::now();
             let outcome = self
                 .shared
                 .intercept
@@ -259,6 +265,9 @@ impl Exchange<'_> {
                     self.cancel,
                 )
                 .await;
+            if operator {
+                self.held_ms.add(held_from);
+            }
             match outcome {
                 Outcome::Forward => {}
                 Outcome::Edited(edited) => {
@@ -514,6 +523,7 @@ impl Exchange<'_> {
                 binary_body: !is_text(&capture.data),
             };
             let method = sent.method.clone();
+            let held_from = Instant::now();
             let outcome = self
                 .shared
                 .intercept
@@ -524,6 +534,9 @@ impl Exchange<'_> {
                     self.cancel,
                 )
                 .await;
+            if intercepting {
+                self.held_ms.add(held_from);
+            }
             let mut received = response_head.raw.clone();
             received.extend_from_slice(&raw_body);
             let dropped = matches!(outcome, Outcome::Drop);
@@ -719,6 +732,7 @@ pub(crate) async fn serve<S>(
         shared,
         origin,
         cancel,
+        held_ms: crate::record::HoldClock::default(),
     };
     let (read, mut write) = tokio::io::split(stream);
     let mut client = HeadReader::new(read);

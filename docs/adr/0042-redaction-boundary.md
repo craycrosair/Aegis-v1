@@ -1,5 +1,7 @@
 # ADR-0042: One redaction boundary for Kiro and outside agents
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Status: **Accepted** (21 December 2026). Supersedes the header masking of ADR-0036
 (its `[masked by Aegis]` marker and the cloud-only rule).
 

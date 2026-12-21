@@ -194,6 +194,30 @@ impl Rule {
             && self.input.port.is_none_or(|p| p == to.port())
     }
 
+    /// Whether this rule names any address of this machine: a loopback
+    /// address or a range that overlaps loopback (IPv4, `::1`, or IPv4-mapped
+    /// loopback), or `localhost` or a name below it (RFC 6761 keeps those on
+    /// loopback). A program listening on loopback is usually reachable on
+    /// every loopback address, so for a poll address they are one host.
+    pub(crate) fn names_loopback(&self) -> bool {
+        fn overlaps(a: &IpNet, b: &IpNet) -> bool {
+            a.contains(b) || b.contains(a)
+        }
+        let loopback: [IpNet; 3] = [
+            "127.0.0.0/8".parse().unwrap_or_else(|_| unreachable!()),
+            "::1/128".parse().unwrap_or_else(|_| unreachable!()),
+            "::ffff:127.0.0.0/104"
+                .parse()
+                .unwrap_or_else(|_| unreachable!()),
+        ];
+        let local_name = |name: &str| name == "localhost" || name.ends_with(".localhost");
+        match &self.host {
+            HostMatch::Address(ip) => ip.to_canonical().is_loopback(),
+            HostMatch::Range(net) => loopback.iter().any(|lo| overlaps(net, lo)),
+            HostMatch::Name(name) | HostMatch::Below(name) => local_name(name),
+        }
+    }
+
     /// Whether this rule covers `port`: it names no port, or that one.
     pub(crate) fn port_matches(&self, port: u16) -> bool {
         self.input.port.is_none_or(|p| p == port)

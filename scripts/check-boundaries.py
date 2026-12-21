@@ -31,7 +31,7 @@ ALLOWED = {
     "aegis-browser": {"aegis-model"},
     # Standalone out-of-band callback server; depends on no workspace crate.
     "aegis-oob": set(),
-    # Kiro's model client: pure request building and parsing, no I/O. The
+    # Aelo's model client: pure request building and parsing, no I/O. The
     # engine gives it a transport that goes through aegis-net.
     "aegis-ai": {"aegis-model"},
     # The redaction boundary (ADR-0042): pure text in, text out, no I/O.
@@ -57,8 +57,9 @@ EXTERNAL = {
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
     "aegis-core": "base64 hmac quick-xml serde serde_json sha2 tempfile tokio tracing",
-    # rfd: the native GTK save dialog for exports, called from Rust only (no Tauri plugin).
-    "aegis-desktop": "rustix serde_json rfd tauri tauri-build tempfile thiserror tokio"
+    # gtk: the native file chooser for exports and imports, shown from Rust on
+    # the main thread (no Tauri plugin); the same gtk crate Tauri runs on.
+    "aegis-desktop": "gtk rustix serde_json tauri tauri-build tempfile thiserror tokio"
     " tracing tracing-subscriber",
     "aegis-http": "brotli-decompressor flate2 proptest thiserror tokio",
     "aegis-ipc": "serde serde_json thiserror tokio",
@@ -129,8 +130,11 @@ NEVER = {
 # 127.0.0.1 only. The exception is the standalone out-of-band callback server
 # (ADR-0037): a separate binary, off by default, whose whole purpose is to bind
 # DNS/HTTP/HTTPS listeners for interactions, so it is not on the product's
-# egress path; its loopback test drives it as a client.
+# egress path; its loopback test drives it as a client. The desktop's renderer
+# choice (F-04) replaces its own process with the same binary and arguments,
+# once, before any thread starts; it runs no other program.
 BAN_LIFTED = {
+    "apps/desktop/src-tauri/src/renderer.rs",
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",

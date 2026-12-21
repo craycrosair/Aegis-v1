@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
-import { followWindowTheme } from "./windowTheme";
+import { followTextSize, followWindowTheme } from "./windowTheme";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -36,5 +36,28 @@ describe("followWindowTheme", () => {
     await settle();
     expect(paint).toHaveBeenCalledWith("night");
     stop();
+  });
+});
+
+describe("followTextSize", () => {
+  it("zooms the window to the chosen text size, once per change", async () => {
+    const root = document.createElement("div");
+    const zoom = vi.fn(() => Promise.resolve());
+    const stop = followTextSize(root, zoom);
+    expect(zoom).toHaveBeenLastCalledWith(1);
+
+    root.dataset.textSize = "200";
+    await settle();
+    expect(zoom).toHaveBeenLastCalledWith(2);
+
+    root.dataset.theme = "day";
+    root.dataset.textSize = "200";
+    await settle();
+    expect(zoom).toHaveBeenCalledTimes(2);
+
+    stop();
+    root.dataset.textSize = "125";
+    await settle();
+    expect(zoom).toHaveBeenCalledTimes(2);
   });
 });

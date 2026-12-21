@@ -8,6 +8,7 @@ import {
   resetLayout,
   resetPreferences,
   setPreference,
+  TEXT_SIZES,
   usePreferences,
   type Density,
   type ThemePreference,
@@ -63,6 +64,28 @@ export function GeneralSection() {
           </label>
         ))}
       </fieldset>
+      <div className="form-field">
+        <label className="settings-subsection-title" htmlFor="pref-text-size">
+          Text size
+        </label>
+        <select
+          id="pref-text-size"
+          className="text-input settings-short-select"
+          value={prefs.textSize}
+          aria-describedby="pref-text-size-hint"
+          onChange={(e) => setPreference("textSize", Number(e.target.value))}
+        >
+          {TEXT_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {size}%
+            </option>
+          ))}
+        </select>
+        <span id="pref-text-size-hint" className="muted field-hint">
+          Scales text and controls together. <span className="kbd">Ctrl +</span>, <span className="kbd">Ctrl -</span>{" "}
+          and <span className="kbd">Ctrl 0</span> do the same anywhere.
+        </span>
+      </div>
       <fieldset className="form-fieldset">
         <legend className="settings-subsection-title">Guidance</legend>
         <label className="checkbox-label">
@@ -78,16 +101,16 @@ export function GeneralSection() {
         </label>
       </fieldset>
       <div>
-        <h3 className="settings-subsection-title">Start-up and Kiro</h3>
+        <h3 className="settings-subsection-title">Start-up and Aelo</h3>
         <dl className="kv-list">
           <div className="kv-row">
             <dt>On start</dt>
             <dd>The start screen offers the last project you used, or a new one.</dd>
           </div>
           <div className="kv-row">
-            <dt>Kiro panel</dt>
+            <dt>Aelo panel</dt>
             <dd>
-              Closed until you open it with the Kiro button or <span className="kbd">Ctrl L</span>.
+              Closed until you open it with the Aelo button or <span className="kbd">Ctrl L</span>.
               Drag its left edge, or focus the edge and use the arrow keys, to change its width.
             </dd>
           </div>

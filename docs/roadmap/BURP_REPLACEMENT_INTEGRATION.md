@@ -40,7 +40,7 @@ Status words:
 | 18 | Request smuggling tooling | Missing | none | Out of 1.0 |
 | 19 | Extensions | Missing | No runtime; `wasmtime` not a dependency | Decided in ADR-0039 (Accepted) |
 | 20 | Headless engine daemon / CLI | Missing | The engine lives in the Tauri process (`apps/desktop/src-tauri`); `aegis-ipc` is the agent socket only | none |
-| 21 | MCP and AI | Implemented | `crates/aegis-mcp`, `crates/aegis-ai`, Kiro panel (`apps/desktop/src/kiro`) | none |
+| 21 | MCP and AI | Implemented | `crates/aegis-mcp`, `crates/aegis-ai`, Aelo panel (`apps/desktop/src/aelo`) | none |
 | 22 | Burp data interop, HAR, upstream proxy | Partial | HAR 1.2 and Burp saved-items XML import and export, and Burp issues XML export, built in B5 (`crates/aegis-core/src/interop.rs`). No upstream proxy in `aegis-net` (B4) | `crates/aegis-core/tests/interop.rs` |
 | 23 | Reporting | Partial | `core/src/report.rs`: HTML and XML (own schema). No Burp issues XML schema, no Markdown/DOCX, no CVSS | none |
 | 24 | Project lifecycle | Partial | One SQLite database per project (`store/src/project_db.rs`). Encrypted project archives (B6, ADR-0041): save any open project as one `.aegis-project` file (Argon2id + XChaCha20-Poly1305 stream, passphrase of 12 or more characters) and add one back as a new project after integrity, schema-identity and foreign-key checks; wrong passphrase, damage, cuts and added bytes create nothing. Not built yet: temporary project, start-up configuration file | `crates/aegis-ca/src/archive.rs` tests; `crates/aegis-store/tests/archive.rs`; `crates/aegis-core/tests/live.rs` `a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_closed`; `ProjectArchive.test.tsx` |
@@ -77,7 +77,7 @@ there. Order is by dependency, then by how often an ordinary engagement needs it
 | 6 | C4 | Collaborator client (ADR-0038) | ADR-0038 | Done (cloud checks): client, Collaborator screen and scanner payloads; cleared for release by the independent reviewer |
 | 7 | B6 | Temporary project, project bundle export/import, start-up config | ADR-0041 | Encrypted archives built (cloud checks); temporary project and configuration file next |
 | 8 | B4 | Upstream proxy (HTTP/SOCKS5) through `aegis-net` | — | Planned; needs an ADR (new dial path) |
-| 9 | C2 | Scan engine core: insertion points (JSON, XML, multipart, cookie, header, path, nested), tiers, error accounting | — | Planned |
+| 9 | C2 | Scan engine core: insertion points (JSON, XML, multipart, cookie, header, path, nested), tiers, error accounting | — | **Partial (21 Dec 2026, 0.12.0):** the operator chooses parameters, JSON string values (nested, by path), cookies, headers and path segments per scan (`aegis-proxy` `insertion_points_for`, `ScanInsertionPoints`); payloads are encoded for each place; `Host`, `Cookie` as a whole and framing headers are never points; the scope is read again for each request before its probes. Error accounting was already in. Left: XML and multipart bodies, JSON numbers, scan tiers |
 | 10 | C5 | Check library (SQLi boolean/time/OOB, XSS, cmdi OOB, SSRF/XXE OOB, CORS …) | C2, C4 | Planned |
 | 11 | A3 | Benchmark harness (OWASP Benchmark, WAVSEP, Juice Shop, Aegis lab) | — | Planned; runs on Kali (cloud has no container registry access) |
 | 12 | C6 | API scanning (OpenAPI, Postman, GraphQL) | C2 | Planned |

@@ -85,11 +85,11 @@ holds them (see `VALIDATION.md`, "Paths that must keep working").
 | 19 | Scope | Broken in part | Owner: one-form scope rule for 127.0.0.1:8000 with private networks allowed worked; start screen wording does not match what scope does (F-06) |
 | 20 | Import and export (HAR, Burp XML, Burp issues, reports, project archives) | Broken | Owner: no dialog, file, error or log line for any export or for traffic import (F-02) |
 | 21 | Project lifecycle | Partial | Owner: one-form project creation worked; step-by-step setup and the port-in-use error not tested. Archives built; temporary project parked (B6 part 2) |
-| 22 | Kiro chat and models | Broken | Owner cannot chat with Kiro (F-13); a proposal arriving with the panel open does not show until it is reopened, and the pending count hides while it is open (F-12) |
+| 22 | Aelo chat and models | Broken | Owner cannot chat with Aelo (F-13); a proposal arriving with the panel open does not show until it is reopened, and the pending count hides while it is open (F-12) |
 | 23 | MCP bridge and agent sharing | Broken in part | Owner, with Claude Code: status, project, scope, history and exchange reads, masked headers, out-of-scope proposals refused, approve and reject, request sent, Repeater tab opened. Request bodies reach the agent unmasked (F-01, critical) |
 | 24 | Window, keyboard, shutdown, command line, logs | Broken in part | Owner: Ctrl+L, Ctrl+K and Ctrl+1 to Ctrl+9 worked. Resize dead region (F-04); raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs (F-11). Theme controls not tested |
 | 25 | Upstream proxy | Planned | B4, ADR first |
-| 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Planned | C2 |
+| 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Partial | C2 first part (`fd922e7`): query and body parameters, JSON values by path, cookies, headers and path segments, chosen per scan, with the scope read again for each request. Left: XML, multipart, JSON numbers, scan tiers. Cloud tests only |
 | 27 | Extension runtime | Planned | D1, ADR-0039 accepted |
 | 28 | Race sending (request groups) | Blocked | Stopped by a platform safety check; not retried |
 | 29 | DOM and client-side testing, request smuggling, headless daemon and CLI | Absent | |
@@ -101,19 +101,19 @@ Tested on Kali with software-rendered WebKitGTK against a local lab.
 
 | ID | Finding | Owner | Priority | Where to start |
 |---|---|---|---|---|
-| F-01 | Request bodies reach the agent unredacted | Trust and Kiro | P0 | `aegis-mcp` `aegis_get_exchange` masks secret headers only |
+| F-01 | Request bodies reach the agent unredacted | Trust and Aelo | P0 | `aegis-mcp` `aegis_get_exchange` masks secret headers only |
 | F-02 | Import and export dialogs do not open | Proxy and traffic | P0 | `apps/desktop/src-tauri/src/commands.rs` `ask_save_path` / `ask_open_path` (`rfd`); affects HAR, Burp XML, reports and project archives |
 | F-03 | Chromium sends loopback targets around the proxy | Proxy and traffic | P0 | `crates/aegis-browser/src/lib.rs`: no `--proxy-bypass-list=<-loopback>` |
 | F-04 | A region of the window stops responding after a resize | Design | P1 | |
 | F-05 | Collaborator port and scheme handling | Scanner and Collaborator | P0 | Poll address model in `aegis-core/src/oob.rs` |
-| F-06 | Scope wording does not match what scope does | Trust and Kiro | P0 | |
+| F-06 | Scope wording does not match what scope does | Trust and Aelo | P0 | |
 | F-07 | History hides the path | Design | P1 | |
 | F-08 | Two-line editors; Enter does not add a line in Intruder payloads | Design | P1 | |
 | F-09 | Intercept hold time counted as latency | Proxy and traffic | P1 | |
 | F-10 | Duplicate findings | Scanner and Collaborator | P1 | |
 | F-11 | Raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs | Proxy and traffic | P1 | `apps/desktop/src-tauri/src/main.rs` has no argument handling |
-| F-12 | Kiro approval cards do not update on their own | Trust and Kiro | P0 | |
-| F-13 | The owner cannot chat with Kiro | Trust and Kiro | P0 | |
+| F-12 | Aelo approval cards do not update on their own | Trust and Aelo | P0 | |
+| F-13 | The owner cannot chat with Aelo | Trust and Aelo | P0 | |
 | F-14 | lintian: no manual pages, long description line | Integrator | P2 | Fixed in Phase 0 (section 5) |
 | F-15 | Dashboard count one lower than History (118 against 119) | Proxy and traffic | P1 | Where the dashboard and History each count exchanges |
 
@@ -122,7 +122,7 @@ Tested on Kali with software-rendered WebKitGTK against a local lab.
 | Agent | Branch | Owns |
 |---|---|---|
 | Design | `claude/project-thread-rweytu` | Workbench layout, editors, history columns, resize, every screen's look and keyboard use, `docs/design/**` |
-| Trust and Kiro | its own session branch | Redaction boundary for agents and models, MCP, Kiro chat and models, approval reactivity, scope wording |
+| Trust and Aelo | its own session branch | Redaction boundary for agents and models, MCP, Aelo chat and models, approval reactivity, scope wording |
 | Proxy and traffic | its own session branch | File dialogs, browser proxy settings, intercept timing, counts, shutdown, command line, logs, TLS error text |
 | Scanner and Collaborator | its own session branch | Finding de-duplication, Collaborator address model, insertion points (C2) |
 | Integrator and release (this thread) | `claude/project-thread-765j5h` | Merging, full gate after every merge, this plan, the 0.12.0 changelog and validation, independent reviews, packaging |
@@ -149,18 +149,18 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 
 | Finding | Work item | Owner | Status | Evidence |
 |---|---|---|---|---|
-| F-01 | Redact request and response bodies before they reach an agent or a model | Trust and Kiro | Fixed in the cloud, independent review pending; Kali check open | ADR-0042; `aegis-redact` unit and property tests (`tests/adversarial.rs`, the owner's `pass=password123` case); `aegis-core/tests/ai.rs` `request_bodies_and_response_secrets_never_reach_the_agent`, `references_are_filled_in_only_for_their_own_origin`; `docs/releases/0.12.0/SECURITY_REVIEW.md` |
-| F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Open | |
-| F-03 | Chromium proxies loopback targets | Proxy and traffic | Open | |
-| F-04 | Resize leaves no dead region | Design | Open | |
-| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Fixed in the cloud, independent re-check passed (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); two Low residuals with the agent | `crates/aegis-scope/tests/adversarial.rs`, `crates/aegis-core/tests/live.rs`, `CollaboratorView.test.tsx` (`96b9d35`). Not for release until the agent fixes the two Low residuals; Kali check pending |
-| F-06 | Scope wording matches behaviour | Trust and Kiro | Fixed in the cloud | Start screen, Proxy listener, Scope and Agents copy name what is passed through, captured, decrypted and actively sent; `Scope.test.tsx` (`bc1543b`) |
+| F-01 | Redact request and response bodies before they reach an agent or a model | Trust and Aelo | **Blocked on fixes**: independent review found R-1 (High), R-2 and R-3 (Medium); re-review after the fixes; Kali check open | ADR-0042; `aegis-redact` unit and property tests (`tests/adversarial.rs`, the owner's `pass=password123` case); `aegis-core/tests/ai.rs` `request_bodies_and_response_secrets_never_reach_the_agent`, `references_are_filled_in_only_for_their_own_origin`; `docs/releases/0.12.0/SECURITY_REVIEW.md`; review `docs/evidence/reviews/ADR-0042-redaction-review.md` |
+| F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Fixed in the cloud; Kali check open | GTK chooser on the main thread; `file_dialog.rs` tests, `TrafficTransfer.test.tsx` (`53adf1a`, `12b3449`) |
+| F-03 | Chromium proxies loopback targets | Proxy and traffic | Fixed in the cloud; Kali check open | `chromium_sends_loopback_targets_through_the_proxy`, `firefox_sends_loopback_targets_through_the_proxy`, `a_lab_addressed_by_its_loopback_ip_is_recorded` (`95dec8c`) |
+| F-04 | Resize leaves no dead region | Design | In progress; Kali check needed | DMA-BUF renderer turned off on VMware and VirtualBox (`76085af`, `224cfc7`); not reproducible under Xvfb, cause unconfirmed |
+| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Fixed in the cloud; independent check and its addendum passed; releasable; Kali check open | `crates/aegis-scope/tests/adversarial.rs`, `crates/aegis-core/tests/live.rs`, `CollaboratorView.test.tsx` (`96b9d35`, `2538ede`); `docs/evidence/reviews/ADR-0038-collaborator-port-check.md` |
+| F-06 | Scope wording matches behaviour | Trust and Aelo | Fixed in the cloud | Start screen, Proxy listener, Scope and Agents copy name what is passed through, captured, decrypted and actively sent; `Scope.test.tsx` (`bc1543b`) |
 | F-07 | Path visible in History | Design | Fixed in the cloud | `apps/desktop/src/tools/columnLayout.test.tsx` (`c563530`); Kali check pending |
 | F-08 | Multi-line payload editors | Design | Fixed in the cloud | `apps/desktop/src/ui/MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Kali check pending |
-| F-09 | Hold time is not latency | Proxy and traffic | Open | |
+| F-09 | Hold time is not latency | Proxy and traffic | Fixed in the cloud; Kali check open | Schema 15 `hold_ms`; `time_held_in_intercept_is_recorded_apart_from_the_total`, `hold_time_is_stored_apart_from_the_total`, `timing.test.ts` (`cc89fc2`, `a39f683`) |
 | F-10 | One finding per issue and location | Scanner and Collaborator | Fixed in the cloud | `crates/aegis-store/tests/scan_issues.rs`, `crates/aegis-core/tests/live.rs` in `da262c0`; Kali check pending |
-| F-11 | Clean shutdown, `--version`, Ctrl+Q, useful logs, readable TLS errors | Proxy and traffic | Open | |
-| F-12 | Approvals update without a reload | Trust and Kiro | Fixed in the cloud (`bc1543b`); Kali check open | `ai_chat_watch` long-poll (no polling); `the_window_hears_of_a_new_card_at_once`; `kiro.test.tsx` "shows a card the moment it is proposed, with the panel open" and "keeps the pending count while the panel is open" |
-| F-13 | Kiro chat works with the owner's model | Trust and Kiro | In progress: models without tool calling now answer, and errors say what to do; the owner's ask to chat with their own agents (Claude Code, agy) is planned in a proposed ADR | `a_model_without_tools_still_answers_and_says_so`, `an_unreachable_local_model_gets_a_useful_message` |
+| F-11 | Clean shutdown, `--version`, Ctrl+Q, useful logs, readable TLS errors | Proxy and traffic | Fixed in the cloud; Kali check open | `version_and_help_are_answered_without_a_window`, `logging.rs` tests, typed `TlsFailure` (`53adf1a`, `bf4ea64`); shutdown checked under Xvfb |
+| F-12 | Approvals update without a reload | Trust and Aelo | Fixed in the cloud (`bc1543b`); Kali check open | `ai_chat_watch` long-poll (no polling); `the_window_hears_of_a_new_card_at_once`; `aelo.test.tsx` "shows a card the moment it is proposed, with the panel open" and "keeps the pending count while the panel is open" |
+| F-13 | Aelo chat works with the owner's model | Trust and Aelo | In progress: models without tool calling now answer, and errors say what to do; the owner's ask to chat with their own agents (Claude Code, agy) is planned in a proposed ADR | `a_model_without_tools_still_answers_and_says_so`, `an_unreachable_local_model_gets_a_useful_message` |
 | F-14 | Manual pages and a wrapped description | Integrator | Fixed | `packaging/man/*.1`, `scripts/build-deb.sh`, lintian run in `VALIDATION.md` |
-| F-15 | Dashboard and History agree on the count | Proxy and traffic | Open | |
+| F-15 | Dashboard and History agree on the count | Proxy and traffic | Fixed in the cloud; Kali check open | History page and count in one transaction; `Projects.test.tsx`, `timing.test.ts` (`cc89fc2`) |

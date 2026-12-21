@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// How the operator likes the window: theme, density, guidance, the Kiro panel's
+// How the operator likes the window: theme, density, guidance, the Aelo panel's
 // width and, per project, which tool and sub-tab were open. UI state only. It
 // lives in this machine's web storage under one key and never holds project
 // data, scope, findings or secrets, so nothing here reaches the engine.
@@ -30,7 +30,9 @@ export interface Preferences {
   density: Density;
   /** The Guidance layer: hints and concept notes beside the tools. */
   guidance: boolean;
-  kiroWidth: number;
+  /** Text and controls scaled to this percentage (WCAG 1.4.4), one of TEXT_SIZES. */
+  textSize: number;
+  aeloWidth: number;
   /** The tool bar's order, as tool ids; tools it does not name keep their default place. */
   toolOrder: string[];
   /** Tools left off the tool bar; still reachable from Ctrl+K. */
@@ -45,8 +47,17 @@ export interface Preferences {
 }
 
 export const STORAGE_KEY = "aegis.ui.v1";
-export const KIRO_WIDTH_MIN = 320;
-export const KIRO_WIDTH_MAX = 720;
+/** The text sizes offered, in percent. 200 is the WCAG 1.4.4 bar. */
+export const TEXT_SIZES = [90, 100, 110, 125, 150, 175, 200] as const;
+
+/** The next size up (step 1) or down (step -1), staying within TEXT_SIZES. */
+export function stepTextSize(size: number, step: 1 | -1): number {
+  const i = TEXT_SIZES.indexOf(size as (typeof TEXT_SIZES)[number]);
+  const from = i < 0 ? TEXT_SIZES.indexOf(100) : i;
+  return TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, Math.max(0, from + step))] ?? 100;
+}
+export const AELO_WIDTH_MIN = 320;
+export const AELO_WIDTH_MAX = 720;
 /** How many projects keep their remembered place. The oldest is dropped first. */
 const MAX_PROJECTS = 50;
 
@@ -54,7 +65,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "night",
   density: "compact",
   guidance: true,
-  kiroWidth: 400,
+  textSize: 100,
+  aeloWidth: 400,
   toolOrder: [],
   hiddenTools: [],
   railCollapsed: false,
@@ -121,7 +133,13 @@ export function rowHeightFor(density: Density): number {
 }
 
 function clampWidth(value: number): number {
-  return Math.round(Math.min(KIRO_WIDTH_MAX, Math.max(KIRO_WIDTH_MIN, value)));
+  return Math.round(Math.min(AELO_WIDTH_MAX, Math.max(AELO_WIDTH_MIN, value)));
+}
+
+function savedWidth(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? clampWidth(value)
+    : DEFAULT_PREFERENCES.aeloWidth;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -168,10 +186,9 @@ export function parsePreferences(raw: string | null): Preferences {
     theme: data.theme === "day" || data.theme === "system" ? data.theme : "night",
     density: data.density === "comfortable" ? "comfortable" : "compact",
     guidance: typeof data.guidance === "boolean" ? data.guidance : DEFAULT_PREFERENCES.guidance,
-    kiroWidth:
-      typeof data.kiroWidth === "number" && Number.isFinite(data.kiroWidth)
-        ? clampWidth(data.kiroWidth)
-        : DEFAULT_PREFERENCES.kiroWidth,
+    textSize: TEXT_SIZES.includes(data.textSize as never) ? (data.textSize as number) : DEFAULT_PREFERENCES.textSize,
+    // Saved as kiroWidth before the assistant was renamed Aelo (0.12.0).
+    aeloWidth: savedWidth(data.aeloWidth ?? data.kiroWidth),
     toolOrder: idList(data.toolOrder),
     hiddenTools: idList(data.hiddenTools),
     railCollapsed: data.railCollapsed === true,
@@ -225,13 +242,19 @@ export function resolveTheme(theme: ThemePreference): ResolvedTheme {
   return theme;
 }
 
-/** Puts the theme and density on the root element, where tokens.css reads them. */
+/**
+ * Puts the theme, density and text size on the root element. tokens.css reads
+ * the first two; windowTheme.ts follows the text size into the window's page
+ * zoom (CSS zoom on the page leaves container queries and viewport units
+ * unscaled on WebKitGTK).
+ */
 export function applyPreferences(prefs: Preferences = current): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.dataset.theme = resolveTheme(prefs.theme);
   root.dataset.density = prefs.density;
-  root.style.setProperty("--kiro-panel-width", `${prefs.kiroWidth}px`);
+  root.dataset.textSize = String(prefs.textSize);
+  root.style.setProperty("--aelo-panel-width", `${prefs.aeloWidth}px`);
 }
 
 function emit(): void {
@@ -261,7 +284,7 @@ export function setPreference<K extends Exclude<keyof Preferences, "projects" | 
   value: Preferences[K],
 ): void {
   sync();
-  const next = { ...current, [key]: key === "kiroWidth" ? clampWidth(value as number) : value };
+  const next = { ...current, [key]: key === "aeloWidth" ? clampWidth(value as number) : value };
   save(next);
 }
 

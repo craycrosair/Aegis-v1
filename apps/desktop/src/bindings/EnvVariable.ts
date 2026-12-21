@@ -2,6 +2,6 @@
 
 /**
  * One environment variable. A secret value is masked in the editor until the
- * operator reveals it, and is never given to Kiro.
+ * operator reveals it, and is never given to Aelo.
  */
 export type EnvVariable = { name: string, value: string, secret: boolean, };

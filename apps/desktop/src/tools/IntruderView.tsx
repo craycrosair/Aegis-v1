@@ -229,7 +229,7 @@ export function IntruderView(props: {
   }, [props.projectId]);
 
   return (
-    <div className="view-container view-container-wide" onKeyDown={primaryActionKey(() => void onRun(), !running)}>
+    <div className="view-container view-container-wide intruder-view" onKeyDown={primaryActionKey(() => void onRun(), !running)}>
       <header className="view-header">
         <h1>Intruder</h1>
         <p className="view-sub">
@@ -238,108 +238,114 @@ export function IntruderView(props: {
         </p>
       </header>
 
-      <section className="access-section">
-        <h2>Target</h2>
-        <div className="intruder-target">
-          <label className="form-field">
-            <span className="form-label">Target scheme</span>
-            <select className="text-input" value={scheme} onChange={(e) => setScheme(e.target.value as Scheme)}>
-              <option value="https">https</option>
-              <option value="http">http</option>
-            </select>
-          </label>
-          <label className="form-field grow">
-            <span className="form-label">Target host</span>
-            <input className="text-input" value={host} onChange={(e) => setHost(e.target.value)} />
-          </label>
-          <label className="form-field">
-            <span className="form-label">Target port</span>
-            <input
-              className="text-input"
-              type="number"
-              min={1}
-              max={65535}
-              value={port}
-              onChange={(e) => setPort(Number(e.target.value))}
+      {/* One column; two at wide widths: the request beside its payloads. */}
+      <div className="intruder-columns">
+        <div className="intruder-col">
+          <section className="access-section">
+            <h2>Target</h2>
+            <div className="intruder-target">
+              <label className="form-field">
+                <span className="form-label">Target scheme</span>
+                <select className="text-input" value={scheme} onChange={(e) => setScheme(e.target.value as Scheme)}>
+                  <option value="https">https</option>
+                  <option value="http">http</option>
+                </select>
+              </label>
+              <label className="form-field grow">
+                <span className="form-label">Target host</span>
+                <input className="text-input" value={host} onChange={(e) => setHost(e.target.value)} />
+              </label>
+              <label className="form-field">
+                <span className="form-label">Target port</span>
+                <input
+                  className="text-input"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(e) => setPort(Number(e.target.value))}
+                />
+              </label>
+              <label className="intruder-check">
+                <input type="checkbox" checked={http2} onChange={(e) => setHttp2(e.target.checked)} /> HTTP/2
+              </label>
+            </div>
+          </section>
+
+          <section className="access-section">
+            <div className="intruder-row-head">
+              <h2>Positions</h2>
+              <button type="button" className="btn btn-sm" onClick={markSelection}>
+                Mark selection
+              </button>
+              <span className="muted">
+                {positions} {positions === 1 ? "position" : "positions"} marked
+              </span>
+            </div>
+            <MessageEditor
+              label="Request template"
+              textareaRef={setTemplateEl}
+              value={template}
+              onChange={setTemplate}
+              minLines={12}
             />
-          </label>
-          <label className="intruder-check">
-            <input type="checkbox" checked={http2} onChange={(e) => setHttp2(e.target.checked)} /> HTTP/2
-          </label>
-        </div>
-      </section>
+            <p className="field-hint">
+              Select the text to replace and press Mark selection, or wrap it in {MARKER} by hand. Send a request
+              here with Send to Intruder in Proxy history.
+            </p>
+          </section>
 
-      <section className="access-section">
-        <div className="intruder-row-head">
-          <h2>Positions</h2>
-          <button type="button" className="btn btn-sm" onClick={markSelection}>
-            Mark selection
-          </button>
-          <span className="muted">
-            {positions} {positions === 1 ? "position" : "positions"} marked
-          </span>
+          <section className="access-section">
+            <h2>Attack type</h2>
+            <select className="text-input" value={attack} onChange={(e) => setAttack(e.target.value as IntruderAttack)}>
+              {(Object.keys(ATTACK_WORDS) as IntruderAttack[]).map((a) => (
+                <option key={a} value={a}>
+                  {ATTACK_WORDS[a]}
+                </option>
+              ))}
+            </select>
+            <p className="field-hint">{ATTACK_HINTS[attack]}</p>
+          </section>
         </div>
-        <MessageEditor
-          label="Request template"
-          textareaRef={setTemplateEl}
-          value={template}
-          onChange={setTemplate}
-          minLines={12}
-        />
-        <p className="field-hint">
-          Select the text to replace and press Mark selection, or wrap it in {MARKER} by hand. Send a request
-          here with Send to Intruder in Proxy history.
-        </p>
-      </section>
+        <div className="intruder-col">
+          <section className="access-section">
+            <h2>Payload sets</h2>
+            {shown.map((set, i) => (
+              <SetEditor
+                key={i}
+                label={needed > 1 ? `Set ${i + 1} (position ${i + 1})` : "Payload set"}
+                set={set}
+                onChange={(next) => editSet(i, next)}
+              />
+            ))}
+          </section>
 
-      <section className="access-section">
-        <h2>Attack type</h2>
-        <select className="text-input" value={attack} onChange={(e) => setAttack(e.target.value as IntruderAttack)}>
-          {(Object.keys(ATTACK_WORDS) as IntruderAttack[]).map((a) => (
-            <option key={a} value={a}>
-              {ATTACK_WORDS[a]}
-            </option>
-          ))}
-        </select>
-        <p className="field-hint">{ATTACK_HINTS[attack]}</p>
-      </section>
-
-      <section className="access-section">
-        <h2>Payload sets</h2>
-        {shown.map((set, i) => (
-          <SetEditor
-            key={i}
-            label={needed > 1 ? `Set ${i + 1} (position ${i + 1})` : "Payload set"}
-            set={set}
-            onChange={(next) => editSet(i, next)}
-          />
-        ))}
-      </section>
-
-      <section className="access-section">
-        <h2>Grep</h2>
-        <div className="intruder-grep">
-          <label className="form-field grow">
-            <span className="form-label">Match terms (one per line)</span>
-            <textarea className="text-input mono" rows={3} value={matches} onChange={(e) => setMatches(e.target.value)} />
-          </label>
-          <label className="form-field grow">
-            <span className="form-label">Extract patterns (regex, one per line)</span>
-            <textarea className="text-input mono" rows={3} value={extracts} onChange={(e) => setExtracts(e.target.value)} />
-          </label>
+          <section className="access-section">
+            <h2>Grep</h2>
+            <div className="intruder-grep">
+              <label className="form-field grow">
+                <span className="form-label">Match terms (one per line)</span>
+                <textarea className="text-input mono" rows={3} value={matches} onChange={(e) => setMatches(e.target.value)} />
+              </label>
+              <label className="form-field grow">
+                <span className="form-label">Extract patterns (regex, one per line)</span>
+                <textarea className="text-input mono" rows={3} value={extracts} onChange={(e) => setExtracts(e.target.value)} />
+              </label>
+            </div>
+            <div className="intruder-grep-opts">
+              <label className="intruder-check">
+                <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} /> Case-sensitive match
+              </label>
+              <label className="intruder-check">
+                <input type="checkbox" checked={reflected} onChange={(e) => setReflected(e.target.checked)} /> Flag reflected payloads
+              </label>
+              <label className="intruder-check">
+                <input type="checkbox" checked={updateLength} onChange={(e) => setUpdateLength(e.target.checked)} /> Update Content-Length
+              </label>
+            </div>
+          </section>
         </div>
-        <div className="intruder-grep-opts">
-          <label className="intruder-check">
-            <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} /> Case-sensitive match
-          </label>
-          <label className="intruder-check">
-            <input type="checkbox" checked={reflected} onChange={(e) => setReflected(e.target.checked)} /> Flag reflected payloads
-          </label>
-          <label className="intruder-check">
-            <input type="checkbox" checked={updateLength} onChange={(e) => setUpdateLength(e.target.checked)} /> Update Content-Length
-          </label>
-        </div>
-      </section>
+      </div>
 
       <div className="intruder-actions">
         <button type="button" className="btn" onClick={onPreview} disabled={running}>

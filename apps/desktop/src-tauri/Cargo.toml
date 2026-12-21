@@ -19,13 +19,17 @@ aegis-ipc.workspace = true
 aegis-model.workspace = true
 rustix.workspace = true
 tauri = { version = "2", features = [] }
-# The native GTK save dialog for exports, called from Rust only. Not a Tauri
-# plugin, so it adds no command the window can call.
-rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 thiserror.workspace = true
-tokio.workspace = true
+# signal: SIGTERM, SIGINT and SIGHUP end the app with the same orderly shutdown.
+tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# GTK's own file chooser for exports and imports, shown from Rust on the main
+# thread (src/file_dialog.rs). The same gtk the window already runs on; not a
+# Tauri plugin, so it adds no command the page can call.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
 
 [dev-dependencies]
 serde_json.workspace = true

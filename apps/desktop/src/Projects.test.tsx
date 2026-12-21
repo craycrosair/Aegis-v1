@@ -77,7 +77,7 @@ vi.mock("./api", () => ({
   proxyStop: vi.fn(() => Promise.resolve({ running: false, address: null, problem: null, intercept_requests: false, intercept_responses: false, intercept_websockets: false, held: 0, ca_needed: false })),
   repeaterTabs: vi.fn(() => Promise.resolve([])),
   envList: vi.fn(() => Promise.resolve({ active: null, environments: [] })),
-  historyQuery: vi.fn(() => Promise.resolve({ rows: [], next: null })),
+  historyQuery: vi.fn(() => Promise.resolve({ rows: [], next: null, total: null })),
   historyExchange: vi.fn(() => new Promise(() => undefined)),
   historyTags: vi.fn(() => Promise.resolve([])),
   siteMap: vi.fn(() => Promise.resolve({ entries: [], truncated: false })),
@@ -723,8 +723,8 @@ describe("Projects and Scope UI", () => {
     await act(async () => {
       fireEvent.keyDown(window, { key: "l", ctrlKey: true });
     });
-    await screen.findByRole("separator", { name: "Kiro panel width" });
-    audit("Kiro panel");
+    await screen.findByRole("separator", { name: "Aelo panel width" });
+    audit("Aelo panel");
     expect([...new Set(problems)]).toEqual([]);
     // The walk reached the sub-tabs, not only the tools.
     expect(visited).toEqual(expect.arrayContaining(["target / Scope", "proxy / HTTP history", "proxy / Proxy settings"]));
@@ -790,6 +790,7 @@ describe("Projects and Scope UI", () => {
       source: "proxy" as const,
       started_at: 1_700_000_000_000,
       duration_ms: 5,
+      hold_ms: null,
       scheme: "https" as const,
       host: "alpha.example.com",
       port: 443,
@@ -810,7 +811,7 @@ describe("Projects and Scope UI", () => {
       tags: [],
     };
     vi.mocked(historyQuery).mockImplementation((_id, query) =>
-      Promise.resolve({ rows: query.text === "admin" ? [hit] : [], next: null }),
+      Promise.resolve({ rows: query.text === "admin" ? [hit] : [], next: null, total: null }),
     );
     render(<App />);
     await continueWith("Alpha");
@@ -931,6 +932,7 @@ describe("Projects and Scope UI", () => {
             source: "proxy",
             started_at: 0,
             duration_ms: 3,
+            hold_ms: null,
             scheme: "https",
             host: "alpha.example.com",
             port: 443,
@@ -952,17 +954,27 @@ describe("Projects and Scope UI", () => {
           },
         ],
         next: null,
+        total: 1204,
       });
       mockProjectList.mockResolvedValue([PROJECT_A]);
       mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
       mockProjectOpen.mockResolvedValue(withTarget());
       render(<App />);
       await continueWith("Alpha");
-      vi.mocked(projectSummary).mockResolvedValue({ ...withTarget(), history_count: 1204 });
+      vi.mocked(projectSummary).mockResolvedValue({ ...withTarget(), history_count: 1203 });
       fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
       const latest = await screen.findByRole("list", { name: "Newest exchanges first" });
-      // The count comes from the read-only summary, not the figure read at open time.
+      // F-15: the count comes from the same history read as the rows (the
+      // total History shows), not the figure read at open time or a summary.
       expect(await screen.findByText(`${(1204).toLocaleString()} recorded`)).toBeTruthy();
+      expect(screen.queryByText(`${(1203).toLocaleString()} recorded`)).toBeNull();
+      // It counts what HTTP history lists: proxied traffic only.
+      expect(vi.mocked(historyQuery)).toHaveBeenCalledWith(
+        PROJECT_A.id,
+        expect.objectContaining({ source: "proxy" }),
+        null,
+        expect.any(Number),
+      );
       expect(within(latest).getByText("POST")).toBeTruthy();
       expect(within(latest).getByText("/login")).toBeTruthy();
       expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");

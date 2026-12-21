@@ -13,6 +13,7 @@ import type { OobPayloadView } from "./bindings/OobPayloadView";
 import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
+import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -341,11 +342,29 @@ export function scanClear(id: ProjectId): Promise<void> {
 
 /**
  * Actively probes the given exchanges at their own method (or recent GET history
- * when none is given) through the scope gate. Reports what was sent, refused
- * and failed, with every finding.
+ * when none is given) through the scope gate, placing payloads where `points`
+ * says (parameters and JSON values when absent). Reports what was sent,
+ * refused and failed, with every finding.
  */
-export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<ActiveScanReport> {
-  return invoke<ActiveScanReport>("scan_active", { id, exchange_ids: exchangeIds ?? null });
+export function scanActive(
+  id: ProjectId,
+  exchangeIds?: number[],
+  points?: ScanInsertionPoints,
+): Promise<ActiveScanReport> {
+  return invoke<ActiveScanReport>("scan_active", {
+    id,
+    exchange_ids: exchangeIds ?? null,
+    points: points ?? null,
+  });
+}
+
+/**
+ * Pauses (true) or resumes (false) this project's running active scan: a
+ * paused scan sends nothing more until it is resumed or stopped. Resolves to
+ * whether a scan was running.
+ */
+export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
+  return invoke<boolean>("scan_pause", { id, paused });
 }
 
 /** Cancels this project's running active scan. */
@@ -371,6 +390,11 @@ export function scanReportSave(
  */
 export function projectSummary(id: ProjectId): Promise<ProjectDetail> {
   return invoke<ProjectDetail>("project_summary", { id });
+}
+
+/** Sets the window's page zoom for the text size (a factor, 0.9 to 2). */
+export function windowZoom(factor: number): Promise<void> {
+  return invoke<void>("window_zoom", { factor });
 }
 
 /** Paints the native window behind the page in the theme's background. */
@@ -465,6 +489,20 @@ export function historyImport(
   format?: TrafficFormat,
 ): Promise<HistoryImportReport> {
   return invoke<HistoryImportReport>("history_import", { id, format: format ?? null, text });
+}
+
+/**
+ * Asks for a HAR or Burp saved-items file with the native open dialog, reads
+ * it in the engine and records it in history. Resolves to null when the
+ * operator cancelled. The page never sees the file's path or bytes.
+ */
+export function historyImportPick(id: ProjectId): Promise<HistoryImportReport | null> {
+  return invoke<HistoryImportReport | null>("history_import_pick", { id });
+}
+
+/** Quits Aegis after an orderly shutdown (Ctrl+Q). */
+export function appQuit(): Promise<void> {
+  return invoke<void>("app_quit");
 }
 
 /**
@@ -610,7 +648,7 @@ export function browserRemoveTrust(): Promise<BrowserStatus[]> {
   return invoke<BrowserStatus[]>("browser_remove_trust");
 }
 
-// Kiro: models, keys (kept in the desktop keyring) and the per-project chat.
+// Aelo: models, keys (kept in the desktop keyring) and the per-project chat.
 
 export function aiSettingsGet(): Promise<AiSettings> {
   return invoke<AiSettings>("ai_settings_get");
@@ -642,7 +680,7 @@ export function aiChatGet(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_get", { id });
 }
 
-/** Resolves when Kiro has answered. */
+/** Resolves when Aelo has answered. */
 export function aiChatSend(id: ProjectId, text: string, context: ChatContext | null): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_send", { id, text, context });
 }
@@ -656,7 +694,7 @@ export function aiChatWatch(id: ProjectId, revision: number): Promise<ChatView> 
   return invoke<ChatView>("ai_chat_watch", { id, revision });
 }
 
-/** One exchange exactly as Kiro and outside agents are shown it. */
+/** One exchange exactly as Aelo and outside agents are shown it. */
 export function aiPreviewExchange(id: ProjectId, exchangeId: number): Promise<string> {
   return invoke<string>("ai_preview_exchange", { id, exchange_id: exchangeId });
 }

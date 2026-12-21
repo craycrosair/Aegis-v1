@@ -14,7 +14,7 @@ records the result here.
 | 21 Dec 2026 | `4826e68` | 538 passed, 0 failed, 5 ignored | 524 passed | 19 of 20 exit 0 | `test-netns.sh` cannot run in the cloud workspace (no network namespaces); exact commands in `IMPLEMENTATION_PLAN.md` |
 | 21 Dec 2026 | merge of scanner `da262c0` and design `addc0a1` on `60b7d4e` | 558 passed, 0 failed, 5 ignored | 548 passed in 34 files | 19 of 20 exit 0 | Same commands; `test-netns.sh` again not runnable here. No merge conflicts |
 | 21 Dec 2026 | `96b9d35` (scanner F-05, fast-forward from `4e35ee3`) | 563 passed, 0 failed, 5 ignored | 550 passed in 34 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
-| 21 Dec 2026 | `b20b63b` (merge of trust and Kiro `bc1543b`; four conflicts resolved) | 609 passed, 0 failed, 5 ignored | 553 passed in 34 files | 19 of 20 exit 0 | Includes `cargo deny`, `cargo audit`, guards and forgery, which the branch had not run. Gitleaks here is 8.28.0; CI pins 8.30.1 (see the secret-scan note below) |
+| 21 Dec 2026 | `b20b63b` (merge of trust and Aelo `bc1543b`; four conflicts resolved) | 609 passed, 0 failed, 5 ignored | 553 passed in 34 files | 19 of 20 exit 0 | Includes `cargo deny`, `cargo audit`, guards and forgery, which the branch had not run. Gitleaks here is 8.28.0; CI pins 8.30.1 (see the secret-scan note below) |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
@@ -43,20 +43,20 @@ when it has a regression test in the cloud and, where it is about the window, a 
 
 | Finding | Cloud test | Kali check | Status |
 |---|---|---|---|
-| F-01 redaction | `aegis-redact` tests; `aegis-core` `request_bodies_and_response_secrets_never_reach_the_agent` (`bc1543b`) | Owner repeats the MCP read of `pass=password123` | Fixed in the cloud; independent review and Kali pending |
-| F-02 file dialogs | | | Open |
-| F-03 Chromium loopback | | | Open |
+| F-01 redaction | `aegis-redact` tests; `aegis-core` `request_bodies_and_response_secrets_never_reach_the_agent` (`bc1543b`) | Owner repeats the MCP read of `pass=password123` | **Blocked on fixes**: the independent review (`ADR-0042-redaction-review.md`) found one High (R-1) and two Medium (R-2, R-3); re-review after the Trust agent's fixes; Kali pending |
+| F-02 file dialogs | Root cause reproduced under Xvfb (rfd's blocking GTK dialog waits on its own GTK thread while the main thread holds GTK: no dialog, no error); fix shows GTK's chooser on the main thread without blocking, shown under Xvfb with the main loop alive. `file_dialog.rs` tests: private 0600 write, replace whole, permission denied, full disk (`/dev/full`), missing folder, import size limit; `TrafficTransfer.test.tsx` pick, cancel, error | Export HAR, Burp XML, scanner HTML/XML/Burp issues, project archive, traffic import and archive import each open a dialog; cancel says nothing; a read-only folder and a full disk give a sentence and a log line | Fixed in cloud, Kali check pending |
+| F-03 Chromium loopback | `aegis-browser` `chromium_sends_loopback_targets_through_the_proxy` (`--proxy-bypass-list=<-loopback>`, IPv6 proxy form), `firefox_sends_loopback_targets_through_the_proxy` (`network.proxy.allow_hijacking_localhost`); `aegis-proxy` `a_lab_addressed_by_its_loopback_ip_is_recorded`. HTTPS and WebSocket on loopback upstreams: existing proxy tests | Chromium and Firefox from Aegis load `http://127.0.0.1:8000`, an HTTPS loopback page and a WebSocket; each appears in History | Fixed in cloud, Kali check pending (no Chromium in the cloud) |
 | F-04 resize | | | Open |
-| F-05 Collaborator ports and schemes | `adversarial.rs`, `live.rs`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check passed (`03c77de`); Kali pending |
+| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent check and its addendum on the residual fixes passed (`ADR-0038-collaborator-port-check.md`); releasable; Kali pending |
 | F-06 scope wording | `Scope.test.tsx` (`bc1543b`) | Owner reads the start screen | Fixed in the cloud, Kali pending |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
-| F-09 hold time | | | Open |
+| F-09 hold time | Migration `project_0015` (`exchange.hold_ms`, additive); `aegis-proxy` `time_held_in_intercept_is_recorded_apart_from_the_total` (HTTP/1.1 request and response hold); `aegis-store` `hold_time_is_stored_apart_from_the_total`; `timing.test.ts` (162 s total with 160.5 s held shows 1,500 ms) | Hold a request about 2 minutes: History's ms column shows the server's time and Flags says "held 2 min …" | Fixed in cloud, Kali check pending; HTTP/2 hold measured the same way, no separate test |
 | F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | | Fixed in the cloud, Kali pending |
-| F-11 shutdown, command line, logs | | | Open |
-| F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `kiro.test.tsx` (`bc1543b`) | Owner proposes from Claude Code with the panel open | Fixed in the cloud, Kali pending |
-| F-13 Kiro chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
-| F-15 dashboard count | | | Open |
+| F-11 shutdown, command line, logs | `main.rs` `version_and_help_are_answered_without_a_window`; `logging.rs` private log, previous run kept, cap, no symlink, second start does not move the live log; `aegis-net` `bad_certificates_are_rejected_and_nothing_is_sent` (typed `TlsFailure`, no library text shown); under Xvfb: window close, SIGTERM and Ctrl+Q each log an orderly shutdown and remove `agent.sock`; a second start logs "another Aegis is already running" and leaves the first's socket; no GLib, GDK or X11 errors on close (software rendering, no window manager) | `aegis-desktop --version` and `--help` print and exit; close, Ctrl+Q and logout leave no socket in `$XDG_RUNTIME_DIR/aegis`; `~/.local/state/aegis/logs/aegis.log` has the run; a bad certificate reads as a sentence | Fixed in cloud, Kali check pending (VMware SVGA, XFCE) |
+| F-12 approvals | `the_window_hears_of_a_new_card_at_once`; `aelo.test.tsx` (`bc1543b`) | Owner proposes from Claude Code with the panel open | Fixed in the cloud, Kali pending |
+| F-13 Aelo chat | `a_model_without_tools_still_answers_and_says_so`; `an_unreachable_local_model_gets_a_useful_message` | Owner chats with their model | In progress |
+| F-15 dashboard count | `aegis-store` history page and its count read in one transaction (`history_cursors_survive_a_round_trip_through_the_ui` checks `total`); Dashboard takes rows and count from that one read (`Projects.test.tsx`), History shows the same total (`timing.test.ts`) | With traffic flowing, Dashboard and History show the same number | Fixed in cloud, Kali check pending |
 
 ### Paths that must keep working
 
@@ -87,9 +87,38 @@ Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organiz
 handling, macros and cookie jar; theme controls; WebSocket intercept (blocked by F-03); import and
 export formats beyond the failed dialogs; other window sizes and accelerated graphics.
 
+Cloud coverage added for the proxy and traffic paths among these (the owner's hand check on Kali
+is still the only window check):
+
+| Path | Cloud test |
+|---|---|
+| Port already in use | `aegis-core` `a_proxy_port_already_taken_is_named_and_another_one_works`: plain sentence, proxy stays off, another port works |
+| Site map from real captures | `aegis-core` `the_site_map_is_built_from_captured_traffic`: entries per method and path, query count, newest status |
+| Logger | `aegis-core` `history_counts_proxied_traffic_and_logger_counts_every_tool`: History lists proxied traffic, Logger every source, totals match each view |
+| Session handling, macros, cookie jar | existing `aegis-core` `session_*` and `refresh_before_send_*` tests and `aegis-store` `session.rs` |
+| WebSocket intercept | existing `aegis-proxy` `ws_replay.rs` hold, edit and drop in both directions; loopback reach now fixed by F-03 |
+| Import and export formats | `aegis-core` `har_and_burp_xml_round_trips_keep_every_exchange` (HAR then Burp XML, byte for byte) and `har_import_records_history_marks_scope_and_exports_again` |
+
+### Scanner and Collaborator checks beyond the findings
+
+Work the 0.12.0 plan gave the Scanner and Collaborator agent besides F-05 and F-10. Cloud tests
+only; none of it has been seen in a real window yet.
+
+| Check | Cloud test | Status |
+|---|---|---|
+| An issue keeps its identity and its occurrences across rescans and a reopen | `scan_issues.rs` `rescans_keep_identity_and_the_strongest_sighting`; `live.rs` `one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans` | Passes |
+| The 0.11.0 findings survive the upgrade; the way back to schema 13 loses none | `scan_issues.rs` `findings_from_0_11_are_imported_once_and_grouped`, `down_migration_to_13_loses_no_finding` | Passes |
+| Active scan stop sends nothing more | `live.rs` `stopping_an_active_scan_sends_nothing_more_and_says_it_stopped` | Passes |
+| Active scan pause holds every probe until resumed, and a paused scan stops at once (new in 0.12.0: Pause and Resume beside Stop) | `live.rs` `a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped`; `ScannerView.test.tsx` | Passes |
+| Evidence from a target cannot reorder or hide text in the Scanner, the HTML and XML reports or the Burp issues export (control, bidi and zero-width characters shown as escapes) | `report.rs` `hidden_characters_in_evidence_are_shown_not_obeyed`; `interop.rs` `burp_issues_xml_has_burps_shape`; `ScannerView.test.tsx` | Passes |
+| A database error or system file the page already showed is not reported as caused by the probe | `active.rs` `an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe` | Passes |
+| Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
+| C2 insertion points: parameters, JSON values, cookies, headers and path segments chosen per scan; payloads encoded for each place; `Host` and framing headers never touched; the scope read again for each request before its probes | `active.rs` `c2_points_cover_headers_cookies_json_and_path_but_never_routing`, `c2_payloads_keep_each_part_of_the_request_well_formed`; `live.rs` `active_scan_probes_the_insertion_points_chosen`, `active_scan_probes_a_selected_post_but_not_a_broad_scan`; `ScannerView.test.tsx` | Passes |
+
 ## Independent reviews
 
 | Subject | Reviewer | Status |
 |---|---|---|
-| Redaction boundary and approval binding (F-01, ADR-0042, `aegis-redact`, `SECURITY_REVIEW.md`) | Independent reviewer, started by the coordinator once this merge is green. F-01 is not released until it passes | Not started |
-| Collaborator address model (F-05): port-aware poll scope check | Reviewer session that wrote the earlier ADR-0038 reviews, read-only, on `96b9d35`: `docs/evidence/reviews/ADR-0038-collaborator-port-check.md` (`03c77de`) | **Passed** 21 Dec 2026, no finding Medium or higher. Two Low residuals (loopback addresses treated as one host; refuse at save time) go to the Scanner and Collaborator agent, who lifts not-for-release after fixing them |
+| Redaction boundary and approval binding (F-01, ADR-0042, `aegis-redact`) | Independent reviewer, read-only, on `794c185`: `docs/evidence/reviews/ADR-0042-redaction-review.md` (`d7cc27a`) | **Not yet releasable** 21 Dec 2026: R-1 High, R-2 and R-3 Medium, Lows. The approval binding itself holds. F-01 is blocked until the fixes pass a re-review |
+| Collaborator address model (F-05): port-aware poll scope check | Reviewer session that wrote the earlier ADR-0038 reviews, read-only: `docs/evidence/reviews/ADR-0038-collaborator-port-check.md` (`03c77de` on `96b9d35`, addendum `d7cc27a` on `2538ede`) | **Passed** 21 Dec 2026, residual fixes passed too. Collaborator is releasable. Info: a lab in scope only by an ordinary name can still get one nonce request on its own port |
+| Next batch: agent host (`aegis-agenthost`, ADR-0043) and the `window_zoom` command | To be started when the agent host lands | Not started |

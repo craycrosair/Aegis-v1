@@ -148,9 +148,30 @@ impl Egress {
             .unwrap_or(Err(NetError::Timeout))
     }
 
-    async fn service_now(&self, call: ServiceCall) -> Result<ServiceReply, NetError> {
+    /// Resolves an operator-configured service's address and applies every
+    /// check `service_call` applies before it connects (the endpoint rules
+    /// and the caller's own refusals), without connecting. For telling the
+    /// operator at once that a configured address will be refused; the call
+    /// itself checks again on the addresses it dials.
+    pub async fn service_check(
+        &self,
+        url: &str,
+        refuse: Option<&RefuseAddress>,
+        timeout: Duration,
+    ) -> Result<(), NetError> {
+        tokio::time::timeout(timeout, self.service_addresses(url, refuse))
+            .await
+            .unwrap_or(Err(NetError::Timeout))
+            .map(|_| ())
+    }
+
+    async fn service_addresses(
+        &self,
+        url: &str,
+        refuse: Option<&RefuseAddress>,
+    ) -> Result<(Destination, Vec<SocketAddr>), NetError> {
         let destination =
-            Destination::parse(&call.url).map_err(|_| NetError::Endpoint(EndpointError::Url))?;
+            Destination::parse(url).map_err(|_| NetError::Endpoint(EndpointError::Url))?;
         let port = destination.port();
         let ips: Vec<IpAddr> = match destination.host() {
             Host::Ip(ip) => vec![*ip],
@@ -175,13 +196,20 @@ impl Egress {
         // The caller's own refusals, on the same addresses that are dialled,
         // so an answer that changes between a check and the connection
         // cannot slip through.
-        if let Some(refuse) = &call.refuse {
+        if let Some(refuse) = refuse {
             for address in &addresses {
                 if let Some(reason) = refuse(address.ip()) {
                     return Err(NetError::Endpoint(EndpointError::Refused(reason)));
                 }
             }
         }
+        Ok((destination, addresses))
+    }
+
+    async fn service_now(&self, call: ServiceCall) -> Result<ServiceReply, NetError> {
+        let (destination, addresses) = self
+            .service_addresses(&call.url, call.refuse.as_ref())
+            .await?;
 
         let (tcp, _connected) = dial::connect_service(&addresses, CONNECT_TIMEOUT)
             .await

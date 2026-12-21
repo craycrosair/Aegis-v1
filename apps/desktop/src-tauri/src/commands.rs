@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //! Project, scope, CA, proxy, Intercept, history, Repeater, browser and
-//! Kiro commands. Each is a thin call into `aegis-core`, run off
+//! Aelo commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.
 //!
 //! These exist only on the UI interface: the agent socket protocol has no
@@ -16,11 +16,13 @@ use aegis_model::{
     ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
     OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanIssue, ScanOccurrence, ScopeRuleInput, ScopeVerdict,
-    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
-    WsMessagePage, WsReplayMessage, WsReplayView,
+    RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue, ScanOccurrence,
+    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
+    SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
+
+use crate::file_dialog;
 
 async fn run<T: Send + 'static>(
     aegis: State<'_, Aegis>,
@@ -484,7 +486,7 @@ pub(crate) async fn browser_remove_trust(
     aegis.browser_remove_trust().await
 }
 
-// ---- Kiro ------------------------------------------------------------------
+// ---- Aelo ------------------------------------------------------------------
 
 #[tauri::command]
 pub(crate) async fn ai_settings_get(aegis: State<'_, Aegis>) -> Result<AiSettings, AegisError> {
@@ -570,7 +572,7 @@ pub(crate) async fn ai_chat_watch(
     aegis.ai_chat_watch(&id, revision).await
 }
 
-/// One exchange exactly as Kiro and outside agents are shown it.
+/// One exchange exactly as Aelo and outside agents are shown it.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_preview_exchange(
     aegis: State<'_, Aegis>,
@@ -580,7 +582,7 @@ pub(crate) async fn ai_preview_exchange(
     run(aegis, move |a| a.ai_preview_exchange(&id, exchange_id)).await
 }
 
-/// The operator's decision on one of Kiro's action cards. Approval must name
+/// The operator's decision on one of Aelo's action cards. Approval must name
 /// the digest of the content the card showed.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_action_decide(
@@ -681,14 +683,16 @@ pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result
 /// Probes the chosen recorded requests at their own method (or recent GET
 /// history with no ids): sends crafted values through the scope gate as
 /// Scanner, reads the answers, and records a finding when a probe lands.
-/// Returns what was sent, what failed and why, and every finding.
+/// `points` chooses where payloads go (parameters and JSON values when
+/// absent). Returns what was sent, what failed and why, and every finding.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_active(
     aegis: State<'_, Aegis>,
     id: ProjectId,
     exchange_ids: Option<Vec<i64>>,
+    points: Option<ScanInsertionPoints>,
 ) -> Result<ActiveScanReport, AegisError> {
-    aegis.scan_active(&id, exchange_ids).await
+    aegis.scan_active(&id, exchange_ids, points).await
 }
 
 /// Cancels this project's running active scan. What was sent stays in history.
@@ -696,6 +700,17 @@ pub(crate) async fn scan_active(
 pub(crate) async fn scan_cancel(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
     aegis.scan_cancel(&id);
     Ok(())
+}
+
+/// Pauses (true) or resumes (false) this project's running active scan.
+/// Returns whether a scan was running.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_pause(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    paused: bool,
+) -> Result<bool, AegisError> {
+    Ok(aegis.scan_pause(&id, paused))
 }
 
 /// Sends the request many times, takes a token from each response, and
@@ -1035,64 +1050,45 @@ pub(crate) async fn session_rule_delete(
 // ---- Saving exports to a file the operator picks --------------------------
 
 fn save_error(code: ErrorCode, message: impl Into<String>) -> AegisError {
-    AegisError {
-        code,
-        message: message.into(),
-    }
+    file_dialog::error(code, message)
 }
 
-/// Asks where to save, with the native GTK file chooser, run on the main
-/// thread as GTK requires. `None` when the operator closes it without
-/// choosing.
 async fn ask_save_path(
     app: &tauri::AppHandle,
     file_name: String,
-    filter: (&'static str, &'static [&'static str]),
+    filter: file_dialog::Filter,
 ) -> Result<Option<std::path::PathBuf>, AegisError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Save export")
-            .set_file_name(file_name)
-            .add_filter(filter.0, filter.1)
-            .save_file();
-        let _ = tx.send(chosen);
-    })
-    .map_err(|_| save_error(ErrorCode::Internal, "the save dialog could not open"))?;
-    rx.await
-        .map_err(|_| save_error(ErrorCode::Internal, "the save dialog closed unexpectedly"))
+    file_dialog::ask(
+        app,
+        file_dialog::Ask::Save {
+            title: "Save export",
+            file_name,
+        },
+        filter,
+    )
+    .await
 }
 
 /// Writes an export, readable by its owner only: exports hold captured
 /// traffic, which can carry credentials.
-async fn write_export(path: std::path::PathBuf, text: String) -> Result<String, AegisError> {
+async fn write_export(
+    path: std::path::PathBuf,
+    what: &'static str,
+    text: String,
+) -> Result<String, AegisError> {
+    let bytes = text.len();
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| {
-                save_error(
-                    ErrorCode::PermissionDenied,
-                    format!("could not write {}: {e}", path.display()),
-                )
-            })?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| {
-                save_error(
-                    ErrorCode::Internal,
-                    format!("could not write {}: {e}", path.display()),
-                )
-            })?;
+        file_dialog::write_private(&path, text.as_bytes())?;
+        tracing::info!(export = what, bytes, "export saved");
         Ok(path.display().to_string())
     })
     .await
-    .map_err(|_| save_error(ErrorCode::Internal, "saving the export failed unexpectedly"))?
+    .map_err(|_| {
+        save_error(
+            ErrorCode::Internal,
+            "Saving the export stopped unexpectedly. The log has the details.",
+        )
+    })?
 }
 
 fn file_slug(name: &str) -> String {
@@ -1150,8 +1146,13 @@ pub(crate) async fn scan_report_save(
     let Some(path) = ask_save_path(&app, file_name, filter).await? else {
         return Ok(None);
     };
-    let text = aegis.scan_report(&id, project, format).await?;
-    write_export(path, text).await.map(Some)
+    let text = aegis
+        .scan_report(&id, project, format)
+        .await
+        .inspect_err(|e| {
+            tracing::error!(code = e.code.as_str(), "scan report could not be built");
+        })?;
+    write_export(path, "scan report", text).await.map(Some)
 }
 
 /// Writes exchanges (or the whole history) as HAR or Burp XML to a file the
@@ -1182,25 +1183,77 @@ pub(crate) async fn history_export_save(
     let Some(path) = ask_save_path(&app, file_name, filter).await? else {
         return Ok(None);
     };
-    let text = aegis.history_export(&id, exchange_ids, format).await?;
-    write_export(path, text).await.map(Some)
+    let text = aegis
+        .history_export(&id, exchange_ids, format)
+        .await
+        .inspect_err(|e| {
+            tracing::error!(code = e.code.as_str(), "traffic export could not be built")
+        })?;
+    write_export(path, "traffic", text).await.map(Some)
 }
 
 async fn ask_open_path(
     app: &tauri::AppHandle,
-    filter: (&'static str, &'static [&'static str]),
+    title: &'static str,
+    filter: file_dialog::Filter,
 ) -> Result<Option<std::path::PathBuf>, AegisError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Open project archive")
-            .add_filter(filter.0, filter.1)
-            .pick_file();
-        let _ = tx.send(chosen);
+    file_dialog::ask(app, file_dialog::Ask::Open { title }, filter).await
+}
+
+/// The largest traffic file read, the same as the engine's import limit.
+const MAX_TRAFFIC_FILE: u64 = 256 * 1024 * 1024;
+
+/// Asks for a HAR or Burp saved-items file, reads it and records it in
+/// history as imported traffic. `None` when the operator cancelled. Nothing
+/// is sent. The page never sees the path or the file's bytes.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_import_pick(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Option<HistoryImportReport>, AegisError> {
+    let Some(path) = ask_open_path(
+        &app,
+        "Import traffic",
+        ("HAR or Burp XML", &["har", "json", "xml"]),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let read_path = path.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        file_dialog::read_limited(&read_path, MAX_TRAFFIC_FILE)
     })
-    .map_err(|_| save_error(ErrorCode::Internal, "the open dialog could not open"))?;
-    rx.await
-        .map_err(|_| save_error(ErrorCode::Internal, "the open dialog closed unexpectedly"))
+    .await
+    .map_err(|_| {
+        save_error(
+            ErrorCode::Internal,
+            "Reading the file stopped unexpectedly.",
+        )
+    })??;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let text = String::from_utf8(bytes).map_err(|_| {
+        save_error(
+            ErrorCode::InvalidInput,
+            format!("{name} is not a text file. Choose a HAR (JSON) or Burp XML export."),
+        )
+    })?;
+    let report = aegis
+        .history_import(&id, None, text)
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(code = e.code.as_str(), "traffic import refused");
+        })?;
+    tracing::info!(
+        format = %report.format,
+        imported = report.imported,
+        skipped = report.skipped,
+        "traffic imported"
+    );
+    Ok(Some(report))
 }
 
 /// Seals the project into an encrypted archive (ADR-0041) at a place the
@@ -1239,6 +1292,7 @@ pub(crate) async fn project_import_archive(
     let passphrase = aegis_core::Zeroizing::new(passphrase);
     let Some(path) = ask_open_path(
         &app,
+        "Open project archive",
         ("Aegis project archive", &[aegis_core::ARCHIVE_EXTENSION]),
     )
     .await?
@@ -1279,8 +1333,8 @@ impl WindowTheme {
     /// `--bg-app` of each theme in `src/design/tokens.css`.
     pub(crate) const fn background(self) -> (u8, u8, u8) {
         match self {
-            Self::Night => (0x0a, 0x0a, 0x0e),
-            Self::Day => (0xf3, 0xf3, 0xf6),
+            Self::Night => (0x0d, 0x0f, 0x11),
+            Self::Day => (0xf2, 0xf3, 0xf4),
         }
     }
 }
@@ -1303,6 +1357,44 @@ pub(crate) fn window_theme(window: tauri::WebviewWindow, theme: String) -> Resul
             code: ErrorCode::Internal,
             message: "the window colour could not be changed".to_owned(),
         })
+}
+
+/// The text size the window offers, as a page zoom factor (Settings, Ctrl +).
+pub(crate) const ZOOM_MIN: f64 = 0.9;
+pub(crate) const ZOOM_MAX: f64 = 2.0;
+
+/// The factor to apply, or None for a value that is not a finite number.
+pub(crate) fn zoom_factor(factor: f64) -> Option<f64> {
+    factor.is_finite().then(|| factor.clamp(ZOOM_MIN, ZOOM_MAX))
+}
+
+/// Sets the WebView's page zoom for the text size (WCAG 1.4.4). WebKit's page
+/// zoom scales layout, media and container queries and viewport units
+/// together, which CSS `zoom` on the page does not do consistently.
+#[tauri::command]
+pub(crate) fn window_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), AegisError> {
+    let factor = zoom_factor(factor).ok_or_else(|| AegisError {
+        code: ErrorCode::InvalidInput,
+        message: "the text size must be a number".to_owned(),
+    })?;
+    window.set_zoom(factor).map_err(|_| AegisError {
+        code: ErrorCode::Internal,
+        message: "the text size could not be changed".to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_text_size_within_the_offered_range() {
+        assert_eq!(zoom_factor(1.5), Some(1.5));
+        assert_eq!(zoom_factor(9.0), Some(ZOOM_MAX));
+        assert_eq!(zoom_factor(0.1), Some(ZOOM_MIN));
+        assert_eq!(zoom_factor(f64::NAN), None);
+        assert_eq!(zoom_factor(f64::INFINITY), None);
+    }
 }
 
 #[cfg(test)]
@@ -1370,7 +1462,9 @@ mod export_tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.har");
-        let written = write_export(path.clone(), "{}".to_owned()).await.unwrap();
+        let written = write_export(path.clone(), "traffic", "{}".to_owned())
+            .await
+            .unwrap();
         assert_eq!(written, path.display().to_string());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;

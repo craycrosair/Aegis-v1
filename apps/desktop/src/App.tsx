@@ -19,6 +19,7 @@ import {
   proxyStart,
   proxyStatus,
   proxyStop,
+  appQuit,
   scopeAddRule,
   scopeRemoveRule,
   DEFAULT_PROXY_PORT,
@@ -37,16 +38,18 @@ import type { ScopeRuleInput } from "./bindings/ScopeRuleInput";
 import { CommandPalette, type PaletteItem } from "./ui/CommandPalette";
 import { Icon, type IconName } from "./ui/Icon";
 import { Tabs } from "./ui/primitives";
-import { KiroResize } from "./ui/KiroResize";
+import { AeloResize } from "./ui/AeloResize";
 import { ScopeGateNotice, type ScopeGateKind } from "./ui/ScopeGateNotice";
 import { CertificateNotice } from "./ui/CertificateNotice";
 import { BrowserLauncher } from "./ui/BrowserLauncher";
 import { ruleUrl } from "./ui/target";
 import {
+  getPreferences,
   projectNav,
   rememberProjectNav,
   resetLayout,
   setPreference,
+  stepTextSize,
   usePreferences,
 } from "./ui/preferences";
 import { matchShortcut, ShortcutSheet, shortcutKeys } from "./ui/shortcuts";
@@ -76,10 +79,10 @@ import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
 import { SessionView } from "./tools/SessionView";
-import { KiroFocusProvider } from "./kiro/context";
-import { KiroMascot } from "./kiro/KiroMascot";
-import { KiroPanel } from "./kiro/KiroPanel";
-import { KiroChatProvider, useWatchedChat } from "./kiro/useKiroChat";
+import { AeloFocusProvider } from "./aelo/context";
+import { AeloMascot } from "./aelo/AeloMascot";
+import { AeloPanel } from "./aelo/AeloPanel";
+import { AeloChatProvider, useWatchedChat } from "./aelo/useAeloChat";
 import { AgentsView } from "./views/AgentsView";
 import { OverviewView } from "./views/OverviewView";
 import { SetupView } from "./views/SetupView";
@@ -89,7 +92,7 @@ import { MatchReplaceView } from "./tools/MatchReplaceView";
 import { SiteMapView } from "./tools/SiteMapView";
 import { SettingsView } from "./views/SettingsView";
 import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
-import { layoutFor } from "./ui/layout";
+import { layoutFor, useViewport, useWorkWidth } from "./ui/layout";
 import { StartView } from "./views/StartView";
 
 export type ViewId = ToolView | "setup";
@@ -158,7 +161,7 @@ const NO_HISTORY_FILTERS: HistoryQuery = {
   source: null,
 };
 
-/** How often the Kiro button checks for actions waiting on approval while the panel is closed. */
+/** How often the Aelo button checks for actions waiting on approval while the panel is closed. */
 
 /** Views that show one project and close when it does. */
 const PROJECT_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
@@ -255,9 +258,9 @@ interface AppProps {
 
 export default function App(props: AppProps) {
   return (
-    <KiroFocusProvider>
+    <AeloFocusProvider>
       <AppShell {...props} />
-    </KiroFocusProvider>
+    </AeloFocusProvider>
   );
 }
 
@@ -272,8 +275,10 @@ function AppShell({ initial }: AppProps) {
     /** An exchange picked in the palette, selected when History opens. */
     select?: number;
   } | null>(null);
-  const [kiroOpen, setKiroOpen] = useState(false);
+  const [aeloOpen, setAeloOpen] = useState(false);
+  const viewport = useViewport();
   const mainRef = useRef<HTMLElement>(null);
+  const workWidth = useWorkWidth(mainRef);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
   useEffect(() => {
@@ -913,8 +918,8 @@ function AppShell({ initial }: AppProps) {
           setSheetOpen(false);
           setPaletteOpen((open) => !open);
           break;
-        case "kiro":
-          setKiroOpen((open) => !open);
+        case "aelo":
+          setAeloOpen((open) => !open);
           break;
         case "sheet":
           setPaletteOpen(false);
@@ -927,6 +932,17 @@ function AppShell({ initial }: AppProps) {
         case "back":
           goBack();
           break;
+        case "quit":
+          void appQuit();
+          break;
+        case "bigger":
+        case "smaller":
+        case "actualSize": {
+          const size = getPreferences().textSize;
+          const next = action.id === "actualSize" ? 100 : stepTextSize(size, action.id === "bigger" ? 1 : -1);
+          if (next !== size) setPreference("textSize", next);
+          break;
+        }
         case "tool": {
           const tool = toolsRef.current[action.index];
           if (tool !== undefined && !tool.disabled) {
@@ -941,11 +957,11 @@ function AppShell({ initial }: AppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [goBack]);
 
-  // One watched chat for the open project: the Kiro button and the status bar
+  // One watched chat for the open project: the Aelo button and the status bar
   // show how many actions wait for approval, open panel or not, and change the
   // moment an agent proposes one.
-  const kiroChat = useWatchedChat(currentProjectId);
-  const kiroPending = kiroChat.chat?.pending ?? 0;
+  const aeloChat = useWatchedChat(currentProjectId);
+  const aeloPending = aeloChat.chat?.pending ?? 0;
 
   const noProjectReason = "Open a project first";
   const paletteItems: PaletteItem[] = [
@@ -978,7 +994,7 @@ function AppShell({ initial }: AppProps) {
       disabled: !hasOpenProject,
       disabledReason: noProjectReason,
     })),
-    { id: "action:kiro", label: kiroOpen ? "Close Kiro" : "Open Kiro", icon: "agent", section: "Actions", hint: shortcutKeys("kiro"), keywords: "assistant ai chat" },
+    { id: "action:aelo", label: aeloOpen ? "Close Aelo" : "Open Aelo", icon: "agent", section: "Actions", hint: shortcutKeys("aelo"), keywords: "assistant ai chat" },
     {
       id: "view:setup",
       label: "Set up this project",
@@ -1113,7 +1129,7 @@ function AppShell({ initial }: AppProps) {
         );
         return;
       case "action":
-        if (value === "kiro") setKiroOpen((open) => !open);
+        if (value === "aelo") setAeloOpen((open) => !open);
         else if (value === "sheet") setSheetOpen(true);
         else if (value === "back") goBack();
         else if (value === "density")
@@ -1483,20 +1499,22 @@ function AppShell({ initial }: AppProps) {
     );
   }
 
-  const kiroLabel =
-    kiroPending > 0
-      ? `Kiro, ${kiroPending} ${kiroPending === 1 ? "action waits" : "actions wait"} for approval (Ctrl+L)`
-      : "Kiro (Ctrl+L)";
+  const aeloLabel =
+    aeloPending > 0
+      ? `Aelo, ${aeloPending} ${aeloPending === 1 ? "action waits" : "actions wait"} for approval (Ctrl+L)`
+      : "Aelo (Ctrl+L)";
 
   return (
     <div
       className="app-shell"
-      data-kiro={kiroOpen ? "open" : "closed"}
+      data-aelo={aeloOpen ? "open" : "closed"}
       data-rail={prefs.railCollapsed ? "icons" : "labels"}
+      data-viewport={viewport.width}
+      data-short={viewport.short ? "true" : undefined}
     >
       <header className="topbar">
         <div className="brand">
-          <KiroMascot mood="idle" size={26} />
+          <AeloMascot mood="idle" size={26} />
           <span>Aegis</span>
         </div>
         <span className="topbar-divider" aria-hidden="true" />
@@ -1595,17 +1613,17 @@ function AppShell({ initial }: AppProps) {
           </button>
           <button
             type="button"
-            className="kiro-toggle"
-            aria-pressed={kiroOpen}
-            aria-label={kiroLabel}
-            title={kiroLabel}
-            onClick={() => setKiroOpen((open) => !open)}
+            className="aelo-toggle"
+            aria-pressed={aeloOpen}
+            aria-label={aeloLabel}
+            title={aeloLabel}
+            onClick={() => setAeloOpen((open) => !open)}
           >
-            <KiroMascot
+            <AeloMascot
               mood={
-                kiroPending > 0
+                aeloPending > 0
                   ? "curious"
-                  : kiroOpen
+                  : aeloOpen
                     ? "content"
                     : proxyState?.running === true
                       ? "focused"
@@ -1613,10 +1631,10 @@ function AppShell({ initial }: AppProps) {
               }
               size={24}
             />
-            <span>Kiro</span>
-            {kiroPending > 0 && (
-              <span className="kiro-toggle-count" aria-hidden="true">
-                {kiroPending}
+            <span>Aelo</span>
+            {aeloPending > 0 && (
+              <span className="aelo-toggle-count" aria-hidden="true">
+                {aeloPending}
               </span>
             )}
             <span className="kbd">Ctrl L</span>
@@ -1694,6 +1712,7 @@ function AppShell({ initial }: AppProps) {
         ref={mainRef}
         tabIndex={-1}
         className="main-pane"
+        data-work={workWidth ?? undefined}
         data-layout={layoutFor(activeView, activeView === "proxy" ? proxyTab : activeView === "target" ? targetTab : undefined)}
         data-ws={workspace || proxyLayout ? "true" : undefined}
       >
@@ -1826,22 +1845,22 @@ function AppShell({ initial }: AppProps) {
         )}
       </main>
 
-      {kiroOpen && (
-        <KiroChatProvider projectId={currentProjectId} value={kiroChat}>
-        <div className="kiro-dock">
-        <KiroResize />
-        <KiroPanel
+      {aeloOpen && (
+        <AeloChatProvider projectId={currentProjectId} value={aeloChat}>
+        <div className="aelo-dock">
+        <AeloResize />
+        <AeloPanel
           key={currentProjectId ?? "none"}
           projectId={currentProjectId}
           projectName={currentProject?.name ?? null}
           tool={activeView}
           onClose={() => {
-            setKiroOpen(false);
+            setAeloOpen(false);
             mainRef.current?.focus();
           }}
         />
         </div>
-        </KiroChatProvider>
+        </AeloChatProvider>
       )}
 
       <footer className="status-bar" aria-label="Status">
@@ -1866,10 +1885,10 @@ function AppShell({ initial }: AppProps) {
               </span>
             </span>
           )}
-          {kiroPending > 0 && (
+          {aeloPending > 0 && (
             <span className="status-bar-item">
               <span>
-                Kiro: {kiroPending} {kiroPending === 1 ? "action waits" : "actions wait"} for approval
+                Aelo: {aeloPending} {aeloPending === 1 ? "action waits" : "actions wait"} for approval
               </span>
             </span>
           )}

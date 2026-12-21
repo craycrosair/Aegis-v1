@@ -10,12 +10,14 @@ import {
   scanFindings,
   scanOccurrences,
   scanPassive,
+  scanPause,
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
+import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -120,6 +122,23 @@ function Occurrences(props: {
   );
 }
 
+/** The engine's default insertion points (aegis-model `ScanInsertionPoints::default`). */
+export const DEFAULT_POINTS: ScanInsertionPoints = {
+  params: true,
+  json: true,
+  cookies: false,
+  headers: false,
+  path_segments: false,
+};
+
+const POINT_CHOICES: Array<{ key: keyof ScanInsertionPoints; label: string }> = [
+  { key: "params", label: "Parameters" },
+  { key: "json", label: "JSON values" },
+  { key: "cookies", label: "Cookies" },
+  { key: "headers", label: "Headers" },
+  { key: "path_segments", label: "Path segments" },
+];
+
 /** A request sent here from history, waiting for the user to pick a scan. */
 export interface ScannerSeed {
   row: HistoryRow;
@@ -201,6 +220,9 @@ export function ScannerView(props: {
   const [chosen, setChosen] = useState<{ issue: number; exchange: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [points, setPoints] = useState<ScanInsertionPoints>(DEFAULT_POINTS);
+  const noPoints = !Object.values(points).some(Boolean);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -244,7 +266,7 @@ export function ScannerView(props: {
       setError(null);
       setReport(null);
       try {
-        const r = await scanActive(props.projectId, ids);
+        const r = await scanActive(props.projectId, ids, points);
         setFindings(r.findings);
         setReport(r);
       } catch (e) {
@@ -252,14 +274,25 @@ export function ScannerView(props: {
       } finally {
         setBusy(false);
         setActive(false);
+        setPaused(false);
       }
     },
-    [props.projectId],
+    [props.projectId, points],
   );
 
   const stopActive = useCallback(() => {
     scanCancel(props.projectId).catch((e) => setError(formatError(e)));
   }, [props.projectId]);
+
+  const togglePause = useCallback(() => {
+    const next = !paused;
+    scanPause(props.projectId, next).then(
+      (running) => {
+        if (running) setPaused(next);
+      },
+      (e: unknown) => setError(formatError(e)),
+    );
+  }, [props.projectId, paused]);
 
   const exportReport = useCallback(
     async (format: "html" | "xml" | "burp-issues") => {
@@ -318,7 +351,7 @@ export function ScannerView(props: {
         <h1>Scanner</h1>
         <p className="view-sub">
           Passive checks read the traffic already in history and send nothing. Active checks re-send
-          a request with crafted values in its query and form parameters through the scope gate.
+          a request with crafted values in the places chosen below, through the scope gate.
           Scanning all of history probes recorded GET requests only; a request sent here from
           history is probed at its own method.
         </p>
@@ -343,7 +376,7 @@ export function ScannerView(props: {
               type="button"
               className="btn btn-sm btn-primary"
               onClick={() => void runActive([queued.id])}
-              disabled={busy}
+              disabled={busy || noPoints}
             >
               Active scan this request
             </button>
@@ -359,17 +392,37 @@ export function ScannerView(props: {
         </section>
       )}
 
+      <fieldset className="scanner-points" disabled={busy}>
+        <legend>Where active scans place payloads</legend>
+        {POINT_CHOICES.map(({ key, label }) => (
+          <label key={key} className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={points[key]}
+              onChange={(e) => setPoints((p) => ({ ...p, [key]: e.target.checked }))}
+            />
+            {label}
+          </label>
+        ))}
+        {noPoints && <span className="field-error">Choose at least one place for payloads.</span>}
+      </fieldset>
+
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={() => void runScan()} disabled={busy}>
           {busy && !active ? "Scanning…" : "Scan history"}
         </button>
-        <button type="button" className="btn" onClick={() => void runActive()} disabled={busy}>
-          {active ? "Active scanning…" : "Active scan GET history"}
+        <button type="button" className="btn" onClick={() => void runActive()} disabled={busy || noPoints}>
+          {active ? (paused ? "Active scan paused" : "Active scanning…") : "Active scan GET history"}
         </button>
         {active && (
-          <button type="button" className="btn btn-danger" onClick={stopActive}>
-            Stop
-          </button>
+          <>
+            <button type="button" className="btn" onClick={togglePause} aria-pressed={paused}>
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <button type="button" className="btn btn-danger" onClick={stopActive}>
+              Stop
+            </button>
+          </>
         )}
         <button type="button" className="btn" onClick={load} disabled={busy}>
           Refresh
@@ -456,7 +509,7 @@ export function ScannerView(props: {
       )}
 
       {findings.length === 0 ? (
-        <EmptyState icon="list" kiro={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
+        <EmptyState icon="list" aelo={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
           Capture traffic in Proxy, then scan history. You can also send a single request here with
           Send to Scanner.
         </EmptyState>

@@ -1,5 +1,7 @@
 # Aegis 0.12.0: trust, agent boundary and Kiro (security review)
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Owner of this record: the Trust and Kiro agent, branch `claude/project-thread-kacl8s`.
 Scope: findings F-01 (redaction), F-06 (scope wording), F-12 (reactive approvals),
 F-13 (Kiro chat) and the approval integrity items of the 0.12.0 brief. An independent

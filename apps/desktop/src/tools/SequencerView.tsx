@@ -282,8 +282,10 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
                       <dd>{report.analysis.charset_size}</dd>
                     </div>
                     <div>
-                      <dt>Estimated entropy</dt>
-                      <dd>{report.analysis.total_bits.toFixed(1)} bits</dd>
+                      <dt>Variation by position</dt>
+                      <dd title="The sum of each position's entropy. Positions are measured one at a time, so this is an upper bound: a hash of a predictable value scores as high as a random token.">
+                        up to {report.analysis.total_bits.toFixed(1)} bits
+                      </dd>
                     </div>
                   </>
                 )}

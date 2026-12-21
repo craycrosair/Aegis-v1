@@ -6,7 +6,7 @@ import type { ChatEntry } from "./ChatEntry";
  */
 export type ChatView = { entries: Array<ChatEntry>, 
 /**
- * Kiro is waiting for the model.
+ * Aelo is waiting for the model.
  */
 busy: boolean, 
 /**

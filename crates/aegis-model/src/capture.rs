@@ -149,8 +149,15 @@ pub struct HistoryRow {
     pub source: HistorySource,
     #[ts(type = "number")]
     pub started_at: i64,
+    /// Total time, from the first byte received to the last passed on,
+    /// including any time held in Intercept.
     #[ts(type = "number | null")]
     pub duration_ms: Option<i64>,
+    /// Time the exchange waited in Intercept for the operator (request and
+    /// response together); absent when it was never held. The server's own
+    /// time is `duration_ms - hold_ms` (F-09).
+    #[ts(type = "number | null")]
+    pub hold_ms: Option<i64>,
     pub scheme: Scheme,
     pub host: String,
     pub port: u16,
@@ -180,6 +187,11 @@ pub struct HistoryPage {
     pub rows: Vec<HistoryRow>,
     /// Pass back to get the next page; absent on the last page.
     pub next: Option<String>,
+    /// How many exchanges match the query, counted in the same read as
+    /// `rows`. Given on the first page only; the Dashboard and History both
+    /// show this number, so they cannot disagree (F-15).
+    #[ts(type = "number | null")]
+    pub total: Option<i64>,
 }
 
 /// A body as stored and, where it has a content coding, as decoded.
@@ -345,7 +357,7 @@ pub struct RepeaterResult {
 }
 
 /// One environment variable. A secret value is masked in the editor until the
-/// operator reveals it, and is never given to Kiro.
+/// operator reveals it, and is never given to Aelo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct EnvVariable {
@@ -773,6 +785,41 @@ pub enum ScanPointKind {
 pub struct ScanPoint {
     pub kind: ScanPointKind,
     pub name: String,
+}
+
+/// Where an active scan places its payloads in each request it probes.
+/// Every probe is still checked against the scope when it is sent, and no
+/// insertion point touches what decides where a request goes (the host, the
+/// `Host` header, framing headers): a payload only ever changes a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanInsertionPoints {
+    /// Query-string and form-body parameter values.
+    pub params: bool,
+    /// String values inside a JSON request body.
+    pub json: bool,
+    /// Cookie values in the `Cookie` header.
+    pub cookies: bool,
+    /// Request header values, other than `Host`, `Cookie` and the headers
+    /// that frame or route the message.
+    pub headers: bool,
+    /// Each segment of the URL path.
+    pub path_segments: bool,
+}
+
+impl Default for ScanInsertionPoints {
+    /// Parameters and JSON values, as before 0.12.0 offered: the inputs an
+    /// application most often reads. Headers, cookies and path segments are
+    /// chosen per scan.
+    fn default() -> Self {
+        Self {
+            params: true,
+            json: true,
+            cookies: false,
+            headers: false,
+            path_segments: false,
+        }
+    }
 }
 
 /// One logical issue: one root cause at one place, however many times the

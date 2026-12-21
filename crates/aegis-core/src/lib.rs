@@ -107,12 +107,15 @@ struct Inner {
     /// Bounds the history writes running on the blocking pool at once.
     record_slots: Arc<Semaphore>,
     browsers: Browsers,
-    /// Kiro: model settings and the chat of each project.
+    /// Aelo: model settings and the chat of each project.
     ai: ai::AiState,
     /// A running Intruder attack's cancel handle, per project.
     intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running active scan's cancel handle, per project.
     scan_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
+    /// Each running active scan's pause switch: true holds it before its
+    /// next probe.
+    scan_pauses: Mutex<HashMap<ProjectId, tokio::sync::watch::Sender<bool>>>,
     /// A running Sequencer collection's cancel handle, per project.
     sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
     /// A running crawl's cancel handle, per project.
@@ -255,6 +258,7 @@ impl Aegis {
                     ai: ai::AiState::new(data_dir, ai_keyring),
                     intruder_cancels: Mutex::default(),
                     scan_cancels: Mutex::default(),
+                    scan_pauses: Mutex::default(),
                     sequencer_cancels: Mutex::default(),
                     crawl_cancels: Mutex::default(),
                     macro_cancels: Mutex::default(),
@@ -275,6 +279,22 @@ impl Aegis {
         Self {
             inner: Err(error(ErrorCode::Internal, reason)),
         }
+    }
+
+    /// Why the engine has no storage, when it has none (another Aegis holds
+    /// the data folder, unsafe permissions, a newer database, ...).
+    #[must_use]
+    pub fn unavailable_reason(&self) -> Option<AegisError> {
+        self.inner.as_ref().err().cloned()
+    }
+
+    /// True when another Aegis process holds this data folder.
+    #[must_use]
+    pub fn data_folder_in_use(&self) -> bool {
+        self.inner
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.message == aegis_store::StoreError::InUse.to_string())
     }
 
     fn inner(&self) -> Result<&Arc<Inner>> {

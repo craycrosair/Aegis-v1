@@ -1204,7 +1204,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     let exchange_id = history[0].id;
 
     // A broad scan leaves the POST alone, so it finds nothing.
-    let broad = aegis.scan_active(&id, None).await.unwrap().findings;
+    let broad = aegis.scan_active(&id, None, None).await.unwrap().findings;
     assert!(
         broad.iter().all(|f| f.kind != "reflected-input"),
         "broad scan should not probe the POST, got {broad:?}"
@@ -1212,7 +1212,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
 
     // Naming the exchange probes it at its own method and finds the reflection.
     let found = aegis
-        .scan_active(&id, Some(vec![exchange_id]))
+        .scan_active(&id, Some(vec![exchange_id]), None)
         .await
         .unwrap();
     assert_eq!(found.exchanges, 1);
@@ -1231,7 +1231,7 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     let rules = aegis.project_detail(&id).unwrap().rules;
     aegis.remove_rule(&id, rules[0].id).unwrap();
     let refused = aegis
-        .scan_active(&id, Some(vec![exchange_id]))
+        .scan_active(&id, Some(vec![exchange_id]), None)
         .await
         .unwrap();
     assert_eq!(refused.answered, 0, "{refused:?}");
@@ -1239,6 +1239,160 @@ async fn active_scan_probes_a_selected_post_but_not_a_broad_scan() {
     assert!(
         refused.errors[0].reason.starts_with("refused by scope"),
         "{refused:?}"
+    );
+}
+
+/// An origin that echoes, into HTML, a cookie, a header, a JSON value and the
+/// second path segment, each percent- or JSON-decoded like a careless app.
+async fn echo_inputs_origin() -> u16 {
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let (head, body) = req.split_once("\r\n\r\n").unwrap_or((&req, ""));
+                let target = head
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("");
+                let segment = target
+                    .split('/')
+                    .nth(2)
+                    .map(percent_decode)
+                    .unwrap_or_default();
+                let header = |name: &str| {
+                    head.lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case(name)
+                                .then(|| v.trim().to_owned())
+                        })
+                        .unwrap_or_default()
+                };
+                let cookie = header("cookie")
+                    .split(';')
+                    .find_map(|p| p.trim().strip_prefix("sid=").map(percent_decode))
+                    .unwrap_or_default();
+                let name = header("x-name");
+                let json = serde_json::from_str::<serde_json::Value>(body)
+                    .ok()
+                    .and_then(|v| v["q"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                let page = format!("<html><body>{segment}|{cookie}|{name}|{json}</body></html>");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// C2: the operator chooses where payloads go. Every chosen input is probed
+/// and its finding names the input; inputs not chosen are left alone, and no
+/// probe changes where the request goes.
+#[tokio::test]
+async fn active_scan_probes_the_insertion_points_chosen() {
+    use aegis_model::{ScanInsertionPoints, ScanPointKind};
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = echo_inputs_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let body = "{\"q\":\"hi\"}";
+    let request = format!(
+        "POST http://lab.test:{port}/item/one HTTP/1.1\r\nHost: lab.test:{port}\r\n\
+         Cookie: sid=abc\r\nX-Name: amy\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let answer = through(proxy, request).await;
+    assert!(answer.contains("one|abc|amy|hi"), "{answer}");
+    let exchange_id = completed(&aegis, &id, 1).await[0].id;
+
+    // The default: parameters and JSON values only.
+    let first = aegis
+        .scan_active(&id, Some(vec![exchange_id]), None)
+        .await
+        .unwrap();
+    let kinds = |r: &aegis_model::ActiveScanReport| {
+        let mut k: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| f.kind == "reflected-input")
+            .filter_map(|f| f.point.as_ref().map(|p| (p.kind, p.name.clone())))
+            .collect();
+        k.sort_by_key(|(kind, name)| (format!("{kind:?}"), name.clone()));
+        k
+    };
+    assert_eq!(
+        kinds(&first),
+        [(ScanPointKind::Json, "$.q".to_owned())],
+        "{first:?}"
+    );
+
+    let every = ScanInsertionPoints {
+        params: true,
+        json: true,
+        cookies: true,
+        headers: true,
+        path_segments: true,
+    };
+    let all = aegis
+        .scan_active(&id, Some(vec![exchange_id]), Some(every))
+        .await
+        .unwrap();
+    assert_eq!(all.failed, 0, "{all:?}");
+    assert_eq!(
+        kinds(&all),
+        [
+            (ScanPointKind::Cookie, "sid".to_owned()),
+            (ScanPointKind::Header, "X-Name".to_owned()),
+            (ScanPointKind::Json, "$.q".to_owned()),
+            (ScanPointKind::PathSegment, "2".to_owned()),
+        ],
+        "{all:?}"
+    );
+    // Every probe went to the in-scope host it was recorded against.
+    let rows = rows(&aegis, &id, HistoryQuery::default()).await;
+    assert!(rows.len() > 1);
+    assert!(
+        rows.iter().all(|r| r.host == "lab.test" && r.port == port),
+        "{rows:?}"
     );
 }
 
@@ -1257,7 +1411,7 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(answer.contains("You searched for hello"), "{answer}");
     completed(&aegis, &id, 1).await;
 
-    let found = aegis.scan_active(&id, None).await.unwrap().findings;
+    let found = aegis.scan_active(&id, None, None).await.unwrap().findings;
     let reflected = found.iter().find(|f| f.kind == "reflected-input");
     assert!(
         reflected.is_some(),
@@ -1268,7 +1422,7 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(reflected.exchange_id.is_some());
 
     // A second active scan does not duplicate the finding.
-    let again = aegis.scan_active(&id, None).await.unwrap().findings;
+    let again = aegis.scan_active(&id, None, None).await.unwrap().findings;
     assert_eq!(
         again.iter().filter(|f| f.kind == "reflected-input").count(),
         1
@@ -1301,7 +1455,7 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
     }
     completed(&aegis, &id, 5).await;
 
-    let first = aegis.scan_active(&id, None).await.unwrap().findings;
+    let first = aegis.scan_active(&id, None, None).await.unwrap().findings;
     let xss: Vec<_> = first
         .iter()
         .filter(|f| f.kind == "reflected-input")
@@ -1328,7 +1482,7 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
     );
 
     // A rescan keeps the same issue and the same occurrences.
-    let again = aegis.scan_active(&id, None).await.unwrap().findings;
+    let again = aegis.scan_active(&id, None, None).await.unwrap().findings;
     let xss_again: Vec<_> = again
         .iter()
         .filter(|f| f.kind == "reflected-input")
@@ -1382,7 +1536,7 @@ async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
 
     let scanner = aegis.clone();
     let scan_id = id.clone();
-    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None).await });
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
     tokio::time::sleep(Duration::from_millis(400)).await;
     aegis.scan_cancel(&id);
     let report = tokio::time::timeout(Duration::from_secs(10), run)
@@ -1407,8 +1561,63 @@ async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
 
     // Cancelling with no scan running is harmless, and a new scan runs to the end.
     aegis.scan_cancel(&id);
-    let full = aegis.scan_active(&id, None).await.unwrap();
+    let full = aegis.scan_active(&id, None, None).await.unwrap();
     assert!(!full.cancelled);
+}
+
+#[tokio::test]
+async fn a_paused_active_scan_sends_nothing_until_resumed_and_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = slow_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/p?a=1&b=2")).await;
+    completed(&aegis, &id, 1).await;
+
+    // No scan running: nothing to pause.
+    assert!(!aegis.scan_pause(&id, true));
+
+    let scanner = aegis.clone();
+    let scan_id = id.clone();
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(aegis.scan_pause(&id, true));
+    // The probe in flight finishes; then nothing more is sent.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let held = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(rows_len(&aegis, &id, HistoryQuery::default()).await, held);
+    assert!(!run.is_finished());
+
+    // Resumed, it sends again and runs to the end.
+    assert!(aegis.scan_pause(&id, false));
+    let report = tokio::time::timeout(Duration::from_secs(20), run)
+        .await
+        .expect("a resumed scan finishes")
+        .unwrap()
+        .unwrap();
+    assert!(!report.cancelled, "{report:?}");
+    assert!(rows_len(&aegis, &id, HistoryQuery::default()).await > held);
+    assert!(!aegis.scan_pause(&id, true), "the finished scan is gone");
+
+    // Stopped while paused, it ends at once.
+    let scanner = aegis.clone();
+    let scan_id = id.clone();
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None, None).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(aegis.scan_pause(&id, true));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    aegis.scan_cancel(&id);
+    let report = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("a paused scan stops at once")
+        .unwrap()
+        .unwrap();
+    assert!(report.cancelled, "{report:?}");
 }
 
 #[tokio::test]
@@ -2932,44 +3141,75 @@ async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program(
     assert!(heads.iter().all(|h| !h.contains("s3cret")), "{heads:?}");
 }
 
-/// A resolver that answers one name with an address off this machine.
-#[derive(Debug)]
-struct OffMachine;
+/// A resolver whose answer for `rebind.test` moves off this machine after
+/// its first lookup, as a rebinding DNS server would.
+#[derive(Debug, Default)]
+struct Rebinding(std::sync::atomic::AtomicUsize);
 
-impl Resolver for OffMachine {
+impl Resolver for Rebinding {
     fn resolve<'a>(
         &'a self,
         host: &'a str,
         _port: u16,
     ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>> {
         Box::pin(async move {
-            Ok(vec![if host == "remote.test" {
-                IpAddr::from([10, 1, 2, 3])
-            } else {
-                IpAddr::from([127, 0, 0, 1])
-            }])
+            let first = host == "rebind.test"
+                && self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Ok(vec![
+                if host == "remote.test" || (host == "rebind.test" && !first) {
+                    IpAddr::from([10, 1, 2, 3])
+                } else {
+                    IpAddr::from([127, 0, 0, 1])
+                },
+            ])
         })
     }
 }
 
-/// Re-review RR-3: a poll name that resolves off this machine (a rebinding
-/// answer, say) is refused on the address that would be dialled.
+/// Re-review RR-3: a poll name that resolves off this machine is refused
+/// when it is saved (fifth amendment, check P-2) and, if its answer moves off
+/// this machine later (rebinding), on the address that would be dialled.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_poll_name_resolving_off_this_machine_is_refused_before_it_is_dialled() {
     let dir = tempfile::tempdir().unwrap();
-    let egress = Egress::new(Arc::new(OffMachine), RootCertStore::empty(), Vec::new()).unwrap();
+    let egress = Egress::new(
+        Arc::new(Rebinding::default()),
+        RootCertStore::empty(),
+        Vec::new(),
+    )
+    .unwrap();
     let aegis = Aegis::open_with(
         dir.path(),
         Arc::new(MemoryKeyring::default()),
         Ok(Arc::new(egress)),
     );
     let id = aegis.create_project("rr3").unwrap().id;
-    aegis
+    let at_save = aegis
         .oob_settings_set(
             &id,
             oob_input(
                 true,
                 "http://remote.test:8899",
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(at_save.code, ErrorCode::OutOfScope);
+    assert!(
+        at_save.message.contains("not on this machine"),
+        "{}",
+        at_save.message
+    );
+
+    // Loopback when saved, off this machine when polled.
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                "http://rebind.test:8899",
                 "cb.example.org",
                 Some(SECRET),
             ),
@@ -3298,23 +3538,30 @@ async fn a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together(
             "{written}"
         );
     }
-    // A name that resolves to the lab's address on the lab's port is refused
-    // on the address it dials (the test resolver answers 127.0.0.1).
+    // On the lab's port, every loopback address, localhost, and a name that
+    // resolves to loopback are refused when saved (fifth amendment, checks
+    // P-1 and P-2): nothing is sent.
     let before = oob.connections();
-    aegis
-        .oob_settings_set(
-            &id,
-            oob_input(
-                true,
-                &format!("callback.test:{lab_port}"),
-                "cb.example.org",
-                Some(SECRET),
-            ),
-        )
-        .await
-        .unwrap();
-    let refused = aegis.oob_poll(&id).await.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::OutOfScope, "{}", refused.message);
+    for written in [
+        format!("127.0.0.2:{lab_port}"),
+        format!("[::1]:{lab_port}"),
+        format!("localhost:{lab_port}"),
+        format!("callback.test:{lab_port}"),
+    ] {
+        let refused = aegis
+            .oob_settings_set(
+                &id,
+                oob_input(true, &written, "cb.example.org", Some(SECRET)),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.code,
+            ErrorCode::OutOfScope,
+            "{written}: {}",
+            refused.message
+        );
+    }
     assert_eq!(oob.connections(), before);
 }
 
@@ -3578,7 +3825,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
 
     // Off: a scan plants nothing.
     let off = aegis
-        .scan_active(&id, Some(vec![base.exchange_id]))
+        .scan_active(&id, Some(vec![base.exchange_id]), None)
         .await
         .unwrap();
     assert_eq!(off.oob_planted, 0);
@@ -3597,7 +3844,7 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         .unwrap();
     seen.lock().unwrap().clear();
     let on = aegis
-        .scan_active(&id, Some(vec![base.exchange_id]))
+        .scan_active(&id, Some(vec![base.exchange_id]), None)
         .await
         .unwrap();
     // One parameter, two out-of-band checks.
@@ -3729,4 +3976,143 @@ async fn a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_cl
     assert_eq!(detail.rules.len(), 1);
     assert_eq!(detail.rules[0].rule.host, "app.acme.test");
     assert_eq!(aegis.projects().unwrap().len(), before + 1);
+}
+
+/// Item 6: a proxy port already taken by another program is refused with a
+/// sentence that says what to do, the project's proxy stays off, and a free
+/// port then works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_port_already_taken_is_named_and_another_one_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("busy").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = taken.local_addr().unwrap().port();
+
+    let refused = aegis.proxy_start(&id, port).await.unwrap_err();
+    assert_eq!(refused.code, aegis_model::ErrorCode::InvalidInput);
+    assert!(
+        refused
+            .message
+            .contains(&format!("port {port} is already used by another program")),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("os error"), "{}", refused.message);
+    assert!(!aegis.proxy_status(&id).unwrap().running);
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    assert!(status.running);
+    drop(taken);
+}
+
+/// Item 6: the Site Map is built from what the proxy really recorded: one
+/// entry per method and path, queries counted, the newest status kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_map_is_built_from_captured_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("map").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let proxy: SocketAddr = aegis
+        .proxy_start(&id, 0)
+        .await
+        .unwrap()
+        .address
+        .unwrap()
+        .parse()
+        .unwrap();
+    for path in ["/a", "/a?x=1", "/a?x=2", "/b"] {
+        let answer = through(proxy, get(server.port, path)).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    let rows = completed(&aegis, &id, 4).await;
+    let newest_a = rows
+        .iter()
+        .filter(|r| r.path.starts_with("/a"))
+        .map(|r| r.id)
+        .max()
+        .unwrap();
+
+    let map = aegis.site_map(&id).unwrap();
+    assert!(!map.truncated);
+    let a = map
+        .entries
+        .iter()
+        .find(|e| e.path == "/a")
+        .expect("no entry for /a");
+    assert_eq!((a.host.as_str(), a.port), ("lab.test", server.port));
+    assert_eq!(a.method, "GET");
+    assert_eq!(a.count, 3);
+    assert_eq!(a.with_query, 2);
+    assert_eq!(a.latest_id, newest_a);
+    assert_eq!(a.latest_status, Some(200));
+    assert!(a.in_scope);
+    let b = map.entries.iter().find(|e| e.path == "/b").unwrap();
+    assert_eq!((b.count, b.with_query), (1, 0));
+    assert_eq!(map.entries.len(), 2, "{:?}", map.entries);
+}
+
+/// Item 6 and F-15: HTTP history lists proxied traffic, Logger lists every
+/// source; each page's total counts exactly what that view lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn history_counts_proxied_traffic_and_logger_counts_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("logger").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let proxy: SocketAddr = aegis
+        .proxy_start(&id, 0)
+        .await
+        .unwrap()
+        .address
+        .unwrap()
+        .parse()
+        .unwrap();
+    for path in ["/one", "/two"] {
+        through(proxy, get(server.port, path)).await;
+    }
+    let rows = completed(&aegis, &id, 2).await;
+    let tab = aegis.repeater_from_exchange(&id, rows[0].id).unwrap();
+    let sent = aegis.repeater_send(&id, tab).await.unwrap();
+    assert_eq!(sent.response.unwrap().status, 200);
+
+    let proxied = aegis
+        .history(
+            &id,
+            HistoryQuery {
+                source: Some(aegis_model::HistorySource::Proxy),
+                ..HistoryQuery::default()
+            },
+            None,
+            100,
+        )
+        .unwrap();
+    assert_eq!(proxied.rows.len(), 2);
+    assert_eq!(proxied.total, Some(2));
+    let everything = aegis
+        .history(&id, HistoryQuery::default(), None, 100)
+        .unwrap();
+    assert_eq!(everything.rows.len(), 3);
+    assert_eq!(everything.total, Some(3));
+    assert!(
+        everything
+            .rows
+            .iter()
+            .any(|r| r.source == aegis_model::HistorySource::Repeater)
+    );
+    // A later page carries no total of its own.
+    let first = aegis
+        .history(&id, HistoryQuery::default(), None, 2)
+        .unwrap();
+    assert_eq!(first.total, Some(3));
+    let cursor = first.next.expect("a second page");
+    let second = aegis
+        .history(&id, HistoryQuery::default(), Some(cursor), 2)
+        .unwrap();
+    assert_eq!(second.total, None);
+    assert_eq!(second.rows.len(), 1);
 }

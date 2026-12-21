@@ -40,7 +40,7 @@ project's history.
 
 ## Brand assets
 
-The Aegis name and the Kiro artwork are not Apache-licensed. Changes to them
+The Aegis name and the Aelo artwork are not Apache-licensed. Changes to them
 are welcome as contributions, but forks and redistributions follow
 [BRAND.md](BRAND.md).
 

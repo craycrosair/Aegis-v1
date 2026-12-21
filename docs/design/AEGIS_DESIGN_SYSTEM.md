@@ -1,7 +1,7 @@
 # Aegis design system
 
 Status: written by Claude on 15 December 2026 for the work branch. It extends
-[`docs/ui/DESIGN_SYSTEM.md`](../ui/DESIGN_SYSTEM.md) and replaces nothing in it. The Kiro
+[`docs/ui/DESIGN_SYSTEM.md`](../ui/DESIGN_SYSTEM.md) and replaces nothing in it. The Aelo
 identity, the app icon, the component list there, the interaction contracts and the
 accessibility contracts (WP-UI-7) all still hold. This document adds the second theme,
 density, the new tokens and the shared components built for the shell.
@@ -13,10 +13,10 @@ Kali runs until the app is useful to pentesters, so those checks stay open (see
 
 ## Principles kept from the existing system
 
-- One electric blue, the colour of Kiro, used to fill controls. White text sits on it. The
+- One electric blue, the colour of Aelo, used to fill controls. White text sits on it. The
   lighter violet (Night) or deeper indigo (Day) is used for text and links.
 - Neutral ink or paper surfaces. No gradients on content, no glass, no decorative shadows.
-  The only glow is Kiro's, and it is a token.
+  The only glow is Aelo's, and it is a token.
 - The desktop's own fonts. No web font is bundled (D15, CSP `font-src 'self'`).
 - State is carried by an attribute and a shape or fill, never by colour alone.
 - No inline `style` attribute in markup (CSP `style-src 'self'`). Sizes that change at run
@@ -58,7 +58,7 @@ The groups in `docs/ui/DESIGN_SYSTEM.md` stay as they are. These were added to b
 | Severity | `--sev-high`, `--sev-medium`, `--sev-low`, `--sev-info`, each with `-bg` | Hard-coded hex in the Scanner styles. There is no "critical": the engine has four levels. |
 | Diff | `--diff-add-bg`, `--diff-del-bg`, `--diff-add-strong-bg`, `--diff-del-strong-bg` | `rgba()` in Comparer |
 | Highlight | `--hl-red`, `--hl-orange`, `--hl-yellow`, `--hl-green`, `--hl-cyan`, `--hl-blue`, `--hl-pink`, `--hl-gray` | Hex in the History highlights |
-| Kiro light | `--kiro-edge`, `--kiro-halo-sm`, `--kiro-halo-lg` | `rgba()` in the Kiro button, panel edge and start screen |
+| Aelo light | `--aelo-edge`, `--aelo-halo-sm`, `--aelo-halo-lg` | `rgba()` in the Aelo button, panel edge and start screen |
 
 The 17 reads of undefined `--ws-*` properties and one of `--text-muted` were mapped to
 existing tokens (`--border-strong`, `--bg-selected`, `--text-tertiary`).
@@ -108,7 +108,7 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 
 | Component | File | Contract |
 |---|---|---|
-| Preferences store | `ui/preferences.ts` | One versioned key (`aegis.ui.v1`) in local storage holding theme, density, guidance, Kiro width and per-project navigation. Every field is validated on load. Storage that is corrupt, from another version or cleared falls back to defaults and never throws. No captured data is stored there. |
+| Preferences store | `ui/preferences.ts` | One versioned key (`aegis.ui.v1`) in local storage holding theme, density, guidance, Aelo width and per-project navigation. Every field is validated on load. Storage that is corrupt, from another version or cleared falls back to defaults and never throws. No captured data is stored there. |
 | Toasts | `ui/toast.tsx` | `notify(tone, message)`. Errors go to an `aria-live="assertive"` region and stay until dismissed. Other tones go to a polite region and leave after 5 s. At most four are shown. Each has a dismiss button. |
 | Context menu | `ui/Menu.tsx` | The same menu list opened at a point. Tables that pass `rowMenu` (HTTP history and Logger today) open it with Shift+F10, the Menu key or a right-click. Keys used by the menu stay in it, and closing it returns focus to the table. |
 | Menu button | `ui/Menu.tsx` | WAI-ARIA menu button. Enter, Space or Down open it on the first item, and Up opens it on the last. Arrows, Home, End and type-ahead move between items, skipping disabled ones. Esc closes it and returns focus. A disabled item says why in `aria-description`. |
@@ -123,11 +123,11 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Focus after a swap | `ui/useFocusNext.ts` | When a keyboard action replaces the control that had focus, the screen names the control that takes it after the next render: Start proxy and Stop proxy, Lock and Unlock, the certificate delete confirmation (Esc backs out to its button), Collaborator's Clear callbacks confirmation, and moved, added or removed match and replace rules. |
 | Tool bar order | `toolbar.ts`, `views/settings/ToolbarSection.tsx` | Settings, Tool bar: each tool has Show and Up and Down. Tools move only within their stage, so the bar still reads from discovery to reporting. Dashboard, Projects and Settings cannot be hidden. A hidden tool stays in Ctrl+K; Ctrl+1 to Ctrl+9 follow the tools shown. A tool added in a later version keeps its default place in a saved order. Stored as `toolOrder` and `hiddenTools` in the preferences key. |
 | Clipboard | `ui/clipboard.ts` | `copyToClipboard(text, label?)` says in a toast whether the copy worked; a label names long text instead of repeating it. Used by Collaborator payloads and the Agents snippets. |
-| Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
+| Aelo panel edge | `ui/AeloResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 | Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
 | Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a slow live dot that stops under reduced motion). Each opens the screen that changes it. |
-| Empty state with Kiro | `ui/primitives.tsx` (`EmptyState` `kiro` prop) | Kiro replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
+| Empty state with Aelo | `ui/primitives.tsx` (`EmptyState` `aelo` prop) | Aelo replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
 | Segmented toggles | `styles.css` (`.segmented`) | A labelled `role="group"` of `aria-pressed` buttons for on and off choices that belong together: Intercept's Hold (Requests, Responses, WebSocket) and an Organizer entry's state. The label says what the group does, so each button is one word. |
 
 All of them have forced-colours rules in `ui/components.css`.
@@ -135,7 +135,7 @@ All of them have forced-colours rules in `ui/components.css`.
 `test/keyboardAudit.ts` checks a rendered screen: every control named, every enabled control
 reachable by Tab or by its group's arrow keys, no positive tabindex, and nothing that reacts
 only to a mouse click. `Projects.test.tsx` runs it on the start screen, every tool, every
-sub-tab and the open Kiro panel.
+sub-tab and the open Aelo panel.
 
 ## Shell rules
 
@@ -160,7 +160,7 @@ sub-tab and the open Kiro panel.
 - Settings opens without a project and shows only the app-wide sections. The project
   sections appear once a project is open.
 - The status bar names the scope (counts of include and exclude rules, or "no targets yet")
-  and how many Kiro actions wait for approval.
+  and how many Aelo actions wait for approval.
 
 ## Identity in use
 
@@ -172,8 +172,8 @@ Aegis earns trust by showing, at every moment, what it may touch and what it is 
   promises nothing the app does not do.
 - **While working**, the engagement chips keep scope and proxy state in view, and the scope gate
   notice turns a silent refusal into a sentence with a fix.
-- **Kiro's mood follows the work.** Kiro is idle with nothing running, focused while the proxy
-  listens, curious when an action waits for approval and content with the panel open. Kiro
+- **Aelo's mood follows the work.** Aelo is idle with nothing running, focused while the proxy
+  listens, curious when an action waits for approval and content with the panel open. Aelo
   appears in empty states only where the screen waits on the world. It is never decoration on
   a form.
 

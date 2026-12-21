@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-// Kiro's side panel: chat with the chosen model about the open project.
-// Kiro reads the project through the engine's read-only tools, after the
+// Aelo's side panel: chat with the chosen model about the open project.
+// Aelo reads the project through the engine's read-only tools, after the
 // redaction boundary has replaced secrets with references (ADR-0042).
 // Anything that would send a request or change scope comes back as a card
 // that does nothing until the operator approves that exact content, for this
@@ -27,10 +27,10 @@ import { visibleText } from "../tools/text";
 import { Icon } from "../ui/Icon";
 import { AiModelsManager } from "./AiModelsManager";
 import { useReadFocus } from "./context";
-import { KiroMascot } from "./KiroMascot";
-import type { KiroMood } from "./mascot";
-import { useKiroChat } from "./useKiroChat";
-import "./kiro.css";
+import { AeloMascot } from "./AeloMascot";
+import type { AeloMood } from "./mascot";
+import { useAeloChat } from "./useAeloChat";
+import "./aelo.css";
 
 const MAX_MESSAGE = 8000;
 
@@ -65,11 +65,11 @@ function EntryText({ text }: { text: string }) {
     <>
       {splitFences(text).map((part, i) =>
         part.code ? (
-          <pre key={i} className="kiro-code">
+          <pre key={i} className="aelo-code">
             <code>{visibleText(part.text)}</code>
           </pre>
         ) : (
-          <p key={i} className="kiro-text">
+          <p key={i} className="aelo-text">
             {visibleText(part.text.trim())}
           </p>
         ),
@@ -98,21 +98,21 @@ function ActionCard(props: {
   const { action } = props;
   const kind = action.kind === "send_request" ? "Send request" : "Add scope rule";
   return (
-    <div className="kiro-card" data-state={action.state} role="group" aria-label={`${kind}: ${visibleText(action.title)}`}>
-      <div className="kiro-card-head">
+    <div className="aelo-card" data-state={action.state} role="group" aria-label={`${kind}: ${visibleText(action.title)}`}>
+      <div className="aelo-card-head">
         <Icon name={action.kind === "send_request" ? "send" : "scope"} size={14} />
-        <span className="kiro-card-kind">{kind}</span>
-        <span className={`badge kiro-card-state kiro-card-${action.state}`}>{STATE_LABEL[action.state]}</span>
+        <span className="aelo-card-kind">{kind}</span>
+        <span className={`badge aelo-card-state aelo-card-${action.state}`}>{STATE_LABEL[action.state]}</span>
       </div>
-      <div className="kiro-card-by muted">
-        {action.author === "agent" ? "Proposed by an outside agent" : "Proposed by Kiro"}
+      <div className="aelo-card-by muted">
+        {action.author === "agent" ? "Proposed by an outside agent" : "Proposed by Aelo"}
       </div>
-      <div className="kiro-card-title mono">{visibleText(action.title)}</div>
-      <pre className="kiro-code kiro-card-detail">
+      <div className="aelo-card-title mono">{visibleText(action.title)}</div>
+      <pre className="aelo-code aelo-card-detail">
         <code>{visibleText(action.detail)}</code>
       </pre>
       {action.filled.length > 0 && (
-        <div className="kiro-card-filled">
+        <div className="aelo-card-filled">
           <p className="muted">Aegis fills in these hidden values from your captured traffic, for this host only:</p>
           <ul>
             {action.filled.map((f) => (
@@ -124,18 +124,18 @@ function ActionCard(props: {
           </ul>
         </div>
       )}
-      <div className="kiro-card-digest muted">
+      <div className="aelo-card-digest muted">
         Approval covers exactly this request, in this project, with the scope as it is now (SHA-256{" "}
         <span className="mono">{action.digest.slice(0, 12)}</span>…).
         {action.state === "pending" && ` It can be approved until ${clock(action.expires_at)}.`} Scope is checked again
         when it runs.
       </div>
-      {action.outcome !== null && <p className="kiro-card-outcome">{visibleText(action.outcome)}</p>}
+      {action.outcome !== null && <p className="aelo-card-outcome">{visibleText(action.outcome)}</p>}
       {action.exchange_id !== null && (
-        <p className="kiro-card-outcome muted">Saved in HTTP history as #{action.exchange_id}.</p>
+        <p className="aelo-card-outcome muted">Saved in HTTP history as #{action.exchange_id}.</p>
       )}
       {action.state === "pending" && (
-        <div className="kiro-card-actions">
+        <div className="aelo-card-actions">
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -157,13 +157,13 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
   const { entry } = props;
   if (entry.role === "agent") {
     return (
-      <li className="kiro-entry kiro-theirs kiro-agent">
-        <span className="kiro-avatar kiro-agent-avatar" aria-hidden="true">
+      <li className="aelo-entry aelo-theirs aelo-agent">
+        <span className="aelo-avatar aelo-agent-avatar" aria-hidden="true">
           <Icon name="agent" size={18} />
         </span>
-        <div className="kiro-bubble">
+        <div className="aelo-bubble">
           <span className="sr-only">Outside agent:</span>
-          <p className="kiro-agent-label muted">Outside agent. Its words are its own; Aegis has not checked them.</p>
+          <p className="aelo-agent-label muted">Outside agent. Its words are its own; Aegis has not checked them.</p>
           {entry.text !== "" && <EntryText text={entry.text} />}
           {entry.action !== null && (
             <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
@@ -174,7 +174,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
   }
   if (entry.role === "notice") {
     return (
-      <li className="kiro-entry kiro-notice">
+      <li className="aelo-entry aelo-notice">
         {entry.text !== "" && <EntryText text={entry.text} />}
         {entry.action !== null && (
           <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
@@ -184,14 +184,14 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
   }
   const mine = entry.role === "user";
   return (
-    <li className={`kiro-entry ${mine ? "kiro-mine" : "kiro-theirs"}`}>
+    <li className={`aelo-entry ${mine ? "aelo-mine" : "aelo-theirs"}`}>
       {!mine && (
-        <span className="kiro-avatar" aria-hidden="true">
-          <KiroMascot size={26} mood="idle" />
+        <span className="aelo-avatar" aria-hidden="true">
+          <AeloMascot size={26} mood="idle" />
         </span>
       )}
-      <div className="kiro-bubble">
-        <span className="sr-only">{mine ? "You:" : "Kiro:"}</span>
+      <div className="aelo-bubble">
+        <span className="sr-only">{mine ? "You:" : "Aelo:"}</span>
         {entry.text !== "" && <EntryText text={entry.text} />}
         {entry.action !== null && (
           <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
@@ -204,22 +204,22 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
 function Toggle(props: { label: string; description: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   const id = useId();
   return (
-    <div className="kiro-toggle-row">
+    <div className="aelo-toggle-row">
       <input
         id={id}
         type="checkbox"
         role="switch"
-        className="kiro-switch"
+        className="aelo-switch"
         checked={props.checked}
         disabled={props.disabled}
         aria-describedby={`${id}-d`}
         onChange={(e) => props.onChange(e.target.checked)}
       />
       <div>
-        <label htmlFor={id} className="kiro-toggle-label">
+        <label htmlFor={id} className="aelo-toggle-label">
           {props.label}
         </label>
-        <p id={`${id}-d`} className="muted kiro-toggle-desc">
+        <p id={`${id}-d`} className="muted aelo-toggle-desc">
           {props.description}
         </p>
       </div>
@@ -227,14 +227,14 @@ function Toggle(props: { label: string; description: string; checked: boolean; d
   );
 }
 
-export function KiroPanel(props: {
+export function AeloPanel(props: {
   projectId: ProjectId | null;
   projectName: string | null;
   tool: string;
   onClose: () => void;
 }) {
   const { projectId } = props;
-  const { chat, update: setChat } = useKiroChat(projectId);
+  const { chat, update: setChat } = useAeloChat(projectId);
   const [preview, setPreview] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [shared, setShared] = useState<ProjectId | null>(null);
@@ -268,7 +268,7 @@ export function KiroPanel(props: {
   }, [fail]);
 
   // The chat arrives through one watch the engine answers on every change,
-  // so cards an agent proposes and Kiro's progress show without polling.
+  // so cards an agent proposes and Aelo's progress show without polling.
   const busy = sending || chat?.busy === true;
 
   const entryCount = chat?.entries.length ?? 0;
@@ -335,7 +335,7 @@ export function KiroPanel(props: {
   };
 
   const pendingAction = chat?.entries.some((e) => e.action?.state === "pending") === true;
-  const mood: KiroMood =
+  const mood: AeloMood =
     error !== null
       ? "worried"
       : busy
@@ -351,8 +351,8 @@ export function KiroPanel(props: {
 
   return (
     <aside
-      className="kiro-panel"
-      aria-label="Kiro"
+      className="aelo-panel"
+      aria-label="Aelo"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -360,11 +360,11 @@ export function KiroPanel(props: {
         }
       }}
     >
-      <header className="kiro-head">
-        <KiroMascot size={34} mood={mood} />
-        <div className="kiro-head-text">
-          <h2 className="kiro-title">Kiro</h2>
-          <span className="muted kiro-sub">
+      <header className="aelo-head">
+        <AeloMascot size={34} mood={mood} />
+        <div className="aelo-head-text">
+          <h2 className="aelo-title">Aelo</h2>
+          <span className="muted aelo-sub">
             {active === null ? "No model chosen" : `${active.name} · ${active.local ? "local" : "cloud"}`}
           </span>
         </div>
@@ -377,13 +377,13 @@ export function KiroPanel(props: {
         >
           <Icon name="settings" />
         </button>
-        <button type="button" className="btn btn-ghost btn-icon" aria-label="Close Kiro (Esc)" onClick={props.onClose}>
+        <button type="button" className="btn btn-ghost btn-icon" aria-label="Close Aelo (Esc)" onClick={props.onClose}>
           <Icon name="close" />
         </button>
       </header>
 
       {error !== null && (
-        <div className="notice notice-error kiro-error" role="alert">
+        <div className="notice notice-error aelo-error" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
           <span>{error}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setError(null)}>
@@ -393,17 +393,17 @@ export function KiroPanel(props: {
       )}
 
       {view === "options" ? (
-        <div className="kiro-options">
-          <h3 className="kiro-section-title">Models</h3>
+        <div className="aelo-options">
+          <h3 className="aelo-section-title">Models</h3>
           <AiModelsManager compact onChange={setSettings} />
-          <h3 className="kiro-section-title">This project</h3>
+          <h3 className="aelo-section-title">This project</h3>
           {projectId === null ? (
-            <p className="muted">Open a project to set what Kiro and outside agents may use.</p>
+            <p className="muted">Open a project to set what Aelo and outside agents may use.</p>
           ) : (
             <>
               <Toggle
                 label="Allow cloud models"
-                description="Off by default. When on, Kiro may send this project's data to the cloud model you chose. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
+                description="Off by default. When on, Aelo may send this project's data to the cloud model you chose. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
                 checked={chat?.cloud_allowed === true}
                 disabled={chat === null}
                 onChange={(v) => {
@@ -418,9 +418,9 @@ export function KiroPanel(props: {
                   agentShare(v ? projectId : null).then((s) => mounted.current && setShared(s), fail);
                 }}
               />
-              <h3 className="kiro-section-title">What Kiro and agents see</h3>
-              <p className="muted kiro-toggle-desc">
-                Your captured evidence is never changed. This shows the selected exchange as Kiro and outside agents
+              <h3 className="aelo-section-title">What Aelo and agents see</h3>
+              <p className="muted aelo-toggle-desc">
+                Your captured evidence is never changed. This shows the selected exchange as Aelo and outside agents
                 read it, with hidden values as references.
               </p>
               <button
@@ -439,7 +439,7 @@ export function KiroPanel(props: {
                 Preview the selected exchange
               </button>
               {preview !== null && (
-                <pre className="kiro-code kiro-preview" aria-label="What Kiro and agents see">
+                <pre className="aelo-code aelo-preview" aria-label="What Aelo and agents see">
                   <code>{preview}</code>
                 </pre>
               )}
@@ -447,18 +447,18 @@ export function KiroPanel(props: {
           )}
         </div>
       ) : projectId === null ? (
-        <div className="kiro-empty">
-          <KiroMascot size={96} mood="sleepy" />
+        <div className="aelo-empty">
+          <AeloMascot size={96} mood="sleepy" />
           <p>Open a project and I can look through its traffic with you.</p>
         </div>
       ) : (
         <>
-          <ol className="kiro-log" ref={listRef} aria-label="Conversation" aria-live="polite" aria-busy={busy}>
+          <ol className="aelo-log" ref={listRef} aria-label="Conversation" aria-live="polite" aria-busy={busy}>
             {chat !== null && chat.entries.length === 0 && pending === null && (
-              <li className="kiro-empty">
-                <KiroMascot size={96} mood={active === null ? "sleepy" : "content"} />
+              <li className="aelo-empty">
+                <AeloMascot size={96} mood={active === null ? "sleepy" : "content"} />
                 <p>
-                  Hi, I&apos;m Kiro. Ask me about {props.projectName ?? "this project"}&apos;s traffic, or ask me to
+                  Hi, I&apos;m Aelo. Ask me about {props.projectName ?? "this project"}&apos;s traffic, or ask me to
                   build a request. I send nothing until you approve it.
                 </p>
                 {active === null && (
@@ -472,32 +472,32 @@ export function KiroPanel(props: {
               <Entry key={entry.id} entry={entry} deciding={deciding || busy} onDecide={(a, ok) => void decide(a, ok)} />
             ))}
             {pending !== null && (last?.text !== pending || last.role !== "user") && (
-              <li className="kiro-entry kiro-mine">
-                <div className="kiro-bubble">
+              <li className="aelo-entry aelo-mine">
+                <div className="aelo-bubble">
                   <span className="sr-only">You:</span>
-                  <p className="kiro-text">{pending}</p>
+                  <p className="aelo-text">{pending}</p>
                 </div>
               </li>
             )}
             {busy && (
-              <li className="kiro-entry kiro-theirs kiro-thinking">
-                <span className="kiro-avatar" aria-hidden="true">
-                  <KiroMascot size={26} mood="focused" />
+              <li className="aelo-entry aelo-theirs aelo-thinking">
+                <span className="aelo-avatar" aria-hidden="true">
+                  <AeloMascot size={26} mood="focused" />
                 </span>
-                <span className="muted">Kiro is working…</span>
+                <span className="muted">Aelo is working…</span>
               </li>
             )}
           </ol>
 
           <form
-            className="kiro-composer"
+            className="aelo-composer"
             onSubmit={(e) => {
               e.preventDefault();
               void send();
             }}
           >
             {settings !== null && settings.models.length > 0 && (
-              <div className="kiro-model-pick">
+              <div className="aelo-model-pick">
                 <label className="sr-only" htmlFor={`${ids}-model`}>
                   Model
                 </label>
@@ -518,26 +518,26 @@ export function KiroPanel(props: {
                   ))}
                 </select>
                 {active !== null && !active.local && chat?.cloud_allowed !== true && (
-                  <span className="kiro-warn">Cloud is off for this project</span>
+                  <span className="aelo-warn">Cloud is off for this project</span>
                 )}
               </div>
             )}
             <label className="sr-only" htmlFor={`${ids}-input`}>
-              Message Kiro
+              Message Aelo
             </label>
             <textarea
               id={`${ids}-input`}
               ref={inputRef}
-              className="kiro-input"
+              className="aelo-input"
               rows={3}
               maxLength={MAX_MESSAGE}
               value={draft}
-              placeholder="Ask Kiro… (Enter sends, Shift+Enter for a new line)"
+              placeholder="Ask Aelo… (Enter sends, Shift+Enter for a new line)"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
             />
-            <div className="kiro-composer-bar">
-              <label className="checkbox-label kiro-context" title="Sent with your message so Kiro knows what you mean">
+            <div className="aelo-composer-bar">
+              <label className="checkbox-label aelo-context" title="Sent with your message so Aelo knows what you mean">
                 <input type="checkbox" checked={withContext} onChange={(e) => setWithContext(e.target.checked)} />
                 <span>Include what is open in {toolName}</span>
               </label>

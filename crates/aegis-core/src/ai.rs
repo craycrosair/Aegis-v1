@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-//! Kiro, the assistant in the side panel (D10, D11, D18).
+//! Aelo, the assistant in the side panel (D10, D11, D18).
 //!
 //! - The operator adds models in Settings. Model settings live in `ai.json`
 //!   (no secrets); API keys live only in the desktop keyring.
@@ -10,7 +10,7 @@
 //! - Everything a model or an outside agent reads passes the redaction
 //!   boundary (`aegis-redact`, ADR-0042) first, whatever the model: secrets
 //!   become references bound to the origin they came from.
-//! - Kiro reads the project through tools. Anything that would touch a target
+//! - Aelo reads the project through tools. Anything that would touch a target
 //!   or change what is allowed becomes an action card. Nothing happens until
 //!   the operator approves it in the window. Approval names a digest of the
 //!   exact bytes, the project, the scope revision and an expiry; a card that
@@ -61,7 +61,7 @@ pub const ACTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// Longest wait of one `ai_chat_watch` call.
 const WATCH_WAIT: Duration = Duration::from_secs(25);
 
-const SYSTEM_PROMPT: &str = "You are Kiro, the assistant inside Aegis, a web security testing \
+const SYSTEM_PROMPT: &str = "You are Aelo, the assistant inside Aegis, a web security testing \
 workbench (like Burp Suite) used by a professional penetration tester on targets they are \
 authorised to test.
 
@@ -143,7 +143,7 @@ struct Chat {
     /// Real values behind the references the models and agents saw.
     /// Kept across a clear, because an agent may still hold references.
     vault: Vault,
-    /// Told to Kiro with the operator's next message.
+    /// Told to Aelo with the operator's next message.
     notes: Vec<String>,
 }
 
@@ -166,7 +166,7 @@ impl Chat {
     }
 }
 
-/// Kiro's state in the engine.
+/// Aelo's state in the engine.
 pub(crate) struct AiState {
     path: PathBuf,
     keyring: Arc<dyn Keyring>,
@@ -439,7 +439,7 @@ impl Transport for EgressTransport {
     }
 }
 
-/// The tools Kiro has in one project. Every answer leaves through the
+/// The tools Aelo has in one project. Every answer leaves through the
 /// redaction boundary.
 struct Tools {
     aegis: Aegis,
@@ -840,7 +840,7 @@ impl Tools {
             exchange_id: None,
         };
         let role = match self.author {
-            AiAuthor::Kiro => ChatRole::Kiro,
+            AiAuthor::Aelo => ChatRole::Aelo,
             AiAuthor::Agent => ChatRole::Agent,
         };
         state.with_chat(&self.project, |chat| {
@@ -855,7 +855,7 @@ impl Tools {
         });
         self.aegis.audit(
             match self.author {
-                AiAuthor::Kiro => crate::AuditActor::Operator,
+                AiAuthor::Aelo => crate::AuditActor::Operator,
                 AiAuthor::Agent => crate::AuditActor::Agent,
             },
             "ai_action_propose",
@@ -900,7 +900,7 @@ impl Tools {
             }
             "list_repeater_tabs" => self.repeater_list(),
             "open_in_repeater" => {
-                let tab = self.proposed(&arguments, "Kiro: ")?.tab;
+                let tab = self.proposed(&arguments, "Aelo: ")?.tab;
                 let aegis = self.aegis.clone();
                 let project = self.project.clone();
                 let saved = crate::live::blocking(move || {
@@ -966,7 +966,7 @@ impl Tools {
                     port: None,
                     path_prefix: None,
                     allow_private,
-                    note: Some("Added from Kiro's suggestion".to_owned()),
+                    note: Some("Added from Aelo's suggestion".to_owned()),
                 };
                 aegis_scope::validate_rule(&rule).map_err(|e| {
                     error(
@@ -1392,7 +1392,7 @@ impl Aegis {
             }
             for (id, author) in &expired {
                 chat.plans.remove(id);
-                if *author == AiAuthor::Kiro {
+                if *author == AiAuthor::Aelo {
                     chat.notes
                         .push(format!("[Aegis: action #{id} expired without a decision.]"));
                 }
@@ -1473,14 +1473,14 @@ impl Aegis {
         Ok(state.view(project))
     }
 
-    /// What Kiro and outside agents are shown of one exchange, for the
+    /// What Aelo and outside agents are shown of one exchange, for the
     /// operator to check the redaction.
     pub fn ai_preview_exchange(&self, project: &ProjectId, exchange_id: i64) -> Result<String> {
         self.db(project)?;
         let tools = Tools {
             aegis: self.clone(),
             project: project.clone(),
-            author: AiAuthor::Kiro,
+            author: AiAuthor::Aelo,
         };
         let text = tools.exchange_text(exchange_id, MAX_BODY_CHARS)?;
         Ok(tools.shown(&text))
@@ -1551,7 +1551,7 @@ impl Aegis {
         let tools = Tools {
             aegis: self.clone(),
             project: project.clone(),
-            author: AiAuthor::Kiro,
+            author: AiAuthor::Aelo,
         };
         let mut out = format!(
             "[Aegis context: the operator is on the {} tab.",
@@ -1634,7 +1634,7 @@ impl Aegis {
         let (turns, generation) = {
             let result = state.with_chat(project, |chat| {
                 if chat.busy {
-                    return Err(error(ErrorCode::LimitExceeded, "Kiro is still answering"));
+                    return Err(error(ErrorCode::LimitExceeded, "Aelo is still answering"));
                 }
                 chat.busy = true;
                 let mut message = message;
@@ -1658,7 +1658,7 @@ impl Aegis {
         let tools = Tools {
             aegis: self.clone(),
             project: project.clone(),
-            author: AiAuthor::Kiro,
+            author: AiAuthor::Aelo,
         };
         let mut working = turns;
         let mut without_tools = false;
@@ -1703,7 +1703,7 @@ impl Aegis {
                     id: notice_id,
                     role: ChatRole::Notice,
                     text: format!(
-                        "{} cannot use tools, so Kiro answered without reading the project. For full use, choose a model that supports tool calling.",
+                        "{} cannot use tools, so Aelo answered without reading the project. For full use, choose a model that supports tool calling.",
                         model.name
                     ),
                     at: now_ms(),
@@ -1711,8 +1711,8 @@ impl Aegis {
                 });
             }
             let (role, text) = match outcome {
-                Ok(text) if text.trim().is_empty() => (ChatRole::Kiro, "Done.".to_owned()),
-                Ok(text) => (ChatRole::Kiro, text),
+                Ok(text) if text.trim().is_empty() => (ChatRole::Aelo, "Done.".to_owned()),
+                Ok(text) => (ChatRole::Aelo, text),
                 Err(reason) => (ChatRole::Notice, reason),
             };
             chat.entries.push(ChatEntry {
@@ -1797,7 +1797,7 @@ impl Aegis {
                 action.state = AiActionState::Rejected;
                 action.outcome = Some("Rejected. Nothing was sent.".to_owned());
                 chat.plans.remove(&action_id);
-                if author == AiAuthor::Kiro {
+                if author == AiAuthor::Aelo {
                     chat.notes.push(format!(
                         "[Aegis: the operator rejected action #{action_id}.]"
                     ));
@@ -1834,7 +1834,7 @@ impl Aegis {
                     .map_or(0, |t| i64::try_from(t.len()).unwrap_or(0));
                 let tab = RepeaterTabView {
                     position,
-                    title: format!("Kiro #{action_id}"),
+                    title: format!("Aelo #{action_id}"),
                     ..tab
                 };
                 // The scope gate runs again inside the send.
@@ -1934,7 +1934,7 @@ impl Aegis {
             return Ok(state.view(project));
         }
         if result_state == AiActionState::Done && idle {
-            // Kiro reads the result at once, as an agent would.
+            // Aelo reads the result at once, as an agent would.
             return self
                 .converse(
                     project,
@@ -1984,7 +1984,7 @@ impl Aegis {
     // Outside agents (Claude Code, Antigravity) reach these through `aegis-mcp`
     // and the agent socket. They see only the project the operator shared,
     // through the redaction boundary, and can propose a request but never send
-    // one: a proposal is a card in the Kiro panel that the operator decides.
+    // one: a proposal is a card in the Aelo panel that the operator decides.
 
     /// Shares one project with outside agents, or none.
     pub fn agent_share(&self, project: Option<ProjectId>) -> Result<Option<ProjectId>> {
@@ -2032,7 +2032,7 @@ impl Aegis {
             error(
                 ErrorCode::NoSharedProject,
                 "no project is shared with agents. In Aegis, open the project and choose \
-                 Share with agents in the Kiro panel.",
+                 Share with agents in the Aelo panel.",
             )
         })?;
         self.db(&project)?;

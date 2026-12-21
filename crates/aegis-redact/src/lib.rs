@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one redaction boundary (ADR-0042).
 //!
-//! Everything Kiro or an outside agent reads about a project passes through
+//! Everything Aelo or an outside agent reads about a project passes through
 //! this crate first: captured requests and responses, history search results,
 //! the request in the operator's editor and the results of approved actions.
 //! Secrets are replaced by references such as `{{secret:k3f9a2c1mp}}`. The

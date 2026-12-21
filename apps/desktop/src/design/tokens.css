@@ -3,9 +3,10 @@
 /*
  * Aegis design tokens: the single source for colour, type, spacing and motion.
  *
- * Kiro theme: ink surfaces lit by one electric blue, the colours of Kiro, the
- * Aegis mascot. Blue fills carry white text; the lighter violet (Night) or the
- * deeper indigo (Day) is for text and links. Two themes, Night (default) and
+ * Graphite surfaces with one interaction colour, cyan, for actions, selection
+ * and focus. Amber marks caution and anything waiting for approval; green and
+ * red are kept for meaning (success, failure, severity), never decoration. No
+ * glows, gradients or translucency. Two themes, Night (default) and
  * Day, chosen by `data-theme` on the root element (ui/preferences.ts). Every
  * text pair is held to WCAG 2.1 AA by design/contrast.test.ts, which reads this
  * file. Values and ratios are listed in docs/design/AEGIS_DESIGN_SYSTEM.md.
@@ -34,7 +35,13 @@
   /* Sizes. Compact density; Comfortable is below. */
   --topbar-height: 46px;
   --tabbar-height: 38px;
-  --kiro-panel-width: 400px;
+  --aelo-panel-width: 400px;
+  /* Reading width of a page view (prose, forms, the dashboard). */
+  --page-width: 1000px;
+  /* One hundredth of the window's height in CSS pixels; layout.ts writes the
+     measured value, which stays right at any text size (page zoom). */
+  --vh: 1vh;
+  --vw: 1vw;
   --statusbar-height: 26px;
   --control-height: 28px;
   --row-height: 26px;
@@ -65,48 +72,45 @@
   color-scheme: dark;
 
   /* Surfaces: each step is one notch lighter. */
-  --bg-app: #0a0a0e;
-  --bg-sidebar: #101116;
-  --bg-topbar: #101116;
-  --bg-surface: #131419;
-  --bg-raised: #1b1c23;
-  --bg-code: #0d0d12;
-  --bg-hover: #24252e;
-  --bg-active: #1d1a4d;
-  --bg-selected: #1a1747;
+  --bg-app: #0d0f11;
+  --bg-sidebar: #131619;
+  --bg-topbar: #131619;
+  --bg-surface: #16191c;
+  --bg-raised: #1d2125;
+  --bg-code: #0f1113;
+  --bg-hover: #252a2f;
+  --bg-active: #0f2f36;
+  --bg-selected: #0d2a31;
 
-  --border: #262833;
-  --border-strong: #353847;
+  --border: #282d32;
+  --border-strong: #383e45;
   /* Input outlines: at least 3:1 against the surface (WCAG 1.4.11). */
-  --border-control: #6a6d80;
+  --border-control: #6d757e;
   --border-focus: var(--accent-text);
 
   /* Text */
-  --text-primary: #ededf3;
-  --text-secondary: #b3b5c4;
-  --text-tertiary: #9b9dad;
-  --text-on-accent: #ffffff;
+  --text-primary: #e9ecef;
+  --text-secondary: #b3bac1;
+  --text-tertiary: #99a2ab;
+  --text-on-accent: #04181c;
 
-  /* Kiro blue: fills with white text; violet for text and links. */
-  --accent: #1b00ff;
-  --accent-hover: #3a24ff;
-  --accent-dim: #2a1f8f;
-  --accent-text: #a7a0ff;
-  --kiro-sheen: #4a38ff;
-  --kiro-glow: 0 0 0 1px rgba(74, 56, 255, 0.55), 0 0 18px rgba(74, 56, 255, 0.25);
-  --kiro-edge: rgba(74, 56, 255, 0.18);
-  --kiro-halo-sm: rgba(74, 56, 255, 0.45);
-  --kiro-halo-lg: rgba(74, 56, 255, 0.55);
+  /* Cyan: interaction and focus. Fills carry dark text; the lighter cyan is
+     for text, links and focus rings. */
+  --accent: #2cc3d8;
+  --accent-hover: #55d2e3;
+  --accent-dim: #164650;
+  --accent-text: #62d5e5;
 
-  /* Caution: restricted or risky settings. */
-  --caution: #f2c46d;
-  --caution-bg: #2d2516;
-  --caution-border: #6e5a2e;
-  --caution-text: #f2c46d;
+  /* Amber: caution, restricted settings and anything waiting for approval. */
+  --caution: #f2ac45;
+  --caution-bg: #2b2112;
+  --caution-border: #7a5a26;
+  --caution-text: #f5b65a;
+  --text-on-caution: #1c1405;
 
   /* Status */
   --status-ok: #6fe3b8;
-  --status-muted: #8a8d9e;
+  --status-muted: #8f979f;
   --status-error: #ff7a86;
   --bg-error: #2e1519;
   --border-error: #7a3440;
@@ -125,8 +129,8 @@
   --sev-info-bg: #2b2c33;
 
   /* Diff fills under text; the text keeps --status-ok and --text-error. */
-  --diff-add-bg: #172223;
-  --diff-del-bg: #25181e;
+  --diff-add-bg: #15221f;
+  --diff-del-bg: #26181c;
   --diff-add-strong-bg: #1f3430;
   --diff-del-strong-bg: #392127;
 
@@ -141,8 +145,8 @@
   --hl-gray: #9b9dad;
 
   /* HTTP syntax: muted, readable for hours. */
-  --syn-method: #a7a0ff;
-  --syn-header-name: #9fb0d8;
+  --syn-method: #9ccfdc;
+  --syn-header-name: #a6b4c2;
   --syn-header-value: var(--text-primary);
   --syn-status-ok: #6fe3b8;
   --syn-status-redirect: #f2c46d;
@@ -157,43 +161,39 @@
 :root[data-theme="day"] {
   color-scheme: light;
 
-  --bg-app: #f3f3f6;
-  --bg-sidebar: #ebebf0;
-  --bg-topbar: #ebebf0;
+  --bg-app: #f2f3f4;
+  --bg-sidebar: #e9ebed;
+  --bg-topbar: #e9ebed;
   --bg-surface: #ffffff;
-  --bg-raised: #f6f6f9;
-  --bg-code: #f9f9fb;
-  --bg-hover: #e6e6ee;
-  --bg-active: #e3dfff;
-  --bg-selected: #e8e5ff;
+  --bg-raised: #f6f7f8;
+  --bg-code: #f9fafa;
+  --bg-hover: #e4e7ea;
+  --bg-active: #d4edf1;
+  --bg-selected: #e0f2f5;
 
-  --border: #d8d9e2;
-  --border-strong: #c4c6d2;
-  --border-control: #6a6e83;
+  --border: #d6dade;
+  --border-strong: #c1c7cd;
+  --border-control: #687079;
   --border-focus: var(--accent-text);
 
-  --text-primary: #14151b;
-  --text-secondary: #3d3f4e;
-  --text-tertiary: #565a6c;
+  --text-primary: #15181b;
+  --text-secondary: #3b4249;
+  --text-tertiary: #555d66;
   --text-on-accent: #ffffff;
 
-  --accent: #1b00ff;
-  --accent-hover: #3a24ff;
-  --accent-dim: #d9d4ff;
-  --accent-text: #2c12d8;
-  --kiro-sheen: #4a38ff;
-  --kiro-glow: 0 0 0 1px rgba(74, 56, 255, 0.45), 0 0 14px rgba(74, 56, 255, 0.18);
-  --kiro-edge: rgba(74, 56, 255, 0.12);
-  --kiro-halo-sm: rgba(74, 56, 255, 0.28);
-  --kiro-halo-lg: rgba(74, 56, 255, 0.32);
+  --accent: #00707f;
+  --accent-hover: #005c69;
+  --accent-dim: #c9e8ee;
+  --accent-text: #00616f;
 
   --caution: #8a5c00;
   --caution-bg: #fff3d6;
   --caution-border: #d9b25c;
   --caution-text: #6b4700;
+  --text-on-caution: #ffffff;
 
   --status-ok: #0a6646;
-  --status-muted: #5d6073;
+  --status-muted: #5c636b;
   --status-error: #b3192e;
   --bg-error: #fdebee;
   --border-error: #e7a3ac;
@@ -223,8 +223,8 @@
   --hl-pink: #c0368a;
   --hl-gray: #6a6d80;
 
-  --syn-method: #3a1fd4;
-  --syn-header-name: #2c4d86;
+  --syn-method: #005f6c;
+  --syn-header-name: #2f4a62;
   --syn-header-value: var(--text-primary);
   --syn-status-ok: #0a6646;
   --syn-status-redirect: #7a5200;

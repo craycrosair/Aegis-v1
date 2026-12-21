@@ -16,9 +16,9 @@ import {
 import type { AiAction } from "../bindings/AiAction";
 import type { ChatView } from "../bindings/ChatView";
 import { AiModelsManager } from "./AiModelsManager";
-import { KiroFocusProvider, useReportFocus } from "./context";
-import { KiroPanel, splitFences } from "./KiroPanel";
-import { KiroChatProvider, useWatchedChat } from "./useKiroChat";
+import { AeloFocusProvider, useReportFocus } from "./context";
+import { AeloPanel, splitFences } from "./AeloPanel";
+import { AeloChatProvider, useWatchedChat } from "./useAeloChat";
 
 vi.mock("../api", () => ({
   agentShare: vi.fn(),
@@ -56,7 +56,7 @@ const ACTION: AiAction = {
   title: "GET https://app.test/admin",
   detail: "GET /admin HTTP/1.1\r\nHost: app.test\r\n\r\n",
   digest: "ab".repeat(32),
-  author: "kiro",
+  author: "aelo",
   filled: [],
   scope_revision: 1,
   expires_at: Date.now() + 15 * 60_000,
@@ -96,9 +96,9 @@ describe("splitFences", () => {
   });
 });
 
-describe("KiroPanel", () => {
+describe("AeloPanel", () => {
   it("asks for a project when none is open", async () => {
-    render(<KiroPanel projectId={null} projectName={null} tool="decoder" onClose={() => undefined} />);
+    render(<AeloPanel projectId={null} projectName={null} tool="decoder" onClose={() => undefined} />);
     expect(await screen.findByText(/Open a project and I can look through its traffic/)).toBeTruthy();
     expect(aiChatGet).not.toHaveBeenCalled();
   });
@@ -110,12 +110,12 @@ describe("KiroPanel", () => {
       return null;
     }
     render(
-      <KiroFocusProvider>
+      <AeloFocusProvider>
         <Tool />
-        <KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />
-      </KiroFocusProvider>,
+        <AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />
+      </AeloFocusProvider>,
     );
-    const input = await screen.findByLabelText("Message Kiro");
+    const input = await screen.findByLabelText("Message Aelo");
     fireEvent.change(input, { target: { value: "What is #42?" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -130,29 +130,29 @@ describe("KiroPanel", () => {
 
   it("sends no context when the operator unticks it", async () => {
     vi.mocked(aiChatSend).mockResolvedValue(chat());
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="repeater" onClose={() => undefined} />);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="repeater" onClose={() => undefined} />);
     fireEvent.click(await screen.findByLabelText("Include what is open in Repeater"));
-    fireEvent.change(screen.getByLabelText("Message Kiro"), { target: { value: "hello" } });
+    fireEvent.change(screen.getByLabelText("Message Aelo"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(aiChatSend).toHaveBeenCalledWith(PROJECT, "hello", null));
   });
 
   it("approves an action with the digest it shows", async () => {
     vi.mocked(aiChatGet).mockResolvedValue(
-      chat([{ id: 3, role: "kiro", text: "I can send this.", at: 1, action: ACTION }]),
+      chat([{ id: 3, role: "aelo", text: "I can send this.", at: 1, action: ACTION }]),
     );
     vi.mocked(aiActionDecide).mockResolvedValue(
       chat([
         {
           id: 3,
-          role: "kiro",
+          role: "aelo",
           text: "I can send this.",
           at: 1,
           action: { ...ACTION, state: "done", outcome: "200 OK", exchange_id: 9 },
         },
       ]),
     );
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     const card = await screen.findByRole("group", { name: "Send request: GET https://app.test/admin" });
     expect(card.textContent).toContain("abababababab");
     fireEvent.click(screen.getByRole("button", { name: "Approve and send" }));
@@ -166,7 +166,7 @@ describe("KiroPanel", () => {
     vi.mocked(aiActionDecide).mockResolvedValue(
       chat([{ id: 3, role: "notice", text: "", at: 1, action: { ...ACTION, state: "rejected" } }]),
     );
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
     await waitFor(() => expect(aiActionDecide).toHaveBeenCalledWith(PROJECT, 7, ACTION.digest, false));
     expect(await screen.findByText("Rejected")).toBeTruthy();
@@ -177,15 +177,15 @@ describe("KiroPanel", () => {
       models: [{ ...LOCAL_MODEL, id: "c1", name: "OpenAI", local: false, has_key: true }],
       active: "c1",
     });
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     expect(await screen.findByText("Cloud is off for this project")).toBeTruthy();
   });
 
   it("turns on cloud and agent sharing for the project from the options", async () => {
     vi.mocked(aiSetCloudAllowed).mockResolvedValue(chat([], { cloud_allowed: true }));
     vi.mocked(agentShare).mockResolvedValue(PROJECT);
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
-    await screen.findByLabelText("Message Kiro");
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    await screen.findByLabelText("Message Aelo");
     fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
     const cloud = screen.getByRole("switch", { name: "Allow cloud models" }) as HTMLInputElement;
     expect(cloud.checked).toBe(false);
@@ -201,8 +201,8 @@ describe("KiroPanel", () => {
     vi.mocked(aiChatWatch)
       .mockImplementationOnce(() => new Promise<ChatView>((resolve) => (answer = resolve)))
       .mockImplementation(() => new Promise(() => undefined));
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
-    await screen.findByLabelText("Message Kiro");
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    await screen.findByLabelText("Message Aelo");
     await waitFor(() => expect(aiChatWatch).toHaveBeenCalledWith(PROJECT, 1));
     expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
     answer({
@@ -219,7 +219,7 @@ describe("KiroPanel", () => {
       chat([
         {
           id: 3,
-          role: "kiro",
+          role: "aelo",
           text: "",
           at: 1,
           action: {
@@ -228,10 +228,10 @@ describe("KiroPanel", () => {
             filled: [{ reference: "{{secret:abcdefghjk}}", field: "cookie sid", origin: "https://app.test:443" }],
           },
         },
-        { id: 5, role: "kiro", text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
+        { id: 5, role: "aelo", text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
       ]),
     );
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     expect(await screen.findByText(/the cookie sid captured from/)).toBeTruthy();
     expect(screen.getByText("Expired")).toBeTruthy();
     expect(screen.getByText(/scope changed/)).toBeTruthy();
@@ -270,8 +270,8 @@ describe("KiroPanel", () => {
 
   it("closes on Escape", async () => {
     const onClose = vi.fn();
-    render(<KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);
-    fireEvent.keyDown(await screen.findByLabelText("Message Kiro"), { key: "Escape" });
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);
+    fireEvent.keyDown(await screen.findByLabelText("Message Aelo"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
@@ -310,21 +310,21 @@ describe("AiModelsManager", () => {
 
 describe("the watched chat", () => {
   function Shell(props: { open: boolean }) {
-    const kiro = useWatchedChat(PROJECT);
+    const aelo = useWatchedChat(PROJECT);
     return (
       <>
-        <span>pending {kiro.chat?.pending ?? 0}</span>
+        <span>pending {aelo.chat?.pending ?? 0}</span>
         {props.open && (
-          <KiroChatProvider projectId={PROJECT} value={kiro}>
-            <KiroPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />
-          </KiroChatProvider>
+          <AeloChatProvider projectId={PROJECT} value={aelo}>
+            <AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />
+          </AeloChatProvider>
         )}
       </>
     );
   }
 
   it("keeps the pending count while the panel is open, from one watch", async () => {
-    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "kiro", text: "", at: 1, action: ACTION }]));
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "aelo", text: "", at: 1, action: ACTION }]));
     render(<Shell open />);
     expect(await screen.findByText("pending 1")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();

@@ -90,6 +90,7 @@ pub(crate) async fn serve<S>(
                         connected,
                         sender: sender.clone(),
                         cancel: cancel.clone(),
+                        held_ms: crate::record::HoldClock::default(),
                     };
                     streams.spawn(stream.run(request, respond));
                 }
@@ -106,6 +107,8 @@ struct Stream {
     connected: SocketAddr,
     sender: SendRequest<Bytes>,
     cancel: CancellationToken,
+    /// Time this stream's exchange waited in Intercept for the operator.
+    held_ms: crate::record::HoldClock,
 }
 
 /// Bytes kept for history.
@@ -233,7 +236,8 @@ impl Stream {
         })
     }
 
-    async fn finish(&self, id: i64, response: RecordedResponse) {
+    async fn finish(&self, id: i64, mut response: RecordedResponse) {
+        response.hold_ms = self.held_ms.total();
         if let Err(e) = self.shared.recorder.complete(id, response).await {
             self.shared.report(e.to_string());
         }
@@ -353,6 +357,8 @@ impl Stream {
                 binary_body: !is_text(&buffered),
             };
             let origin = self.origin.clone();
+            let operator = self.shared.intercept.enabled(Direction::Request);
+            let held_from = Instant::now();
             let outcome = self
                 .shared
                 .intercept
@@ -363,6 +369,9 @@ impl Stream {
                     &self.cancel,
                 )
                 .await;
+            if operator {
+                self.held_ms.add(held_from);
+            }
             match outcome {
                 Outcome::Forward => {}
                 Outcome::Edited(text) => {
@@ -560,6 +569,7 @@ impl Stream {
                 held_at: now_ms(),
                 binary_body: !is_text(&received),
             };
+            let held_from = Instant::now();
             let outcome = self
                 .shared
                 .intercept
@@ -570,6 +580,9 @@ impl Stream {
                     &self.cancel,
                 )
                 .await;
+            if intercepting {
+                self.held_ms.add(held_from);
+            }
             let by_rules = matches!(outcome, Outcome::Rewritten(_));
             let (out_parts, out_body) = match outcome {
                 Outcome::Forward => {

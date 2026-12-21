@@ -1,20 +1,19 @@
 /* SPDX-FileCopyrightText: 2026 The Aegis Authors */
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Kiro's panel and model settings. */
+/* Aelo's panel and model settings. */
 
-.kiro-panel {
-  grid-area: kiro;
+.aelo-panel {
+  grid-area: aelo;
   background: var(--bg-sidebar);
   border-left: 1px solid var(--border);
-  box-shadow: -1px 0 0 var(--kiro-edge);
   display: flex;
   flex-direction: column;
-  max-width: 50vw;
+  max-width: calc(50 * var(--vw));
   min-height: 0;
-  width: var(--kiro-panel-width);
+  width: var(--aelo-panel-width);
 }
 
-.kiro-head {
+.aelo-head {
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -23,24 +22,20 @@
   padding: var(--space-2) var(--space-3);
 }
 
-.kiro-head .kiro-mascot {
-  filter: drop-shadow(0 0 8px var(--kiro-halo-lg));
-}
-
-.kiro-head-text {
+.aelo-head-text {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
 }
 
-.kiro-title {
+.aelo-title {
   font-size: var(--text-lg);
   font-weight: 650;
   margin: 0;
 }
 
-.kiro-sub {
+.aelo-sub {
   font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -58,13 +53,13 @@
   color: var(--accent-text);
 }
 
-.kiro-error {
+.aelo-error {
   align-items: center;
   flex-shrink: 0;
   margin: var(--space-2) var(--space-3) 0;
 }
 
-.kiro-log {
+.aelo-log {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -76,59 +71,59 @@
   padding: var(--space-3);
 }
 
-.kiro-entry {
+.aelo-entry {
   display: flex;
   gap: var(--space-2);
   max-width: 100%;
 }
 
-.kiro-mine {
+.aelo-mine {
   justify-content: flex-end;
 }
 
-.kiro-avatar {
+.aelo-avatar {
   flex-shrink: 0;
   margin-top: 2px;
 }
 
-.kiro-bubble {
+.aelo-bubble {
   border-radius: var(--radius-lg);
   max-width: 88%;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
 }
 
-.kiro-mine .kiro-bubble {
+.aelo-mine .aelo-bubble {
   background: var(--accent);
   border-bottom-right-radius: var(--radius-sm);
   color: var(--text-on-accent);
 }
 
-.kiro-theirs .kiro-bubble {
+.aelo-theirs .aelo-bubble {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-bottom-left-radius: var(--radius-sm);
 }
 
-.kiro-notice {
+.aelo-notice {
   color: var(--text-secondary);
   flex-direction: column;
   font-size: var(--text-sm);
 }
 
-.kiro-text {
+.aelo-text {
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-.kiro-text + .kiro-text,
-.kiro-text + .kiro-code,
-.kiro-code + .kiro-text {
+.aelo-text + .aelo-text,
+.aelo-text + .aelo-code,
+.aelo-code + .aelo-text {
   margin-top: var(--space-2);
 }
 
-.kiro-code {
+.aelo-code {
   background: var(--bg-code);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -142,11 +137,11 @@
   white-space: pre;
 }
 
-.kiro-thinking {
+.aelo-thinking {
   align-items: center;
 }
 
-.kiro-empty {
+.aelo-empty {
   align-items: center;
   color: var(--text-secondary);
   display: flex;
@@ -158,21 +153,17 @@
   text-align: center;
 }
 
-.kiro-empty p {
+.aelo-empty p {
   margin: 0;
   max-width: 300px;
 }
 
-.kiro-empty .kiro-mascot {
-  filter: drop-shadow(0 0 18px var(--kiro-halo-sm));
-}
-
 /* Action cards */
 
-.kiro-card {
+.aelo-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--kiro-sheen);
+  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   display: flex;
@@ -182,80 +173,95 @@
   padding: var(--space-2) var(--space-3);
 }
 
-.kiro-card[data-state="done"] {
+.aelo-card[data-state="pending"] {
+  border-left-color: var(--caution);
+}
+
+.aelo-card[data-state="done"] {
   border-left-color: var(--status-ok);
 }
 
-.kiro-card[data-state="failed"],
-.kiro-card[data-state="rejected"] {
+.aelo-card[data-state="failed"],
+.aelo-card[data-state="rejected"] {
   border-left-color: var(--status-error);
 }
 
-.kiro-card-head {
+.aelo-card-head {
   align-items: center;
-  color: var(--accent-text);
+  /* Cyan is for what can be pressed; the card's heading is a label. */
+  color: var(--text-secondary);
   display: flex;
   font-size: var(--text-sm);
   font-weight: 600;
   gap: var(--space-1);
 }
 
-.kiro-card-kind {
+.aelo-card-kind {
   flex: 1;
 }
 
-.kiro-card-pending {
+.aelo-card-pending {
   background: var(--caution-bg);
   border-color: var(--caution-border);
   color: var(--caution-text);
 }
 
-.kiro-card-done {
+.aelo-card-done {
   border-color: var(--border-ok);
   color: var(--status-ok);
 }
 
-.kiro-card-failed,
-.kiro-card-rejected {
+.aelo-card-failed,
+.aelo-card-rejected {
   border-color: var(--border-error);
   color: var(--text-error);
 }
 
-.kiro-card-title {
+/* Expired: nothing to decide any more, so the card steps back. */
+.aelo-card[data-state="expired"] {
+  border-left-color: var(--status-muted);
+}
+
+.aelo-card-expired {
+  border-color: var(--border-strong);
+  color: var(--status-muted);
+}
+
+.aelo-card-title {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 
-.kiro-card-detail {
+.aelo-card-detail {
   max-height: 220px;
 }
 
-.kiro-card-digest,
-.kiro-card-outcome,
-.kiro-card-by,
-.kiro-agent-label {
+.aelo-card-digest,
+.aelo-card-outcome,
+.aelo-card-by,
+.aelo-agent-label {
   font-size: var(--text-xs);
   margin: 0;
 }
 
-.kiro-card-filled {
+.aelo-card-filled {
   font-size: var(--text-xs);
 }
 
-.kiro-card-filled p,
-.kiro-card-filled ul {
+.aelo-card-filled p,
+.aelo-card-filled ul {
   margin: 0;
 }
 
-.kiro-card-filled ul {
+.aelo-card-filled ul {
   padding-left: var(--space-4);
 }
 
-.kiro-card-filled li {
+.aelo-card-filled li {
   overflow-wrap: anywhere;
 }
 
-.kiro-agent-avatar {
+.aelo-agent-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -263,19 +269,19 @@
   height: 26px;
 }
 
-.kiro-preview {
+.aelo-preview {
   max-height: 320px;
   overflow: auto;
 }
 
-.kiro-card-actions {
+.aelo-card-actions {
   display: flex;
   gap: var(--space-2);
 }
 
 /* Composer */
 
-.kiro-composer {
+.aelo-composer {
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -284,23 +290,23 @@
   padding: var(--space-2) var(--space-3) var(--space-3);
 }
 
-.kiro-model-pick {
+.aelo-model-pick {
   align-items: center;
   display: flex;
   gap: var(--space-2);
 }
 
-.kiro-model-pick .select-input {
+.aelo-model-pick .select-input {
   flex: 1;
   min-width: 0;
 }
 
-.kiro-warn {
+.aelo-warn {
   color: var(--caution-text);
   font-size: var(--text-xs);
 }
 
-.kiro-input {
+.aelo-input {
   background: var(--bg-surface);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
@@ -311,25 +317,25 @@
   resize: vertical;
 }
 
-.kiro-input:focus-visible {
-  border-color: var(--kiro-sheen);
-  box-shadow: var(--kiro-glow);
-  outline: none;
+.aelo-input:focus-visible {
+  border-color: var(--border-focus);
+  outline: 2px solid var(--border-focus);
+  outline-offset: -1px;
 }
 
-.kiro-composer-bar {
+.aelo-composer-bar {
   align-items: center;
   display: flex;
   gap: var(--space-2);
 }
 
-.kiro-context {
+.aelo-context {
   color: var(--text-secondary);
   font-size: var(--text-xs);
   min-width: 0;
 }
 
-.kiro-context span {
+.aelo-context span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -337,7 +343,7 @@
 
 /* Options view */
 
-.kiro-options {
+.aelo-options {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -347,7 +353,7 @@
   padding: var(--space-3);
 }
 
-.kiro-section-title {
+.aelo-section-title {
   color: var(--text-secondary);
   font-size: var(--text-xs);
   font-weight: 650;
@@ -356,22 +362,22 @@
   text-transform: uppercase;
 }
 
-.kiro-toggle-row {
+.aelo-toggle-row {
   align-items: flex-start;
   display: flex;
   gap: var(--space-3);
 }
 
-.kiro-toggle-label {
+.aelo-toggle-label {
   font-weight: 600;
 }
 
-.kiro-toggle-desc {
+.aelo-toggle-desc {
   font-size: var(--text-xs);
   margin: 2px 0 0;
 }
 
-.kiro-switch {
+.aelo-switch {
   accent-color: var(--accent);
   flex-shrink: 0;
   height: 18px;
@@ -381,7 +387,7 @@
 
 /* Models */
 
-.kiro-model-list {
+.aelo-model-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -390,7 +396,7 @@
   padding: 0;
 }
 
-.kiro-model-row {
+.aelo-model-row {
   align-items: center;
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -402,38 +408,37 @@
   padding: var(--space-2) var(--space-3);
 }
 
-.kiro-model-row[data-active="true"] {
-  border-color: var(--kiro-sheen);
-  box-shadow: var(--kiro-glow);
+.aelo-model-row[data-active="true"] {
+  border-color: var(--accent-text);
 }
 
-.kiro-model-text {
+.aelo-model-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.kiro-model-name {
+.aelo-model-name {
   font-weight: 600;
 }
 
-.kiro-model-detail {
+.aelo-model-detail {
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
-.kiro-model-badges,
-.kiro-model-actions,
-.kiro-add-row,
-.kiro-key-row {
+.aelo-model-badges,
+.aelo-model-actions,
+.aelo-add-row,
+.aelo-key-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.kiro-key-row .text-input {
+.aelo-key-row .text-input {
   flex: 1;
   min-width: 160px;
 }
@@ -443,20 +448,20 @@
   color: var(--status-ok);
 }
 
-.kiro-model-form {
+.aelo-model-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.kiro-form-grid {
+.aelo-form-grid {
   align-items: center;
   display: grid;
   gap: var(--space-2) var(--space-3);
   grid-template-columns: max-content minmax(0, 1fr);
 }
 
-.kiro-models-compact .kiro-form-grid {
+.aelo-models-compact .aelo-form-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -466,9 +471,9 @@
 }
 
 @media (forced-colors: active) {
-  .kiro-mine .kiro-bubble,
-  .kiro-theirs .kiro-bubble,
-  .kiro-card {
+  .aelo-mine .aelo-bubble,
+  .aelo-theirs .aelo-bubble,
+  .aelo-card {
     border: 1px solid CanvasText;
   }
 }
