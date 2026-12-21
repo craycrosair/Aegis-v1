@@ -6,6 +6,7 @@ import {
   historyExchange,
   scanActive,
   scanFindings,
+  scanIssueDismiss,
   scanOccurrences,
   scanCancel,
   scanPassive,
@@ -22,6 +23,7 @@ import {
   activeSummary,
   issueOrigin,
   issuePlace,
+  issueState,
   seenText,
 } from "./ScannerView";
 
@@ -31,6 +33,7 @@ vi.mock("../api", () => ({
   scanCancel: vi.fn(() => Promise.resolve()),
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
+  scanIssueDismiss: vi.fn(() => Promise.resolve()),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanPause: vi.fn(() => Promise.resolve(true)),
@@ -83,6 +86,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     occurrences_dropped: 0,
     created_at: 0,
     last_seen_at: 0,
+    retest_clean_at: null,
+    dismissed_at: null,
     ...over,
   };
 }
@@ -331,6 +336,43 @@ describe("ScannerView states", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/could not be refreshed/)).toBeTruthy();
     expect(screen.getByText("Kept issue")).toBeTruthy();
+  });
+});
+
+describe("ScannerView issue state", () => {
+  it("names the state, never as fixed, and lets the tester dismiss and reopen", async () => {
+    const notFound = issue({ id: 5, title: "Input reflected", retest_clean_at: 1_700_000_000_000 });
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([notFound, issue({ id: 6, title: "Other", severity: "low" })])
+      .mockResolvedValueOnce([{ ...notFound, retest_clean_at: null }, issue({ id: 6, title: "Other", severity: "low" })]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText(/· Not found in last scan/)).toBeTruthy();
+    expect(screen.queryByText(/fixed/i)).toBeNull();
+    fireEvent.click(screen.getByText("Input reflected"));
+    const state = screen.getByRole("group", { name: "What became of this issue" });
+    expect(state.textContent).toContain("every probe was answered");
+    fireEvent.click(within(state).getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, false));
+    await waitFor(() => expect(screen.queryByText(/· Not found in last scan/)).toBeNull());
+    fireEvent.click(within(screen.getByRole("group", { name: "What became of this issue" })).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, true));
+  });
+
+  it("counts dismissed issues apart and lists them last", () => {
+    expect(issueState(issue({ dismissed_at: 1, retest_clean_at: 1 }))).toBe("Dismissed");
+    expect(issueState(issue({ retest_clean_at: 1 }))).toBe("Not found in last scan");
+    expect(issueState(issue({}))).toBeNull();
+  });
+
+  it("keeps a dismissed issue out of the severity counts", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      issue({ id: 1, title: "Gone", dismissed_at: 5 }),
+      issue({ id: 2, title: "Live", severity: "medium" }),
+    ]);
+    render(<ScannerView projectId="p1" />);
+    const counts = await screen.findByRole("group", { name: "Findings by severity" });
+    await waitFor(() => expect(counts.textContent).toContain("Dismissed 1"));
+    expect(counts.textContent).toMatch(/High 0/);
   });
 });
 

@@ -58,6 +58,19 @@ pub struct NewFinding {
 }
 
 /// How much of a location an issue covers.
+/// A place an active scan re-tested with one check: the parts of an issue's
+/// identity, without anything found there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanPlace {
+    pub kind: String,
+    pub scheme: Option<Scheme>,
+    pub host: String,
+    pub port: Option<u16>,
+    /// The request target as sent, query string included.
+    pub path: String,
+    pub point: Option<ScanPoint>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Breadth {
     /// The whole origin: a response-header or cookie-attribute weakness that
@@ -200,19 +213,47 @@ fn issue_path(kind: &str, target: &str) -> String {
 /// hold unescaped, so two different tuples never make the same key.
 #[must_use]
 pub fn identity(f: &NewFinding) -> String {
-    let port = port_or_default(f.scheme, f.port).map_or(String::new(), |p| p.to_string());
-    let (pk, pn) = f
-        .point
-        .as_ref()
-        .map_or((String::new(), String::new()), |p| {
-            (point_kind_text(p.kind).to_owned(), point_name_key(p))
-        });
+    identity_of(
+        &f.kind,
+        f.scheme,
+        &f.host,
+        f.port,
+        &f.path,
+        f.point.as_ref(),
+    )
+}
+
+/// The identity an issue found at `place` would have.
+#[must_use]
+pub fn place_identity(place: &ScanPlace) -> String {
+    identity_of(
+        &place.kind,
+        place.scheme,
+        &place.host,
+        place.port,
+        &place.path,
+        place.point.as_ref(),
+    )
+}
+
+fn identity_of(
+    kind: &str,
+    scheme: Option<Scheme>,
+    host: &str,
+    port: Option<u16>,
+    path: &str,
+    point: Option<&ScanPoint>,
+) -> String {
+    let port = port_or_default(scheme, port).map_or(String::new(), |p| p.to_string());
+    let (pk, pn) = point.map_or((String::new(), String::new()), |p| {
+        (point_kind_text(p.kind).to_owned(), point_name_key(p))
+    });
     [
-        f.kind.as_str(),
-        scheme_text(f.scheme),
-        &normalise_host(&f.host),
+        kind,
+        scheme_text(scheme),
+        &normalise_host(host),
         &port,
-        &issue_path(&f.kind, &f.path),
+        &issue_path(kind, path),
         &pk,
         &pn,
     ]
@@ -326,6 +367,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
          ON CONFLICT (identity) DO UPDATE SET
             last_seen_at = excluded.last_seen_at,
+            retest_clean_at = NULL,
             severity    = CASE WHEN {new} >= {old} THEN excluded.severity    ELSE scan_issue.severity END,
             confidence  = CASE WHEN {new} >= {old} THEN excluded.confidence  ELSE scan_issue.confidence END,
             title       = CASE WHEN {new} >= {old} THEN excluded.title       ELSE scan_issue.title END,
@@ -561,7 +603,8 @@ pub(crate) fn import_legacy(conn: &mut rusqlite::Connection) -> Result<(), Store
 const ISSUE_COLUMNS: &str = "i.id, i.kind, i.severity, i.confidence, i.title, i.detail,
     i.remediation, i.scheme, i.host, i.port, i.path, i.point_kind, i.point_name,
     i.exchange_id, i.evidence, i.dropped, i.created_at, i.last_seen_at,
-    (SELECT COUNT(*) FROM scan_occurrence o WHERE o.issue_id = i.id)";
+    (SELECT COUNT(*) FROM scan_occurrence o WHERE o.issue_id = i.id),
+    i.retest_clean_at, i.dismissed_at";
 
 fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreError>> {
     let severity: String = r.get(2)?;
@@ -602,6 +645,8 @@ fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreE
             occurrences_dropped: u32::try_from(dropped).unwrap_or(u32::MAX),
             created_at: r.get(16).map_err(map_sqlite_err)?,
             last_seen_at: r.get(17).map_err(map_sqlite_err)?,
+            retest_clean_at: r.get(19).map_err(map_sqlite_err)?,
+            dismissed_at: r.get(20).map_err(map_sqlite_err)?,
         })
     };
     Ok(build())
@@ -621,6 +666,69 @@ impl ProjectDb {
             .map_err(map_sqlite_err)?;
         upsert_in(&tx, findings)?;
         tx.commit().map_err(map_sqlite_err)
+    }
+
+    /// Records an active scan's findings and, in the same transaction, marks
+    /// "not found in last scan" on each existing issue at a place in `clean`
+    /// that none of `findings` raised. `clean` lists only places the scan
+    /// re-tested with every probe of the check answered; the caller never
+    /// lists a passive or out-of-band check.
+    pub fn scan_record_active(
+        &self,
+        findings: &[NewFinding],
+        clean: &[ScanPlace],
+    ) -> Result<(), StoreError> {
+        if findings.is_empty() && clean.is_empty() {
+            return Ok(());
+        }
+        let mut writer = self.lock_writer()?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sqlite_err)?;
+        upsert_in(&tx, findings)?;
+        let found: std::collections::HashSet<String> = findings.iter().map(identity).collect();
+        let at = now_millis()?;
+        for place in clean {
+            let key = place_identity(place);
+            if found.contains(&key) {
+                continue;
+            }
+            tx.prepare_cached("UPDATE scan_issue SET retest_clean_at = ?1 WHERE identity = ?2")
+                .map_err(map_sqlite_err)?
+                .execute(rusqlite::params![at, key])
+                .map_err(map_sqlite_err)?;
+        }
+        tx.commit().map_err(map_sqlite_err)
+    }
+
+    /// Dismisses an issue (dismissed is true) or reopens it, which also
+    /// clears "not found in last scan". The issue and its occurrences stay
+    /// either way. `NotFound` when there is no such issue.
+    pub fn scan_issue_set_dismissed(
+        &self,
+        issue_id: i64,
+        dismissed: bool,
+    ) -> Result<(), StoreError> {
+        let writer = self.lock_writer()?;
+        let changed = if dismissed {
+            writer
+                .execute(
+                    "UPDATE scan_issue SET dismissed_at = ?1 WHERE id = ?2",
+                    rusqlite::params![now_millis()?, issue_id],
+                )
+                .map_err(map_sqlite_err)?
+        } else {
+            writer
+                .execute(
+                    "UPDATE scan_issue SET dismissed_at = NULL, retest_clean_at = NULL WHERE id = ?1",
+                    [issue_id],
+                )
+                .map_err(map_sqlite_err)?
+        };
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
     }
 
     /// Every issue, worst first, each with its occurrence count.

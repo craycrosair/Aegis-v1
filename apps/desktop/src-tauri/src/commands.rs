@@ -715,6 +715,18 @@ pub(crate) async fn scan_pause(
     Ok(aegis.scan_pause(&id, paused))
 }
 
+/// Dismisses an issue (dismissed true) or reopens it; reopening also clears
+/// "not found in last scan". The issue and its occurrences stay.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_dismiss(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    issue_id: i64,
+    dismissed: bool,
+) -> Result<(), AegisError> {
+    aegis.scan_issue_dismiss(&id, issue_id, dismissed).await
+}
+
 /// Sends the request many times, takes a token from each response, and
 /// measures how much the tokens vary.
 #[tauri::command(rename_all = "snake_case")]

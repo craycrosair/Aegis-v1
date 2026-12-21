@@ -67,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "scan_report",
         "scan_cancel",
         "scan_pause",
+        "scan_issue_dismiss",
         "scan_active",
         "scan_clear",
         "scan_findings",

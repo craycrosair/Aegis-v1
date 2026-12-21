@@ -10,8 +10,9 @@ use aegis_store::{MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, Store};
 use rusqlite::Connection;
 
 const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
-/// Schema 15 sits on top of 14; going down to 13 passes through it.
+/// Schemas 15 and 16 sit on top of 14; going down to 13 passes through them.
 const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
+const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -282,6 +283,7 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
         raw.execute_batch(DOWN_14).unwrap();
         raw.execute_batch(&format!(
@@ -338,6 +340,7 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
         raw.execute_batch(DOWN_14).unwrap();
         let version: i32 = raw
@@ -440,4 +443,124 @@ fn an_issue_keeps_its_id_when_its_exchanges_go_and_it_is_seen_again() {
     assert_eq!(back.len(), 1);
     assert_eq!(back[0].id, id);
     assert_eq!(back[0].occurrences, 2);
+}
+
+fn place_of(f: &NewFinding) -> aegis_store::ScanPlace {
+    aegis_store::ScanPlace {
+        kind: f.kind.clone(),
+        scheme: f.scheme,
+        host: f.host.clone(),
+        port: f.port,
+        path: f.path.clone(),
+        point: f.point.clone(),
+    }
+}
+
+/// "Not found in last scan" is set only for an issue at a place the active
+/// scan re-tested clean, never for one it found again in the same scan, and
+/// is cleared by the next sighting. The issue and its history stay.
+#[test]
+fn a_clean_retest_marks_not_found_and_a_new_sighting_clears_it() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1&r=2");
+    let q = reflected("/s?q=1&r=2", ex, "q");
+    let r = reflected("/s?q=1&r=2", ex, "r");
+    db.scan_upsert(&[q.clone(), r.clone()]).unwrap();
+    let before = db.scan_findings().unwrap();
+    assert!(before.iter().all(|i| i.retest_clean_at.is_none()));
+
+    // q re-tested clean; r re-tested and found again in the same scan; a
+    // place with no issue is listed too and changes nothing.
+    let mut nothing_here = place_of(&q);
+    nothing_here.path = "/elsewhere".into();
+    db.scan_record_active(
+        std::slice::from_ref(&r),
+        &[place_of(&q), place_of(&r), nothing_here],
+    )
+    .unwrap();
+    let after = db.scan_findings().unwrap();
+    assert_eq!(after.len(), 2, "no issue is made for a clean place");
+    let get = |v: &[aegis_model::ScanIssue], name: &str| {
+        v.iter()
+            .find(|i| i.point.as_ref().unwrap().name == name)
+            .unwrap()
+            .clone()
+    };
+    let q_after = get(&after, "q");
+    assert!(q_after.retest_clean_at.is_some());
+    assert_eq!(q_after.id, get(&before, "q").id);
+    assert_eq!(q_after.occurrences, 1, "its history stays");
+    assert_eq!(db.scan_occurrences(q_after.id).unwrap().len(), 1);
+    assert!(get(&after, "r").retest_clean_at.is_none());
+
+    // A passive or plain upsert of q is a sighting: the mark goes.
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    assert!(
+        get(&db.scan_findings().unwrap(), "q")
+            .retest_clean_at
+            .is_none()
+    );
+}
+
+/// The operator can dismiss an issue and reopen it; a later sighting does
+/// not undo a dismissal; reopening also clears "not found in last scan".
+#[test]
+fn dismissing_and_reopening_keep_the_issue() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let q = reflected("/s?q=1", ex, "q");
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    let id = db.scan_findings().unwrap()[0].id;
+
+    db.scan_issue_set_dismissed(id, true).unwrap();
+    let dismissed = db.scan_findings().unwrap();
+    assert_eq!(dismissed.len(), 1);
+    assert!(dismissed[0].dismissed_at.is_some());
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    assert!(db.scan_findings().unwrap()[0].dismissed_at.is_some());
+
+    db.scan_record_active(&[], &[place_of(&q)]).unwrap();
+    assert!(db.scan_findings().unwrap()[0].retest_clean_at.is_some());
+    db.scan_issue_set_dismissed(id, false).unwrap();
+    let reopened = db.scan_findings().unwrap();
+    assert_eq!(reopened[0].id, id);
+    assert!(reopened[0].dismissed_at.is_none());
+    assert!(reopened[0].retest_clean_at.is_none());
+    assert_eq!(reopened[0].occurrences, 1);
+
+    assert!(matches!(
+        db.scan_issue_set_dismissed(id + 100, true),
+        Err(aegis_store::StoreError::NotFound)
+    ));
+}
+
+/// Going from schema 16 back to 15 drops only the two marks.
+#[test]
+fn down_migration_to_15_keeps_every_issue() {
+    let fx = fixture();
+    {
+        let db = fx.db();
+        let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+        let q = reflected("/s?q=1", ex, "q");
+        db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+        let id = db.scan_findings().unwrap()[0].id;
+        db.scan_issue_set_dismissed(id, true).unwrap();
+    }
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_16).unwrap();
+    let version: i32 = raw
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 15);
+    let issues: i64 = raw
+        .query_row("SELECT COUNT(*) FROM scan_issue", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(issues, 1);
+    drop(raw);
+    // Opening it again upgrades it; the issue is there, without the marks.
+    let again = fx.db().scan_findings().unwrap();
+    assert_eq!(again.len(), 1);
+    assert!(again[0].dismissed_at.is_none());
 }

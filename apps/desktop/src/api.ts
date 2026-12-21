@@ -370,6 +370,14 @@ export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
 }
 
+/**
+ * Dismisses an issue (dismissed true) or reopens it; reopening also clears
+ * "not found in last scan". The issue and its occurrences stay either way.
+ */
+export function scanIssueDismiss(id: ProjectId, issueId: number, dismissed: boolean): Promise<void> {
+  return invoke<void>("scan_issue_dismiss", { id, issue_id: issueId, dismissed });
+}
+
 /** Cancels this project's running active scan. */
 export function scanCancel(id: ProjectId): Promise<void> {
   return invoke<void>("scan_cancel", { id });

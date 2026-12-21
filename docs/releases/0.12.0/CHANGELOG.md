@@ -57,6 +57,11 @@ says so.
   insertion points too (XML on by default with parameters and JSON); an XML body with a document
   type or that does not nest is left alone. Active scans take a depth: light, normal or thorough.
   (Scanner and Collaborator)
+- Scanner issues can show "Not found in last scan", set only when an active scan re-tested that
+  exact place with that check, had every probe answered and saw nothing; a passive scan or a
+  callback check never sets it, and the next sighting clears it. The tester can dismiss and reopen
+  an issue; its sightings are kept either way. Reports state both. Project schema 16 (additive;
+  `migrations/down/project_0016.sql` goes back to 15). (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
