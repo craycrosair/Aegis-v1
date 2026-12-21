@@ -162,23 +162,26 @@ impl WsReplay {
 
     /// Sends a close (code 1000) and stops reading.
     pub async fn close(&self) {
-        if self.ended().is_none() {
-            if let Some(writer) = &self.writer {
-                let _order = self.order.lock().await;
-                let payload = 1000u16.to_be_bytes().to_vec();
-                if write_frame(writer, WsKind::Close, &payload).await.is_ok() {
-                    record(
-                        &*self.recorder,
-                        self.exchange_id,
-                        &self.tally,
-                        true,
-                        WsKind::Close,
-                        payload,
-                    )
-                    .await;
-                }
+        // The reason is set before the close frame goes out. Set after, the
+        // server's answering close could be read and recorded first and name
+        // the server as the one that closed (a race seen under parallel test
+        // load). Only the first close sends a frame.
+        if end(&self.state, "closed by you")
+            && let Some(writer) = &self.writer
+        {
+            let _order = self.order.lock().await;
+            let payload = 1000u16.to_be_bytes().to_vec();
+            if write_frame(writer, WsKind::Close, &payload).await.is_ok() {
+                record(
+                    &*self.recorder,
+                    self.exchange_id,
+                    &self.tally,
+                    true,
+                    WsKind::Close,
+                    payload,
+                )
+                .await;
             }
-            end(&self.state, "closed by you");
         }
         self.cancel.cancel();
     }
@@ -302,7 +305,7 @@ pub async fn open(
                     },
                 )
                 .await;
-            end(&state, &reason);
+            let _ = end(&state, &reason);
             return Ok(replay);
         }
     };
@@ -457,7 +460,7 @@ async fn read_loop(
         }
     };
     if let Some(reason) = reason {
-        end(&shared.state, &reason);
+        let _ = end(&shared.state, &reason);
     }
     let _ = writer.lock().await.shutdown().await;
     if let Err(e) = shared
@@ -469,11 +472,15 @@ async fn read_loop(
     }
 }
 
-/// Marks the connection ended, keeping the first reason.
-fn end(state: &Mutex<Option<String>>, reason: &str) {
+/// Marks the connection ended, keeping the first reason. True when this call
+/// set it.
+fn end(state: &Mutex<Option<String>>, reason: &str) -> bool {
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     if state.is_none() {
         *state = Some(reason.to_owned());
+        true
+    } else {
+        false
     }
 }
 

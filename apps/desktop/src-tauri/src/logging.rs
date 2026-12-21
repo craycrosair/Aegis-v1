@@ -41,6 +41,7 @@ pub(crate) fn log_dir() -> Option<PathBuf> {
 struct FileSink {
     file: File,
     written: u64,
+    cap: u64,
     capped: bool,
 }
 
@@ -58,6 +59,10 @@ impl Tee {
 
 /// Opens the log file in `dir`, keeping the previous one as `aegis.log.1`.
 pub(crate) fn open(dir: &Path) -> io::Result<Tee> {
+    open_capped(dir, MAX_FILE_BYTES)
+}
+
+fn open_capped(dir: &Path, cap: u64) -> io::Result<Tee> {
     match DirBuilder::new().recursive(true).mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -85,6 +90,7 @@ pub(crate) fn open(dir: &Path) -> io::Result<Tee> {
         file: Some(Arc::new(Mutex::new(FileSink {
             file,
             written: 0,
+            cap,
             capped: false,
         }))),
     })
@@ -104,7 +110,7 @@ impl Write for Line<'_> {
         if let Some(sink) = &self.tee.file {
             let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
             if !sink.capped {
-                if sink.written + buf.len() as u64 > MAX_FILE_BYTES {
+                if sink.written + buf.len() as u64 > sink.cap {
                     sink.capped = true;
                     let _ = sink.file.write_all(
                         b"aegis: the log reached its size limit for this run; \
@@ -176,17 +182,16 @@ mod tests {
         drop(second);
         drop(tee);
 
-        let tee = open(&logs).unwrap();
+        let tee = open_capped(&logs, 64).unwrap();
         assert_eq!(
             fs::read_to_string(logs.join("aegis.log.1")).unwrap(),
             "first run\nrefused start\n"
         );
-        let line = vec![b'x'; 1024 * 1024];
-        for _ in 0..20 {
-            tee.make_writer().write_all(&line).unwrap();
+        for _ in 0..10 {
+            tee.make_writer().write_all(b"0123456789\n").unwrap();
         }
         let size = fs::metadata(logs.join("aegis.log")).unwrap().len();
-        assert!(size <= MAX_FILE_BYTES + 200, "{size}");
+        assert!(size <= 64 + 200, "{size}");
         assert!(
             fs::read_to_string(logs.join("aegis.log"))
                 .unwrap()

@@ -169,6 +169,42 @@ fn hold_time_is_stored_apart_from_the_total() {
 }
 
 #[test]
+fn down_migration_to_14_keeps_every_exchange() {
+    let (dir, store, db) = open();
+    let id = db
+        .begin_exchange(&request("a.test", "/held", None, ""))
+        .unwrap();
+    let mut answer = response(200, "text/plain", b"ok", "");
+    answer.hold_ms = Some(900);
+    db.complete_exchange(id, &answer).unwrap();
+    let project = db.id().clone();
+    drop(db);
+    let path = dir
+        .path()
+        .join("projects")
+        .join(project.as_str())
+        .join("project.db");
+    {
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0015.sql"))
+            .unwrap();
+        let version: i32 = raw
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 14);
+        let rows: i64 = raw
+            .query_row("SELECT COUNT(*) FROM exchange", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+    // Opening it again upgrades it; the hold is gone, the exchange is not.
+    let db = store.open_project(&project).unwrap();
+    let entry = db.exchange_entry(id).unwrap();
+    assert_eq!(entry.hold_ms, None);
+    assert_eq!(entry.duration_ms, Some(12));
+}
+
+#[test]
 fn failures_and_edits_are_kept() {
     let (_dir, _store, db) = open();
     let mut edited = request("a.test", "/x", None, "t");
@@ -331,7 +367,7 @@ fn a_version_1_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "ALTER TABLE exchange DROP COLUMN hold_ms; DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "ALTER TABLE exchange DROP COLUMN hold_ms; DROP TABLE scan_import; DROP TABLE scan_occurrence; DROP TABLE scan_issue; DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
              ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;

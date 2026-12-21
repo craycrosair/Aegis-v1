@@ -1,0 +1,364 @@
+// SPDX-FileCopyrightText: 2026 The Aegis Authors
+// SPDX-License-Identifier: Apache-2.0
+//! Scan findings as logical issues with occurrences (0.12.0, migration 14).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+
+use aegis_model::{ScanConfidence, ScanPoint, ScanPointKind, ScanSeverity, Scheme};
+use aegis_store::{MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, Store};
+use rusqlite::Connection;
+
+const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
+/// Schema 15 sits on top of 14; going down to 13 passes through it.
+const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    store: Store,
+    id: aegis_model::ProjectId,
+    path: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let project = store.create_project("scan").unwrap();
+    let path = dir
+        .path()
+        .join("projects")
+        .join(project.id.as_str())
+        .join("project.db");
+    Fixture {
+        _dir: dir,
+        store,
+        id: project.id,
+        path,
+    }
+}
+
+impl Fixture {
+    fn db(&self) -> ProjectDb {
+        self.store.open_project(&self.id).unwrap()
+    }
+
+    /// Adds an exchange row directly and returns its id.
+    fn exchange(&self, scheme: &str, host: &str, port: u16, path: &str) -> i64 {
+        let raw = Connection::open(&self.path).unwrap();
+        raw.execute(
+            "INSERT INTO exchange (source, started_at, scheme, host, port, http_version, method,
+                path, request_size, request_head, in_scope)
+             VALUES ('proxy', 1, ?1, ?2, ?3, 'HTTP/1.1', 'GET', ?4, 0, X'', 1)",
+            rusqlite::params![scheme, host, port, path],
+        )
+        .unwrap();
+        raw.last_insert_rowid()
+    }
+}
+
+fn reflected(path: &str, ex: i64, param: &str) -> NewFinding {
+    NewFinding {
+        kind: "reflected-input".into(),
+        severity: ScanSeverity::High,
+        confidence: ScanConfidence::Firm,
+        title: "Input reflected into HTML without encoding".into(),
+        detail: format!("The value of `{param}` came back"),
+        remediation: "Encode".into(),
+        scheme: Some(Scheme::Http),
+        host: "127.0.0.1".into(),
+        port: Some(8080),
+        path: path.into(),
+        point: Some(ScanPoint {
+            kind: ScanPointKind::Param,
+            name: param.into(),
+        }),
+        exchange_id: Some(ex),
+        evidence: Some(format!("{path} evidence")),
+    }
+}
+
+fn framing(path: &str, ex: i64) -> NewFinding {
+    NewFinding {
+        kind: "clickjacking".into(),
+        severity: ScanSeverity::Medium,
+        confidence: ScanConfidence::Firm,
+        title: "No framing protection".into(),
+        detail: "d".into(),
+        remediation: "r".into(),
+        scheme: Some(Scheme::Http),
+        host: "127.0.0.1".into(),
+        port: Some(8080),
+        path: path.into(),
+        point: None,
+        exchange_id: Some(ex),
+        evidence: None,
+    }
+}
+
+/// The owner's 0.11.0 Kali run: one vulnerable parameter seen under five
+/// query strings was five High findings; framing protection missing on eleven
+/// pages was eleven Medium ones. Now each is one issue with every sighting.
+#[test]
+fn one_parameter_and_one_header_weakness_are_one_issue_each() {
+    let fx = fixture();
+    let db = fx.db();
+    let mut batch = Vec::new();
+    for i in 0..5 {
+        let target = format!("/search?q=x{i}");
+        let ex = fx.exchange("http", "127.0.0.1", 8080, &target);
+        batch.push(reflected(&target, ex, "q"));
+    }
+    for i in 0..11 {
+        let target = format!("/page/{i}?v={i}");
+        let ex = fx.exchange("http", "127.0.0.1", 8080, &target);
+        batch.push(framing(&target, ex));
+    }
+    db.scan_upsert(&batch).unwrap();
+
+    let issues = db.scan_findings().unwrap();
+    assert_eq!(issues.len(), 2, "{issues:#?}");
+    let xss = &issues[0];
+    assert_eq!(xss.kind, "reflected-input");
+    assert_eq!(xss.path, "/search");
+    assert_eq!(xss.port, Some(8080));
+    assert_eq!(xss.scheme, Some(Scheme::Http));
+    assert_eq!(xss.point.as_ref().unwrap().name, "q");
+    assert_eq!(xss.occurrences, 5);
+    let frame = &issues[1];
+    assert_eq!(frame.kind, "clickjacking");
+    assert_eq!(frame.path, "", "an origin-wide issue has no path");
+    assert_eq!(frame.occurrences, 11);
+
+    // Every sighting is still linked, with its own target and evidence.
+    let occ = db.scan_occurrences(xss.id).unwrap();
+    assert_eq!(occ.len(), 5);
+    let mut targets: Vec<_> = occ.iter().map(|o| o.target.clone()).collect();
+    targets.sort();
+    assert_eq!(targets[0], "/search?q=x0");
+    assert!(occ.iter().all(|o| o.exchange_id.is_some()));
+    assert!(
+        occ.iter()
+            .all(|o| o.evidence.as_deref() == Some(&format!("{} evidence", o.target)))
+    );
+}
+
+#[test]
+fn distinct_root_causes_are_never_merged() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1&r=2");
+    let mut other_port = reflected("/s?q=1&r=2", ex, "q");
+    other_port.port = Some(9090);
+    db.scan_upsert(&[
+        reflected("/s?q=1&r=2", ex, "q"),
+        reflected("/s?q=1&r=2", ex, "r"),
+        reflected("/t?q=1", ex, "q"),
+        other_port,
+    ])
+    .unwrap();
+    assert_eq!(db.scan_findings().unwrap().len(), 4);
+}
+
+#[test]
+fn rescans_keep_identity_and_the_strongest_sighting() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let mut weak = reflected("/s?q=1", ex, "q");
+    weak.severity = ScanSeverity::Info;
+    weak.confidence = ScanConfidence::Tentative;
+    weak.title = "Input reflected into the HTML response".into();
+    db.scan_upsert(std::slice::from_ref(&weak)).unwrap();
+    let first = db.scan_findings().unwrap();
+    assert_eq!(first.len(), 1);
+    let id = first[0].id;
+
+    // A rescan that confirms it raises the same issue and the same occurrence.
+    db.scan_upsert(&[reflected("/s?q=1", ex, "q")]).unwrap();
+    let second = db.scan_findings().unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].id, id, "a rescan keeps the issue's id");
+    assert_eq!(second[0].severity, ScanSeverity::High);
+    assert_eq!(second[0].confidence, ScanConfidence::Firm);
+    assert_eq!(second[0].occurrences, 1);
+    assert!(second[0].last_seen_at >= first[0].last_seen_at);
+
+    // A later weaker sighting does not lower the issue or the occurrence.
+    db.scan_upsert(&[weak]).unwrap();
+    let third = db.scan_findings().unwrap();
+    assert_eq!(third[0].id, id);
+    assert_eq!(third[0].severity, ScanSeverity::High);
+    assert_eq!(third[0].title, "Input reflected into HTML without encoding");
+    let occ = db.scan_occurrences(id).unwrap();
+    assert_eq!(occ.len(), 1);
+    assert_eq!(occ[0].severity, ScanSeverity::High);
+
+    // Reopening the project changes nothing.
+    drop(db);
+    let db = fx.db();
+    let again = db.scan_findings().unwrap();
+    assert_eq!(again[0].id, id);
+    assert_eq!(again[0].occurrences, 1);
+}
+
+#[test]
+fn occurrences_past_the_cap_are_counted_not_kept() {
+    let fx = fixture();
+    let db = fx.db();
+    let n = MAX_OCCURRENCES_PER_ISSUE + 3;
+    let batch: Vec<_> = (0..n)
+        .map(|i| {
+            let mut f = framing(&format!("/p{i}"), 0);
+            f.exchange_id = None;
+            f
+        })
+        .collect();
+    db.scan_upsert(&batch).unwrap();
+    let issues = db.scan_findings().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].occurrences, MAX_OCCURRENCES_PER_ISSUE);
+    assert_eq!(issues[0].occurrences_dropped, 3);
+    // A repeat of a kept sighting is not a new one.
+    let mut repeat = framing("/p0", 0);
+    repeat.exchange_id = None;
+    db.scan_upsert(&[repeat]).unwrap();
+    assert_eq!(db.scan_findings().unwrap()[0].occurrences_dropped, 3);
+}
+
+#[test]
+fn a_deleted_exchange_leaves_its_occurrence_in_place() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    db.scan_upsert(&[reflected("/s?q=1", ex, "q")]).unwrap();
+    {
+        let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        raw.execute("DELETE FROM exchange WHERE id = ?1", [ex])
+            .unwrap();
+    }
+    let issue = &db.scan_findings().unwrap()[0];
+    assert_eq!(issue.exchange_id, None);
+    let occ = db.scan_occurrences(issue.id).unwrap();
+    assert_eq!(occ.len(), 1);
+    assert_eq!(occ[0].exchange_id, None);
+    assert_eq!(occ[0].target, "/s?q=1");
+}
+
+#[test]
+fn clearing_removes_issues_occurrences_and_old_rows() {
+    let fx = fixture();
+    let db = fx.db();
+    let mut f = framing("/", 0);
+    f.exchange_id = None;
+    db.scan_upsert(&[f]).unwrap();
+    db.scan_clear().unwrap();
+    assert!(db.scan_findings().unwrap().is_empty());
+    let raw = Connection::open(&fx.path).unwrap();
+    for table in ["scan_finding", "scan_issue", "scan_occurrence"] {
+        let n: i64 = raw
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+}
+
+#[test]
+fn an_unknown_issue_has_no_occurrences_to_list() {
+    let fx = fixture();
+    assert!(matches!(
+        fx.db().scan_occurrences(42),
+        Err(aegis_store::StoreError::NotFound)
+    ));
+}
+
+/// The migration keeps every 0.11.0 finding: rows already in scan_finding
+/// are imported once into issues, with the scheme and port of their exchange
+/// and the point read from their text.
+#[test]
+fn findings_from_0_11_are_imported_once_and_grouped() {
+    let fx = fixture();
+    drop(fx.db());
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    {
+        let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_15).unwrap();
+        raw.execute_batch(DOWN_14).unwrap();
+        raw.execute_batch(&format!(
+            "INSERT INTO scan_finding (kind, severity, confidence, title, detail, remediation,
+                host, path, exchange_id, evidence, created_at) VALUES
+             ('reflected-input', 'high', 'firm', 'X', 'The value of `q` came back', 'r',
+                '127.0.0.1', '/s?q=1', {ex}, 'e1', 5),
+             ('reflected-input', 'info', 'tentative', 'Y', 'The value of `q` came back', 'r',
+                '127.0.0.1', '/s?q=2', NULL, 'e2', 6),
+             ('clickjacking', 'medium', 'firm', 'F', 'd', 'r', '127.0.0.1', '/a', {ex}, NULL, 7),
+             ('clickjacking', 'medium', 'firm', 'F', 'd', 'r', '127.0.0.1', '/b', {ex}, NULL, 8);"
+        ))
+        .unwrap();
+    }
+    let db = fx.db();
+    let issues = db.scan_findings().unwrap();
+    // The two reflected rows differ in what their exchange says of the
+    // origin (one lost its exchange), so they stay two issues rather than
+    // guessing a scheme and port; the two clickjacking rows are one.
+    let kinds: Vec<_> = issues
+        .iter()
+        .map(|i| (i.kind.as_str(), i.occurrences))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("reflected-input", 1),
+            ("clickjacking", 2),
+            ("reflected-input", 1)
+        ],
+        "{issues:#?}"
+    );
+    assert_eq!(issues[0].created_at, 5, "the old row's time is kept");
+    assert_eq!(issues[0].port, Some(8080));
+    assert_eq!(issues[2].port, None);
+    assert_eq!(issues[2].point.as_ref().unwrap().name, "q");
+
+    // Opening again does not import a second time.
+    drop(db);
+    let db = fx.db();
+    assert_eq!(db.scan_findings().unwrap().len(), 3);
+}
+
+/// The down script takes a 0.12.0 project back to schema 13 with every
+/// finding still in the 0.11.0 table, including ones written after the
+/// upgrade, and a later upgrade rebuilds the issues from it.
+#[test]
+fn down_migration_to_13_loses_no_finding() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    db.scan_upsert(&[reflected("/s?q=1", ex, "q"), framing("/a", ex)])
+        .unwrap();
+    drop(db);
+    {
+        let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_15).unwrap();
+        raw.execute_batch(DOWN_14).unwrap();
+        let version: i32 = raw
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 13);
+        let n: i64 = raw
+            .query_row("SELECT COUNT(*) FROM scan_finding", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        let tables: i64 = raw
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name IN
+                   ('scan_issue', 'scan_occurrence', 'scan_import')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+    }
+    let db = fx.db();
+    let issues = db.scan_findings().unwrap();
+    assert_eq!(issues.len(), 2);
+}
