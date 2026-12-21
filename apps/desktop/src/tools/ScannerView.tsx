@@ -188,6 +188,11 @@ export interface ScanHost {
   scheme: Scheme;
   host: string;
   port: number;
+  /**
+   * The path the crawl starts from: the root, or the in-scope endpoint
+   * nearest it when the scope admits only part of the host.
+   */
+  start: string;
 }
 
 /**
@@ -200,11 +205,12 @@ export interface ScannerSeed {
   nonce: number;
 }
 
-/** The address a host scan's crawl starts from: the host's root. */
+/** The address a host scan's crawl starts from: its start path on the host. */
 export function hostRoot(h: ScanHost): string {
   const host = h.host.includes(":") && !h.host.startsWith("[") ? `[${h.host}]` : h.host;
   const usual = (h.scheme === "https" && h.port === 443) || (h.scheme === "http" && h.port === 80);
-  return `${h.scheme}://${host}${usual ? "" : `:${h.port}`}/`;
+  const start = h.start.startsWith("/") ? h.start : "/";
+  return `${h.scheme}://${host}${usual ? "" : `:${h.port}`}${start}`;
 }
 
 /** The most pages and the deepest link depth a host scan's crawl may take. */
@@ -768,8 +774,8 @@ export function ScannerView(props: {
             <strong>Scan this host</strong> {visibleText(hostRoot(hostQueued))}
           </span>
           <p className="field-hint">
-            Crawls from the root, following links on this host only; the scope is checked for each
-            request. Each page is recorded and passive-checked, then the active scan audits what the
+            Crawls from {hostQueued.start === "/" ? "the root" : "the in-scope page nearest the root"},
+            following links on this host only; the scope is checked for each request. Each page is recorded and passive-checked, then the active scan audits what the
             crawl found, with the places and depth chosen below.
           </p>
           <span className="scanner-queued-actions">

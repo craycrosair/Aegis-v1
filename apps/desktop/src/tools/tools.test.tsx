@@ -51,7 +51,7 @@ import { scopeLabel, tabFor } from "./ImportPanel";
 import type { ImportPreview } from "../bindings/ImportPreview";
 import { AccessView, MAX_ACCESS_REQUESTS, accessItem, addToQueue, roleProblem, type AccessItem } from "./AccessView";
 import type { AccessReport } from "../bindings/AccessReport";
-import { SiteMapView, buildTree, endpointsUnder, matchesFilter, origin } from "./SiteMapView";
+import { SiteMapView, buildTree, crawlStart, endpointsUnder, matchesFilter, origin } from "./SiteMapView";
 import type { SiteMapEntry } from "../bindings/SiteMapEntry";
 import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchReplaceView";
 
@@ -1179,6 +1179,23 @@ describe("Site map", () => {
     expect(keyboardProblems(document.body)).toEqual([]);
   });
 
+  it("starts a host scan at the root, or at the in-scope page nearest it", () => {
+    expect(crawlStart([entry({ path: "/" }), entry({ path: "/app/x" })])).toBe("/");
+    // Only a folder is in scope: the root is out, so the nearest in-scope GET.
+    expect(
+      crawlStart([
+        entry({ path: "/", in_scope: false }),
+        entry({ path: "/app/deep/page", latest_id: 2 }),
+        entry({ path: "/app/", latest_id: 3 }),
+        entry({ path: "/app/login", method: "POST", latest_id: 4 }),
+        entry({ path: "/other", in_scope: false, latest_id: 5 }),
+      ]),
+    ).toBe("/app/");
+    // A POST only, if that is all that is in scope.
+    expect(crawlStart([entry({ path: "/api/x", method: "POST" })])).toBe("/api/x");
+    expect(crawlStart([entry({ path: "/", in_scope: false })])).toBeNull();
+  });
+
   it("offers to scan an in-scope host, and only a host", async () => {
     vi.mocked(siteMap).mockResolvedValue({
       entries: [
@@ -1194,7 +1211,12 @@ describe("Site map", () => {
     const host = within(tree).getByRole("treeitem", { name: /^https:\/\/shop\.example\.test,/ });
     fireEvent.click(host.querySelector(".sitemap-label") as Element);
     fireEvent.click(await screen.findByRole("button", { name: "Scan this host" }));
-    expect(onScanHost).toHaveBeenCalledWith({ scheme: "https", host: "shop.example.test", port: 443 });
+    expect(onScanHost).toHaveBeenCalledWith({
+      scheme: "https",
+      host: "shop.example.test",
+      port: 443,
+      start: "/api/items",
+    });
     // A folder under the host is not a host.
     fireEvent.click(host.querySelector(".sitemap-toggle") as Element);
     fireEvent.click(within(tree).getByRole("treeitem", { name: /^api\// }).querySelector(".sitemap-label") as Element);

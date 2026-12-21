@@ -100,6 +100,25 @@ export function buildTree(entries: SiteMapEntry[]): SiteNode[] {
   return root.node.children;
 }
 
+/**
+ * Where a host scan's crawl starts: the root when the root is in scope,
+ * otherwise the in-scope endpoint nearest the root that the site map knows,
+ * GET first, so a scope that admits only a folder still has a start. None
+ * when nothing under the host is in scope.
+ */
+export function crawlStart(entries: SiteMapEntry[]): string | null {
+  const inScope = entries.filter((e) => e.in_scope && e.path.startsWith("/"));
+  if (inScope.some((e) => e.path === "/")) return "/";
+  const nearest = (list: SiteMapEntry[]) =>
+    [...list].sort(
+      (a, b) =>
+        a.path.split("/").length - b.path.split("/").length ||
+        a.path.length - b.path.length ||
+        a.path.localeCompare(b.path),
+    )[0]?.path ?? null;
+  return nearest(inScope.filter((e) => e.method.toUpperCase() === "GET")) ?? nearest(inScope);
+}
+
 /** Every endpoint at or under a node. */
 export function endpointsUnder(node: SiteNode): SiteMapEntry[] {
   const out: SiteMapEntry[] = [];
@@ -454,13 +473,15 @@ export function SiteMapView(props: {
   );
 
   // A host at the top of the tree, in scope, can be crawled and scanned.
-  const hostEntry =
+  const hostEntries =
     selectedNode !== null && selectedNode.inScope && tree.some((n) => n.key === selectedNode.key)
-      ? endpointsUnder(selectedNode)[0]
-      : undefined;
+      ? endpointsUnder(selectedNode)
+      : [];
+  const hostEntry = hostEntries[0];
+  const hostStart = crawlStart(hostEntries);
   const scanHost =
-    props.onScanHost !== undefined && hostEntry !== undefined
-      ? { scheme: hostEntry.scheme, host: hostEntry.host, port: hostEntry.port }
+    props.onScanHost !== undefined && hostEntry !== undefined && hostStart !== null
+      ? { scheme: hostEntry.scheme, host: hostEntry.host, port: hostEntry.port, start: hostStart }
       : null;
 
   const shown = rows.slice(0, MAX_TABLE_ROWS);

@@ -94,7 +94,8 @@ says so.
   the last poll time and whether the last poll failed. **Under independent review, not releasable
   yet.** (Scanner and Collaborator)
 - Scan this host: select an in-scope host at the top of the Target site map and choose Scan this
-  host. The Scanner crawls from the host's root, following links on that host only with the scope
+  host. The Scanner crawls from the host's root (or, when the scope admits only part of the host,
+  from the in-scope page nearest the root that the site map knows), following links on that host only with the scope
   checked for each request, records and passive-checks each page, then runs the active scan on
   exactly the requests the crawl recorded, with the places and depth chosen. The page limit and link
   depth are set first; the crawl can be stopped, and then no active scan runs. (Scanner and
