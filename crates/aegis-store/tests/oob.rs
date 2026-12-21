@@ -144,8 +144,11 @@ fn a_callback_and_its_finding_are_kept_together() {
         title: "t".to_owned(),
         detail: "d".to_owned(),
         remediation: "r".to_owned(),
+        scheme: None,
         host: "lab.test".to_owned(),
+        port: None,
         path: "/".to_owned(),
+        point: None,
         exchange_id: None,
         evidence: None,
     };

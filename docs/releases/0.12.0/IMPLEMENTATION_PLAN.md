@@ -153,12 +153,12 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 | F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Open | |
 | F-03 | Chromium proxies loopback targets | Proxy and traffic | Open | |
 | F-04 | Resize leaves no dead region | Design | Open | |
-| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Open | |
+| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Open | Port-aware scope check approved by the coordinator 21 Dec. Collaborator is not for release again until an independent re-check passes |
 | F-06 | Scope wording matches behaviour | Trust and Kiro | Open | |
-| F-07 | Path visible in History | Design | Open | |
-| F-08 | Multi-line payload editors | Design | Open | |
+| F-07 | Path visible in History | Design | Fixed in the cloud | `apps/desktop/src/tools/columnLayout.test.tsx` (`c563530`); Kali check pending |
+| F-08 | Multi-line payload editors | Design | Fixed in the cloud | `apps/desktop/src/ui/MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Kali check pending |
 | F-09 | Hold time is not latency | Proxy and traffic | Open | |
-| F-10 | One finding per issue and location | Scanner and Collaborator | Open | |
+| F-10 | One finding per issue and location | Scanner and Collaborator | Fixed in the cloud | `crates/aegis-store/tests/scan_issues.rs`, `crates/aegis-core/tests/live.rs` in `da262c0`; Kali check pending |
 | F-11 | Clean shutdown, `--version`, Ctrl+Q, useful logs, readable TLS errors | Proxy and traffic | Open | |
 | F-12 | Approvals update without a reload | Trust and Kiro | Open | |
 | F-13 | Kiro chat works with the owner's model | Trust and Kiro | Open | |

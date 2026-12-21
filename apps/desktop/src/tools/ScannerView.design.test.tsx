@@ -18,6 +18,7 @@ vi.mock("../api", () => ({
   scanCancel: vi.fn(() => Promise.resolve()),
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
+  scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanReportSave: vi.fn(),
 }));
@@ -31,11 +32,17 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     title: "Missing header",
     detail: "The response has no Content-Security-Policy header.",
     remediation: "Send a policy.",
+    scheme: "https",
     host: "lab.test",
+    port: 443,
     path: "/",
+    point: null,
     exchange_id: null,
     evidence: null,
+    occurrences: 1,
+    occurrences_dropped: 0,
     created_at: 0,
+    last_seen_at: 0,
     ...over,
   };
 }

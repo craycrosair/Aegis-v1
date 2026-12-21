@@ -14,6 +14,7 @@ import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanIssue } from "./bindings/ScanIssue";
+import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
 import type { CrawlReport } from "./bindings/CrawlReport";
 import type { OrganizerItem } from "./bindings/OrganizerItem";
@@ -323,6 +324,14 @@ export function scanPassive(id: ProjectId, exchangeIds?: number[]): Promise<Scan
 /** Every scan finding the project holds, worst first. */
 export function scanFindings(id: ProjectId): Promise<ScanIssue[]> {
   return invoke<ScanIssue[]>("scan_findings", { id });
+}
+
+/**
+ * Every kept sighting of one scan issue, strongest first: the exchange, the
+ * request target with its query string, and that response's evidence.
+ */
+export function scanOccurrences(id: ProjectId, issueId: number): Promise<ScanOccurrence[]> {
+  return invoke<ScanOccurrence[]>("scan_occurrences", { id, issue_id: issueId });
 }
 
 /** Removes every scan finding. */

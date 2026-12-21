@@ -408,8 +408,10 @@ impl Store {
         let db_path = project_dir.join("project.db");
         verify_existing_file_0600(&db_path)?;
 
-        let writer = open_and_migrate(&db_path, PROJECT_MIGRATIONS, PROJECT_SCHEMA_VERSION, true)?;
+        let mut writer =
+            open_and_migrate(&db_path, PROJECT_MIGRATIONS, PROJECT_SCHEMA_VERSION, true)?;
         verify_project_row(&writer, id)?;
+        crate::scan::import_legacy(&mut writer)?;
         let reader = open_reader(&db_path)?;
 
         let opened_at = now_millis()?;

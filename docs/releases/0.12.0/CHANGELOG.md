@@ -12,6 +12,27 @@ says so.
   Decoder, Comparer (step through changes with N and P), Projects and Agents. The tool bar can
   be reordered and tools hidden. Session handling's sample extractor and example placeholders
   are gone. (`4826e68`, Design)
+- Workbench shell: page and workspace layout with splitters that keep their position, and
+  `tokens.css` kept as a W3C design-tokens file. (`c377a2e`, `d4791b7`, Design)
+- History and Logger columns by priority: Method, Host, Path and Status always show and Path
+  can no longer be hidden; the other columns give way when the table is narrow. A column chooser
+  on the header row shows, hides, moves and sizes columns, and the layout is kept per table.
+  Fixes F-07. (`c563530`, Design)
+- One message editor for Repeater, Intercept, Intruder and Sequencer: at least ten lines, Raw,
+  Pretty and Hex views, find, wrap, and Enter as a new line (Ctrl+Enter runs the tool). Intruder
+  positions and Sequencer's base request are no longer two lines high, and Enter adds a payload
+  line. Fixes F-08. (`8b508c7`, Design)
+
+### Scanner
+
+- One issue per root cause: an issue is the check, the origin, the path without its query
+  string (left out for site-wide header and cookie weaknesses) and the parameter, cookie or
+  header. Every sighting is kept as an occurrence with its own exchange and evidence, up to 1000
+  per issue. Reports and the Burp issues export print one issue with its occurrences. Fixes
+  F-10. (`da262c0`, Scanner and Collaborator)
+- Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
+  The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
+  nothing lost. (`da262c0`)
 
 ### Packaging
 

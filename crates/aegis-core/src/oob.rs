@@ -586,8 +586,14 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
         title: title.to_owned(),
         detail,
         remediation: remediation.to_owned(),
+        scheme: Some(entry.scheme),
         host: entry.host,
+        port: Some(entry.port),
         path: entry.path,
+        point: payload.point.clone().map(|name| aegis_model::ScanPoint {
+            kind: aegis_model::ScanPointKind::Param,
+            name,
+        }),
         exchange_id: Some(exchange_id),
         evidence: Some(visible(
             &callback.detail.chars().take(500).collect::<String>(),

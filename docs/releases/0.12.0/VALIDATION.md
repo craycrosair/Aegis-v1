@@ -12,6 +12,7 @@ records the result here.
 | Date | Head | Rust tests | UI tests | Other checks | Notes |
 |---|---|---|---|---|---|
 | 21 Dec 2026 | `4826e68` | 538 passed, 0 failed, 5 ignored | 524 passed | 19 of 20 exit 0 | `test-netns.sh` cannot run in the cloud workspace (no network namespaces); exact commands in `IMPLEMENTATION_PLAN.md` |
+| 21 Dec 2026 | merge of scanner `da262c0` and design `addc0a1` on `60b7d4e` | 558 passed, 0 failed, 5 ignored | 548 passed in 34 files | 19 of 20 exit 0 | Same commands; `test-netns.sh` again not runnable here. No merge conflicts |
 
 ## Package checks
 
@@ -41,10 +42,10 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-04 resize | | | Open |
 | F-05 Collaborator ports and schemes | | | Open |
 | F-06 scope wording | | | Open |
-| F-07 History path | | | Open |
-| F-08 payload editors | | | Open |
+| F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
+| F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
 | F-09 hold time | | | Open |
-| F-10 duplicate findings | | | Open |
+| F-10 duplicate findings | `scan_issues.rs`, `live.rs` (`da262c0`) | | Fixed in the cloud, Kali pending |
 | F-11 shutdown, command line, logs | | | Open |
 | F-12 approvals | | | Open |
 | F-13 Kiro chat | | | Open |
@@ -84,4 +85,4 @@ export formats beyond the failed dialogs; other window sizes and accelerated gra
 | Subject | Reviewer | Status |
 |---|---|---|
 | Redaction boundary (F-01) | To be started when it lands | Not started |
-| Collaborator address model (F-05) | To be started when it lands | Not started |
+| Collaborator address model (F-05): port-aware poll scope check | Independent re-check when the commit lands. Collaborator is not for release until it passes | Not started |
