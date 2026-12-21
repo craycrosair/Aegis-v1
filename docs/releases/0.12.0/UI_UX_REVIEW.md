@@ -227,6 +227,30 @@ bidirectional overrides and zero-width characters as the browser renders them, s
   `editor-nonprinting-editing-1280x720.png` (editing, the override reorders the line; the count
   stays on the toggle).
 
+## Aelo: your agents, the picker, Cancel and Stop
+
+Restyled on Trust's agent hosting after its fixes (kacl8s 4143db5, passed review). Screenshot:
+`ui-review/night/aelo-agents-1280x720.png` (no agent installed in this workspace).
+
+- **Your agents** (Aelo's options): one framed row per agent with its state on a tag in words:
+  "Not installed" (grey, with the setup steps under it), "Not yet verified with Aegis" (amber,
+  with a line saying what that means: Aegis has no recorded session with the agent in its tests,
+  so it may not start or answer as expected, and the sandbox and approvals apply all the same) or
+  "Found" (green). The sandbox explanation above the list is body size, not the small print it was.
+- **Picker:** the warnings no longer squeeze the select. "Not yet verified with Aegis" and
+  "Cloud models are off for this project" each take their own amber line under it, with what to
+  do for the second.
+- **Running agent:** a line of its own, "Antigravity is running in its sandbox", with a red Stop
+  button; its tooltip says that Stop ends the agent and its sandbox and puts sharing back, and that
+  the next message starts it again.
+- **Cancel** in the "working…" line is a visible button, "Cancel this turn"; its tooltip says that
+  the agent's waiting permission requests end and the agent stays running.
+- **Aegis's own notices** in the conversation, such as "… has no modes Aegis can set, so it decides
+  for itself when to ask …", are framed with an info mark and in body colour, so they read as
+  Aegis speaking and are not lost as grey small print.
+- Tested: the state tags in order, the setup and unverified notes, the warning under the picker,
+  the framed notice, the running line and Stop, and the keyboard audit.
+
 ## WebKitGTK behaviour found
 
 Both seen on WebKitGTK 2.52.6 with software rendering under Xvfb:
