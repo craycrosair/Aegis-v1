@@ -767,6 +767,22 @@ del.diff-removed {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.scanner-host .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.scanner-host-field {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+.scanner-host-field .text-input {
+  width: 5em;
+}
+.sitemap-scan-host {
+  letter-spacing: normal;
+  margin-left: auto;
+}
 .scanner-errors {
   margin: var(--space-1) 0 0;
   padding-left: var(--space-4);

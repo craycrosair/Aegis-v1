@@ -21,4 +21,9 @@ truncated: boolean,
 /**
  * Issues the passive checks raised on the crawled responses.
  */
-findings: Array<ScanIssue>, };
+findings: Array<ScanIssue>, 
+/**
+ * The history ids of the exchanges the crawl recorded, in the order
+ * fetched, so a scan can audit exactly what the crawl found.
+ */
+exchange_ids: Array<number>, };

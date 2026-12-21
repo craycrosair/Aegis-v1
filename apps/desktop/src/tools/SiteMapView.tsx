@@ -14,6 +14,7 @@ import { EmptyState, SplitPane } from "../ui/primitives";
 import { ExchangeDetail, type ComparerItem } from "./HistoryView";
 import "./workbench.css";
 import { SIDE_BY_SIDE } from "../ui/layout";
+import type { ScanHost } from "./ScannerView";
 
 /** Rows the endpoint table shows for one branch; the filter narrows the rest. */
 export const MAX_TABLE_ROWS = 500;
@@ -193,6 +194,8 @@ export function SiteMapView(props: {
   onSendToAccess?: (row: HistoryRow) => void;
   onSendToIntruder?: (row: HistoryRow) => void;
   onSendToScanner?: (row: HistoryRow) => void;
+  /** Crawls an in-scope host and audits what the crawl finds, in the Scanner. */
+  onScanHost?: (host: ScanHost) => void;
 }) {
   const { projectId } = props;
   const [map, setMap] = useState<SiteMap | null>(null);
@@ -450,6 +453,16 @@ export function SiteMapView(props: {
     </div>
   );
 
+  // A host at the top of the tree, in scope, can be crawled and scanned.
+  const hostEntry =
+    selectedNode !== null && selectedNode.inScope && tree.some((n) => n.key === selectedNode.key)
+      ? endpointsUnder(selectedNode)[0]
+      : undefined;
+  const scanHost =
+    props.onScanHost !== undefined && hostEntry !== undefined
+      ? { scheme: hostEntry.scheme, host: hostEntry.host, port: hostEntry.port }
+      : null;
+
   const shown = rows.slice(0, MAX_TABLE_ROWS);
   const activeEndpoint = detail === null ? undefined : shown.find((e) => e.latest_id === detail.row.id);
   const table = (
@@ -458,6 +471,15 @@ export function SiteMapView(props: {
         {selectedNode === null ? "All endpoints" : selectedNode.label} · {rows.length}{" "}
         {rows.length === 1 ? "endpoint" : "endpoints"}
         {rows.length > MAX_TABLE_ROWS ? `, first ${MAX_TABLE_ROWS} shown` : ""}
+        {scanHost !== null && (
+          <button
+            type="button"
+            className="btn btn-sm sitemap-scan-host"
+            onClick={() => props.onScanHost?.(scanHost)}
+          >
+            Scan this host
+          </button>
+        )}
       </div>
       <DataTable
         label={selectedNode === null ? "All endpoints" : `Endpoints under ${selectedNode.label}`}

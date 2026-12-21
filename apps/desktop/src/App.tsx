@@ -61,7 +61,7 @@ import {
   type AccessItem,
 } from "./tools/AccessView";
 import { IntruderView, type IntruderSeed } from "./tools/IntruderView";
-import { ScannerView } from "./tools/ScannerView";
+import { ScannerView, type ScanHost, type ScannerSeed } from "./tools/ScannerView";
 import { CrawlView } from "./tools/CrawlView";
 import { OrganizerView } from "./tools/OrganizerView";
 import { SequencerView, type SequencerSeed } from "./tools/SequencerView";
@@ -319,11 +319,9 @@ function AppShell({ initial }: AppProps) {
     seed: IntruderSeed;
     nonce: number;
   } | null>(null);
-  const [scannerSeed, setScannerSeed] = useState<{
-    projectId: ProjectId;
-    row: HistoryRow;
-    nonce: number;
-  } | null>(null);
+  const [scannerSeed, setScannerSeed] = useState<(ScannerSeed & { projectId: ProjectId }) | null>(
+    null,
+  );
   const [sequencerSeed, setSequencerSeed] = useState<{
     projectId: ProjectId;
     seed: SequencerSeed;
@@ -782,6 +780,16 @@ function AppShell({ initial }: AppProps) {
     },
     [currentProjectId],
   );
+  const handleScanHost = useCallback(
+    (host: ScanHost) => {
+      if (currentProjectId === null) return;
+      // The Scanner shows the host with the crawl's limits; nothing is sent
+      // until the user starts it there.
+      setScannerSeed({ projectId: currentProjectId, host, nonce: Date.now() });
+      setActiveView("scanner");
+    },
+    [currentProjectId],
+  );
   const handleSendToSequencer = useCallback(
     (row: HistoryRow) => {
       if (currentProjectId === null) return;
@@ -1217,6 +1225,7 @@ function AppShell({ initial }: AppProps) {
             onSendToAccess={handleSendToAccess}
             onSendToIntruder={handleSendToIntruder}
             onSendToScanner={handleSendToScanner}
+            onScanHost={handleScanHost}
           />
         )}
         {targetTab === "scope" && (
