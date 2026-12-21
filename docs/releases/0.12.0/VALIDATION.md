@@ -27,7 +27,7 @@ records the result here.
 | 21 Dec 2026 | proxy `523c2cf`, `4b4085d`, `11880ef`; scanner `1b62e26`, `2e9d1e4`; design `efecfd3`, `d41977f` on `a3c99ce` | 740 passed, 0 failed, 7 ignored | 599 passed in 37 files | 19 of 20 exit 0 | One conflict (History empty text); `523c2cf` tripped `check-no-stub` on a comment, reworded (`7e37f64`); `test-netns.sh` not runnable here |
 | 21 Dec 2026 | scanner `ca71c76`, trust `4143db5` (agent host) and `b0729db` (N-6) on `31d1f4a` | 777 passed, 0 failed, 7 ignored | 608 passed in 37 files | 19 of 20 exit 0 | Conflicts: HttpView, ScannerView, permissions (129), bindings (126), KNOWN_GAPS. `test-netns.sh` not runnable here |
 | 21 Dec 2026 | trust `790e4d4`, design `43d4494`, proxy `c316982` (schema 19), scanner `b1df85c` on `4878ef5` | 786 passed, 0 failed, 7 ignored | 628 passed in 40 files | 19 of 20 exit 0 | Schema 18 merged before 19; down migrations 19 to 16 checked byte for byte; scanner down-migration tests now run 19 before 18. `test-netns.sh` not runnable here |
-| 21 Dec 2026 | version 0.12.0 (`9c78912`), scanner `80d9487`, trust `79817bd` | GATE_RUST | GATE_UI | 19 of 20 exit 0 | 130 commands registered, granted and allowed; 129 bindings. `test-netns.sh` not runnable here |
+| 21 Dec 2026 | version 0.12.0 (`9c78912`), scanner `80d9487`, trust `79817bd` | 784 passed, 0 failed, 7 ignored | 630 passed in 40 files | 19 of 20 exit 0 | 130 commands registered, granted and allowed; 129 bindings. `test-netns.sh` not runnable here |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
