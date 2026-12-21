@@ -289,9 +289,48 @@ describe("ScannerView pause", () => {
     await screen.findByRole("button", { name: "Pause" });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(scanCancel).toHaveBeenCalledWith("p1"));
+    // Until the engine answers, the screen says it is stopping, not scanning.
+    expect(await screen.findByText("Stopping…")).toBeTruthy();
+    expect(screen.getByText(/nothing new is sent/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
     finish(report({ cancelled: true, answered: 2 }));
     expect(await screen.findByText(/Stopped before it finished/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+});
+
+describe("ScannerView states", () => {
+  it("says the findings could not be loaded, never that it is still loading, and retries", async () => {
+    vi.mocked(scanFindings)
+      .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
+      .mockResolvedValueOnce([]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("The findings could not be loaded.")).toBeTruthy();
+    expect(screen.getByText(/database is locked/)).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+  });
+
+  it("says a finished scan found nothing rather than that none has run", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([]);
+    vi.mocked(scanPassive).mockResolvedValue([]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Scan history" }));
+    expect(await screen.findByText("That scan found nothing.")).toBeTruthy();
+    expect(screen.getByText(/passive checks found no issue/)).toBeTruthy();
+  });
+
+  it("says when a refresh fails and keeps the list it has", async () => {
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([issue({ id: 9, title: "Kept issue" })])
+      .mockRejectedValueOnce({ code: "internal", message: "disk full" });
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("Kept issue")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/could not be refreshed/)).toBeTruthy();
+    expect(screen.getByText("Kept issue")).toBeTruthy();
   });
 });
 

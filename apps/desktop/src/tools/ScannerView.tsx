@@ -100,6 +100,9 @@ function Occurrences(props: {
       </div>
     );
   }
+  if (current.rows.length === 0) {
+    return <p className="muted">No sighting of this issue is kept.</p>;
+  }
   return (
     <ul className="scanner-occurrences" aria-label={`Occurrences of ${issue.title}`}>
       {current.rows.map((o) => (
@@ -246,6 +249,10 @@ export function ScannerView(props: {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The kind of scan that last finished, so an empty list says what it means.
+  const [lastScan, setLastScan] = useState<"passive" | "active" | null>(null);
+  const [stopping, setStopping] = useState(false);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
@@ -256,8 +263,9 @@ export function ScannerView(props: {
       (f) => {
         setFindings(f);
         setLoaded(true);
+        setLoadError(null);
       },
-      (e) => setError(formatError(e)),
+      (e: unknown) => setLoadError(formatError(e)),
     );
   }, [props.projectId]);
 
@@ -270,6 +278,9 @@ export function ScannerView(props: {
       setReport(null);
       try {
         setFindings(await scanPassive(props.projectId, ids));
+        setLoaded(true);
+        setLoadError(null);
+        setLastScan("passive");
       } catch (e) {
         setError(formatError(e));
       } finally {
@@ -289,19 +300,27 @@ export function ScannerView(props: {
         const r = await scanActive(props.projectId, ids, points, tier);
         setFindings(r.findings);
         setReport(r);
+        setLoaded(true);
+        setLoadError(null);
+        setLastScan("active");
       } catch (e) {
         setError(formatError(e));
       } finally {
         setBusy(false);
         setActive(false);
         setPaused(false);
+        setStopping(false);
       }
     },
     [props.projectId, points, tier],
   );
 
   const stopActive = useCallback(() => {
-    scanCancel(props.projectId).catch((e) => setError(formatError(e)));
+    setStopping(true);
+    scanCancel(props.projectId).catch((e: unknown) => {
+      setStopping(false);
+      setError(formatError(e));
+    });
   }, [props.projectId]);
 
   const togglePause = useCallback(() => {
@@ -452,14 +471,26 @@ export function ScannerView(props: {
           {busy && !active ? "Scanning…" : "Scan history"}
         </button>
         <button type="button" className="btn" onClick={() => void runActive()} disabled={busy || noPoints}>
-          {active ? (paused ? "Active scan paused" : "Active scanning…") : "Active scan GET history"}
+          {active
+            ? stopping
+              ? "Stopping…"
+              : paused
+                ? "Active scan paused"
+                : "Active scanning…"
+            : "Active scan GET history"}
         </button>
         {active && (
           <>
-            <button type="button" className="btn" onClick={togglePause} aria-pressed={paused}>
+            <button
+              type="button"
+              className="btn"
+              onClick={togglePause}
+              aria-pressed={paused}
+              disabled={stopping}
+            >
               {paused ? "Resume" : "Pause"}
             </button>
-            <button type="button" className="btn btn-danger" onClick={stopActive}>
+            <button type="button" className="btn btn-danger" onClick={stopActive} disabled={stopping}>
               Stop
             </button>
           </>
@@ -518,9 +549,25 @@ export function ScannerView(props: {
         </span>
       </div>
 
+      {active && (
+        <p className="muted" role="status">
+          {stopping
+            ? "Stopping: nothing new is sent; the request in flight finishes first."
+            : paused
+              ? "Paused: nothing is sent until you resume or stop."
+              : "Active scan running. Its findings and a summary appear when it finishes."}
+        </p>
+      )}
+
       {error !== null && (
         <div className="notice notice-error ws-alert" role="status">
           {error}
+        </div>
+      )}
+
+      {loadError !== null && loaded && (
+        <div className="notice notice-error ws-alert" role="status">
+          The findings could not be refreshed; the list shows what was last read. {loadError}
         </div>
       )}
 
@@ -549,10 +596,43 @@ export function ScannerView(props: {
       )}
 
       {findings.length === 0 ? (
-        <EmptyState icon="list" aelo={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
-          Capture traffic in Proxy, then scan history. You can also send a single request here with
-          Send to Scanner.
-        </EmptyState>
+        loadError !== null && !loaded ? (
+          <EmptyState
+            icon="list"
+            title="The findings could not be loaded."
+            level={2}
+            actions={
+              <button type="button" className="btn" onClick={load}>
+                Try again
+              </button>
+            }
+          >
+            {loadError}
+          </EmptyState>
+        ) : !loaded ? (
+          <EmptyState icon="list" title="Loading…" level={2}>
+            Reading this project's findings.
+          </EmptyState>
+        ) : busy ? (
+          <EmptyState icon="list" aelo="focused" title="Scanning…" level={2}>
+            Findings appear here when the scan finishes.
+          </EmptyState>
+        ) : lastScan === "passive" ? (
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
+            The passive checks found no issue in the traffic they read. Capture more traffic in
+            Proxy to give them more to read.
+          </EmptyState>
+        ) : lastScan === "active" ? (
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
+            No probe showed an issue. The summary above says how many requests were answered,
+            refused or failed.
+          </EmptyState>
+        ) : (
+          <EmptyState icon="list" aelo="focused" title="No findings yet." level={2}>
+            Capture traffic in Proxy, then scan history. You can also send a single request here
+            with Send to Scanner.
+          </EmptyState>
+        )
       ) : (
         <div className="scanner-body">
           <div className="scanner-list">
