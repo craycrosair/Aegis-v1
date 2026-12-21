@@ -23,9 +23,9 @@ use aegis_model::{
     OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet, PayloadSource,
     Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
     RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanError,
-    ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanPoint, ScanPointKind,
-    ScanSeverity, ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
+    ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanPoint,
+    ScanPointKind, ScanSeverity, ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
     SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
     UpstreamCredentialChange, UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy,
     UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage,
@@ -35,7 +35,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 125], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 126], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -76,6 +76,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 125], ts_rs::ExportErr
         ),
         ("ScanError.ts", ScanError::export_to_string(&cfg)?),
         ("ScanIssueType.ts", ScanIssueType::export_to_string(&cfg)?),
+        ("ScanOobState.ts", ScanOobState::export_to_string(&cfg)?),
         ("OrganizerState.ts", OrganizerState::export_to_string(&cfg)?),
         ("OrganizerItem.ts", OrganizerItem::export_to_string(&cfg)?),
         ("TokenSource.ts", TokenSource::export_to_string(&cfg)?),

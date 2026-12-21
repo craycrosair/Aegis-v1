@@ -4434,6 +4434,18 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         .await
         .unwrap();
     assert_eq!(off.oob_planted, 0);
+    // The scan setup says so, with the engine's reason.
+    let state = aegis.scan_oob_state(&id);
+    assert!(!state.on);
+    assert_eq!(state.payload_domain, None);
+    assert!(
+        state
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("off for this project"),
+        "{state:?}"
+    );
 
     aegis
         .oob_settings_set(
@@ -4447,6 +4459,10 @@ async fn an_active_scan_plants_collaborator_payloads_and_a_callback_becomes_a_fi
         )
         .await
         .unwrap();
+    let state = aegis.scan_oob_state(&id);
+    assert!(state.on, "{state:?}");
+    assert_eq!(state.payload_domain.as_deref(), Some("cb.example.org"));
+    assert_eq!(state.reason, None);
     seen.lock().unwrap().clear();
     let on = aegis
         .scan_active(&id, Some(vec![base.exchange_id]), None, None)

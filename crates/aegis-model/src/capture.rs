@@ -1181,6 +1181,19 @@ pub struct ActiveScanProgress {
     pub paused: bool,
 }
 
+/// Whether an active scan started now would place Collaborator payloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanOobState {
+    /// True when the out-of-band client is on and its settings pass the
+    /// checks a scan applies; the scan then plants payloads.
+    pub on: bool,
+    /// The payload domain the scan would use, when on.
+    pub payload_domain: Option<String>,
+    /// Why no payloads would be planted, when off, as the engine says it.
+    pub reason: Option<String>,
+}
+
 /// What one kind of scanner finding is, in general.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

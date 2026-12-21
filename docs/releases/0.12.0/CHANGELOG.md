@@ -81,6 +81,10 @@ says so.
 - The Scanner's issue detail says what each kind of finding is: its name, background, usual fix
   and CWE number, from the same catalogue the reports use. The CWE is shown as text, not as a
   link out of the app. (Scanner and Collaborator)
+- The Scanner's setup says whether an active scan will place Collaborator payloads (blind SSRF and
+  blind command injection), by the same check the scan makes, and why not when it will not. It
+  reads this again every few seconds, so a change in the Collaborator tab shows. (Scanner and
+  Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names

@@ -355,6 +355,7 @@ fn main() -> ExitCode {
             commands::scan_issue_dismiss,
             commands::scan_progress,
             commands::scan_issue_types,
+            commands::scan_oob_state,
             commands::scan_active,
             commands::scan_clear,
             commands::scan_findings,
