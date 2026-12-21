@@ -1,0 +1,34 @@
+.\" SPDX-FileCopyrightText: 2026 The Aegis Authors
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AEGIS-DESKTOP 1 "December 2026" "Aegis" "User Commands"
+.SH NAME
+aegis-desktop \- local-first workbench for authorised web security testing
+.SH SYNOPSIS
+.B aegis-desktop
+.SH DESCRIPTION
+.B aegis-desktop
+opens the Aegis window. Aegis records and changes the HTTP, HTTPS and
+WebSocket traffic of browsers it starts, for authorised security testing of
+web applications. It runs a proxy on the loopback interface, holds requests,
+responses and WebSocket messages for editing, keeps a searchable history per
+project, and resends requests with Repeater, Intruder and the scanner. Scope
+rules decide which hosts Aegis may contact; nothing outside the scope receives
+traffic.
+.PP
+Use Aegis only against systems you have explicit permission to test.
+.SH FILES
+.TP
+.I $XDG_DATA_HOME/aegis
+Projects, the interception certificate authority and the audit log
+(\fI~/.local/share/aegis\fR when XDG_DATA_HOME is unset). Only one Aegis
+may use this folder at a time.
+.TP
+.I $XDG_RUNTIME_DIR/aegis/agent.sock
+The socket
+.BR aegis-mcp (1)
+connects to while the window is open.
+.SH SEE ALSO
+.BR aegis-mcp (1),
+.BR aegis-oob (1)
+.PP
+/usr/share/doc/aegis/
