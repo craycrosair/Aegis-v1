@@ -165,3 +165,33 @@ poll that was refused before is still refused.
   stays an Info note for KNOWN_GAPS.
 
 The verdict stands: PASS.
+
+## Project-level polling (`b1df85c` on `claude/project-thread-48re2n`)
+
+Reviewed 21 Dec 2026, read-only, against ADR-0038 rule 5 and the port-aware poll check
+reviewed above. **Releasable.**
+
+- `useCollaboratorPoller` runs once, in the app shell, for the open project; the
+  Collaborator tab and the Scanner use it and no longer call `oob_poll` themselves.
+  Each tick first reads the project's settings (local) and calls `oob_poll` only when the
+  client is on. Every 10 s; after failures 20 s, 40 s and so on up to 5 minutes; back to
+  10 s after a poll that works. A tick never starts a poll while one waits.
+- Rule 5 holds. Closing or switching the project ends the effect (`stopped`, timer
+  cleared), so nothing more is asked for it. Turning the client off or editing its settings
+  bumps a generation: a late answer is not shown and the next tick reads the new settings.
+  The window can drop an answer but cannot recall a request already sent, and it does not
+  need to: the engine runs `oob_ready` again before **each** page (`oob.rs`, up to ten
+  pages a poll), so the client being off, the project closed, a poll address now in scope
+  or a changed payload domain stops the poll at the next page. The port-aware loopback
+  check and the scope check are untouched by this commit.
+- Nothing new reaches the network: same command, same egress path
+  (`Egress::service_call`), same 5 s deadline, a loopback poll address only. The rate is
+  one request every 10 s to the operator's own machine at most.
+- A poll that adds callbacks bumps `findingsSeq`, and the Scanner then reads its findings
+  again; the status bar shows the last good poll or the failure with the next try's time.
+- Tests run here: `collaboratorPoller.test.tsx`, `CollaboratorView.test.tsx`,
+  `ScannerView.test.tsx` and `Projects.test.tsx`, 91 tests, all pass.
+
+Info: each poll reads the callback secret from the keyring. On a desktop whose keyring is
+locked this could ask to unlock it on each try; the back-off spaces those out to one every
+5 minutes. Worth a line in the owner's test notes, not a fix.

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The Aegis Authors
 # SPDX-License-Identifier: Apache-2.0
 # Builds the unsigned local .deb (WP-10.3, M1). Runtime dependencies come from
-# dpkg-shlibdeps on the two shipped binaries, plus certutil (libnss3-tools),
+# dpkg-shlibdeps on the three shipped binaries, plus certutil (libnss3-tools),
 # which Aegis runs to put its CA into the dedicated browser profiles.
 #
 #   scripts/build-deb.sh            builds target/release/bundle/deb/aegis_<v>_amd64.deb
@@ -29,7 +29,8 @@ npm run --prefix apps/desktop tauri -- build --no-bundle
 mkdir -p "$work/debian"
 printf 'Source: aegis\n\nPackage: aegis\nArchitecture: amd64\n' > "$work/debian/control"
 shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$repo/target/release/aegis-desktop" \
-  -e"$repo/target/release/aegis-mcp" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+  -e"$repo/target/release/aegis-mcp" -e"$repo/target/release/aegis-oob" 2>/dev/null \
+  | sed -n 's/^shlibs:Depends=//p')
 [[ -n $shlibs ]] || { echo "build-deb: dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 
 # Debian requires gzip -9 with no timestamp, so the file is reproducible.

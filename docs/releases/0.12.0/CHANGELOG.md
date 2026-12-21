@@ -202,7 +202,13 @@ says so.
 - Models without tool calling now answer and say so; an unreachable server, a wrong address or a
   refused key gives a message that says what to do. First part of F-13. (`bc1543b`)
 
+- Collaborator polls while a project is open, not only while its tab is open, and Scanner's
+  findings refresh when a callback arrives; scan setup says whether Collaborator payloads will be
+  planted. Both reviewed: **releasable**. (`b1df85c`, `ad5d763`)
+
 ### Packaging
+
+- `aegis-oob`'s libraries now count towards the package's dependencies too. (Integrator)
 
 - Manual pages for `aegis-desktop`, `aegis-mcp` and `aegis-oob`, and a package description
   wrapped to Debian's line length, which clears the two lintian warnings 0.11.0 had.

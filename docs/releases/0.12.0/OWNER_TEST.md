@@ -54,6 +54,10 @@ Follow "Owner checks for F-05 and F-10", part F-05, in `VALIDATION.md`. Expected
 and `http://127.0.0.1:8666` are accepted; the lab's own port is refused with a sentence; the DNS,
 HTTP and HTTPS callbacks sent by hand show against their payload.
 
+Collaborator now polls the whole time a project is open, not only while its tab is open. If the
+desktop keyring is locked, a poll may ask you to unlock it; after a failed attempt it asks at most
+once every 5 minutes.
+
 **F-06: scope wording**
 
 Read the start screen and Proxy > Proxy settings. Expected: they say that traffic to hosts outside
