@@ -3,7 +3,7 @@
 //! The agents Aegis knows how to start, and finding them on `PATH`.
 //!
 //! The catalogue is fixed: a program name, the arguments that start its
-//! Agent Client Protocol mode, the folders where it keeps its own sign-in,
+//! Agent Client Protocol mode, where it keeps its settings and its sign-in,
 //! and the API-key variables it reads. Nothing else can be started.
 
 use std::{
@@ -33,11 +33,20 @@ pub struct Known {
     pub program: &'static str,
     /// The fixed arguments that start its ACP mode.
     pub args: &'static [&'static str],
-    /// Folders under the home folder where it keeps its own settings and
-    /// sign-in, bound read-write into the sandbox.
-    pub state_dirs: &'static [&'static str],
-    /// Single files under the home folder, bound when they exist.
-    pub state_files: &'static [&'static str],
+    /// Folders under the home folder where it keeps its settings and state.
+    /// Inside the sandbox each is a private folder Aegis owns and empties
+    /// when the session starts and ends; the real one is never shown.
+    pub settings_dirs: &'static [&'static str],
+    /// Settings files copied into the private folders when the session
+    /// starts, as (real place, place inside), both under the home folder.
+    /// Never written back.
+    pub copied: &'static [(&'static str, &'static str)],
+    /// Its sign-in files, the only real files it may change, bound
+    /// read-write so a refreshed sign-in is kept.
+    pub credentials: &'static [&'static str],
+    /// Variables set to a place under the home folder, so the agent looks
+    /// for its settings where Aegis puts them.
+    pub home_env: &'static [(&'static str, &'static str)],
     /// Variables passed through from Aegis's environment when set.
     pub env_keys: &'static [&'static str],
     /// How to install it and sign in, in the operator's words.
@@ -55,8 +64,15 @@ pub const CATALOGUE: &[Known] = &[
         name: "Claude Code",
         program: "claude-agent-acp",
         args: &[],
-        state_dirs: &[".claude"],
-        state_files: &[".claude.json"],
+        settings_dirs: &[".claude"],
+        // With CLAUDE_CONFIG_DIR set, Claude Code keeps `.claude.json` inside
+        // that folder, so it is private too.
+        copied: &[
+            (".claude.json", ".claude/.claude.json"),
+            (".claude/settings.json", ".claude/settings.json"),
+        ],
+        credentials: &[".claude/.credentials.json"],
+        home_env: &[("CLAUDE_CONFIG_DIR", ".claude")],
         env_keys: &["ANTHROPIC_API_KEY"],
         setup: "Install Claude Code and its ACP adapter (npm package @agentclientprotocol/claude-agent-acp), run `claude` once in a terminal and sign in, then start the session again.",
         transcript: Some("claude-agent-acp"),
@@ -67,8 +83,13 @@ pub const CATALOGUE: &[Known] = &[
         name: "Antigravity",
         program: "agy",
         args: &["acp"],
-        state_dirs: &[".gemini/antigravity-cli"],
-        state_files: &[],
+        settings_dirs: &[".gemini/antigravity-cli"],
+        copied: &[(
+            ".gemini/antigravity-cli/settings.json",
+            ".gemini/antigravity-cli/settings.json",
+        )],
+        credentials: &[],
+        home_env: &[],
         env_keys: &["GEMINI_API_KEY"],
         setup: "Antigravity keeps a Google sign-in in the desktop keyring, which the sandbox does not open. Inside Aegis, set modelProvider to gemini in ~/.gemini/antigravity-cli/settings.json and start Aegis with GEMINI_API_KEY set.",
         transcript: None,
@@ -79,8 +100,17 @@ pub const CATALOGUE: &[Known] = &[
         name: "Gemini CLI",
         program: "gemini",
         args: &["--acp"],
-        state_dirs: &[".gemini"],
-        state_files: &[],
+        settings_dirs: &[".gemini"],
+        copied: &[
+            (".gemini/settings.json", ".gemini/settings.json"),
+            (
+                ".gemini/google_accounts.json",
+                ".gemini/google_accounts.json",
+            ),
+            (".gemini/installation_id", ".gemini/installation_id"),
+        ],
+        credentials: &[".gemini/oauth_creds.json"],
+        home_env: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         setup: "Install Gemini CLI, run `gemini` once in a terminal and sign in (or set GEMINI_API_KEY), then start the session again.",
         transcript: Some("gemini-cli"),
@@ -91,8 +121,10 @@ pub const CATALOGUE: &[Known] = &[
         name: "Codex",
         program: "codex-acp",
         args: &[],
-        state_dirs: &[".codex"],
-        state_files: &[],
+        settings_dirs: &[".codex"],
+        copied: &[(".codex/config.toml", ".codex/config.toml")],
+        credentials: &[".codex/auth.json"],
+        home_env: &[("CODEX_HOME", ".codex")],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
         setup: "Install Codex and its ACP adapter (codex-acp), run `codex login` once in a terminal, then start the session again.",
         transcript: None,
@@ -185,12 +217,24 @@ mod tests {
                     .all(|b| a.key != b.key && a.id != b.id)
             );
             assert!(a.args.iter().all(|arg| !arg.contains(char::is_whitespace)));
-            assert!(
-                a.state_dirs
+            let plain = |p: &str| !p.is_empty() && !p.starts_with('/') && !p.contains("..");
+            let inside = |p: &str| {
+                a.settings_dirs
                     .iter()
-                    .chain(a.state_files)
-                    .all(|p| !p.starts_with('/') && !p.contains(".."))
-            );
+                    .any(|d| Path::new(p).starts_with(d) && Path::new(p) != Path::new(d))
+            };
+            assert!(a.settings_dirs.iter().all(|d| plain(d)));
+            // Every copy and sign-in file sits inside a private folder, so
+            // nothing is bound on its own at the top of the home folder.
+            for (from, to) in a.copied {
+                assert!(plain(from) && plain(to) && inside(to), "{to}");
+            }
+            for c in a.credentials {
+                assert!(plain(c) && inside(c), "{c}");
+            }
+            for (_, place) in a.home_env {
+                assert!(a.settings_dirs.contains(place));
+            }
         }
         assert_eq!(by_key("claude-code").unwrap().id, AgentId::ClaudeCode);
         assert!(by_key("/bin/sh").is_none());

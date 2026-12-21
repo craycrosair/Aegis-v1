@@ -61,10 +61,10 @@ client never sees the credential.
    15 minutes.
 7. **A sandbox around the agent process** with bubblewrap (`bwrap`, Debian package
    `bubblewrap`, added to the `.deb`'s Depends): the agent sees a private working
-   directory under the project's data folder, its own install and its own sign-in folder
-   (`~/.claude`, `~/.gemini`, Antigravity's), read-only system paths, and no other home
-   files, no Aegis databases, no CA, no keyring socket, no X11 or Wayland socket.
-   Network stays on, because the agent must reach its model provider. Where `bwrap`
+   directory under the project's data folder, its own install (narrowed), private copies
+   of its settings and its real sign-in files (see the decision record), read-only system
+   paths, and no other home files, no Aegis databases, no CA, no keyring socket, no X11
+   or Wayland socket. It has its own network namespace with outbound access only. Where `bwrap`
    cannot create namespaces (some hardened kernels), the session does not start and says
    why; there is no unsandboxed fallback.
 8. **The panel:** an agent picker beside the model picker; streamed replies; tool calls
@@ -84,7 +84,8 @@ client never sees the credential.
   whatever the agent reads, already redacted by Aegis.
 - Agents' own terms govern how they are used; Aegis only launches what the operator
   installed and signed in to.
-- Kali needs `bubblewrap` (present on current Kali and Debian; added to Depends).
+- Kali needs `bubblewrap` and `passt` (both packaged on current Kali and Debian; added
+  to Depends).
 
 ## Decision record (21 December 2026)
 
@@ -95,10 +96,39 @@ client never sees the credential.
    environment is cleared and rebuilt from a short allowlist (no `AEGIS_*`, no proxy or CA
    variables, no D-Bus, keyring, display or SSH agent variables). The sandbox's process
    group is killed when the session ends or Aegis quits.
-2. **Sandbox.** `bubblewrap` is in the `.deb`'s Depends. If it cannot start (missing, or
-   the kernel refuses unprivileged user namespaces), no session starts and Aegis says why.
-   The agent's network stays on, because it must reach its model provider: **the agent
-   can reach the internet.** Its only view of Aegis is `aegis-mcp`.
+2. **Sandbox.** `bubblewrap` and `passt` (for `pasta`) are in the `.deb`'s Depends. If
+   either cannot start (missing, or the kernel refuses unprivileged user namespaces), no
+   session starts and Aegis says why; there is no unsandboxed fallback. Changed after
+   the independent review (`docs/evidence/reviews/ADR-0043-agenthost-review.md`):
+   - **Settings are private copies (H-1).** Each agent's settings folders (`~/.claude`,
+     `~/.gemini`, `~/.gemini/antigravity-cli`, `~/.codex`) are, inside the sandbox,
+     folders Aegis owns under `<data>/agent-state/<project>/<agent>`, emptied when a
+     session starts and ends. Its settings files are copied in at start and never
+     written back, so a hook, MCP server or notify command the agent writes there never
+     reaches the real settings. Only its sign-in files (`.claude/.credentials.json`,
+     `.gemini/oauth_creds.json`, `.codex/auth.json`) are the real ones, bound read-write
+     one by one so a token refresh is kept. Links are not followed. Claude Code and
+     Codex are pointed at the private folder with `CLAUDE_CONFIG_DIR` and `CODEX_HOME`,
+     so Claude's `.claude.json` is a private copy too.
+   - **Installs are narrowed (H-2).** The agent's program is bound by itself, or its npm
+     package folder (`…/node_modules/<package>`), never the npm prefix; a script's
+     interpreter (`#!/usr/bin/env node`) is bound by its own install folder when it is
+     not under `/usr`. A bind that is the home folder or above it, holds or sits above
+     Aegis's data folder, or holds or sits inside `~/.ssh`, `~/.gnupg`, cloud and
+     container credentials, the keyring or browser profiles is refused with a message
+     that says to install the agent somewhere of its own. `aegis-mcp` is bound as a
+     single file, not its folder.
+   - **The socket folder is read-only (M-1).** Connecting to Aegis's agent socket needs
+     no write access; the agent cannot remove or replace the socket.
+   - **Own network namespace (M-2).** The agent has its own network namespace (`bwrap
+     --unshare-net`), and `pasta` (from `passt`) gives it outbound connections and DNS
+     through the host (`--config-net --no-map-gw`, no ports forwarded either way, DNS
+     on `169.254.1.53`). It cannot reach the host's loopback interface by address or
+     through the gateway, nor abstract Unix sockets: Aegis's proxy listener, the X
+     server, local databases and other local services are out of reach. The agent is
+     held (`--block-fd`) until the network is set up; if `pasta` fails, the session
+     does not start. **The agent can still reach the internet**, because it must reach
+     its model provider. Its only view of Aegis is `aegis-mcp`.
 3. **Protocol.** In-house ACP v1 client on `serde_json`. Protocol version 1 is pinned; an
    agent that answers another version is refused. Unknown capabilities and update kinds
    are ignored; unknown requests from the agent are answered "method not found".
@@ -115,12 +145,28 @@ client never sees the credential.
    to one that asks first (`default`, `ask` or `manual`; `plan` also counts), with
    `session/set_mode`, before the session is used. An agent that cannot be moved is not
    started. If the agent later switches itself to another mode, Aegis switches it back,
-   or ends it if that fails.
+   or ends it if that fails. Modes reported as a session option in the `mode` category
+   (`configOptions`, `session/set_config_option`, `config_option_update`) are handled the
+   same way (review M-3); the Claude adapter reports its mode both ways.
+   **What the modes are for (review M-3).** Anything the agent does inside its sandbox is
+   contained by the sandbox; everything that touches Aegis goes through `aegis-mcp` and
+   its approval cards. Asking modes are a further layer where an agent has them. An
+   agent with no modes is started, and the panel says plainly that it decides for itself
+   when to ask, that its tools run only inside the sandbox, and that anything touching
+   Aegis still needs approval.
 6. **Finding agents.** Programs are looked for on `PATH` and then in the user's usual
    install folders (`~/.local/bin`, `~/.npm-global/bin`, `~/bin`, `/usr/local/bin`), which a
    window started from the desktop menu often lacks on its `PATH`. Only the catalogue's
    fixed program names are looked for.
 7. **Name.** The panel is Aelo; the agent picker shows each agent by its own name.
+8. **Cards and limits (review L-1, L-2, I-1).** A permission card shows the tool's whole
+   title and input, scrollable; a request whose title and input exceed 64 KiB is refused
+   rather than shown in part. At most 1 MiB per message and 32 waiting messages are
+   accepted from an agent, and one reply keeps at most 256 KiB in the chat, then says
+   the rest was dropped. An agent that ends on its own is tidied up as a Stop would:
+   its sandbox, network helper and private folder are ended and sharing goes back. The
+   real-sandbox tests are skipped, with a printed reason, only where `bwrap` or `pasta`
+   is not installed; where they are installed but cannot run, the tests fail.
 
 ## Known limits
 
@@ -133,5 +179,12 @@ client never sees the credential.
   open. Inside Aegis, `agy` works with an API key (`GEMINI_API_KEY`, with its
   `modelProvider` setting on `gemini`); a keyring sign-in shows as not signed in.
 - An agent that keeps its sign-in only in the keyring has the same limit. Claude Code,
-  Gemini CLI and Codex keep theirs in files under their own folders, which are bound
-  into the sandbox read-write so a token refresh can be saved.
+  Gemini CLI and Codex keep theirs in files, which are the only real files bound
+  read-write. An agent that replaces its sign-in file by renaming a new one over it
+  cannot do so (the file is a mount point): the refreshed token lasts for that session
+  only, and a later session may need signing in again in a terminal.
+- Settings changed inside Aegis (a model choice in the agent's own `/config`, say) last
+  for that session only, because they are made in the private copy.
+- The agent can reach any internet address; DNS goes through the host's resolver.
+- Sign-in from inside Aegis, `session/load` and collapsible tool-call rows are planned
+  for after 0.12.0.

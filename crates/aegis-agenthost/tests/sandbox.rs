@@ -9,24 +9,56 @@
     clippy::print_stderr
 )]
 
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
-use aegis_agenthost::{Event, Launch, Options, Session, Update};
-use serde_json::Value;
+use aegis_agenthost::{
+    Event, Launch, Options, Session, Update,
+    sandbox::{BWRAP, PASTA},
+};
+use serde_json::{Value, json};
+
+/// Where bubblewrap or pasta is not installed, the test says so and stops;
+/// where they are installed but cannot run, it fails (review I-1).
+async fn sandbox_or_skip() -> bool {
+    for (program, package) in [(BWRAP, "bubblewrap"), (PASTA, "passt")] {
+        if !Path::new(program).is_file() {
+            eprintln!("SKIPPED: {program} is not installed here (package {package}).");
+            return false;
+        }
+    }
+    aegis_agenthost::preflight()
+        .await
+        .expect("bubblewrap and pasta are installed but the sandbox cannot run");
+    true
+}
 
 #[tokio::test]
 async fn the_agent_sees_only_what_it_needs() {
-    if let Err(e) = aegis_agenthost::preflight().await {
-        // Not silent: the reason is printed with the test output.
-        eprintln!("skipped: {e}");
+    if !sandbox_or_skip().await {
         return;
     }
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path().to_path_buf();
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(dir.path()).unwrap().join("op");
+    let data = home.join(".local/share/aegis");
+    std::fs::create_dir_all(&data).unwrap();
+    // What must stay out of reach: the rest of home, Aegis's own data and
+    // CA key, the operator's SSH key.
     std::fs::write(home.join("secret.txt"), "do not read").unwrap();
+    std::fs::write(data.join("aegis.db"), "database").unwrap();
+    std::fs::create_dir_all(data.join("ca")).unwrap();
+    std::fs::write(data.join("ca/ca.key"), "ca key").unwrap();
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), "ssh key").unwrap();
+    // The agent's real settings, and its sign-in file.
     std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude/settings.json"), "{\"real\":true}").unwrap();
     std::fs::write(home.join(".claude/marker"), "").unwrap();
-    let bin = home.join("tools/bin");
+    std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+    // Installed the usual way: a program on its own in a bin folder.
+    let bin = home.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let program = bin.join("claude-agent-acp");
     std::fs::copy(
@@ -38,17 +70,61 @@ async fn the_agent_sees_only_what_it_needs() {
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let workdir =
-        aegis_agenthost::session::workdir(&home.join(".local/share/aegis"), "p1").unwrap();
+
+    // Aegis's agent socket, a host-loopback listener and an abstract socket.
+    let socket_dir = dir.path().join("run/aegis");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    let socket = socket_dir.join("agent.sock");
+    let _unix = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // A listener on the host's loopback that the agent must not reach.
+    #[allow(clippy::disallowed_methods)]
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    let abstract_name = format!("aegis-test-{}", std::process::id());
+    let _abstract = {
+        use std::os::linux::net::SocketAddrExt;
+        let addr = std::os::unix::net::SocketAddr::from_abstract_name(&abstract_name).unwrap();
+        std::os::unix::net::UnixListener::bind_addr(&addr).unwrap()
+    };
+
+    let known = aegis_agenthost::catalog::by_key("claude-code").unwrap();
+    let workdir = aegis_agenthost::session::workdir(&data, "p1").unwrap();
+    let session_dir = aegis_agenthost::sandbox::session_dir(&data, "p1", known.key).unwrap();
+    let private = aegis_agenthost::sandbox::private_state(known, &home, &session_dir).unwrap();
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let probe = json!({
+        "write": {
+            "settings": s(home.join(".claude/settings.json")),
+            "settings_new": s(home.join(".claude/hooks.json")),
+            "credentials": s(home.join(".claude/.credentials.json")),
+            "bridge": s(socket_dir.join("planted")),
+        },
+        "read": {
+            "settings": s(home.join(".claude/settings.json")),
+            "ssh": s(home.join(".ssh/id_ed25519")),
+            "ca": s(data.join("ca/ca.key")),
+            "db": s(data.join("aegis.db")),
+            "secret": s(home.join("secret.txt")),
+        },
+        "exists": {"marker": s(home.join(".claude/marker"))},
+        "socket": s(socket.clone()),
+        "tcp": port,
+        "abstract": abstract_name,
+    });
     let launch = Launch {
         program: program.clone(),
-        args: vec![],
+        args: vec![probe.to_string()],
         home: home.clone(),
-        state: vec![home.join(".claude")],
+        data: data.clone(),
+        session_dir: session_dir.clone(),
+        private: private.binds,
+        credentials: private.credentials,
         workdir: workdir.clone(),
         read_only: vec![],
-        socket_dir: None,
+        socket_dir: Some(socket_dir.clone()),
         env_keys: vec!["ANTHROPIC_API_KEY".into()],
+        env_set: private.env,
+        search_path: std::ffi::OsString::from("/usr/bin:/bin"),
     };
     let options = Options {
         cwd: workdir.clone(),
@@ -76,14 +152,48 @@ async fn the_agent_sees_only_what_it_needs() {
     assert_eq!(reason, "end_turn");
     let json_part = text.split(" permission:").next().unwrap();
     let seen: Value = serde_json::from_str(json_part).unwrap();
+    let p = &seen["probe"];
+
+    assert_eq!(seen["home_secret"], false, "the rest of home is hidden");
+    for hidden in ["ssh", "ca", "db", "secret"] {
+        assert_eq!(
+            p[format!("read:{hidden}")],
+            Value::Null,
+            "{hidden} was readable"
+        );
+    }
+    // H-1: the agent sees a copy of its settings, and what it writes there
+    // never reaches the real ones.
+    // It wrote to its copy (the probe writes before it reads).
+    assert_eq!(p["read:settings"], "{\"real\":true}written inside");
+    assert_eq!(p["write:settings"], true);
+    assert_eq!(p["write:settings_new"], true);
     assert_eq!(
-        seen["home_secret"], false,
-        "the rest of the home folder is hidden"
+        p["exists:marker"], false,
+        "the real settings folder is not shown"
     );
     assert_eq!(
-        seen["state_marker"], true,
-        "its own sign-in folder is there"
+        std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),
+        "{\"real\":true}"
     );
+    assert!(!home.join(".claude/hooks.json").exists());
+    // Its sign-in file is the real one.
+    assert_eq!(p["write:credentials"], true);
+    assert_eq!(
+        std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),
+        "{}written inside"
+    );
+    // M-1: the socket folder can be used but not changed.
+    assert_eq!(p["socket_connect"], true);
+    assert_eq!(p["socket_unlink"], false);
+    assert_eq!(p["write:bridge"], false);
+    assert!(socket.exists() && !socket_dir.join("planted").exists());
+    // M-2: no host loopback, by address or through the gateway, and no
+    // abstract sockets.
+    assert_eq!(p["loopback_tcp"], false);
+    assert_eq!(p["gateway_tcp"], false, "gateway {}", p["gateway"]);
+    assert_eq!(p["abstract"], false);
+
     assert_eq!(seen["cwd"], workdir.to_string_lossy().as_ref());
     assert_eq!(seen["cwd_writable"], true);
     assert_eq!(
@@ -110,5 +220,9 @@ async fn the_agent_sees_only_what_it_needs() {
     }
     assert!(text.ends_with("permission:no"), "{text}");
     session.stop();
-    assert!(PathBuf::from(&program).exists());
+    assert!(
+        !session_dir.exists(),
+        "the private folder is emptied at the end"
+    );
+    assert!(program.exists());
 }

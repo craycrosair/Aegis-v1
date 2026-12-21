@@ -140,6 +140,8 @@ BAN_LIFTED = {
     "apps/desktop/src-tauri/src/renderer.rs",
     # ADR-0043: starts the operator's chosen agent inside bubblewrap, nowhere else.
     "crates/aegis-agenthost/src/sandbox.rs",
+    # Test only: listens on host loopback to show the sandboxed agent cannot reach it.
+    "crates/aegis-agenthost/tests/sandbox.rs",
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",

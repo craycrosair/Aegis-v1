@@ -78,7 +78,7 @@ impl AgentEnv {
 
     /// `PATH`, then the folders a user's own installs usually go to, which a
     /// window started from the desktop menu often lacks on its `PATH`.
-    fn search(&self) -> OsString {
+    pub(crate) fn search(&self) -> OsString {
         let mut dirs: Vec<PathBuf> = std::env::split_paths(&self.path).collect();
         if let Some(home) = &self.home {
             for dir in [".local/bin", ".npm-global/bin", "bin"] {
@@ -241,25 +241,14 @@ impl Aegis {
             .ok_or_else(|| "no data folder".to_owned())?;
         let workdir = aegis_agenthost::session::workdir(&data_dir, project.as_str())
             .map_err(|e| format!("the working folder could not be made: {e}"))?;
-        let mut state_paths = Vec::new();
-        for dir in known.state_dirs {
-            let path = home.join(dir);
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                let _ = std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&path);
-            }
-            state_paths.push(path);
-        }
-        state_paths.extend(
-            known
-                .state_files
-                .iter()
-                .map(|f| home.join(f))
-                .filter(|p| p.is_file()),
-        );
+        let session_dir =
+            aegis_agenthost::sandbox::session_dir(&data_dir, project.as_str(), known.key)
+                .map_err(|e| format!("the agent's private folder could not be made: {e}"))?;
+        let private =
+            aegis_agenthost::sandbox::private_state(known, &home, &session_dir).map_err(|e| {
+                let _ = aegis_agenthost::sandbox::wipe(&session_dir);
+                format!("the agent's private settings could not be prepared: {e}")
+            })?;
         let bridge = state
             .bridge
             .lock()
@@ -269,15 +258,17 @@ impl Aegis {
             program,
             args: known.args.iter().map(|a| (*a).to_owned()).collect(),
             home,
-            state: state_paths,
+            data: data_dir,
+            session_dir,
+            private: private.binds,
+            credentials: private.credentials,
             workdir: workdir.clone(),
-            read_only: bridge
-                .as_ref()
-                .and_then(|b| b.mcp.parent().map(std::path::Path::to_path_buf))
-                .into_iter()
-                .collect(),
+            // The bridge program alone, not the folder it is in (review H-2).
+            read_only: bridge.as_ref().map(|b| b.mcp.clone()).into_iter().collect(),
             socket_dir: bridge.as_ref().map(|b| b.socket_dir.clone()),
             env_keys: known.env_keys.iter().map(|k| (*k).to_owned()).collect(),
+            env_set: private.env,
+            search_path: env.search(),
         };
         let options = Options {
             cwd: workdir,
@@ -330,10 +321,21 @@ impl Aegis {
             );
         }
         let streaming = Arc::new(Mutex::new(None));
+        if !session.has_modes() {
+            notice(
+                state,
+                project,
+                format!(
+                    "{} has no modes Aegis can set, so it decides for itself when to ask before using its own tools. Those run only inside its sandbox; anything that reads or changes Aegis still needs your approval here.",
+                    known.name
+                ),
+            );
+        }
         tokio::spawn(pump(
             self.clone(),
             project.clone(),
             known,
+            session.clone(),
             events,
             streaming.clone(),
         ));
@@ -440,12 +442,29 @@ impl Aegis {
 
     /// Ends the project's agent and its sandbox, and puts sharing back.
     pub fn ai_agent_stop(&self, project: &ProjectId) -> Result<ChatView> {
+        self.end_hosted(project, None, Ending::Stopped)
+    }
+
+    /// The agent `session` ended on its own: tidy up as a stop would, if it
+    /// is still the project's agent (review I-1).
+    pub(crate) fn ai_agent_ended(&self, project: &ProjectId, session: &Arc<Session>) {
+        let _ = self.end_hosted(project, Some(session), Ending::OnItsOwn);
+    }
+
+    fn end_hosted(
+        &self,
+        project: &ProjectId,
+        only: Option<&Arc<Session>>,
+        ending: Ending,
+    ) -> Result<ChatView> {
         let state = self.ai()?;
-        let hosted = state
-            .hosted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(project);
+        let hosted = {
+            let mut map = state.hosted.lock().unwrap_or_else(PoisonError::into_inner);
+            match (map.get(project), only) {
+                (Some(h), Some(ended)) if !Arc::ptr_eq(&h.session, ended) => None,
+                _ => map.remove(project),
+            }
+        };
         if let Some(hosted) = hosted {
             hosted.session.stop();
             state.drop_permissions(project, None);
@@ -460,10 +479,48 @@ impl Aegis {
                 Some(project),
                 crate::AuditOutcome::Ok,
             );
-            notice(state, project, format!("{} stopped.", hosted.known.name));
+            let name = hosted.known.name;
+            match ending {
+                Ending::Stopped => notice(state, project, format!("{name} stopped.")),
+                Ending::OnItsOwn => notice(
+                    state,
+                    project,
+                    format!(
+                        "{name} ended on its own. Sharing is back to how it was before it started."
+                    ),
+                ),
+                // The reason is already in the chat.
+                Ending::ByAegis => {}
+            }
         }
         Ok(state.view(project))
     }
+}
+
+/// Why a hosted agent's session ended, for the line in the chat.
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    Stopped,
+    OnItsOwn,
+    ByAegis,
+}
+
+/// Adds part of a reply, up to [`MAX_REPLY`] bytes, then a note once.
+fn append_capped(reply: &mut String, more: &str) {
+    if reply.ends_with(REPLY_CUT) {
+        return;
+    }
+    let room = MAX_REPLY.saturating_sub(reply.len());
+    if more.len() <= room {
+        reply.push_str(more);
+        return;
+    }
+    let mut end = room;
+    while !more.is_char_boundary(end) {
+        end -= 1;
+    }
+    reply.push_str(&more[..end]);
+    reply.push_str(REPLY_CUT);
 }
 
 /// Carries the agent's updates into the chat for the session's life.
@@ -471,6 +528,7 @@ async fn pump(
     aegis: Aegis,
     project: ProjectId,
     known: &'static Known,
+    session: Arc<Session>,
     mut events: tokio::sync::mpsc::Receiver<Event>,
     streaming: Arc<Mutex<Option<u32>>>,
 ) {
@@ -483,13 +541,17 @@ async fn pump(
                 state.with_chat(&project, |chat| {
                     let appended = current
                         .and_then(|id| chat.entries.iter_mut().find(|e| e.id == id))
-                        .map(|e| e.text.push_str(&text));
+                        .map(|e| append_capped(&mut e.text, &text));
                     if appended.is_none() {
                         chat.entries.push(ChatEntry {
                             id: new_id,
                             role: ChatRole::Agent,
                             author: Some(known.name.to_owned()),
-                            text: text.clone(),
+                            text: {
+                                let mut t = String::new();
+                                append_capped(&mut t, &text);
+                                t
+                            },
                             at: now_ms(),
                             action: None,
                         });
@@ -523,16 +585,7 @@ async fn pump(
             Event::Update(Update::Mode(mode)) if !aegis_agenthost::asks(&mode) => {
                 // The agent moved itself to a mode where it decides on its own
                 // tool use. Put it back, or end it.
-                let session = state
-                    .hosted
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(&project)
-                    .map(|h| h.session.clone());
-                let restored = match session {
-                    Some(session) => session.restore_asking().await.is_ok(),
-                    None => false,
-                };
+                let restored = session.restore_asking().await.is_ok();
                 if restored {
                     notice(
                         state,
@@ -551,7 +604,8 @@ async fn pump(
                             known.name
                         ),
                     );
-                    let _ = aegis.ai_agent_stop(&project);
+                    let _ = aegis.end_hosted(&project, Some(&session), Ending::ByAegis);
+                    session.stop();
                     return;
                 }
             }
@@ -566,7 +620,17 @@ async fn pump(
             Event::Permission(request) => permission(&aegis, state, &project, known, request),
         }
     }
+    // The agent's output ended: it exited, or was stopped.
+    aegis.ai_agent_ended(&project, &session);
 }
+
+/// Largest tool title and input, together, that a card shows. Larger ones
+/// are refused.
+pub(crate) const MAX_TOOL_INPUT: usize = 64 * 1024;
+/// Most of one agent reply kept in the chat; the rest is dropped, and the
+/// reply says so (review L-2).
+pub(crate) const MAX_REPLY: usize = 256 * 1024;
+const REPLY_CUT: &str = "\n\n[The rest of this reply was too long to keep.]";
 
 /// An agent's own tool use becomes a card the operator approves once.
 /// "Always allow" is never offered.
@@ -591,6 +655,22 @@ fn permission(
         .as_ref()
         .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
         .unwrap_or_default();
+    if request.title.len() + input.len() > MAX_TOOL_INPUT {
+        // The card shows everything it approves; an input too large to show
+        // whole is refused rather than shown in part (review L-1).
+        let _ = request.reply.send(reject_once);
+        notice(
+            state,
+            project,
+            format!(
+                "{} asked to run {} with an input of {} KiB, too large to show whole on a card; Aegis refused it.",
+                known.name,
+                clip(&request.title, 120),
+                (request.title.len() + input.len()) / 1024
+            ),
+        );
+        return;
+    }
     let detail = format!(
         "{} asks to run one of its own tools inside its sandbox{}.\n\n{}{}",
         known.name,
@@ -599,11 +679,11 @@ fn permission(
             .as_deref()
             .map(|k| format!(" ({k})"))
             .unwrap_or_default(),
-        clip(&request.title, 300),
+        request.title,
         if input.is_empty() || input == "null" {
             String::new()
         } else {
-            format!("\n\n{}", clip(&input, 4_000))
+            format!("\n\n{input}")
         }
     );
     if allow_once.is_none() {

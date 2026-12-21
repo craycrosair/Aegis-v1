@@ -201,6 +201,93 @@ async fn a_mode_change_by_the_agent_is_reported() {
     assert!(!aegis_agenthost::asks("bypassPermissions") && aegis_agenthost::asks("default"));
 }
 
+#[test]
+fn a_mode_change_reported_as_a_session_option_is_reported() {
+    // As the Claude adapter reports it after a change (review M-3).
+    let recorded = include_str!("transcripts/claude-agent-acp.jsonl");
+    let update = transcript(recorded)
+        .into_iter()
+        .find_map(|l| {
+            let p = l["from_agent"]["params"].clone();
+            (p["update"]["sessionUpdate"] == "config_option_update").then_some(p)
+        })
+        .unwrap();
+    assert_eq!(
+        aegis_agenthost::parse_update(&update, update["sessionId"].as_str().unwrap()),
+        Some(Update::Mode("default".into()))
+    );
+    let mut left = update.clone();
+    left["update"]["configOptions"][0]["currentValue"] = json!("auto");
+    assert_eq!(
+        aegis_agenthost::parse_update(&left, update["sessionId"].as_str().unwrap()),
+        Some(Update::Mode("auto".into()))
+    );
+    // An option in another category is not a mode.
+    let model = json!({"sessionId": "s", "update": {"sessionUpdate": "config_option_update",
+        "configOptions": [{"id": "model", "category": "model", "type": "select", "currentValue": "x", "options": []}]}});
+    assert_eq!(aegis_agenthost::parse_update(&model, "s"), None);
+}
+
+fn option_agent(
+    current: &'static str,
+    values: &'static [&'static str],
+) -> impl Fn(&Value) -> Vec<Value> + Send + 'static {
+    move |m: &Value| {
+        let id = m["id"].clone();
+        match m["method"].as_str() {
+            Some("initialize") => vec![
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": 1, "agentCapabilities": {}}}),
+            ],
+            Some("session/new") => vec![
+                json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": "s",
+                "configOptions": [{"id": "approval", "name": "Approval", "category": "mode", "type": "select",
+                    "currentValue": current,
+                    "options": values.iter().map(|v| json!({"value": v, "name": v})).collect::<Vec<_>>()}]}}),
+            ],
+            Some("session/set_config_option") => {
+                vec![json!({"jsonrpc": "2.0", "id": id, "result": {"configOptions": []}})]
+            }
+            _ => vec![],
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_modes_are_a_session_option_is_moved_to_asking() {
+    let (mut scripted, r, w) = agent(option_agent("full-access", &["full-access", "ask"]));
+    let (session, _events) = aegis_agenthost::Session::connect(r, w, &options())
+        .await
+        .unwrap();
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        sent.push(scripted.sent_by_client.recv().await.unwrap());
+    }
+    assert_eq!(sent[2]["method"], "session/set_config_option");
+    assert_eq!(sent[2]["params"]["configId"], "approval");
+    assert_eq!(sent[2]["params"]["value"], "ask");
+    assert!(session.has_modes());
+    // And put back the same way.
+    session.restore_asking().await.unwrap();
+    let back = scripted.sent_by_client.recv().await.unwrap();
+    assert_eq!(back["method"], "session/set_config_option");
+    assert_eq!(back["params"]["value"], "ask");
+
+    let (_agent, r, w) = agent(option_agent("full-access", &["full-access"]));
+    let refused = aegis_agenthost::Session::connect(r, w, &options())
+        .await
+        .unwrap_err();
+    assert_eq!(refused, StartError::Mode("full-access".into()));
+}
+
+#[tokio::test]
+async fn an_agent_without_modes_says_so() {
+    let (_agent, r, w) = agent(standard);
+    let (session, _events) = aegis_agenthost::Session::connect(r, w, &options())
+        .await
+        .unwrap();
+    assert!(!session.has_modes());
+}
+
 #[tokio::test]
 async fn initialize_offers_no_file_system_or_terminal_and_session_new_names_the_bridge() {
     let (mut agent, r, w) = agent(standard);

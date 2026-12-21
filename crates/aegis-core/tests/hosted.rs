@@ -11,20 +11,36 @@
     clippy::print_stderr
 )]
 
-use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
 use aegis_ca::MemoryKeyring;
 use aegis_core::Aegis;
-use aegis_model::{AiActionKind, AiActionState, ChatRole};
+use aegis_model::{AiAction, AiActionKind, AiActionState, ChatRole, ProjectId};
 
-#[tokio::test]
-async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
-    if let Err(e) = aegis_agenthost::preflight().await {
-        eprintln!("skipped: {e}");
-        return;
+struct Setup {
+    _dir: tempfile::TempDir,
+    aegis: Aegis,
+    id: ProjectId,
+    other: ProjectId,
+}
+
+/// Where bubblewrap or pasta is not installed, says so and returns `None`;
+/// where they are installed but the sandbox cannot run, fails (review I-1).
+async fn setup() -> Option<Setup> {
+    for (program, package) in [
+        (aegis_agenthost::sandbox::BWRAP, "bubblewrap"),
+        (aegis_agenthost::sandbox::PASTA, "passt"),
+    ] {
+        if !Path::new(program).is_file() {
+            eprintln!("SKIPPED: {program} is not installed here (package {package}).");
+            return None;
+        }
     }
+    aegis_agenthost::preflight()
+        .await
+        .expect("bubblewrap and pasta are installed but the sandbox cannot run");
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
+    let home = std::fs::canonicalize(dir.path()).unwrap().join("home");
     // As on a real machine, Aegis's data is under the home folder.
     let aegis = Aegis::open_with(
         &home.join(".local/share/aegis"),
@@ -53,7 +69,70 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     aegis.set_agent_environment(bin.into_os_string(), home);
+    aegis.ai_set_active("agent:claude-code").unwrap();
+    Some(Setup {
+        _dir: dir,
+        aegis,
+        id,
+        other,
+    })
+}
 
+async fn wait_for<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(found) = f() {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+fn pending_card(aegis: &Aegis, id: &ProjectId) -> Option<AiAction> {
+    aegis.ai_chat(id).unwrap().entries.iter().find_map(|e| {
+        e.action
+            .clone()
+            .filter(|a| a.kind == AiActionKind::AgentTool && a.state == AiActionState::Pending)
+    })
+}
+
+fn agent_text(aegis: &Aegis, id: &ProjectId) -> String {
+    aegis
+        .ai_chat(id)
+        .unwrap()
+        .entries
+        .iter()
+        .filter(|e| e.role == ChatRole::Agent && e.action.is_none())
+        .map(|e| e.text.clone())
+        .collect()
+}
+
+fn said(aegis: &Aegis, id: &ProjectId, part: &str) -> bool {
+    aegis
+        .ai_chat(id)
+        .unwrap()
+        .entries
+        .iter()
+        .any(|e| e.text.contains(part))
+}
+
+fn send(
+    s: &Setup,
+    text: &str,
+) -> tokio::task::JoinHandle<Result<aegis_model::ChatView, aegis_model::AegisError>> {
+    let aegis = s.aegis.clone();
+    let id = s.id.clone();
+    let text = text.to_owned();
+    tokio::spawn(async move { aegis.ai_chat_send(&id, text, None).await })
+}
+
+#[tokio::test]
+async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
+    let Some(s) = setup().await else { return };
+    let (aegis, id) = (&s.aegis, &s.id);
     let settings = aegis.ai_settings().unwrap();
     let claude = settings
         .agents
@@ -69,37 +148,19 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         .find(|a| a.key == "antigravity")
         .unwrap();
     assert!(!agy.verified, "not yet recorded, so not yet verified");
-    aegis.ai_set_active("agent:claude-code").unwrap();
 
-    let sending = {
-        let aegis = aegis.clone();
-        let id = id.clone();
-        tokio::spawn(async move { aegis.ai_chat_send(&id, "hello".into(), None).await })
-    };
+    let sending = send(&s, "hello");
     // The agent asks to run a tool: a card waits, and the agent waits with it.
-    let card = tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let view = aegis.ai_chat(&id).unwrap();
-            if let Some(action) = view.entries.iter().find_map(|e| {
-                e.action
-                    .clone()
-                    .filter(|a| a.kind == AiActionKind::AgentTool)
-            }) {
-                return action;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("no card: {:?}", aegis.ai_chat(&id).unwrap().entries));
-    assert_eq!(card.state, AiActionState::Pending);
+    let card = wait_for("a card", || pending_card(aegis, id)).await;
     assert!(card.detail.contains("Run ls"), "{}", card.detail);
     assert!(!sending.is_finished(), "the agent waits for the operator");
     // While it runs, the project is shared with agents.
     assert_eq!(aegis.agent_shared(), Some(id.clone()));
+    // The stand-in has no modes, and the panel says what that means (M-3).
+    assert!(said(aegis, id, "has no modes Aegis can set"));
 
     aegis
-        .ai_action_decide(&id, card.id, &card.digest, true)
+        .ai_action_decide(id, card.id, &card.digest, true)
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(30), sending)
@@ -109,31 +170,18 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         .unwrap();
     // The reply's last words can land just after the turn ends; the window
     // hears of them through the watch.
-    let agent_text = |aegis: &Aegis| -> String {
-        aegis
-            .ai_chat(&id)
-            .unwrap()
-            .entries
-            .iter()
-            .filter(|e| e.role == ChatRole::Agent && e.action.is_none())
-            .map(|e| e.text.clone())
-            .collect()
-    };
-    let reply = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let text = agent_text(&aegis);
-            if text.contains("permission:") {
-                return text;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    let reply = wait_for("the reply", || {
+        let text = agent_text(aegis, id);
+        text.contains("permission:").then_some(text)
     })
-    .await
-    .unwrap();
+    .await;
     assert!(reply.ends_with("permission:yes"), "{reply}");
     assert!(reply.contains("\"home_secret\": false"), "{reply}");
-    assert!(reply.contains("\"state_marker\": true"), "{reply}");
-    let view = aegis.ai_chat(&id).unwrap();
+    assert!(
+        reply.contains("\"state_marker\": false"),
+        "its real settings folder is not shown (H-1): {reply}"
+    );
+    let view = aegis.ai_chat(id).unwrap();
     let by = view
         .entries
         .iter()
@@ -144,13 +192,13 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
     // A second approval of the same card does nothing more.
     assert!(
         aegis
-            .ai_action_decide(&id, card.id, &card.digest, true)
+            .ai_action_decide(id, card.id, &card.digest, true)
             .await
             .is_err()
     );
 
     // Stop ends the agent and gives the sharing back to the other project.
-    let stopped = aegis.ai_agent_stop(&id).unwrap();
+    let stopped = aegis.ai_agent_stop(id).unwrap();
     assert!(
         stopped
             .entries
@@ -159,5 +207,74 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         "{:?}",
         stopped.entries
     );
-    assert_eq!(aegis.agent_shared(), Some(other));
+    assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
+}
+
+#[tokio::test]
+async fn the_card_shows_the_whole_tool_input_and_refuses_one_too_large_to_show() {
+    let Some(s) = setup().await else { return };
+    let (aegis, id) = (&s.aegis, &s.id);
+    // Over 4,000 characters: the old card cut it off (review L-1).
+    let sending = send(&s, "long input");
+    let card = wait_for("a card", || pending_card(aegis, id)).await;
+    assert!(card.detail.len() > 8_000, "{}", card.detail.len());
+    assert!(
+        card.detail.contains("END-OF-INPUT"),
+        "the end of the input is shown"
+    );
+    aegis
+        .ai_action_decide(id, card.id, &card.digest, false)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), sending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    // Too large to show whole: refused, with no card to approve.
+    let sending = send(&s, "huge input");
+    tokio::time::timeout(Duration::from_secs(30), sending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    wait_for("the refusal", || {
+        said(aegis, id, "too large to show whole").then_some(())
+    })
+    .await;
+    assert!(pending_card(aegis, id).is_none());
+    wait_for("the agent's answer", || {
+        agent_text(aegis, id)
+            .ends_with("permission:no")
+            .then_some(())
+    })
+    .await;
+    aegis.ai_agent_stop(id).unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_that_ends_on_its_own_gives_sharing_back() {
+    let Some(s) = setup().await else { return };
+    let (aegis, id) = (&s.aegis, &s.id);
+    let sending = send(&s, "hello, then exit");
+    let card = wait_for("a card", || pending_card(aegis, id)).await;
+    assert_eq!(aegis.agent_shared(), Some(id.clone()));
+    aegis
+        .ai_action_decide(id, card.id, &card.digest, true)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), sending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    // The agent exits after its turn: sharing goes back without a Stop (I-1).
+    wait_for("sharing back", || {
+        (aegis.agent_shared() == Some(s.other.clone())).then_some(())
+    })
+    .await;
+    assert!(said(aegis, id, "Claude Code ended on its own."));
+    let state = s.aegis.ai_settings().unwrap();
+    assert!(state.agents.iter().any(|a| a.key == "claude-code"));
 }

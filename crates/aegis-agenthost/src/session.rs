@@ -9,11 +9,15 @@
 //! card; until the operator answers, the agent waits. Unknown update kinds are
 //! ignored and unknown requests answered "method not found".
 //!
-//! An agent that has session modes is put in one where it asks before using
-//! its own tools ([`ASKING_MODES`]), and put back if it leaves it. Claude's ACP
-//! adapter, for one, starts in a mode that decides on its own (recorded in
-//! `tests/transcripts/claude-agent-acp.jsonl`). An agent that cannot be made
-//! to ask is not started.
+//! An agent that has session modes, as `modes` or as a session option in the
+//! `mode` category, is put in one where it asks before using its own tools
+//! ([`ASKING_MODES`]), and put back if it leaves it, whichever way it reports
+//! the change. Claude's ACP adapter, for one, starts in a mode that decides on
+//! its own (recorded in `tests/transcripts/claude-agent-acp.jsonl`). An agent
+//! that cannot be made to ask is not started. An agent with no modes at all
+//! is started, and [`Session::has_modes`] says so for the panel: what it does
+//! inside its sandbox is contained there, and whatever touches Aegis goes
+//! through `aegis-mcp` and its approvals.
 
 use std::{
     path::{Path, PathBuf},
@@ -130,8 +134,11 @@ pub struct Session {
     rpc: Arc<Rpc>,
     id: String,
     /// The mode Aegis put the agent in, when it has modes.
-    asking: Option<String>,
+    asking: Option<Asking>,
     child: std::sync::Mutex<Option<tokio::process::Child>>,
+    /// The sandbox's network helper and the session's private folder, ended
+    /// and emptied with the agent.
+    sandbox: std::sync::Mutex<Option<(Option<u32>, PathBuf)>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -180,45 +187,102 @@ pub fn parse_update(params: &Value, session: &str) -> Option<Update> {
                 .collect(),
         )),
         "current_mode_update" => s(update, "currentModeId").map(Update::Mode),
+        // A mode reported as a session option is a mode change too.
+        "config_option_update" => {
+            mode_option(update.get("configOptions")).map(|(_, current, _)| Update::Mode(current))
+        }
         _ => None,
     }
 }
 
 /// Puts a new session in a mode where the agent asks before it acts. `None`
 /// when the agent has no modes.
+/// The mode Aegis keeps an agent in, and how it is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asking {
+    /// `session/set_mode`.
+    Mode(String),
+    /// `session/set_config_option` on the option with this id.
+    Option { id: String, value: String },
+}
+
+/// A session option in the `mode` category: (id, current value, values).
+fn mode_option(options: Option<&Value>) -> Option<(String, String, Vec<String>)> {
+    let option = options?.as_array()?.iter().find(|o| {
+        o.get("category").and_then(Value::as_str) == Some("mode")
+            && o.get("type").and_then(Value::as_str).unwrap_or("select") == "select"
+    })?;
+    let id = option.get("id")?.as_str()?.to_owned();
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let values = option
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| Some(v.get("value")?.as_str()?.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((id, current, values))
+}
+
 async fn ensure_asking(
     rpc: &Rpc,
     session: &str,
-    modes: Option<&Value>,
-) -> Result<Option<String>, StartError> {
-    let Some(modes) = modes.filter(|m| m.is_object()) else {
+    created: &Value,
+) -> Result<Option<Asking>, StartError> {
+    let shown = |m: &str| m.chars().take(40).collect::<String>();
+    if let Some(modes) = created.get("modes").filter(|m| m.is_object()) {
+        let current = modes
+            .get("currentModeId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if asks(current) {
+            return Ok(Some(Asking::Mode(current.to_owned())));
+        }
+        let available: Vec<&str> = modes
+            .get("availableModes")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(|m| m.get("id")?.as_str()).collect())
+            .unwrap_or_default();
+        let target = ASKING_MODES[..3]
+            .iter()
+            .find(|want| available.contains(want))
+            .ok_or_else(|| StartError::Mode(shown(current)))?;
+        rpc.call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": target}),
+            Some(START_TIMEOUT),
+        )
+        .await
+        .map_err(|_| StartError::Mode(shown(current)))?;
+        return Ok(Some(Asking::Mode((*target).to_owned())));
+    }
+    let Some((id, current, values)) = mode_option(created.get("configOptions")) else {
         return Ok(None);
     };
-    let current = modes
-        .get("currentModeId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let available: Vec<&str> = modes
-        .get("availableModes")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|m| m.get("id")?.as_str()).collect())
-        .unwrap_or_default();
-    if asks(current) {
-        return Ok(Some(current.to_owned()));
+    if asks(&current) {
+        return Ok(Some(Asking::Option { id, value: current }));
     }
-    let shown: String = current.chars().take(40).collect();
     let target = ASKING_MODES[..3]
         .iter()
-        .find(|want| available.contains(want))
-        .ok_or_else(|| StartError::Mode(shown.clone()))?;
+        .find(|want| values.iter().any(|v| v == *want))
+        .ok_or_else(|| StartError::Mode(shown(&current)))?;
     rpc.call(
-        "session/set_mode",
-        json!({"sessionId": session, "modeId": target}),
+        "session/set_config_option",
+        json!({"sessionId": session, "configId": id, "value": target}),
         Some(START_TIMEOUT),
     )
     .await
-    .map_err(|_| StartError::Mode(shown))?;
-    Ok(Some((*target).to_owned()))
+    .map_err(|_| StartError::Mode(shown(&current)))?;
+    Ok(Some(Asking::Option {
+        id,
+        value: (*target).to_owned(),
+    }))
 }
 
 async fn dispatch(
@@ -311,15 +375,34 @@ impl Session {
         launch: &Launch,
         options: &Options,
     ) -> Result<(Self, mpsc::Receiver<Event>), StartError> {
-        let mut child = crate::sandbox::spawn(launch)?;
+        let (mut child, pasta) = match crate::sandbox::spawn(launch).await {
+            Ok(started) => started,
+            Err(e) => {
+                let _ = crate::sandbox::wipe(&launch.session_dir);
+                return Err(e.into());
+            }
+        };
+        let ended = |mut child: tokio::process::Child| end(&mut child, pasta, &launch.session_dir);
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            ended(child);
             return Err(StartError::Protocol("no pipes to the agent".to_owned()));
         };
-        let (session, events) = Self::connect(stdout, stdin, options).await?;
+        let (session, events) = match Self::connect(stdout, stdin, options).await {
+            Ok(connected) => connected,
+            Err(e) => {
+                ended(child);
+                return Err(e);
+            }
+        };
         *session
             .child
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+        *session
+            .sandbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((pasta, launch.session_dir.clone()));
         Ok((session, events))
     }
 
@@ -390,15 +473,16 @@ impl Session {
             .filter(|s| !s.is_empty() && s.len() <= 256)
             .ok_or_else(|| StartError::Protocol("no session id".to_owned()))?
             .to_owned();
-        let (tx, rx) = mpsc::channel(256);
+        let (tx, rx) = mpsc::channel(crate::rpc::QUEUE);
         tokio::spawn(dispatch(rpc.clone(), incoming, id.clone(), tx));
-        let asking = ensure_asking(&rpc, &id, created.get("modes")).await?;
+        let asking = ensure_asking(&rpc, &id, &created).await?;
         Ok((
             Self {
                 rpc,
                 id,
                 asking,
                 child: std::sync::Mutex::new(None),
+                sandbox: std::sync::Mutex::new(None),
             },
             rx,
         ))
@@ -424,17 +508,28 @@ impl Session {
 
     /// Puts the agent back in the mode where it asks, after it left it.
     pub async fn restore_asking(&self) -> Result<(), RpcError> {
-        let Some(mode) = &self.asking else {
-            return Ok(());
-        };
-        self.rpc
-            .call(
+        let (method, params) = match &self.asking {
+            None => return Ok(()),
+            Some(Asking::Mode(mode)) => (
                 "session/set_mode",
                 json!({"sessionId": self.id, "modeId": mode}),
-                Some(START_TIMEOUT),
-            )
+            ),
+            Some(Asking::Option { id, value }) => (
+                "session/set_config_option",
+                json!({"sessionId": self.id, "configId": id, "value": value}),
+            ),
+        };
+        self.rpc
+            .call(method, params, Some(START_TIMEOUT))
             .await
             .map(|_| ())
+    }
+
+    /// Whether the agent has modes Aegis can keep it asking in. Without them
+    /// it asks only when it chooses to; the panel says so.
+    #[must_use]
+    pub fn has_modes(&self) -> bool {
+        self.asking.is_some()
     }
 
     /// Asks the agent to stop the current turn.
@@ -449,22 +544,25 @@ impl Session {
         self.rpc.is_closed()
     }
 
-    /// Ends the agent: its whole process group, sandbox included.
+    /// Ends the agent: its whole process group, sandbox included, then its
+    /// network helper, and empties its private folder.
     pub fn stop(&self) {
         let child = self
             .child
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        let sandbox = self
+            .sandbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(mut child) = child {
-            if let Some(pid) = child
-                .id()
-                .and_then(|p| i32::try_from(p).ok())
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
-            let _ = child.start_kill();
+            kill_group(&mut child);
+        }
+        if let Some((pasta, dir)) = sandbox {
+            end_network(pasta);
+            let _ = crate::sandbox::wipe(&dir);
         }
     }
 
@@ -472,6 +570,36 @@ impl Session {
     pub fn id(&self) -> &str {
         &self.id
     }
+}
+
+fn kill_group(child: &mut tokio::process::Child) {
+    if let Some(pid) = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+    let _ = child.start_kill();
+}
+
+/// Ends pasta, if the process with that id is still pasta.
+fn end_network(pasta: Option<u32>) {
+    let Some(pid) = pasta else { return };
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    if matches!(comm.trim(), "pasta" | "passt" | "pasta.avx2" | "passt.avx2")
+        && let Some(pid) = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    }
+}
+
+fn end(child: &mut tokio::process::Child, pasta: Option<u32>, session_dir: &Path) {
+    kill_group(child);
+    end_network(pasta);
+    let _ = crate::sandbox::wipe(session_dir);
 }
 
 impl Drop for Session {

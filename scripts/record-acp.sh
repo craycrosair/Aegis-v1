@@ -109,12 +109,19 @@ except subprocess.TimeoutExpired:
     proc.kill()
 # Lists that describe the agent's vendor offering (its models, prices and
 # slash commands) change with every release and are not protocol: left out.
+# A session option in the "mode" category is protocol (Aegis watches it), so
+# that one is kept.
 LEFT_OUT = {"configOptions", "availableCommands"}
 def trim(value):
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():
-            if key in LEFT_OUT:
+            if key == "configOptions" and isinstance(item, list):
+                kept = [o for o in item if isinstance(o, dict) and o.get("category") == "mode"]
+                out[key] = trim(kept)
+                if len(kept) != len(item):
+                    out["_aegis_left_out"] = "configOptions other than modes"
+            elif key in LEFT_OUT:
                 out["_aegis_left_out"] = key
             else:
                 out[key] = trim(item)

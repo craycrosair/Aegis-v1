@@ -123,7 +123,7 @@ function ActionCard(props: {
         {action.author === "agent" ? "Proposed by an outside agent" : "Proposed by Aelo"}
       </div>
       <div className="aelo-card-title mono">{visibleText(action.title)}</div>
-      <pre className="aelo-code aelo-card-detail">
+      <pre className="aelo-code aelo-card-detail" tabIndex={0} aria-label="Everything this card covers">
         <code>{visibleText(action.detail)}</code>
       </pre>
       {action.filled.length > 0 && (
@@ -438,9 +438,10 @@ export function AeloPanel(props: {
           <h3 className="aelo-section-title">Your agents</h3>
           <p className="muted aelo-toggle-desc">
             Coding agents you installed and signed in to yourself can answer here instead of a model. Each runs in a
-            sandbox that shows it only its own folders and a private working folder; it can reach the internet, and
-            it sees this project only through Aegis, with secrets hidden. Its own tool use waits for you to allow it,
-            once each time.
+            sandbox that shows it a copy of its own settings and a private working folder. It can reach the internet
+            but not other services on this computer, and it sees this project only through Aegis, with secrets
+            hidden. When it asks before using one of its own tools, you allow it once each time; those tools run only
+            inside its sandbox.
           </p>
           {settings !== null && settings.agents.length > 0 && (
             <ul className="aelo-agents" aria-label="Your agents">

@@ -45,8 +45,9 @@ done
 python3 -I - "$shlibs" "$work/overlay.json" <<'PY'
 import json, os, sys
 shlibs, out = sys.argv[1], sys.argv[2]
-# bubblewrap: the sandbox around the operator's own agents (ADR-0043).
-depends = [d.strip() for d in shlibs.split(",") if d.strip()] + ["libnss3-tools", "bubblewrap"]
+# bubblewrap and passt (pasta): the sandbox and own network namespace around
+# the operator's own agents (ADR-0043).
+depends = [d.strip() for d in shlibs.split(",") if d.strip()] + ["libnss3-tools", "bubblewrap", "passt"]
 overlay = {"bundle": {"linux": {"deb": {
     "depends": depends,
     "recommends": ["firefox-esr", "chromium"],

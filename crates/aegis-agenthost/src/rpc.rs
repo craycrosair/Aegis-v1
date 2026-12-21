@@ -22,9 +22,12 @@ use tokio::{
 };
 
 /// Longest message accepted from an agent.
-pub(crate) const MAX_LINE: usize = 8 * 1024 * 1024;
-/// Messages from the agent that may wait to be handled.
-const QUEUE: usize = 1024;
+pub(crate) const MAX_LINE: usize = 1024 * 1024;
+/// Messages from the agent that may wait to be handled. With [`MAX_LINE`],
+/// at most 32 MiB of an agent's output waits in Aegis (review L-2).
+pub(crate) const QUEUE: usize = 32;
+// Raw lines waiting, then parsed events waiting: 64 MiB at most (review L-2).
+const _: () = assert!(MAX_LINE * QUEUE * 2 <= 64 * 1024 * 1024);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RpcError {
