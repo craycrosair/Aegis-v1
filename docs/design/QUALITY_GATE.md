@@ -5,9 +5,18 @@ Status: started by Claude on 15 December 2026 for the work branch. The gate is d
 
 **No screen is marked done yet.** A screen is done only when every check below passes. Four of
 the checks need the app on screen: 200 % zoom, forced colours, an Orca pass, and window sizes
-from 760 × 480 to 2560 px. This cloud workspace cannot render the app. On 15 December the user
-also deferred Kali runs until the app is useful to pentesters. Those columns therefore read
-"open" for every screen, and stay open until a run records them in `docs/evidence/design/`.
+from 760 × 480 to 2560 px. On 15 December the user also deferred Kali runs until the app is
+useful to pentesters. The "On screen" column therefore reads "open" for every screen until a
+run covers all of it.
+
+**0.12.0 window run, 21 December 2026.** The cloud workspace can now run the app: a real Aegis
+window on WebKitGTK 2.52.6 with software rendering under Xvfb and xfwm4. The six review sizes
+(1024x600 to 1920x1080) and 200% text size were seen there for the shell, History, Repeater,
+Intruder, Sequencer, Scanner, the Dashboard, Settings, the start screen, the site map and the
+Aelo panel, in Night and Day. Results and screenshots are in
+[`docs/releases/0.12.0/UI_UX_REVIEW.md`](../releases/0.12.0/UI_UX_REVIEW.md). Forced colours
+(WebKitGTK under Xvfb does not enter that mode), Orca and a Kali run are still open, so no row
+below is marked done.
 
 ## What each column means
 

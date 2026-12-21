@@ -245,7 +245,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
             </div>
           )}
           {report === null ? (
-            <EmptyState icon="list" title="No sample yet." level={2}>
+            <EmptyState icon="list" title="No sample yet" level={2}>
               Set the target and token location, then collect a sample. More tokens give a surer
               estimate; 200 or more is a good start.
             </EmptyState>

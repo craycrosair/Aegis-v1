@@ -45,10 +45,10 @@ afterEach(() => {
 });
 
 describe("Settings structure", () => {
-  it("lists eleven sections, marks the current one and shows its heading", () => {
+  it("lists twelve sections, marks the current one and shows its heading", () => {
     setup();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(nav.querySelectorAll("li").length).toBe(11);
+    expect(nav.querySelectorAll("li").length).toBe(12);
     expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("page");
     open("Scope");
     expect(screen.getByRole("heading", { level: 2, name: "Scope" })).toBeTruthy();
@@ -64,7 +64,7 @@ describe("Settings structure", () => {
     fireEvent.change(search, { target: { value: "zzzz" } });
     expect(screen.getByText("No settings match")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(11);
+    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(12);
   });
 
   it("moves between sections with arrow keys", () => {
@@ -125,7 +125,6 @@ describe("Request limits", () => {
     const props = setup();
     open("Request limits");
     fireEvent.change(screen.getByLabelText(/Requests per second/), { target: { value: "500" } });
-    fireEvent.change(screen.getByLabelText(/Maximum redirects/), { target: { value: "21" } });
     fireEvent.change(screen.getByLabelText(/Timeout seconds/), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(props.onSaveSettings).not.toHaveBeenCalled();
@@ -148,6 +147,20 @@ describe("Request limits", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText("refused (invalid)");
     expect(screen.queryByText("Settings saved.")).toBeNull();
+  });
+});
+
+describe("Request limits wording", () => {
+  it("says which traffic each limit applies to, and offers no redirect limit nothing uses", () => {
+    setup();
+    open("Request limits");
+    expect(screen.queryByText(/no feature sends requests/)).toBeNull();
+    expect(screen.queryByLabelText(/Maximum redirects/)).toBeNull();
+    expect(screen.getByText(/No tool follows redirects/)).toBeTruthy();
+    const rate = screen.getByLabelText(/Requests per second/);
+    const help = document.getElementById(rate.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    expect(help).toContain("Intruder, the active scanner");
+    expect(help).toContain("browser's traffic through the proxy is not slowed");
   });
 });
 

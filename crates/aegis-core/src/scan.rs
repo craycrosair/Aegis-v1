@@ -8,16 +8,16 @@ use std::sync::PoisonError;
 
 use aegis_http::decode_content;
 use aegis_model::{
-    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, Scheme,
+    ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
+    ScanIssue, ScanOccurrence, ScanTier, Scheme,
 };
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
+    ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
     insertion_points_for, oob_values, passive_scan, with_value,
 };
-use aegis_store::{HistoryFilter, NewFinding};
+use aegis_store::{HistoryFilter, NewFinding, ScanPlace};
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::blocking;
@@ -47,9 +47,63 @@ struct Base {
     port: u16,
     path: String,
     request: Vec<u8>,
+    /// The recorded response's status, so a probe's answer can be compared
+    /// with it before it counts as a re-test.
+    status: Option<u16>,
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
+}
+
+/// Statuses that say a probe was stopped before the code it tests, unless the
+/// recorded request got the same one.
+const BLOCK_STATUSES: &[u16] = &[401, 403, 407, 429];
+
+/// Why a probe's answer does not count as a re-test of its place, or `None`
+/// when it does: it must be in the same status class as the recorded answer,
+/// and not a block, rate limit or server error the recorded answer did not
+/// have. With no recorded status nothing counts.
+fn retest_refusal(recorded: Option<u16>, got: u16) -> Option<String> {
+    let Some(recorded) = recorded else {
+        return Some(
+            "not counted as a re-test: the recorded request has no response to compare with"
+                .to_owned(),
+        );
+    };
+    let blocked = (BLOCK_STATUSES.contains(&got) || got >= 500) && got != recorded;
+    if blocked || got / 100 != recorded / 100 {
+        return Some(format!(
+            "not counted as a re-test: answered {got} where the recorded request got {recorded}"
+        ));
+    }
+    None
+}
+
+/// The first word of a request: its method.
+fn first_word(request: &[u8]) -> String {
+    let end = request
+        .iter()
+        .position(|b| b.is_ascii_whitespace())
+        .unwrap_or(request.len())
+        .min(16);
+    String::from_utf8_lossy(&request[..end]).into_owned()
+}
+
+/// One place and check an active scan re-tests.
+struct Retest {
+    place: ScanPlace,
+    probes: u32,
+    answered: u32,
+}
+
+/// The key of the place and check a probe re-tests within one request.
+fn retest_key(exchange_id: i64, probe: &ActiveProbe) -> String {
+    format!(
+        "{exchange_id}\u{1f}{}\u{1f}{:?}\u{1f}{}",
+        probe.check.kind(),
+        probe.target.kind,
+        probe.target.name
+    )
 }
 
 /// Most of a recorded response body kept as a probe baseline. A signature
@@ -198,6 +252,26 @@ impl Aegis {
             })
     }
 
+    /// How far this project's running active scan has got, or `None` when
+    /// none is running.
+    #[must_use]
+    pub fn scan_progress(&self, id: &ProjectId) -> Option<ActiveScanProgress> {
+        let inner = self.inner().ok()?;
+        let mut progress = inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()?;
+        progress.paused = inner
+            .scan_pauses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|switch| *switch.borrow());
+        Some(progress)
+    }
+
     /// Actively probes the chosen recorded requests (or recent history when
     /// none is named): for each insertion point it sends crafted values
     /// through the scope gate as Scanner, reads the answer, and records a
@@ -212,9 +286,15 @@ impl Aegis {
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
         points: Option<ScanInsertionPoints>,
+        tier: Option<ScanTier>,
     ) -> Result<ActiveScanReport> {
         let result = self
-            .scan_active_inner(id, exchange_ids, points.unwrap_or_default())
+            .scan_active_inner(
+                id,
+                exchange_ids,
+                points.unwrap_or_default(),
+                tier.unwrap_or_default(),
+            )
             .await;
         self.audited("scan_active", Some(id), result)
     }
@@ -224,6 +304,7 @@ impl Aegis {
         id: &ProjectId,
         exchange_ids: Option<Vec<i64>>,
         which: ScanInsertionPoints,
+        tier: ScanTier,
     ) -> Result<ActiveScanReport> {
         // A user-named selection is probed at its own method; a broad scan is
         // held to idempotent GETs.
@@ -308,6 +389,7 @@ impl Aegis {
                         host: entry.host,
                         port: entry.port,
                         path: entry.path,
+                        status: entry.status,
                         request,
                         baseline,
                     });
@@ -341,6 +423,44 @@ impl Aegis {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.clone(), pause_switch);
+        inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                id.clone(),
+                ActiveScanProgress {
+                    requests: u32::try_from(bases.len()).unwrap_or(u32::MAX),
+                    request: 0,
+                    target: String::new(),
+                    sent: 0,
+                    answered: 0,
+                    refused: 0,
+                    failed: 0,
+                    hits: 0,
+                    paused: false,
+                },
+            );
+        // Copies the engine's own counts into the progress the window reads.
+        let progress = |update: &dyn Fn(&mut ActiveScanProgress)| {
+            if let Some(p) = inner
+                .scan_progress
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(id)
+            {
+                update(p);
+            }
+        };
+        let counts = |tally: &Tally, sent: usize, hits: usize| {
+            progress(&|p: &mut ActiveScanProgress| {
+                p.sent = u32::try_from(sent).unwrap_or(u32::MAX);
+                p.answered = tally.answered;
+                p.refused = tally.refused;
+                p.failed = tally.failed;
+                p.hits = u32::try_from(hits).unwrap_or(u32::MAX);
+            });
+        };
 
         let mut findings = Vec::new();
         let mut seq: u64 = 0;
@@ -350,9 +470,29 @@ impl Aegis {
         // hosts; a callback to one later becomes a finding (ADR-0038).
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
-        'outer: for base in &bases {
+        // Each place and check this scan re-tests, with how many of its
+        // probes there are and how many were answered: a place is clean only
+        // when every one was answered and none raised a finding there.
+        let mut retests: std::collections::HashMap<String, Retest> =
+            std::collections::HashMap::new();
+        'outer: for (n, base) in bases.iter().enumerate() {
+            let target = format!(
+                "{} {}://{}:{}{}",
+                first_word(&base.request),
+                match base.scheme {
+                    Scheme::Http => "http",
+                    Scheme::Https => "https",
+                },
+                base.host,
+                base.port,
+                base.path
+            );
+            progress(&|p: &mut ActiveScanProgress| {
+                p.request = u32::try_from(n + 1).unwrap_or(u32::MAX);
+                p.target.clone_from(&target);
+            });
             let points = insertion_points_for(&base.request, &which);
-            let mut probes = active_probes_at(&base.request, &points, &mut seq);
+            let mut probes = active_probes_at(&base.request, &points, tier, &mut seq);
             // The scope is read again for each request before any of its
             // probes is built into a send: a request the scope no longer
             // admits is skipped whole (each probe is still checked when sent).
@@ -361,7 +501,29 @@ impl Aegis {
                     .refused
                     .saturating_add(u32::try_from(probes.len()).unwrap_or(u32::MAX));
                 tally.error(format!("refused by scope: {reason}"));
+                counts(&tally, sent, findings.len());
                 continue;
+            }
+            for probe in &probes {
+                // A callback can arrive after the scan: never "not found".
+                if matches!(probe.check, ActiveCheck::OobSsrf | ActiveCheck::OobCommand) {
+                    continue;
+                }
+                retests
+                    .entry(retest_key(base.exchange_id, probe))
+                    .or_insert_with(|| Retest {
+                        place: ScanPlace {
+                            kind: probe.check.kind().to_string(),
+                            scheme: Some(base.scheme),
+                            host: base.host.clone(),
+                            port: Some(base.port),
+                            path: base.path.clone(),
+                            point: Some(probe.target.clone()),
+                        },
+                        probes: 0,
+                        answered: 0,
+                    })
+                    .probes += 1;
             }
             if let Some(domain) = &oob_domain {
                 for point in &points {
@@ -397,6 +559,7 @@ impl Aegis {
                 }
             }
             for probe in probes {
+                counts(&tally, sent, findings.len());
                 // Held here while paused: nothing is sent until it resumes
                 // or is stopped.
                 while *paused.borrow_and_update() {
@@ -459,6 +622,15 @@ impl Aegis {
                     }
                 };
                 tally.answered += 1;
+                if let Some(r) = retests.get_mut(&retest_key(base.exchange_id, &probe)) {
+                    // Only an answer like the recorded one shows the check
+                    // reached the code it tests; a block, a rate limit or an
+                    // outage does not.
+                    match retest_refusal(base.status, response.status) {
+                        None => r.answered += 1,
+                        Some(why) => tally.note(why),
+                    }
+                }
                 let (head, raw_body) = split_message(&response.text);
                 let coding = header(head, "content-encoding");
                 let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT)
@@ -501,10 +673,21 @@ impl Aegis {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
+        inner
+            .scan_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
 
         let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
+        let clean: Vec<ScanPlace> = retests
+            .into_values()
+            .filter(|r| r.probes > 0 && r.answered == r.probes)
+            .map(|r| r.place)
+            .collect();
         let findings = blocking(move || {
-            db.scan_upsert(&findings).map_err(from_store)?;
+            db.scan_record_active(&findings, &clean)
+                .map_err(from_store)?;
             db.scan_findings().map_err(from_store)
         })
         .await?;
@@ -555,6 +738,25 @@ impl Aegis {
         .await
     }
 
+    /// Dismisses an issue (dismissed true) or reopens it; reopening also
+    /// clears "not found in last scan". The issue and its occurrences stay.
+    pub async fn scan_issue_dismiss(
+        &self,
+        id: &ProjectId,
+        issue_id: i64,
+        dismissed: bool,
+    ) -> Result<()> {
+        let this = self.clone();
+        let owned = id.clone();
+        let result = blocking(move || {
+            this.db(&owned)?
+                .scan_issue_set_dismissed(issue_id, dismissed)
+                .map_err(from_store)
+        })
+        .await;
+        self.audited("scan_issue_dismiss", Some(id), result)
+    }
+
     /// Removes every finding.
     pub async fn scan_clear(&self, id: &ProjectId) -> Result<()> {
         let this = self.clone();
@@ -579,6 +781,12 @@ struct Tally {
 }
 
 impl Tally {
+    /// Lists a reason in the scan log without counting a failure: a probe
+    /// that was answered, but not in a way that re-tests its place.
+    fn note(&mut self, reason: String) {
+        self.error(reason);
+    }
+
     /// Counts one failure under its reason; past the cap, new reasons are
     /// still counted in `failed` or `refused` but not listed.
     fn error(&mut self, reason: String) {
@@ -628,5 +836,24 @@ mod tally_tests {
             t.error(format!("reason {i}"));
         }
         assert_eq!(t.errors.len(), MAX_SCAN_ERRORS);
+    }
+
+    #[test]
+    fn only_an_answer_like_the_recorded_one_is_a_retest() {
+        // Like the recorded answer: counts.
+        assert_eq!(retest_refusal(Some(200), 200), None);
+        assert_eq!(retest_refusal(Some(200), 204), None);
+        assert_eq!(retest_refusal(Some(302), 301), None);
+        assert_eq!(retest_refusal(Some(404), 404), None);
+        // A block the recorded request got too is the page's normal answer.
+        assert_eq!(retest_refusal(Some(403), 403), None);
+        // A block, rate limit, outage or other class the original did not have: not.
+        for got in [401, 403, 407, 429, 500, 502, 503, 404, 302] {
+            assert!(retest_refusal(Some(200), got).is_some(), "{got}");
+        }
+        assert!(retest_refusal(Some(500), 503).is_some());
+        assert!(retest_refusal(Some(404), 429).is_some());
+        // Nothing recorded to compare with: never a re-test.
+        assert!(retest_refusal(None, 200).is_some());
     }
 }

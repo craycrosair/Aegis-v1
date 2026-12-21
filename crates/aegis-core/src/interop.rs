@@ -1079,6 +1079,7 @@ fn point_word(k: aegis_model::ScanPointKind) -> &'static str {
         ScanPointKind::Cookie => "cookie",
         ScanPointKind::Json => "JSON value",
         ScanPointKind::PathSegment => "path segment",
+        ScanPointKind::Xml => "XML value",
     }
 }
 
@@ -1144,10 +1145,31 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
             "    <remediationBackground>{}</remediationBackground>",
             cdata(&visible(&f.remediation))
         );
-        let mut detail = match &f.evidence {
-            Some(ev) => format!("Aegis check: {}. Evidence: {ev}", f.kind),
-            None => format!("Aegis check: {}.", f.kind),
-        };
+        // Burp's format has no field for what became of an issue, so the
+        // state leads the detail in one plain line.
+        let mut detail = String::new();
+        if let Some(at) = f.dismissed_at {
+            let _ = writeln!(
+                detail,
+                "Dismissed by the tester {}.",
+                crate::report::format_utc(at)
+            );
+        }
+        if let Some(at) = f.retest_clean_at {
+            let _ = writeln!(
+                detail,
+                "Not found in last scan ({}): an active scan sent this check to this place again and every probe was answered without a sign of it.",
+                crate::report::format_utc(at)
+            );
+        }
+        match &f.evidence {
+            Some(ev) => {
+                let _ = write!(detail, "Aegis check: {}. Evidence: {ev}", f.kind);
+            }
+            None => {
+                let _ = write!(detail, "Aegis check: {}.", f.kind);
+            }
+        }
         let total = u64::from(f.occurrences) + u64::from(f.occurrences_dropped);
         let _ = write!(
             detail,
@@ -1321,6 +1343,7 @@ impl Aegis {
                             CapturedResponse {
                                 duration_ms: e.duration_ms,
                                 hold_ms: None,
+                                upstream: None,
                                 remote_ip: e.remote_ip,
                                 http_version: Some(e.http_version),
                                 status: e.status,
@@ -1336,6 +1359,7 @@ impl Aegis {
                         None => CapturedResponse {
                             duration_ms: e.duration_ms,
                             hold_ms: None,
+                            upstream: None,
                             remote_ip: e.remote_ip,
                             http_version: None,
                             status: None,
@@ -1765,6 +1789,8 @@ mod tests {
             occurrences_dropped: 0,
             created_at: 0,
             last_seen_at: 0,
+            retest_clean_at: None,
+            dismissed_at: None,
         };
         let seen = |target: &str| aegis_model::ScanOccurrence {
             id: 1,

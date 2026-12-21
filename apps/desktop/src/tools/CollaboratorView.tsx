@@ -154,6 +154,11 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [pollProblem, setPollProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
+  const [payloadProblem, setPayloadProblem] = useState<string | null>(null);
+  // A poll still waiting for its answer: the timer skips its turn rather than
+  // stack a second request behind a slow one.
+  const inFlight = useRef(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   // The confirmation takes focus when it opens and gives it back when it closes.
@@ -175,18 +180,25 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     setSecret("");
   };
 
-  useEffect(() => {
+  const loadSettings = useCallback(() => {
     oobSettings(projectId).then(
       (s) => {
-        if (mounted.current) apply(s);
+        if (!mounted.current) return;
+        apply(s);
+        setSettingsProblem(null);
       },
       (err: unknown) => {
-        if (mounted.current) setProblem(formatError(err));
+        if (mounted.current) setSettingsProblem(formatError(err));
       },
     );
+  }, [projectId]);
+
+  const loadCallbacks = useCallback(() => {
     oobInteractions(projectId, null, SHOWN).then(
       (list) => {
-        if (mounted.current) setCallbacks(list);
+        if (!mounted.current) return;
+        setCallbacks(list);
+        setLoadProblem(null);
       },
       (err: unknown) => {
         if (mounted.current) setLoadProblem(`Kept callbacks could not be loaded: ${formatError(err)}`);
@@ -194,10 +206,18 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     );
   }, [projectId]);
 
+  useEffect(() => {
+    loadSettings();
+    loadCallbacks();
+  }, [loadSettings, loadCallbacks]);
+
   const poll = useCallback(() => {
+    if (inFlight.current) return Promise.resolve();
+    inFlight.current = true;
     setPolling(true);
     return oobPoll(projectId).then(
       (report) => {
+        inFlight.current = false;
         if (!mounted.current) return;
         setCallbacks((list) => [...report.added, ...list].slice(0, SHOWN));
         setLastPoll({ at: Date.now(), added: report.added.length, ignored: report.ignored });
@@ -206,6 +226,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         setPolling(false);
       },
       (err: unknown) => {
+        inFlight.current = false;
         if (!mounted.current) return;
         setPollProblem(formatError(err));
         setPolling(false);
@@ -272,7 +293,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const newPayload = (e: FormEvent) => {
     e.preventDefault();
     if (!on) return;
-    setProblem(null);
+    setPayloadProblem(null);
     oobPayloadNew(projectId, note.trim() === "" ? null : note.trim()).then(
       (p) => {
         if (!mounted.current) return;
@@ -280,7 +301,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         setNote("");
       },
       (err: unknown) => {
-        if (mounted.current) setProblem(formatError(err));
+        if (mounted.current) setPayloadProblem(`No payload was made: ${formatError(err)}`);
       },
     );
   };
@@ -341,7 +362,13 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         </div>
         <span className={on ? "collab-state is-on" : "collab-state"} role="status">
           <span className="engagement-dot" aria-hidden="true" />
-          {settings === null ? "Reading settings…" : on ? "Client on" : "Client off"}
+          {settings !== null
+            ? on
+              ? "Client on"
+              : "Client off"
+            : settingsProblem !== null
+              ? "Settings not read"
+              : "Reading settings…"}
         </span>
       </header>
 
@@ -349,6 +376,14 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         <div className="collab-side">
           <section className="engagement-card collab-card" aria-labelledby="collab-server">
             <h2 id="collab-server">Callback server</h2>
+            {settingsProblem !== null && (
+              <div className="notice notice-error" role="alert">
+                <span>The settings could not be read, so nothing can be saved yet: {settingsProblem}</span>{" "}
+                <button type="button" className="btn btn-sm" onClick={loadSettings}>
+                  Try again
+                </button>
+              </div>
+            )}
             <form className="collab-form" onSubmit={save} noValidate>
               <label className="checkbox-label">
                 <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
@@ -465,6 +500,11 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               </button>
             </form>
             {!on && <p className="muted">Turn the client on and save to hand out payloads.</p>}
+            {payloadProblem !== null && (
+              <div className="notice notice-error" role="alert">
+                {payloadProblem}
+              </div>
+            )}
             {payloads.length > 0 && (
               <ul className="collab-payloads" aria-label="Payloads handed out">
                 {payloads.map((p) => (
@@ -503,7 +543,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
                 ? on
                   ? "Polls every 10 seconds while this screen is open."
                   : "Not polling: the client is off."
-                : `Polled at ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.${
+                : `${pollProblem !== null ? "Last good poll at" : "Polled at"} ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.${
                     lastPoll.ignored > 0
                       ? ` ${lastPoll.ignored} for other projects or unknown payloads were not kept.`
                       : ""
@@ -577,10 +617,13 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
           )}
           {loadProblem !== null && (
             <div className="notice notice-error" role="alert">
-              {loadProblem}
+              <span>{loadProblem}</span>{" "}
+              <button type="button" className="btn btn-sm" onClick={loadCallbacks}>
+                Try again
+              </button>
             </div>
           )}
-          {callbacks.length === 0 ? (
+          {callbacks.length === 0 && loadProblem !== null ? null : callbacks.length === 0 ? (
             <EmptyState
               icon="callback"
               aelo={on ? "curious" : undefined}

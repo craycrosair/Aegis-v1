@@ -447,25 +447,13 @@ del.diff-removed {
   white-space: nowrap;
 }
 .sitemap-count { font-size: var(--text-xs); padding-right: var(--space-1); }
-.sitemap-table-wrap { flex: 1; min-height: 0; overflow: auto; }
-.sitemap-url { max-width: 0; width: 60%; }
 .sitemap-hint { padding: var(--space-3); }
-.sitemap-refresh { margin-left: var(--space-2); }
-.link-btn {
-  background: none;
-  border: 0;
-  color: var(--accent-text);
-  cursor: pointer;
-  font: inherit;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* One tab stop for the tree: the ring goes on the row, not round the whole branch. */
+.sitemap-tree [role="treeitem"]:focus-visible { outline: none; }
+.sitemap-tree [role="treeitem"]:focus-visible > .sitemap-row {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
-.link-btn:hover { text-decoration: underline; }
-tr.selected td { background: var(--accent-dim); }
 
 /* Match and replace */
 .mr-view { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3); }
@@ -581,6 +569,18 @@ tr.selected td { background: var(--accent-dim); }
   box-sizing: border-box;
 }
 .scanner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.scanner-issue-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.scanner-tier {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -1128,6 +1128,14 @@ tr.selected td { background: var(--accent-dim); }
   padding-right: var(--space-8);
 }
 
+/* A header that does not fit ends in an ellipsis rather than running under
+   the column chooser or into the next column (narrow windows, large text). */
+.vtable .data-table th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .column-chooser {
   position: absolute;
   right: var(--space-1);
@@ -1201,4 +1209,39 @@ tr.selected td { background: var(--accent-dim); }
 
 .col-resize:hover {
   background: var(--accent);
+}
+
+/* Scanner: where active scans place payloads, a labelled row of choices. */
+.scanner-points {
+  align-items: center;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.scanner-points legend {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+.scanner-points .field-error {
+  flex-basis: 100%;
+}
+
+/* Active scan depth: the same label style as the insertion points above it. */
+.scanner-tier > span:first-child {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.scanner-tier .select-input {
+  width: auto;
 }

@@ -70,7 +70,7 @@ EXTERNAL = {
     "aegis-lease": "thiserror",
     "aegis-model": "serde serde_json ts-rs",
     "aegis-net": "http-body-util hyper hyper-util rcgen rustls rustls-native-certs"
-    " thiserror tokio tokio-rustls tokio-util tracing",
+    " thiserror tokio tokio-rustls tokio-util tracing zeroize",
     # regex: match-and-replace rules (pure text, size-limited when compiled).
     "aegis-proxy": "bytes h2 http regex rustls sha2 tempfile thiserror tokio tokio-rustls"
     " tokio-util tracing",
@@ -171,6 +171,15 @@ AGENT_LAUNCH_HOMES = {
     "crates/aegis-agenthost/src/sandbox.rs",
     "crates/aegis-core/src/ai/hosted.rs",
     "crates/aegis-agenthost/tests/sandbox.rs",
+}
+
+# Building upstream proxy routes belongs to aegis-net and to the engine module
+# that reads them from the project's stored settings (ADR-0044): no other code
+# may choose where target traffic is relayed.
+ROUTE_BUILDING = re.compile(r"\bfrom_settings\s*\(")
+ROUTE_HOMES = {
+    "crates/aegis-core/src/upstream.rs",
+    "crates/aegis-net/src/upstream.rs",
 }
 
 # Mentioning any of these in workspace code is how the bans get switched off, so
@@ -287,6 +296,8 @@ def main() -> int:
                     problems.append(f"{relative}: may not open an unscoped tunnel")
                 if relative not in AGENT_LAUNCH_HOMES and AGENT_LAUNCH.search(text):
                     problems.append(f"{relative}: may not start an agent")
+                if relative not in ROUTE_HOMES and ROUTE_BUILDING.search(code):
+                    problems.append(f"{relative}: may not build upstream proxy routes")
             if HIDDEN_SOURCE.search(text):
                 problems.append(f"{relative}: compiles source from elsewhere")
             if TLS_WEAKENING.search(text):

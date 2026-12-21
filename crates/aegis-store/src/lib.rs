@@ -18,6 +18,7 @@ mod scan;
 mod session;
 mod sitemap;
 mod store;
+mod upstream;
 mod ws;
 
 pub use access::{
@@ -50,7 +51,10 @@ pub use organizer::{
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
-pub use scan::{Breadth, MAX_OCCURRENCES_PER_ISSUE, NewFinding, breadth, identity, normalise_path};
+pub use scan::{
+    Breadth, MAX_OCCURRENCES_PER_ISSUE, NewFinding, ScanPlace, breadth, identity, normalise_path,
+    place_identity,
+};
 pub use session::{
     MAX_COOKIES, MAX_MACRO_STEPS, MAX_MACROS, MAX_SESSION_RULES, MAX_STEP_EXTRACTORS,
     normalize_cookie, normalize_macro, normalize_rule,

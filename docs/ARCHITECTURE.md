@@ -128,6 +128,14 @@ accept (loopback) ─► read first request line (bounded)
   exact bytes and reads responses with `aegis-http`, and never follows redirects.
 - **Tunnels** hold no lease. On each scope revision the proxy closes tunnels whose
   host the new scope would include (decision D4).
+- **Upstream proxies** (ADR-0044) are a second hop inside `aegis-net`, not a
+  second dialer: after scope decides and every address is checked, the project's
+  rules (first match wins, no match is direct) may route the connection through
+  an HTTP, HTTPS or SOCKS5 upstream, which is asked for one checked IP literal
+  (`dial::connect_upstream`, under the target's lease). TLS to the target is
+  still verified against its name inside the tunnel. Routes are built only by
+  `Routes::from_settings` in the engine (`aegis-core/src/upstream.rs`) from the
+  project database and the keyring; unreadable settings send nothing.
 - **Recording** emits the attempt before the send and updates it with the
   response, so a crash leaves an attempt without a response and never the reverse.
   Back-pressure from the recorder slows the proxy; it does not drop records.
@@ -191,7 +199,7 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `audit_log` | app | append-only: time, actor, action, project, operation, approval reference, outcome. No request content. Outlives deleted projects. |
 | `project` | project | own id (must match the folder), scope revision, request limits |
 | `scope_rule` | project | at most 500 rules |
-| `exchange`, `body` | project | history; bodies deduplicated by SHA-256, at most 2 GiB per project (ADR-0014). `exchange.tool` (migration `project_0007`) names Intruder, the scanner or Sequencer for requests those tools sent; their `source` is `repeater` (sent by Aegis, not proxied). `exchange.hold_ms` (migration `project_0015`) is the time held in Intercept for the operator; `duration_ms` stays the total, so the server's time is the difference. |
+| `exchange`, `body` | project | history; bodies deduplicated by SHA-256, at most 2 GiB per project (ADR-0014). `exchange.tool` (migration `project_0007`) names Intruder, the scanner or Sequencer for requests those tools sent; their `source` is `repeater` (sent by Aegis, not proxied). `exchange.hold_ms` (migration `project_0015`) is the time held in Intercept for the operator; `duration_ms` stays the total, so the server's time is the difference. `exchange.upstream` (migration `project_0017`) names the upstream proxy that carried it. |
 | `exchange_url_fts` | project | trigram index over URLs ([P4](evidence/wp2/P4.md)) |
 | `exchange_text_fts` | project | contentless trigram index over the URL, headers and the first 1 MiB of each decoded text body (M1, migration `project_0002`); the request is indexed at the exchange id and the response at its negative |
 | `exchange.comment`, `exchange.highlight`, `exchange_tag` | project | the operator's notes on an exchange (migration `project_0003`): a comment of at most 4,000 characters, one of eight highlight colours, and at most 20 lower-case tags of at most 40 characters; tags are removed with their exchange |
@@ -199,6 +207,7 @@ The schema is the migrations in `crates/aegis-store/migrations/`, versioned with
 | `access_role`, `access_role_header` | project | Access-testing roles (migration `project_0005`): at most 20 per project, each a unique name of at most 64 characters and at most 20 headers (a token name of at most 128 bytes, a value of at most 16 KiB without line breaks; an empty value removes the header on replay). Headers are removed with their role. |
 | `match_rule` | project | Proxy match-and-replace rules (migration `project_0006`): at most 100, in order, each on or off, aimed at the request or response head or body, matched literally or as a regular expression (pattern at most 4 KiB, replacement at most 16 KiB, comment at most 200 characters). Saved as a whole list. The proxy applies them before Intercept; history keeps the message as it was before the rules and notes that rules changed it. |
 | `scan_finding` | project | Passive scan findings (migration `project_0008`): one row per kind of issue at a host and path (re-scanning updates in place), each with a severity (info/low/medium/high), a confidence (tentative/firm/certain), title, detail, remediation, evidence and the exchange it came from (`ON DELETE SET NULL`). |
+| `scan_issue`, `scan_occurrence` | project | Scan findings by logical issue (migration `project_0014`): one `scan_issue` per check, origin, path without query string (none for origin-wide checks) and input, each sighting a `scan_occurrence` with its exchange, target and evidence; `scan_finding` is still written for the way back to schema 13. `scan_issue.retest_clean_at` and `dismissed_at` (migration `project_0016`): "not found in last scan", set only by an active scan that re-tested that exact place and check with every probe answered, and the tester's dismissal. |
 | `intercept_settings`, `repeater_tab` | project | Intercept on or off for requests and responses; saved Repeater tabs |
 
 Each project has one write and one read-only connection. Deleting a project

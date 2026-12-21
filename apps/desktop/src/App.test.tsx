@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keyboardProblems } from "./test/keyboardAudit";
 import App from "./App";
@@ -196,7 +196,15 @@ describe("App", () => {
     expect(screen.queryByRole("complementary", { name: /Aelo/ })).toBeNull();
 
     fireEvent.click(toggle);
-    expect(await screen.findByRole("complementary", { name: /Aelo/ })).toBeTruthy();
+    const panel = await screen.findByRole("complementary", { name: /Aelo/ });
+
+    // Closed from inside, focus lands on the work area, not on nothing.
+    const inside = within(panel).getAllByRole("button")[0] as HTMLElement;
+    inside.focus();
+    expect(document.activeElement).toBe(inside);
+    fireEvent.keyDown(inside, { key: "l", ctrlKey: true });
+    expect(screen.queryByRole("complementary", { name: /Aelo/ })).toBeNull();
+    expect(document.activeElement?.classList.contains("main-pane")).toBe(true);
   });
 
   it("keeps Decoder work while another tool is open", async () => {

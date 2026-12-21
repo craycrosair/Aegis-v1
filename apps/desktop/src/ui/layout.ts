@@ -116,12 +116,13 @@ export function useViewport(): { width: ViewportClass; short: boolean } {
 /**
  * The class of an element's width (the content area), kept current as it
  * resizes, for the tools' rules that read `data-work`. Null until measured,
- * and where ResizeObserver does not exist (the unit tests).
+ * and where ResizeObserver does not exist (the unit tests). Takes the element
+ * itself, not a ref, so it starts measuring when the element mounts (the main
+ * pane appears only after the start screen).
  */
-export function useWorkWidth(ref: RefObject<HTMLElement | null>): ViewportClass | null {
+export function useWorkWidth(el: HTMLElement | null): ViewportClass | null {
   const [cls, setCls] = useState<ViewportClass | null>(null);
   useEffect(() => {
-    const el = ref.current;
     if (el === null || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width;
@@ -129,7 +130,7 @@ export function useWorkWidth(ref: RefObject<HTMLElement | null>): ViewportClass 
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [el]);
   return cls;
 }
 

@@ -6,10 +6,12 @@ import {
   historyExchange,
   scanActive,
   scanFindings,
+  scanIssueDismiss,
   scanOccurrences,
   scanCancel,
   scanPassive,
   scanPause,
+  scanProgress,
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
@@ -22,6 +24,8 @@ import {
   activeSummary,
   issueOrigin,
   issuePlace,
+  issueState,
+  progressLine,
   seenText,
 } from "./ScannerView";
 
@@ -31,6 +35,8 @@ vi.mock("../api", () => ({
   scanCancel: vi.fn(() => Promise.resolve()),
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
+  scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanPause: vi.fn(() => Promise.resolve(true)),
@@ -47,6 +53,7 @@ const row: HistoryRow = {
   host: "lab.test",
   port: 443,
   remote_ip: null,
+  upstream: null,
   http_version: "HTTP/1.1",
   method: "POST",
   path: "/login",
@@ -83,6 +90,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     occurrences_dropped: 0,
     created_at: 0,
     last_seen_at: 0,
+    retest_clean_at: null,
+    dismissed_at: null,
     ...over,
   };
 }
@@ -156,7 +165,7 @@ describe("ScannerView", () => {
       "POST https://lab.test/login",
     );
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "normal"));
     await screen.findByText("Active scan of 1 request: 3 answered, 4 refused by scope.");
     expect(screen.getByText("refused by scope: lab.test")).toBeTruthy();
   });
@@ -173,7 +182,7 @@ describe("ScannerView", () => {
     render(<ScannerView projectId="p1" />);
     await waitFor(() => expect(scanFindings).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
-    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined, DEFAULT_POINTS));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", undefined, DEFAULT_POINTS, "normal"));
     await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
   });
 
@@ -182,7 +191,7 @@ describe("ScannerView", () => {
     vi.mocked(scanReportSave).mockResolvedValue("/home/tester/aegis-report-lab.html");
     render(<ScannerView projectId="p1" projectName="Lab" />);
     fireEvent.click(await screen.findByRole("button", { name: "Export HTML" }));
-    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "Lab", "html"));
+    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "Lab", "html", false));
     expect(
       (await screen.findByText("Saved the report to /home/tester/aegis-report-lab.html")).textContent,
     ).toBeTruthy();
@@ -239,18 +248,36 @@ describe("ScannerView insertion points", () => {
     fireEvent.click(within(group).getByRole("checkbox", { name: "Path segments" }));
     fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
     await waitFor(() =>
-      expect(scanActive).toHaveBeenCalledWith("p1", [42], {
-        ...DEFAULT_POINTS,
-        cookies: true,
-        path_segments: true,
-      }),
+      expect(scanActive).toHaveBeenCalledWith(
+        "p1",
+        [42],
+        {
+          ...DEFAULT_POINTS,
+          cookies: true,
+          path_segments: true,
+        },
+        "normal",
+      ),
     );
-    for (const name of ["Parameters", "JSON values", "Cookies", "Path segments"]) {
+    for (const name of ["Parameters", "JSON values", "XML values", "Cookies", "Path segments"]) {
       fireEvent.click(within(group).getByRole("checkbox", { name }));
     }
     expect(screen.getByText("Choose at least one place for payloads.")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Active scan this request" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+  });
+});
+
+describe("ScannerView depth", () => {
+  it("sends the depth chosen and says what it sends", async () => {
+    vi.mocked(scanActive).mockResolvedValue(report({ answered: 1 }));
+    render(<ScannerView projectId="p1" seed={{ row, nonce: 4 }} />);
+    const depth = screen.getByRole("combobox", { name: /Active scan depth/ }) as HTMLSelectElement;
+    expect(depth.value).toBe("normal");
+    fireEvent.change(depth, { target: { value: "thorough" } });
+    expect(screen.getByText(/a Windows traversal path/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Active scan this request" }));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [42], DEFAULT_POINTS, "thorough"));
   });
 });
 
@@ -271,9 +298,162 @@ describe("ScannerView pause", () => {
     await screen.findByRole("button", { name: "Pause" });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(scanCancel).toHaveBeenCalledWith("p1"));
+    // Until the engine answers, the screen says it is stopping, not scanning.
+    expect(await screen.findByText("Stopping…")).toBeTruthy();
+    expect(screen.getByText(/nothing new is sent/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
     finish(report({ cancelled: true, answered: 2 }));
     expect(await screen.findByText(/Stopped before it finished/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+});
+
+describe("ScannerView states", () => {
+  it("says the findings could not be loaded, never that it is still loading, and retries", async () => {
+    vi.mocked(scanFindings)
+      .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
+      .mockResolvedValueOnce([]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("The findings could not be loaded.")).toBeTruthy();
+    expect(screen.getByText(/database is locked/)).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+  });
+
+  it("says a finished scan found nothing rather than that none has run", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([]);
+    vi.mocked(scanPassive).mockResolvedValue([]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("No findings yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Scan history" }));
+    expect(await screen.findByText("That scan found nothing.")).toBeTruthy();
+    expect(screen.getByText(/passive checks found no issue/)).toBeTruthy();
+  });
+
+  it("says when a refresh fails and keeps the list it has", async () => {
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([issue({ id: 9, title: "Kept issue" })])
+      .mockRejectedValueOnce({ code: "internal", message: "disk full" });
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText("Kept issue")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/could not be refreshed/)).toBeTruthy();
+    expect(screen.getByText("Kept issue")).toBeTruthy();
+  });
+});
+
+describe("ScannerView issue state", () => {
+  it("names the state, never as fixed, and lets the tester dismiss and reopen", async () => {
+    const notFound = issue({ id: 5, title: "Input reflected", retest_clean_at: 1_700_000_000_000 });
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([notFound, issue({ id: 6, title: "Other", severity: "low" })])
+      .mockResolvedValueOnce([{ ...notFound, retest_clean_at: null }, issue({ id: 6, title: "Other", severity: "low" })]);
+    render(<ScannerView projectId="p1" />);
+    expect(await screen.findByText(/· Not found in last scan/)).toBeTruthy();
+    expect(screen.queryByText(/fixed/i)).toBeNull();
+    fireEvent.click(screen.getByText("Input reflected"));
+    const state = screen.getByRole("group", { name: "What became of this issue" });
+    expect(state.textContent).toContain("every probe was answered");
+    fireEvent.click(within(state).getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, false));
+    await waitFor(() => expect(screen.queryByText(/· Not found in last scan/)).toBeNull());
+    fireEvent.click(within(screen.getByRole("group", { name: "What became of this issue" })).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, true));
+  });
+
+  it("counts dismissed issues apart and lists them last", () => {
+    expect(issueState(issue({ dismissed_at: 1, retest_clean_at: 1 }))).toBe("Dismissed");
+    expect(issueState(issue({ retest_clean_at: 1 }))).toBe("Not found in last scan");
+    expect(issueState(issue({}))).toBeNull();
+  });
+
+  it("keeps a dismissed issue out of the severity counts", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      issue({ id: 1, title: "Gone", dismissed_at: 5 }),
+      issue({ id: 2, title: "Live", severity: "medium" }),
+    ]);
+    render(<ScannerView projectId="p1" />);
+    const counts = await screen.findByRole("group", { name: "Findings by severity" });
+    await waitFor(() => expect(counts.textContent).toContain("Dismissed 1"));
+    expect(counts.textContent).toMatch(/High 0/);
+  });
+});
+
+describe("ScannerView Burp export", () => {
+  it("leaves dismissed issues out of the Burp export unless asked", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([
+      issue({ id: 1, title: "Gone", dismissed_at: 5 }),
+      issue({ id: 2, title: "Live" }),
+    ]);
+    vi.mocked(scanReportSave).mockResolvedValue("/tmp/x.xml");
+    render(<ScannerView projectId="p1" projectName="lab" />);
+    const burp = await screen.findByRole("button", { name: "Export Burp issues" });
+    fireEvent.click(burp);
+    await waitFor(() => expect(scanReportSave).toHaveBeenCalledWith("p1", "lab", "burp-issues", false));
+    await waitFor(() => expect((burp as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include dismissed issues" }));
+    fireEvent.click(burp);
+    await waitFor(() => expect(scanReportSave).toHaveBeenLastCalledWith("p1", "lab", "burp-issues", true));
+    // The HTML report never drops them.
+    fireEvent.click(screen.getByRole("button", { name: "Export HTML" }));
+    await waitFor(() => expect(scanReportSave).toHaveBeenLastCalledWith("p1", "lab", "html", false));
+  });
+
+  it("offers the choice only when an issue is dismissed", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({ id: 2, title: "Live" })]);
+    render(<ScannerView projectId="p1" />);
+    await screen.findByRole("button", { name: "Export Burp issues" });
+    expect(screen.queryByRole("checkbox", { name: "Include dismissed issues" })).toBeNull();
+  });
+});
+
+describe("ScannerView progress", () => {
+  const counts = {
+    requests: 3,
+    request: 2,
+    target: "GET http://lab.test/s?q=1\u202e",
+    sent: 41,
+    answered: 38,
+    refused: 0,
+    failed: 3,
+    hits: 1,
+    paused: false,
+  };
+
+  it("words the engine's counts and nothing else", () => {
+    expect(progressLine(counts)).toBe("Request 2 of 3 · 41 probes sent: 38 answered, 3 failed · 1 finding so far");
+    expect(progressLine({ ...counts, request: 0, sent: 0, answered: 0, failed: 0, hits: 0 })).toBe(
+      "3 requests to probe · 0 probes sent: 0 answered · 0 findings so far",
+    );
+  });
+
+  it("asks for progress while a scan runs and stops asking when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let finish: (r: ActiveScanReport) => void = () => {};
+      vi.mocked(scanActive).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      vi.mocked(scanProgress).mockResolvedValue(counts);
+      render(<ScannerView projectId="p1" />);
+      fireEvent.click(screen.getByRole("button", { name: "Active scan GET history" }));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await screen.findByText(/Request 2 of 3 · 41 probes sent/)).toBeTruthy();
+      // Target text is shown as text: a hidden character comes out escaped.
+      expect(screen.getByText(/GET http:\/\/lab\.test\/s\?q=1\\u\{202E\}/)).toBeTruthy();
+      const asked = vi.mocked(scanProgress).mock.calls.length;
+      // Paced: about two asks a second, however fast the scan runs.
+      await vi.advanceTimersByTimeAsync(2000);
+      const more = vi.mocked(scanProgress).mock.calls.length - asked;
+      expect(more).toBeGreaterThanOrEqual(3);
+      expect(more).toBeLessThanOrEqual(5);
+      finish(report({ answered: 41 }));
+      await waitFor(() => expect(screen.queryByText(/probes sent:/)).toBeNull());
+      const done = vi.mocked(scanProgress).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(vi.mocked(scanProgress).mock.calls.length).toBe(done);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

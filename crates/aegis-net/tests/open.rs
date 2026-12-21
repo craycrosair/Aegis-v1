@@ -185,7 +185,11 @@ async fn a_tunnel_connects_only_to_its_checked_address() {
     let destination =
         Destination::parse(&format!("https://elsewhere.test:{}/", server.port())).unwrap();
     let resolved = egress
-        .resolve_tunnel(destination.host(), destination.port())
+        .resolve_tunnel(
+            destination.host(),
+            destination.port(),
+            &aegis_net::Routes::direct(),
+        )
         .await
         .unwrap();
     let client = TunnelClient {
@@ -193,7 +197,10 @@ async fn a_tunnel_connects_only_to_its_checked_address() {
         bind: "127.0.0.1:8080".parse().unwrap(),
     };
     let target = AuthorizedTarget::passthrough(destination, &resolved, client, &[]).unwrap();
-    let (mut stream, connected) = egress.connect_tunnel(&target).await.unwrap();
+    let (mut stream, connected) = egress
+        .connect_tunnel(&target, &aegis_net::Routes::direct())
+        .await
+        .unwrap();
     assert_eq!(connected, server.address);
     stream.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
     let mut response = Vec::new();
@@ -219,4 +226,87 @@ async fn own_listeners_are_never_opened() {
         "{result:?}"
     );
     assert_eq!(server.connections(), 0);
+}
+
+#[tokio::test]
+async fn tool_opens_keep_to_the_projects_rate_and_browser_opens_do_not() {
+    let server = Server::http("127.0.0.1", 0, Behaviour::Silence).await;
+    let egress = egress(ScriptedResolver::new(&[&["127.0.0.1"]]));
+    let policy = TestPolicy::new(vec![lab("paced.test")]);
+    policy.settings.lock().unwrap().rate_per_sec = 5.0;
+    let destination = Destination::parse(&format!("http://paced.test:{}/", server.port())).unwrap();
+    let open_as = |pacing| {
+        let (egress, policy, destination) = (&egress, &policy, &destination);
+        async move {
+            egress
+                .open_paced(
+                    &**policy,
+                    destination,
+                    Alpn::Http1,
+                    pacing,
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let started = std::time::Instant::now();
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(open_as(aegis_net::Pacing::Browser).await);
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(150),
+        "{:?}",
+        started.elapsed()
+    );
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        held.push(open_as(aegis_net::Pacing::Tool).await);
+    }
+    // Three tool opens at 5 per second: at least two 200 ms gaps.
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(380),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A scope change while a tool open waits for its turn decides it again.
+#[tokio::test]
+async fn a_tool_open_waiting_for_its_turn_is_decided_again_after_a_scope_change() {
+    let server = Server::http("127.0.0.1", 0, Behaviour::Silence).await;
+    let egress = Arc::new(egress(ScriptedResolver::new(&[&["127.0.0.1"]])));
+    let policy = TestPolicy::new(vec![lab("paced.test")]);
+    policy.settings.lock().unwrap().rate_per_sec = 0.5;
+    let destination = Destination::parse(&format!("http://paced.test:{}/", server.port())).unwrap();
+    let first = egress
+        .open_paced(
+            &*policy,
+            &destination,
+            Alpn::Http1,
+            aegis_net::Pacing::Tool,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(first.is_ok());
+    let waiting = {
+        let (egress, policy, destination) = (egress.clone(), policy.clone(), destination.clone());
+        tokio::spawn(async move {
+            egress
+                .open_paced(
+                    &*policy,
+                    &destination,
+                    Alpn::Http1,
+                    aegis_net::Pacing::Tool,
+                    &CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    policy.rules.lock().unwrap().clear();
+    let second = waiting.await.unwrap();
+    assert!(matches!(second, Err(NetError::Denied(_))), "{second:?}");
+    assert_eq!(server.connections(), 1);
 }

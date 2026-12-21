@@ -12,8 +12,15 @@ import type { OobInteractionView } from "./bindings/OobInteractionView";
 import type { OobPayloadView } from "./bindings/OobPayloadView";
 import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
+import type { UpstreamCredentialChange } from "./bindings/UpstreamCredentialChange";
+import type { UpstreamProxy } from "./bindings/UpstreamProxy";
+import type { UpstreamProxyInput } from "./bindings/UpstreamProxyInput";
+import type { UpstreamRuleInput } from "./bindings/UpstreamRuleInput";
+import type { UpstreamSettings } from "./bindings/UpstreamSettings";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
+import type { ScanTier } from "./bindings/ScanTier";
+import type { ActiveScanProgress } from "./bindings/ActiveScanProgress";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -351,11 +358,13 @@ export function scanActive(
   id: ProjectId,
   exchangeIds?: number[],
   points?: ScanInsertionPoints,
+  tier?: ScanTier,
 ): Promise<ActiveScanReport> {
   return invoke<ActiveScanReport>("scan_active", {
     id,
     exchange_ids: exchangeIds ?? null,
     points: points ?? null,
+    tier: tier ?? null,
   });
 }
 
@@ -366,6 +375,22 @@ export function scanActive(
  */
 export function scanPause(id: ProjectId, paused: boolean): Promise<boolean> {
   return invoke<boolean>("scan_pause", { id, paused });
+}
+
+/**
+ * How far this project's running active scan has got, counted by the engine,
+ * or null when none is running.
+ */
+export function scanProgress(id: ProjectId): Promise<ActiveScanProgress | null> {
+  return invoke<ActiveScanProgress | null>("scan_progress", { id });
+}
+
+/**
+ * Dismisses an issue (dismissed true) or reopens it; reopening also clears
+ * "not found in last scan". The issue and its occurrences stay either way.
+ */
+export function scanIssueDismiss(id: ProjectId, issueId: number, dismissed: boolean): Promise<void> {
+  return invoke<void>("scan_issue_dismiss", { id, issue_id: issueId, dismissed });
 }
 
 /** Cancels this project's running active scan. */
@@ -381,8 +406,14 @@ export function scanReportSave(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string | null> {
-  return invoke<string | null>("scan_report_save", { id, project, format });
+  return invoke<string | null>("scan_report_save", {
+    id,
+    project,
+    format,
+    include_dismissed: includeDismissed,
+  });
 }
 
 /**
@@ -427,6 +458,36 @@ export function oobSettings(id: ProjectId): Promise<OobSettingsView> {
 /** Saves the out-of-band client settings; a secret goes to the OS keyring. */
 export function oobSettingsSet(id: ProjectId, settings: OobSettingsInput): Promise<OobSettingsView> {
   return invoke<OobSettingsView>("oob_settings_set", { id, settings });
+}
+
+/** A project's upstream proxies and rules (ADR-0044). No password is returned. */
+export function upstreamSettings(id: ProjectId): Promise<UpstreamSettings> {
+  return invoke<UpstreamSettings>("upstream_settings", { id });
+}
+
+/** Adds (`proxyId` null) or changes an upstream proxy; a password goes to the OS keyring only. */
+export function upstreamProxySave(
+  id: ProjectId,
+  proxyId: number | null,
+  proxy: UpstreamProxyInput,
+  credentials: UpstreamCredentialChange,
+): Promise<UpstreamProxy> {
+  return invoke<UpstreamProxy>("upstream_proxy_save", {
+    id,
+    proxy_id: proxyId,
+    proxy,
+    credentials,
+  });
+}
+
+/** Deletes an upstream proxy and its keyring entry; refused while a rule uses it. */
+export function upstreamProxyDelete(id: ProjectId, proxyId: number): Promise<void> {
+  return invoke<void>("upstream_proxy_delete", { id, proxy_id: proxyId });
+}
+
+/** Replaces the upstream rules, in the order they are tried. */
+export function upstreamRulesSet(id: ProjectId, rules: UpstreamRuleInput[]): Promise<UpstreamRuleInput[]> {
+  return invoke<UpstreamRuleInput[]>("upstream_rules_set", { id, rules });
 }
 
 /** Hands out a new payload host. */
@@ -536,8 +597,9 @@ export function scanReport(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string> {
-  return invoke<string>("scan_report", { id, project, format });
+  return invoke<string>("scan_report", { id, project, format, include_dismissed: includeDismissed });
 }
 
 /** Sends the request many times and measures how much the extracted tokens vary. */

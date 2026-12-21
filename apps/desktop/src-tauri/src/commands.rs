@@ -9,16 +9,18 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiFilledSecret, AiModelInput,
-    AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport,
-    EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
-    HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery,
-    HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule,
-    MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput,
-    OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
-    SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
+    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret,
+    AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView,
+    CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
+    HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage,
+    HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport,
+    MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
+    OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
+    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
+    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
+    UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -712,7 +714,8 @@ pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result
 /// Probes the chosen recorded requests at their own method (or recent GET
 /// history with no ids): sends crafted values through the scope gate as
 /// Scanner, reads the answers, and records a finding when a probe lands.
-/// `points` chooses where payloads go (parameters and JSON values when
+/// `points` chooses where payloads go (parameters, JSON and XML values when
+/// absent); `tier` chooses how many payloads each point gets (normal when
 /// absent). Returns what was sent, what failed and why, and every finding.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_active(
@@ -720,8 +723,9 @@ pub(crate) async fn scan_active(
     id: ProjectId,
     exchange_ids: Option<Vec<i64>>,
     points: Option<ScanInsertionPoints>,
+    tier: Option<ScanTier>,
 ) -> Result<ActiveScanReport, AegisError> {
-    aegis.scan_active(&id, exchange_ids, points).await
+    aegis.scan_active(&id, exchange_ids, points, tier).await
 }
 
 /// Cancels this project's running active scan. What was sent stays in history.
@@ -740,6 +744,29 @@ pub(crate) async fn scan_pause(
     paused: bool,
 ) -> Result<bool, AegisError> {
     Ok(aegis.scan_pause(&id, paused))
+}
+
+/// How far this project's running active scan has got, or `None` when none
+/// is running. The window asks while a scan runs; the engine sends nothing
+/// on its own.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_progress(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Option<ActiveScanProgress>, AegisError> {
+    Ok(aegis.scan_progress(&id))
+}
+
+/// Dismisses an issue (dismissed true) or reopens it; reopening also clears
+/// "not found in last scan". The issue and its occurrences stay.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_dismiss(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    issue_id: i64,
+    dismissed: bool,
+) -> Result<(), AegisError> {
+    aegis.scan_issue_dismiss(&id, issue_id, dismissed).await
 }
 
 /// Sends the request many times, takes a token from each response, and
@@ -883,6 +910,49 @@ pub(crate) async fn oob_settings_set(
     aegis.oob_settings_set(&id, settings).await
 }
 
+/// A project's upstream proxies and rules (ADR-0044). No password is returned.
+#[tauri::command]
+pub(crate) async fn upstream_settings(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<UpstreamSettings, AegisError> {
+    run(aegis, move |a| a.upstream_settings(&id)).await
+}
+
+/// Adds or changes an upstream proxy; a password goes to the keyring only.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn upstream_proxy_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    proxy_id: Option<i64>,
+    proxy: UpstreamProxyInput,
+    credentials: UpstreamCredentialChange,
+) -> Result<UpstreamProxy, AegisError> {
+    aegis
+        .save_upstream_proxy(&id, proxy_id, proxy, credentials)
+        .await
+}
+
+/// Deletes an upstream proxy and its keyring entry.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn upstream_proxy_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    proxy_id: i64,
+) -> Result<(), AegisError> {
+    aegis.delete_upstream_proxy(&id, proxy_id).await
+}
+
+/// Replaces a project's upstream rules, in the order they are tried.
+#[tauri::command]
+pub(crate) async fn upstream_rules_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rules: Vec<UpstreamRuleInput>,
+) -> Result<Vec<UpstreamRuleInput>, AegisError> {
+    run(aegis, move |a| a.set_upstream_rules(&id, rules)).await
+}
+
 /// Hands out a new payload host.
 #[tauri::command]
 pub(crate) async fn oob_payload_new(
@@ -968,8 +1038,11 @@ pub(crate) async fn scan_report(
     id: ProjectId,
     project: String,
     format: String,
+    include_dismissed: Option<bool>,
 ) -> Result<String, AegisError> {
-    aegis.scan_report(&id, project, format).await
+    aegis
+        .scan_report(&id, project, format, include_dismissed.unwrap_or(false))
+        .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1152,6 +1225,7 @@ pub(crate) async fn scan_report_save(
     id: ProjectId,
     project: String,
     format: String,
+    include_dismissed: Option<bool>,
 ) -> Result<Option<String>, AegisError> {
     let slug = file_slug(&project);
     let (file_name, filter): (String, (&'static str, &'static [&'static str])) =
@@ -1176,7 +1250,7 @@ pub(crate) async fn scan_report_save(
         return Ok(None);
     };
     let text = aegis
-        .scan_report(&id, project, format)
+        .scan_report(&id, project, format, include_dismissed.unwrap_or(false))
         .await
         .inspect_err(|e| {
             tracing::error!(code = e.code.as_str(), "scan report could not be built");

@@ -141,7 +141,7 @@ export function CrawlView(props: { projectId: ProjectId }) {
             </div>
           )}
           {report === null ? (
-            <EmptyState icon="globe" title="No crawl yet." level={2}>
+            <EmptyState icon="globe" title="No crawl yet" level={2}>
               Add a seed URL, or leave it blank to extend the pages you have already browsed, then
               start the crawl.
             </EmptyState>

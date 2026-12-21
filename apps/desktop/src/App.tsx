@@ -278,7 +278,19 @@ function AppShell({ initial }: AppProps) {
   const [aeloOpen, setAeloOpen] = useState(false);
   const viewport = useViewport();
   const mainRef = useRef<HTMLElement>(null);
-  const workWidth = useWorkWidth(mainRef);
+  const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
+  const workWidth = useWorkWidth(mainEl);
+  const setMain = useCallback((el: HTMLElement | null) => {
+    mainRef.current = el;
+    setMainEl(el);
+  }, []);
+  // Closing Aelo from inside the panel would leave focus nowhere: hand it to
+  // the work area, as the panel's own close button does.
+  const toggleAelo = useCallback(() => {
+    const inside = document.activeElement?.closest(".aelo-dock") != null;
+    setAeloOpen((open) => !open);
+    if (inside) mainRef.current?.focus();
+  }, []);
   // Counts destinations picked in the palette; the palette closes, so focus moves to the new page.
   const [pickedTick, setPickedTick] = useState(0);
   useEffect(() => {
@@ -919,7 +931,7 @@ function AppShell({ initial }: AppProps) {
           setPaletteOpen((open) => !open);
           break;
         case "aelo":
-          setAeloOpen((open) => !open);
+          toggleAelo();
           break;
         case "sheet":
           setPaletteOpen(false);
@@ -955,7 +967,7 @@ function AppShell({ initial }: AppProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goBack]);
+  }, [goBack, toggleAelo]);
 
   // One watched chat for the open project: the Aelo button and the status bar
   // show how many actions wait for approval, open panel or not, and change the
@@ -1129,7 +1141,7 @@ function AppShell({ initial }: AppProps) {
         );
         return;
       case "action":
-        if (value === "aelo") setAeloOpen((open) => !open);
+        if (value === "aelo") toggleAelo();
         else if (value === "sheet") setSheetOpen(true);
         else if (value === "back") goBack();
         else if (value === "density")
@@ -1709,7 +1721,7 @@ function AppShell({ initial }: AppProps) {
       </div>
 
       <main
-        ref={mainRef}
+        ref={setMain}
         tabIndex={-1}
         className="main-pane"
         data-work={workWidth ?? undefined}

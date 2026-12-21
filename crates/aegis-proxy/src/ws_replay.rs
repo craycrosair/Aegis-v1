@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use aegis_http::{HeadReader, Limits, WsKind, WsReader, WsSide, encode_frame, header_value};
 use aegis_model::Scheme;
-use aegis_net::{Alpn, CancellationToken, Egress, Policy};
+use aegis_net::{Alpn, CancellationToken, Egress, Pacing, Policy};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::io::Prefixed;
@@ -251,10 +251,16 @@ pub async fn open(
 
     let handshake = async {
         let opened = egress
-            .open(policy, &prepared.destination, Alpn::Http1, &cancel)
+            .open_paced(
+                policy,
+                &prepared.destination,
+                Alpn::Http1,
+                Pacing::Tool,
+                &cancel,
+            )
             .await
             .map_err(|e| e.to_string())?;
-        let remote = opened.connected.ip().to_string();
+        let remote = (opened.connected.ip().to_string(), opened.upstream.clone());
         let mut stream = opened.stream;
         stream
             .write_all(&prepared.wire)
@@ -315,7 +321,8 @@ pub async fn open(
             exchange_id,
             RecordedResponse {
                 duration_ms: Some(duration_ms),
-                remote_ip: Some(remote),
+                remote_ip: Some(remote.0),
+                upstream: remote.1,
                 http_version: Some("HTTP/1.1".to_owned()),
                 status: Some(head.status),
                 head: Some(head.raw.clone()),

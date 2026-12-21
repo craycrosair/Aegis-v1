@@ -18,6 +18,7 @@ import {
   ScopeSection,
 } from "./settings/GeneralProjectSections";
 import { LimitsSection } from "./settings/LimitsSection";
+import { UpstreamSection } from "./settings/UpstreamSection";
 import {
   SETTINGS_SECTIONS,
   filterSettingsSections,
@@ -36,6 +37,7 @@ import { ToolbarSection } from "./settings/ToolbarSection";
 const PROJECT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
   "project",
   "limits",
+  "upstream",
   "scope",
   "data",
   "advanced",
@@ -123,6 +125,8 @@ export function SettingsView({
         return (
           <LimitsSection detail={detail} onSaveSettings={onSaveSettings} />
         );
+      case "upstream":
+        return <UpstreamSection key={detail.project.id} projectId={detail.project.id} />;
       case "scope":
         return <ScopeSection detail={detail} onNavigate={onNavigate} />;
       case "security":

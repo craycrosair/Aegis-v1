@@ -230,7 +230,8 @@ export function ProjectsView({
                               {!project.archived ? (
                                 <button
                                   type="button"
-                                  className="btn btn-primary"
+                                  // A filled button on every row competes with Create; rows stay quiet.
+                                  className="btn btn-sm"
                                   aria-label={`Open ${project.name}`}
                                   disabled={isCurrent || busy}
                                   onClick={() => void handleOpen(project.id)}

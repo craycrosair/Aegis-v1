@@ -9,7 +9,7 @@
 use std::net::SocketAddr;
 
 use aegis_http::{BodyCapture, HeadReader, RequestHead, copy_body, header_value, request_framing};
-use aegis_net::{CancellationToken, TunnelClient};
+use aegis_net::{CancellationToken, Stream, TunnelClient};
 use aegis_scope::{AuthorizedTarget, Destination};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -33,14 +33,25 @@ where
     }
 }
 
+/// Resolves, checks and connects an out-of-scope target, directly or through
+/// the upstream proxy the project's rules choose (ADR-0044). Rules that
+/// cannot be read connect nothing: a project that must use an upstream
+/// never falls back to a direct connection.
 async fn open(
     shared: &Shared,
     destination: &Destination,
     peer: SocketAddr,
-) -> Result<TcpStream, (u16, String)> {
+) -> Result<Box<dyn Stream>, (u16, String)> {
+    let routes = shared.policy.routes().await.map_err(|_| {
+        (
+            502,
+            "the project's upstream proxy settings could not be read, so nothing was sent"
+                .to_owned(),
+        )
+    })?;
     let addresses = shared
         .egress
-        .resolve_tunnel(destination.host(), destination.port())
+        .resolve_tunnel(destination.host(), destination.port(), &routes)
         .await
         .map_err(|e| (502, e.to_string()))?;
     let target = AuthorizedTarget::passthrough(
@@ -55,7 +66,7 @@ async fn open(
     .map_err(|e| (403, e.to_string()))?;
     shared
         .egress
-        .connect_tunnel(&target)
+        .connect_tunnel(&target, &routes)
         .await
         .map(|(stream, _)| stream)
         .map_err(|e| (502, e.to_string()))
@@ -126,7 +137,7 @@ pub(crate) async fn plain(
             return;
         }
     };
-    let (mut up_read, mut up_write) = upstream.into_split();
+    let (mut up_read, mut up_write) = tokio::io::split(upstream);
     if up_write.write_all(&wire_head).await.is_err() {
         return;
     }
@@ -136,9 +147,7 @@ pub(crate) async fn plain(
         let Ok(browser) = read.reunite(out) else {
             return;
         };
-        let Ok(upstream) = up_read.reunite(up_write) else {
-            return;
-        };
+        let upstream = up_read.unsplit(up_write);
         let cancel = cancel.child_token();
         let _open = shared.tunnels.add(destination, cancel.clone());
         bridge(Prefixed::new(leftover, browser), upstream, &cancel).await;

@@ -94,11 +94,13 @@ mod ai;
 mod capture;
 mod project;
 mod session;
+mod upstream;
 
 pub use ai::*;
 pub use capture::*;
 pub use project::*;
 pub use session::*;
+pub use upstream::*;
 
 #[cfg(test)]
 mod tests {

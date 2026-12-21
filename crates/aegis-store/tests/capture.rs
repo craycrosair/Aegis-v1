@@ -44,6 +44,7 @@ fn response(status: u16, mime: &str, body: &[u8], text: &str) -> CapturedRespons
         duration_ms: Some(12),
         hold_ms: None,
         remote_ip: Some("127.0.0.1".to_owned()),
+        upstream: None,
         http_version: None,
         status: Some(status),
         mime: Some(mime.to_owned()),
@@ -186,6 +187,11 @@ fn down_migration_to_14_keeps_every_exchange() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        // Schemas 16 and 17 sit on top of 15; going down to 14 passes through them.
+        raw.execute_batch(include_str!("../migrations/down/project_0017.sql"))
+            .unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0016.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0015.sql"))
             .unwrap();
         let version: i32 = raw
@@ -367,7 +373,7 @@ fn a_version_1_project_is_upgraded_in_place() {
         // Turn the fresh database back into what version 0.1.0 wrote (schema 1).
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
-            "DROP INDEX exchange_source; ALTER TABLE exchange DROP COLUMN hold_ms; DROP TABLE scan_import; DROP TABLE scan_occurrence; DROP TABLE scan_issue; DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
+            "DROP TABLE upstream_rule; DROP TABLE upstream_proxy; ALTER TABLE exchange DROP COLUMN upstream; DROP INDEX exchange_source; ALTER TABLE exchange DROP COLUMN hold_ms; DROP TABLE scan_import; DROP TABLE scan_occurrence; DROP TABLE scan_issue; DROP TABLE oob_cursor; DROP TABLE oob_interaction; DROP TABLE oob_payload; DROP TABLE oob_settings; ALTER TABLE intercept_settings DROP COLUMN websockets; DROP TABLE ws_message; DROP TABLE session_rule; DROP TABLE session_macro_extractor; DROP TABLE session_macro_step; DROP TABLE session_macro; DROP TABLE cookie_jar; DROP TABLE organizer_item; DROP TABLE scan_finding; ALTER TABLE exchange DROP COLUMN tool; DROP TABLE match_rule; DROP TABLE access_role_header; DROP TABLE access_role;
              DROP TABLE environment_variable; DROP TABLE environment;
              DROP INDEX exchange_tag_by_tag; DROP TABLE exchange_tag; DROP INDEX exchange_highlight;
              ALTER TABLE exchange DROP COLUMN highlight; ALTER TABLE exchange DROP COLUMN comment;

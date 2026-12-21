@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use aegis_model::{ProjectId, ProjectSettings};
-use aegis_net::{Policy, PolicyRead, PolicyUnavailable};
+use aegis_net::{Policy, PolicyRead, PolicyUnavailable, RoutesRead};
 use aegis_scope::Scope;
 use tokio::sync::Semaphore;
 
@@ -47,6 +47,13 @@ impl Policy for ProjectPolicy {
         let project = self.project.clone();
         let gate = inner.policy_reads.clone();
         Box::pin(async move { blocking_bounded(&gate, move || read_now(&inner, &project)).await })
+    }
+
+    /// The project's upstream proxies and rules (ADR-0044), kept in memory
+    /// after the first read and rebuilt after every change to them. Storage
+    /// that cannot be read sends nothing.
+    fn routes(&self) -> RoutesRead<'_> {
+        Box::pin(crate::upstream::routes(&self.inner, &self.project))
     }
 }
 

@@ -198,3 +198,25 @@
 .settings-short-select {
   max-width: 10rem;
 }
+
+/* Upstream proxies (ADR-0044): plain lists of proxies and ordered rules. */
+.upstream-facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.upstream-list,
+.upstream-rules {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+
+.upstream-rules > li {
+  align-items: center;
+  justify-content: flex-start;
+}

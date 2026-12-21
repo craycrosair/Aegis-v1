@@ -18,6 +18,7 @@ mod guard;
 mod limit;
 mod service;
 mod tls;
+mod upstream;
 
 use std::{
     fmt,
@@ -39,7 +40,6 @@ use rustls::ClientConfig;
 pub use rustls::RootCertStore;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinHandle,
 };
@@ -49,6 +49,7 @@ pub use error::{NetError, TlsFailure};
 pub use service::{
     EndpointError, RefuseAddress, ServiceCall, ServiceMethod, ServiceReply, check_addresses,
 };
+pub use upstream::{ProxyCredentials, Routes, UpstreamFailure, UpstreamRoute, UpstreamSecret};
 
 const MAX_CONNECTIONS: usize = 20;
 /// Streams opened for the proxy and Repeater at once. A browser opens many
@@ -65,6 +66,10 @@ type Lookup<'a> = Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Se
 /// What [`Policy::current`] returns.
 pub type PolicyRead<'a> =
     Pin<Box<dyn Future<Output = Result<(Scope, ProjectSettings), PolicyUnavailable>> + Send + 'a>>;
+
+/// What [`Policy::routes`] returns.
+pub type RoutesRead<'a> =
+    Pin<Box<dyn Future<Output = Result<Arc<Routes>, PolicyUnavailable>> + Send + 'a>>;
 
 /// Turns a name into candidate addresses. Whatever it returns is checked by
 /// `aegis-scope` before use, so a resolver cannot widen what is allowed.
@@ -98,6 +103,14 @@ impl Resolver for SystemResolver {
 /// first. Dropping the future abandons the answer and must leave nothing behind.
 pub trait Policy: Send + Sync {
     fn current(&self) -> PolicyRead<'_>;
+
+    /// The project's upstream proxies and rules (ADR-0044), read after scope
+    /// has decided. They only choose how an allowed connection travels. An
+    /// error sends nothing: a project that must use an upstream never falls
+    /// back to a direct connection. Without an override, everything is direct.
+    fn routes(&self) -> RoutesRead<'_> {
+        Box::pin(async { Ok(Arc::new(Routes::direct())) })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +139,8 @@ pub struct Hop {
     pub connected: SocketAddr,
     pub status: u16,
     pub scope_revision: i64,
+    /// The upstream proxy that carried it, by name (ADR-0044).
+    pub upstream: Option<String>,
 }
 
 pub struct Response {
@@ -182,6 +197,19 @@ pub enum Alpn {
     H2OrHttp1,
 }
 
+/// Who a stream to a target is for, which decides whether the project's
+/// per-host rate applies to opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pacing {
+    /// The operator's own browser through the proxy: not throttled; the
+    /// number of open streams is bounded instead.
+    Browser,
+    /// A request Aegis sends: Repeater, Intruder, the scanner, Sequencer,
+    /// session macros, WebSocket replay. Each open waits for the project's
+    /// per-host rate, shared with [`Egress::send`].
+    Tool,
+}
+
 /// The application protocol a stream speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -195,7 +223,11 @@ pub enum Protocol {
 /// The stream holds one of the open-stream slots until it is dropped.
 pub struct Opened {
     pub stream: Box<dyn Stream>,
+    /// The target address connected to: the socket's peer, or the checked
+    /// address an upstream proxy was asked to connect to.
     pub connected: SocketAddr,
+    /// The upstream proxy that carries the stream, by name (ADR-0044).
+    pub upstream: Option<String>,
     pub protocol: Protocol,
     pub scope_revision: i64,
     pub lease: Lease,
@@ -245,6 +277,7 @@ impl fmt::Debug for Opened {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Opened")
             .field("connected", &self.connected)
+            .field("upstream", &self.upstream)
             .field("protocol", &self.protocol)
             .field("scope_revision", &self.scope_revision)
             .finish_non_exhaustive()
@@ -292,21 +325,36 @@ impl Egress {
             .clone()
     }
 
-    /// Opens a connection to an in-scope destination for the proxy or
-    /// Repeater, which write exact bytes and read the response themselves.
-    ///
-    /// The same decision as [`Egress::send`]: read the scope, admit, resolve
-    /// once under the lease, decide again on the answer, connect to a checked
-    /// address, verify TLS against the destination's host. It sends nothing,
-    /// follows nothing and applies no method policy: the caller is the
-    /// operator's own browser or an explicit send. The project's rate limit is
-    /// for tool traffic and does not apply; the number of open streams is
-    /// bounded instead.
+    /// Opens a connection to an in-scope destination for the operator's
+    /// browser through the proxy: [`Egress::open_paced`] with
+    /// [`Pacing::Browser`], so the project's rate does not apply.
     pub async fn open(
         &self,
         policy: &dyn Policy,
         destination: &Destination,
         alpn: Alpn,
+        cancel: &CancellationToken,
+    ) -> Result<Opened, NetError> {
+        self.open_paced(policy, destination, alpn, Pacing::Browser, cancel)
+            .await
+    }
+
+    /// Opens a connection to an in-scope destination for the proxy or a
+    /// tool, which write exact bytes and read the response themselves.
+    ///
+    /// The same decision as [`Egress::send`]: read the scope, admit, resolve
+    /// once under the lease, decide again on the answer, connect to a checked
+    /// address, verify TLS against the destination's host. It sends nothing,
+    /// follows nothing and applies no method policy. For [`Pacing::Tool`] the
+    /// open first waits for the project's per-host rate, the same limiter
+    /// `send` uses, and the wait counts towards the project's timeout. The
+    /// number of open streams is bounded either way.
+    pub async fn open_paced(
+        &self,
+        policy: &dyn Policy,
+        destination: &Destination,
+        alpn: Alpn,
+        pacing: Pacing,
         cancel: &CancellationToken,
     ) -> Result<Opened, NetError> {
         let (_, settings, _) = tokio::select! {
@@ -318,7 +366,7 @@ impl Egress {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(NetError::Cancelled),
-            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn)) => {
+            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn, pacing)) => {
                 result.unwrap_or(Err(NetError::Timeout))
             }
         }
@@ -329,9 +377,28 @@ impl Egress {
         policy: &dyn Policy,
         destination: &Destination,
         alpn: Alpn,
+        pacing: Pacing,
     ) -> Result<Opened, NetError> {
-        let (scope, _, early) = current(policy).await?;
-        scope.admit(destination)?;
+        // Refuse at once, before waiting or looking the name up.
+        let early = loop {
+            let (scope, settings, early) = current(policy).await?;
+            scope.admit(destination)?;
+            if pacing == Pacing::Browser {
+                break early;
+            }
+            let project = scope.project().clone();
+            let host = destination.host().to_string();
+            // A change ends the wait and the open is decided again, as in
+            // `run`; nothing is reserved while waiting.
+            tokio::select! {
+                biased;
+                () = early.revoked() => {
+                    tokio::time::sleep(CHANGE_PAUSE).await;
+                }
+                () = self.rate.wait(&project, &host, settings.rate_per_sec) => break early,
+            }
+        };
+        // Taken after the rate wait, so a slow host holds no slot.
         let slot = self
             .open_streams
             .clone()
@@ -340,20 +407,22 @@ impl Egress {
             .map_err(|_| NetError::Cancelled)?;
         let addresses = match destination.host() {
             Host::Ip(ip) => vec![*ip],
-            Host::Domain(name) => self.resolve(name, destination.port(), &early).await?,
+            Host::Domain(name) => {
+                let answer = self.resolve(name, destination.port(), &early).await;
+                unresolved_via(policy, destination, answer).await?
+            }
         };
         let (scope, _, lease) = current(policy).await?;
         let target = scope
             .admit(destination)?
             .authorize_addresses(&addresses, &self.own_listeners())?;
+        // Read after scope decided: a rule chooses only how an allowed
+        // connection travels.
+        let via = routes(policy)
+            .await?
+            .pick(destination.host(), destination.port());
         let (stream, connected, protocol) = while_leased(&lease, async {
-            let (tcp, connected) = dial::connect(&target, CONNECT_TIMEOUT).await.map_err(|e| {
-                if e.kind() == std::io::ErrorKind::PermissionDenied {
-                    NetError::Revoked
-                } else {
-                    NetError::Connect
-                }
-            })?;
+            let (tcp, connected) = self.reach(&target, via.as_deref(), Some(&lease)).await?;
             match destination.scheme() {
                 aegis_model::Scheme::Http => {
                     Ok((Box::new(tcp) as Box<dyn Stream>, connected, Protocol::Http1))
@@ -386,6 +455,7 @@ impl Egress {
                 _slot: slot,
             }),
             connected,
+            upstream: via.map(|route| route.name().to_owned()),
             protocol,
             scope_revision: target.scope_revision(),
             lease,
@@ -393,26 +463,51 @@ impl Egress {
     }
 
     /// Looks up a host for an out-of-scope tunnel. The answer is untrusted:
-    /// the proxy decides on it with `AuthorizedTarget::passthrough`.
-    pub async fn resolve_tunnel(&self, host: &Host, port: u16) -> Result<Vec<IpAddr>, NetError> {
+    /// the proxy decides on it with `AuthorizedTarget::passthrough`. A name
+    /// that does not resolve where `routes` would use an upstream says that
+    /// the upstream is never asked to resolve it.
+    pub async fn resolve_tunnel(
+        &self,
+        host: &Host,
+        port: u16,
+        routes: &Routes,
+    ) -> Result<Vec<IpAddr>, NetError> {
         match host {
             Host::Ip(ip) => Ok(vec![*ip]),
             Host::Domain(name) => self
                 .resolver
                 .resolve(name, port)
                 .await
-                .map_err(|_| NetError::Resolve),
+                .map_err(|_| match routes.pick(host, port) {
+                    Some(route) => NetError::Upstream {
+                        name: route.name().to_owned(),
+                        failure: UpstreamFailure::TargetNotResolved,
+                    },
+                    None => NetError::Resolve,
+                }),
         }
     }
 
-    /// Connects an out-of-scope tunnel decided by `AuthorizedTarget::passthrough`.
-    /// Bytes on it are the browser's own and are copied, never read as HTTP.
+    /// Connects an out-of-scope tunnel decided by `AuthorizedTarget::passthrough`,
+    /// directly or through the upstream `routes` picks for it. Bytes on it are
+    /// the browser's own and are copied, never read as HTTP.
     pub async fn connect_tunnel(
         &self,
         target: &AuthorizedTarget,
-    ) -> Result<(TcpStream, SocketAddr), NetError> {
+        routes: &Routes,
+    ) -> Result<(Box<dyn Stream>, SocketAddr), NetError> {
+        if !target.is_passthrough() {
+            return Err(NetError::Denied(aegis_scope::Denied::NotIncluded));
+        }
+        let destination = target.destination();
+        if let Some(route) = routes.pick(destination.host(), destination.port()) {
+            return self
+                .through_upstream(&route, target.addresses(), None)
+                .await;
+        }
         dial::connect_tunnel(target, CONNECT_TIMEOUT)
             .await
+            .map(|(stream, at)| (Box::new(stream) as Box<dyn Stream>, at))
             .map_err(|e| {
                 if e.kind() == std::io::ErrorKind::PermissionDenied {
                     NetError::Denied(aegis_scope::Denied::NotIncluded)
@@ -420,6 +515,114 @@ impl Egress {
                     NetError::Connect
                 }
             })
+    }
+
+    /// Reaches a scoped target's checked address, directly or through an
+    /// upstream proxy, under the target's lease. Returns the stream before
+    /// any TLS to the target, and the target address it reaches.
+    async fn reach(
+        &self,
+        target: &AuthorizedTarget,
+        via: Option<&UpstreamRoute>,
+        lease: Option<&Lease>,
+    ) -> Result<(Box<dyn Stream>, SocketAddr), NetError> {
+        if let Some(route) = via {
+            let Some(lease) = lease else {
+                return Err(NetError::Revoked);
+            };
+            return self
+                .through_upstream(route, target.addresses(), Some(lease))
+                .await;
+        }
+        let (tcp, connected) = dial::connect(target, CONNECT_TIMEOUT).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                NetError::Revoked
+            } else {
+                NetError::Connect
+            }
+        })?;
+        Ok((Box::new(tcp), connected))
+    }
+
+    /// Opens a tunnel through `route` to the first of `targets` it can reach
+    /// (ADR-0044). The targets are addresses scope already checked; the
+    /// upstream is asked for one of them as an IP literal and never for a
+    /// name. The upstream's own name is resolved and checked here, under the
+    /// target's lease when there is one.
+    async fn through_upstream(
+        &self,
+        route: &UpstreamRoute,
+        targets: &[SocketAddr],
+        lease: Option<&Lease>,
+    ) -> Result<(Box<dyn Stream>, SocketAddr), NetError> {
+        let fail = |failure| NetError::Upstream {
+            name: route.name().to_owned(),
+            failure,
+        };
+        let proxy = &route.proxy;
+        let ips = if let Ok(ip) = proxy.host.parse::<IpAddr>() {
+            vec![ip]
+        } else {
+            let lookup = async { self.resolver.resolve(&proxy.host, proxy.port).await };
+            let answer = match lease {
+                Some(lease) => guard::started_under(lease, lookup)
+                    .await
+                    .map_err(|_| NetError::Revoked)?,
+                None => lookup.await,
+            };
+            answer.map_err(|_| fail(UpstreamFailure::Resolve))?
+        };
+        let addresses = upstream::check(route, &ips, &self.own_listeners()).map_err(fail)?;
+        let credentials = match &route.secret {
+            UpstreamSecret::Present(credentials) => Some(credentials),
+            UpstreamSecret::None | UpstreamSecret::Unavailable(_) => None,
+        };
+        for &to in targets {
+            let attempt = async {
+                let (tcp, _) = dial::connect_upstream(&addresses, lease, CONNECT_TIMEOUT)
+                    .await
+                    .map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::PermissionDenied {
+                            NetError::Revoked
+                        } else {
+                            fail(UpstreamFailure::Unreachable)
+                        }
+                    })?;
+                let mut stream: Box<dyn Stream> = match proxy.kind {
+                    aegis_model::UpstreamKind::Https => Box::new(
+                        tls::handshake_proxy(self.tls.clone(), &proxy.host, tcp)
+                            .await
+                            .map_err(|f| fail(UpstreamFailure::Tls(f)))?,
+                    ),
+                    aegis_model::UpstreamKind::Http | aegis_model::UpstreamKind::Socks5 => tcp,
+                };
+                match upstream::open_tunnel(proxy.kind, &mut stream, to, credentials).await {
+                    Ok(()) => Ok(stream),
+                    Err(upstream::HandshakeError::Upstream(failure)) => Err(fail(failure)),
+                    Err(upstream::HandshakeError::Io(e))
+                        if e.kind() == std::io::ErrorKind::PermissionDenied =>
+                    {
+                        Err(NetError::Revoked)
+                    }
+                    Err(upstream::HandshakeError::Io(_)) => Err(fail(UpstreamFailure::Closed)),
+                }
+            };
+            match tokio::time::timeout(CONNECT_TIMEOUT, attempt).await {
+                Ok(Ok(stream)) => {
+                    tracing::debug!(upstream = route.name(), %to, "tunnel opened through upstream");
+                    return Ok((stream, to));
+                }
+                // Another of the target's addresses may still be reachable.
+                Ok(Err(NetError::Upstream {
+                    failure:
+                        UpstreamFailure::TargetUnreachable | UpstreamFailure::TargetRefusedConnection,
+                    ..
+                })) => {}
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err(NetError::Timeout),
+            }
+        }
+        Err(fail(UpstreamFailure::TargetUnreachable))
     }
 
     /// The addresses Aegis listens on, for the passthrough decision.
@@ -493,22 +696,31 @@ impl Egress {
             };
             let addresses = match destination.host() {
                 Host::Ip(ip) => vec![*ip],
-                Host::Domain(name) => self.resolve(name, destination.port(), &early).await?,
+                Host::Domain(name) => {
+                    let answer = self.resolve(name, destination.port(), &early).await;
+                    unresolved_via(policy, &destination, answer).await?
+                }
             };
             // Decide with the scope as it is now, after all the waiting.
             let (scope, settings, lease) = current(policy).await?;
             let target = scope
                 .admit(&destination)?
                 .authorize_addresses(&addresses, &self.own_listeners())?;
+            let via = routes(policy)
+                .await?
+                .pick(destination.host(), destination.port());
 
             let next = while_leased(&lease, async {
-                let (response, connected, _driver) = self.exchange(&target, method).await?;
+                let (response, connected, _driver) = self
+                    .exchange(&target, method, via.as_deref(), &lease)
+                    .await?;
                 let status = response.status().as_u16();
                 hops.push(Hop {
                     destination: destination.clone(),
                     connected,
                     status,
                     scope_revision: target.scope_revision(),
+                    upstream: via.as_ref().map(|route| route.name().to_owned()),
                 });
                 tracing::info!(
                     project = ?target.project(),
@@ -577,13 +789,13 @@ impl Egress {
         &self,
         target: &AuthorizedTarget,
         method: SafeMethod,
+        via: Option<&UpstreamRoute>,
+        lease: &Lease,
     ) -> Result<(hyper::Response<Incoming>, SocketAddr, Driver), NetError> {
         let destination = target.destination();
-        let (tcp, connected) = dial::connect(target, CONNECT_TIMEOUT)
-            .await
-            .map_err(|_| NetError::Connect)?;
+        let (tcp, connected) = self.reach(target, via, Some(lease)).await?;
         let stream: Box<dyn Stream> = match destination.scheme() {
-            aegis_model::Scheme::Http => Box::new(tcp),
+            aegis_model::Scheme::Http => tcp,
             aegis_model::Scheme::Https => {
                 Box::new(tls::handshake(self.tls.clone(), destination.host(), tcp).await?)
             }
@@ -688,6 +900,39 @@ async fn current(policy: &dyn Policy) -> Result<(Scope, ProjectSettings, Lease),
     }
     let lease = scope.lease().ok_or(NetError::PolicyUnavailable)?.clone();
     Ok((scope, settings, lease))
+}
+
+/// The project's routes, or nothing at all.
+async fn routes(policy: &dyn Policy) -> Result<Arc<Routes>, NetError> {
+    policy
+        .routes()
+        .await
+        .map_err(|_| NetError::PolicyUnavailable)
+}
+
+/// A target name Aegis could not resolve is a plain resolution failure,
+/// unless a rule would send it through an upstream: then the error says that
+/// the upstream is never asked to resolve it (ADR-0044, decision 1).
+async fn unresolved_via(
+    policy: &dyn Policy,
+    destination: &Destination,
+    answer: Result<Vec<IpAddr>, NetError>,
+) -> Result<Vec<IpAddr>, NetError> {
+    match answer {
+        Err(NetError::Resolve) => {
+            let picked = routes(policy)
+                .await?
+                .pick(destination.host(), destination.port());
+            Err(match picked {
+                Some(route) => NetError::Upstream {
+                    name: route.name().to_owned(),
+                    failure: UpstreamFailure::TargetNotResolved,
+                },
+                None => NetError::Resolve,
+            })
+        }
+        other => other,
+    }
 }
 
 /// The single `Location` of a redirect. Two different values are refused, since

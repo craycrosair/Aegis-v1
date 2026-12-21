@@ -8,16 +8,20 @@ import {
   scanCancel,
   scanClear,
   scanFindings,
+  scanIssueDismiss,
   scanOccurrences,
   scanPassive,
   scanPause,
+  scanProgress,
   scanReportSave,
 } from "../api";
+import type { ActiveScanProgress } from "../bindings/ActiveScanProgress";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
+import type { ScanTier } from "../bindings/ScanTier";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -25,7 +29,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
-import { visibleText } from "./text";
+import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
 const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
@@ -40,6 +44,7 @@ const POINT_WORDS: Record<NonNullable<ScanIssue["point"]>["kind"], string> = {
   cookie: "cookie",
   json: "JSON value",
   path_segment: "path segment",
+  xml: "XML value",
 };
 
 /** The origin of an issue as a URL prefix, or just the host when it is not known. */
@@ -60,6 +65,17 @@ export function seenText(f: ScanIssue): string {
   const total = f.occurrences + f.occurrences_dropped;
   const times = total === 1 ? "once" : `${total} times`;
   return f.occurrences_dropped > 0 ? `${times} (${f.occurrences} kept)` : times;
+}
+
+/**
+ * What became of an issue after it was found, or null while it is open:
+ * dismissed by the tester, or not found when an active scan re-tested its
+ * place. Never "fixed": a clean re-test shows only what that scan saw.
+ */
+export function issueState(f: ScanIssue): string | null {
+  if (f.dismissed_at !== null) return "Dismissed";
+  if (f.retest_clean_at !== null) return "Not found in last scan";
+  return null;
 }
 
 /** Every sighting of the open issue; picking one shows its exchange. */
@@ -98,6 +114,9 @@ function Occurrences(props: {
       </div>
     );
   }
+  if (current.rows.length === 0) {
+    return <p className="muted">No sighting of this issue is kept.</p>;
+  }
   return (
     <ul className="scanner-occurrences" aria-label={`Occurrences of ${issue.title}`}>
       {current.rows.map((o) => (
@@ -126,6 +145,7 @@ function Occurrences(props: {
 export const DEFAULT_POINTS: ScanInsertionPoints = {
   params: true,
   json: true,
+  xml: true,
   cookies: false,
   headers: false,
   path_segments: false,
@@ -134,9 +154,25 @@ export const DEFAULT_POINTS: ScanInsertionPoints = {
 const POINT_CHOICES: Array<{ key: keyof ScanInsertionPoints; label: string }> = [
   { key: "params", label: "Parameters" },
   { key: "json", label: "JSON values" },
+  { key: "xml", label: "XML values" },
   { key: "cookies", label: "Cookies" },
   { key: "headers", label: "Headers" },
   { key: "path_segments", label: "Path segments" },
+];
+
+/** How many payloads each place gets, with what each tier sends. */
+const TIER_CHOICES: Array<{ value: ScanTier; label: string; hint: string }> = [
+  {
+    value: "light",
+    label: "Light",
+    hint: "Reflection, database errors, redirects and header injection only: the fewest requests.",
+  },
+  { value: "normal", label: "Normal", hint: "Every check, one payload each." },
+  {
+    value: "thorough",
+    label: "Thorough",
+    hint: "Every check, plus more database-error payloads and a Windows traversal path.",
+  },
 ];
 
 /** A request sent here from history, waiting for the user to pick a scan. */
@@ -160,6 +196,20 @@ export function activeSummary(r: ActiveScanReport): string {
   }
   if (r.exchanges === 0) line = "Active scan found no recorded request to probe.";
   return line;
+}
+
+/** How often the window asks a running active scan how far it has got. */
+export const PROGRESS_MS = 500;
+
+/** One line of a running scan's counts, all as the engine counted them. */
+export function progressLine(p: ActiveScanProgress): string {
+  const parts = [`${p.answered} answered`];
+  if (p.refused > 0) parts.push(`${p.refused} refused by scope`);
+  if (p.failed > 0) parts.push(`${p.failed} failed`);
+  const where = p.request === 0 ? `${p.requests} requests to probe` : `Request ${p.request} of ${p.requests}`;
+  const sent = p.sent === 1 ? "1 probe sent" : `${p.sent} probes sent`;
+  const hits = p.hits === 1 ? "1 finding so far" : `${p.hits} findings so far`;
+  return `${where} · ${sent}: ${parts.join(", ")} · ${hits}`;
 }
 
 /** The exchange a finding was found in, shown beside the finding. */
@@ -223,11 +273,18 @@ export function ScannerView(props: {
   const [paused, setPaused] = useState(false);
   const [points, setPoints] = useState<ScanInsertionPoints>(DEFAULT_POINTS);
   const noPoints = !Object.values(points).some(Boolean);
+  const [tier, setTier] = useState<ScanTier>("normal");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The kind of scan that last finished, so an empty list says what it means.
+  const [lastScan, setLastScan] = useState<"passive" | "active" | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [progress, setProgress] = useState<ActiveScanProgress | null>(null);
   const [report, setReport] = useState<ActiveScanReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [burpDismissed, setBurpDismissed] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
 
@@ -236,8 +293,9 @@ export function ScannerView(props: {
       (f) => {
         setFindings(f);
         setLoaded(true);
+        setLoadError(null);
       },
-      (e) => setError(formatError(e)),
+      (e: unknown) => setLoadError(formatError(e)),
     );
   }, [props.projectId]);
 
@@ -250,6 +308,9 @@ export function ScannerView(props: {
       setReport(null);
       try {
         setFindings(await scanPassive(props.projectId, ids));
+        setLoaded(true);
+        setLoadError(null);
+        setLastScan("passive");
       } catch (e) {
         setError(formatError(e));
       } finally {
@@ -266,22 +327,54 @@ export function ScannerView(props: {
       setError(null);
       setReport(null);
       try {
-        const r = await scanActive(props.projectId, ids, points);
+        const r = await scanActive(props.projectId, ids, points, tier);
         setFindings(r.findings);
         setReport(r);
+        setLoaded(true);
+        setLoadError(null);
+        setLastScan("active");
       } catch (e) {
         setError(formatError(e));
       } finally {
         setBusy(false);
         setActive(false);
         setPaused(false);
+        setStopping(false);
+        setProgress(null);
       }
     },
-    [props.projectId, points],
+    [props.projectId, points, tier],
   );
 
+  // While an active scan runs, ask the engine how far it has got. Asking at
+  // a fixed pace means a fast scan never floods the window.
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const ask = () => {
+      scanProgress(props.projectId).then(
+        (p) => {
+          if (!cancelled && p !== null) setProgress(p);
+        },
+        () => {
+          // A missed read leaves the last counts in place; the summary at
+          // the end is the record.
+        },
+      );
+    };
+    const timer = window.setInterval(ask, PROGRESS_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active, props.projectId]);
+
   const stopActive = useCallback(() => {
-    scanCancel(props.projectId).catch((e) => setError(formatError(e)));
+    setStopping(true);
+    scanCancel(props.projectId).catch((e: unknown) => {
+      setStopping(false);
+      setError(formatError(e));
+    });
   }, [props.projectId]);
 
   const togglePause = useCallback(() => {
@@ -301,7 +394,12 @@ export function ScannerView(props: {
       setSaved(null);
       try {
         const name = props.projectName ?? "project";
-        const path = await scanReportSave(props.projectId, name, format);
+        const path = await scanReportSave(
+          props.projectId,
+          name,
+          format,
+          format === "burp-issues" && burpDismissed,
+        );
         if (path !== null) setSaved(`Saved the report to ${path}`);
       } catch (e) {
         setError(formatError(e));
@@ -309,7 +407,7 @@ export function ScannerView(props: {
         setBusy(false);
       }
     },
-    [props.projectId, props.projectName],
+    [props.projectId, props.projectName, burpDismissed],
   );
 
   const clear = useCallback(async () => {
@@ -326,19 +424,43 @@ export function ScannerView(props: {
     }
   }, [props.projectId]);
 
+  // Dismissed issues are counted apart, so the severity counts are what is open.
   const counts = SEVERITY_ORDER.map(
-    (s) => [s, findings.filter((f) => f.severity === s).length] as const,
+    (s) => [s, findings.filter((f) => f.severity === s && f.dismissed_at === null).length] as const,
   );
+  const dismissedCount = findings.filter((f) => f.dismissed_at !== null).length;
   const open = findings.find((f) => f.id === selected) ?? null;
   const shownExchange =
     open === null ? null : chosen !== null && chosen.issue === open.id ? chosen.exchange : open.exchange_id;
-  // Highest severity first; the engine's order is kept within a level.
+  // Dismissed issues last, then highest severity first; the engine's order
+  // is kept within a level.
   const sorted = [...findings].sort(
-    (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
+    (a, b) =>
+      Number(a.dismissed_at !== null) - Number(b.dismissed_at !== null) ||
+      SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
   );
+  const setDismissed = (issueId: number, dismissed: boolean) => {
+    scanIssueDismiss(props.projectId, issueId, dismissed).then(load, (e: unknown) =>
+      setError(formatError(e)),
+    );
+  };
   const columns: Column<ScanIssue>[] = [
     { key: "sev", header: "Severity", width: "120px", render: (f) => <SeverityChip severity={f.severity} /> },
-    { key: "issue", header: "Issue", clip: true, render: (f) => f.title },
+    {
+      key: "issue",
+      header: "Issue",
+      clip: true,
+      render: (f) => {
+        const state = issueState(f);
+        return state === null ? (
+          f.title
+        ) : (
+          <>
+            {f.title} <span className="muted">· {state}</span>
+          </>
+        );
+      },
+    },
     { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => issueOrigin(f) },
     { key: "path", header: "Where", width: "22%", mono: true, clip: true, render: (f) => visibleText(issuePlace(f)) },
     { key: "seen", header: "Seen", width: "90px", render: (f) => seenText(f) },
@@ -407,19 +529,51 @@ export function ScannerView(props: {
         {noPoints && <span className="field-error">Choose at least one place for payloads.</span>}
       </fieldset>
 
+      <label className="scanner-tier">
+        <span>Active scan depth</span>
+        <select
+          className="select-input"
+          value={tier}
+          disabled={busy}
+          aria-describedby="scanner-tier-hint"
+          onChange={(e) => setTier(e.target.value as ScanTier)}
+        >
+          {TIER_CHOICES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <span id="scanner-tier-hint" className="field-hint">
+          {TIER_CHOICES.find((t) => t.value === tier)?.hint}
+        </span>
+      </label>
+
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={() => void runScan()} disabled={busy}>
           {busy && !active ? "Scanning…" : "Scan history"}
         </button>
         <button type="button" className="btn" onClick={() => void runActive()} disabled={busy || noPoints}>
-          {active ? (paused ? "Active scan paused" : "Active scanning…") : "Active scan GET history"}
+          {active
+            ? stopping
+              ? "Stopping…"
+              : paused
+                ? "Active scan paused"
+                : "Active scanning…"
+            : "Active scan GET history"}
         </button>
         {active && (
           <>
-            <button type="button" className="btn" onClick={togglePause} aria-pressed={paused}>
+            <button
+              type="button"
+              className="btn"
+              onClick={togglePause}
+              aria-pressed={paused}
+              disabled={stopping}
+            >
               {paused ? "Resume" : "Pause"}
             </button>
-            <button type="button" className="btn btn-danger" onClick={stopActive}>
+            <button type="button" className="btn btn-danger" onClick={stopActive} disabled={stopping}>
               Stop
             </button>
           </>
@@ -444,6 +598,20 @@ export function ScannerView(props: {
             >
               Export Burp issues
             </button>
+            {dismissedCount > 0 && (
+              <label
+                className="checkbox-label"
+                title="Burp's format cannot mark an issue as dismissed. The HTML and XML reports always list dismissed issues, marked as dismissed."
+              >
+                <input
+                  type="checkbox"
+                  checked={burpDismissed}
+                  disabled={busy}
+                  onChange={(e) => setBurpDismissed(e.target.checked)}
+                />
+                Include dismissed issues
+              </label>
+            )}
             {confirmClear ? (
               <span className="scanner-confirm" role="group" aria-label="Confirm clearing findings">
                 <span>
@@ -475,12 +643,37 @@ export function ScannerView(props: {
               {SEVERITY_LABEL[sev]} {n}
             </span>
           ))}
+          {dismissedCount > 0 && <span className="scanner-pill">Dismissed {dismissedCount}</span>}
         </span>
       </div>
+
+      {active && (
+        <div className="scanner-progress" role="status">
+          <p className="muted">
+            {stopping
+              ? "Stopping: nothing new is sent; the request in flight finishes first."
+              : paused
+                ? "Paused: nothing is sent until you resume or stop."
+                : "Active scan running. Its findings and a summary appear when it finishes."}
+          </p>
+          {progress !== null && (
+            <>
+              <p>{progressLine(progress)}</p>
+              {progress.target !== "" && <p className="mono wrap muted">{visibleText(progress.target)}</p>}
+            </>
+          )}
+        </div>
+      )}
 
       {error !== null && (
         <div className="notice notice-error ws-alert" role="status">
           {error}
+        </div>
+      )}
+
+      {loadError !== null && loaded && (
+        <div className="notice notice-error ws-alert" role="status">
+          The findings could not be refreshed; the list shows what was last read. {loadError}
         </div>
       )}
 
@@ -509,10 +702,43 @@ export function ScannerView(props: {
       )}
 
       {findings.length === 0 ? (
-        <EmptyState icon="list" aelo={loaded ? "focused" : undefined} title={loaded ? "No findings yet." : "Loading…"} level={2}>
-          Capture traffic in Proxy, then scan history. You can also send a single request here with
-          Send to Scanner.
-        </EmptyState>
+        loadError !== null && !loaded ? (
+          <EmptyState
+            icon="list"
+            title="The findings could not be loaded."
+            level={2}
+            actions={
+              <button type="button" className="btn" onClick={load}>
+                Try again
+              </button>
+            }
+          >
+            {loadError}
+          </EmptyState>
+        ) : !loaded ? (
+          <EmptyState icon="list" title="Loading…" level={2}>
+            Reading this project's findings.
+          </EmptyState>
+        ) : busy ? (
+          <EmptyState icon="list" aelo="focused" title="Scanning…" level={2}>
+            Findings appear here when the scan finishes.
+          </EmptyState>
+        ) : lastScan === "passive" ? (
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
+            The passive checks found no issue in the traffic they read. Capture more traffic in
+            Proxy to give them more to read.
+          </EmptyState>
+        ) : lastScan === "active" ? (
+          <EmptyState icon="list" aelo="focused" title="That scan found nothing." level={2}>
+            No probe showed an issue. The summary above says how many requests were answered,
+            refused or failed.
+          </EmptyState>
+        ) : (
+          <EmptyState icon="list" aelo="focused" title="No findings yet." level={2}>
+            Capture traffic in Proxy, then scan history. You can also send a single request here
+            with Send to Scanner.
+          </EmptyState>
+        )
       ) : (
         <div className="scanner-body">
           <div className="scanner-list">
@@ -533,6 +759,29 @@ export function ScannerView(props: {
                 <SeverityChip severity={open.severity} /> {CONFIDENCE_WORDS[open.confidence]}{" "}
                 confidence · seen {seenText(open)}
               </p>
+              <div className="scanner-issue-state" role="group" aria-label="What became of this issue">
+                {open.dismissed_at !== null ? (
+                  <span>Dismissed {formatTime(open.dismissed_at).slice(0, 16)}.</span>
+                ) : open.retest_clean_at !== null ? (
+                  <span>
+                    Not found in last scan ({formatTime(open.retest_clean_at).slice(0, 16)}): an active
+                    scan sent this check to this place again, every probe was answered, and none
+                    showed it. That scan's view only; the issue and its sightings are kept.
+                  </span>
+                ) : (
+                  <span>Open.</span>
+                )}{" "}
+                {open.dismissed_at === null && (
+                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, true)}>
+                    Dismiss
+                  </button>
+                )}
+                {(open.dismissed_at !== null || open.retest_clean_at !== null) && (
+                  <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, false)}>
+                    Reopen
+                  </button>
+                )}
+              </div>
               <dl>
                 <dt>Where</dt>
                 <dd className="mono wrap">

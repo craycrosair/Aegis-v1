@@ -10,30 +10,32 @@ use std::path::Path;
 
 use aegis_model::{
     AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict,
-    ActiveScanReport, AegisError, AiAction, AiActionKind, AiActionState, AiAuthor, AiFilledSecret,
-    AiModel, AiModelInput, AiProviderKind, AiSettings, AppInfo, BodyView, BridgeState,
-    BridgeStatus, BrowserKind, BrowserStatus, CaProtection, CaState, CaStatus, ChatContext,
-    ChatEntry, ChatRole, ChatView, CrawlReport, EnvVariable, EnvironmentView, Environments,
-    ErrorCode, ExchangeAnnotation, ExchangeView, ExtractedVar, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, Highlight, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
-    HistorySource, HostKind, HostedAgent, ImportPreview, ImportedRequest, IntruderAttack,
-    IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource, MacroExtractor,
-    MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget, MatchTestResult, MessageView,
-    OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
+    ActiveScanProgress, ActiveScanReport, AegisError, AiAction, AiActionKind, AiActionState,
+    AiAuthor, AiFilledSecret, AiModel, AiModelInput, AiProviderKind, AiSettings, AppInfo, BodyView,
+    BridgeState, BridgeStatus, BrowserKind, BrowserStatus, CaProtection, CaState, CaStatus,
+    ChatContext, ChatEntry, ChatRole, ChatView, CrawlReport, EnvVariable, EnvironmentView,
+    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, ExtractedVar, HeldDecision,
+    HeldDetail, HeldDirection, HeldItem, Highlight, HistoryImportReport, HistoryPage, HistoryQuery,
+    HistoryRow, HistorySource, HostKind, HostedAgent, ImportPreview, ImportedRequest,
+    IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource,
+    MacroExtractor, MacroRunReport, MacroStepOutcome, MatchRule, MatchTarget, MatchTestResult,
+    MessageView, OobInteractionView, OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput,
     OobSettingsView, OrganizerItem, OrganizerState, PayloadRule, PayloadSet, PayloadSource,
     Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResponse,
     RepeaterResult, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence, ScanError,
-    ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity, Scheme,
-    ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
-    SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry,
-    TagCount, TokenAnalysis, TokenSource, WsMessageKind, WsMessagePage, WsMessageView,
+    ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity,
+    ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
+    SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap,
+    SiteMapEntry, TagCount, TokenAnalysis, TokenSource, UpstreamCredentialChange,
+    UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput,
+    UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage, WsMessageView,
     WsReplayMessage, WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 115], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 125], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -56,6 +58,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 115], ts_rs::ExportErr
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
         ("ScanPoint.ts", ScanPoint::export_to_string(&cfg)?),
+        ("ScanTier.ts", ScanTier::export_to_string(&cfg)?),
         (
             "ScanInsertionPoints.ts",
             ScanInsertionPoints::export_to_string(&cfg)?,
@@ -63,6 +66,10 @@ fn generate_bindings() -> Result<[(&'static str, String); 115], ts_rs::ExportErr
         ("ScanPointKind.ts", ScanPointKind::export_to_string(&cfg)?),
         ("ScanOccurrence.ts", ScanOccurrence::export_to_string(&cfg)?),
         ("CrawlReport.ts", CrawlReport::export_to_string(&cfg)?),
+        (
+            "ActiveScanProgress.ts",
+            ActiveScanProgress::export_to_string(&cfg)?,
+        ),
         (
             "ActiveScanReport.ts",
             ActiveScanReport::export_to_string(&cfg)?,
@@ -214,6 +221,32 @@ fn generate_bindings() -> Result<[(&'static str, String); 115], ts_rs::ExportErr
             OobInteractionView::export_to_string(&cfg)?,
         ),
         ("OobPollReport.ts", OobPollReport::export_to_string(&cfg)?),
+        ("UpstreamKind.ts", UpstreamKind::export_to_string(&cfg)?),
+        (
+            "UpstreamProxyInput.ts",
+            UpstreamProxyInput::export_to_string(&cfg)?,
+        ),
+        ("UpstreamProxy.ts", UpstreamProxy::export_to_string(&cfg)?),
+        (
+            "UpstreamCredentials.ts",
+            UpstreamCredentials::export_to_string(&cfg)?,
+        ),
+        (
+            "UpstreamHostMatch.ts",
+            UpstreamHostMatch::export_to_string(&cfg)?,
+        ),
+        (
+            "UpstreamRuleInput.ts",
+            UpstreamRuleInput::export_to_string(&cfg)?,
+        ),
+        (
+            "UpstreamSettings.ts",
+            UpstreamSettings::export_to_string(&cfg)?,
+        ),
+        (
+            "UpstreamCredentialChange.ts",
+            UpstreamCredentialChange::export_to_string(&cfg)?,
+        ),
     ])
 }
 

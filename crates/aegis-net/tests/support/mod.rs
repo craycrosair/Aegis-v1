@@ -488,3 +488,174 @@ pub fn ipv6_loopback_available() -> bool {
     }
     available
 }
+
+// Upstream proxies for ADR-0044 tests: they relay to whatever address they
+// are asked for, on loopback only.
+
+/// What a fixture proxy saw.
+#[derive(Default)]
+pub struct ProxySeen {
+    pub connections: AtomicUsize,
+    /// CONNECT request heads, or SOCKS5 targets as text.
+    pub requests: Mutex<Vec<String>>,
+}
+
+/// An HTTP CONNECT proxy on loopback that relays to whatever address it is
+/// asked for. `basic`, when set, is the Basic credential it requires.
+pub async fn http_proxy(
+    tls: Option<TlsAcceptor>,
+    basic: Option<&'static str>,
+) -> (SocketAddr, Arc<ProxySeen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let seen = Arc::new(ProxySeen::default());
+    let shared = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            shared.connections.fetch_add(1, Ordering::SeqCst);
+            let (seen, tls) = (shared.clone(), tls.clone());
+            tokio::spawn(async move {
+                match tls {
+                    None => relay_connect(tcp, &seen, basic).await,
+                    Some(acceptor) => {
+                        if let Ok(stream) = acceptor.accept(tcp).await {
+                            relay_connect(stream, &seen, basic).await;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (address, seen)
+}
+
+async fn relay_connect<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut client: S,
+    seen: &ProxySeen,
+    basic: Option<&str>,
+) {
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if client.read(&mut byte).await.unwrap_or(0) == 0 {
+            return;
+        }
+        head.push(byte[0]);
+    }
+    let text = String::from_utf8(head).unwrap();
+    seen.requests.lock().unwrap().push(text.clone());
+    if let Some(expected) = basic {
+        let header = format!("Proxy-Authorization: Basic {expected}\r\n");
+        if !text.contains(&header) {
+            let _ = client
+                .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                .await;
+            return;
+        }
+    }
+    let target: SocketAddr = text
+        .strip_prefix("CONNECT ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|t| t.parse().ok())
+        .expect("CONNECT names an address");
+    let Ok(mut upstream) = tokio::net::TcpStream::connect(target).await else {
+        let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+        return;
+    };
+    client
+        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        .await
+        .unwrap();
+    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+}
+
+/// A SOCKS5 proxy on loopback; `auth` requires that user name and password.
+pub async fn socks5_proxy(
+    auth: Option<(&'static str, &'static str)>,
+) -> (SocketAddr, Arc<ProxySeen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let seen = Arc::new(ProxySeen::default());
+    let shared = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut client, _)) = listener.accept().await else {
+                return;
+            };
+            shared.connections.fetch_add(1, Ordering::SeqCst);
+            let seen = shared.clone();
+            tokio::spawn(async move {
+                let mut head = [0_u8; 2];
+                client.read_exact(&mut head).await.unwrap();
+                let mut methods = vec![0_u8; usize::from(head[1])];
+                client.read_exact(&mut methods).await.unwrap();
+                if let Some((user, password)) = auth {
+                    if !methods.contains(&2) {
+                        client.write_all(&[5, 0xFF]).await.unwrap();
+                        return;
+                    }
+                    client.write_all(&[5, 2]).await.unwrap();
+                    let mut ver_len = [0_u8; 2];
+                    client.read_exact(&mut ver_len).await.unwrap();
+                    let mut u = vec![0_u8; usize::from(ver_len[1])];
+                    client.read_exact(&mut u).await.unwrap();
+                    let mut plen = [0_u8; 1];
+                    client.read_exact(&mut plen).await.unwrap();
+                    let mut p = vec![0_u8; usize::from(plen[0])];
+                    client.read_exact(&mut p).await.unwrap();
+                    let good = u == user.as_bytes() && p == password.as_bytes();
+                    client.write_all(&[1, u8::from(!good)]).await.unwrap();
+                    if !good {
+                        return;
+                    }
+                } else {
+                    client.write_all(&[5, 0]).await.unwrap();
+                }
+                let mut request = [0_u8; 4];
+                client.read_exact(&mut request).await.unwrap();
+                assert_eq!(
+                    request[3], 1,
+                    "Aegis asks for an IPv4 address, never a name"
+                );
+                let mut addr = [0_u8; 6];
+                client.read_exact(&mut addr).await.unwrap();
+                let target = SocketAddr::from((
+                    [addr[0], addr[1], addr[2], addr[3]],
+                    u16::from_be_bytes([addr[4], addr[5]]),
+                ));
+                seen.requests.lock().unwrap().push(target.to_string());
+                let Ok(mut upstream) = tokio::net::TcpStream::connect(target).await else {
+                    client
+                        .write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0])
+                        .await
+                        .unwrap();
+                    return;
+                };
+                client
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+    (address, seen)
+}
+
+pub fn tls_acceptor(certificate: &Certificate) -> TlsAcceptor {
+    let config = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![certificate.der.clone().into()],
+        PrivateKeyDer::try_from(certificate.key.clone()).unwrap(),
+    )
+    .unwrap();
+    TlsAcceptor::from(Arc::new(config))
+}

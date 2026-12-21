@@ -27,7 +27,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
-import { holdFlag, serverMs } from "./timing";
+import { holdFlag, serverMs, upstreamFlag } from "./timing";
 import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
@@ -197,7 +197,7 @@ const COLUMNS: Column<HistoryRow>[] = [
   {
     key: "method",
     header: "Method",
-    width: "72px",
+    width: "84px",
     mono: true,
     essential: true,
     render: (r) => r.method,
@@ -271,7 +271,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     clip: true,
     priority: 7,
     render: (r) =>
-      [r.edited ? "edited" : "", holdFlag(r), r.in_scope ? "" : "out of scope"]
+      [r.edited ? "edited" : "", holdFlag(r), upstreamFlag(r), r.in_scope ? "" : "out of scope"]
         .filter(Boolean)
         .join(", "),
   },
@@ -1146,7 +1146,9 @@ export function HistoryView(props: {
                     >
                       {filtered
                         ? "No exchange matches these filters."
-                        : "Exchanges appear here as the proxy and Repeater send them."}
+                        : logger
+                          ? "Every request Aegis sends or records appears here: the proxy, Repeater, Intruder, Scanner, Sequencer, Crawl, Aelo and imports, each with the tool that made it."
+                          : "In-scope traffic appears here as it passes through the proxy."}
                     </EmptyState>
                   )
                 }

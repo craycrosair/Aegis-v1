@@ -39,6 +39,8 @@ pub(crate) struct Upstream {
     reader: HeadReader<ReadHalf<Box<dyn Stream>>>,
     writer: WriteHalf<Box<dyn Stream>>,
     connected: SocketAddr,
+    /// The upstream proxy the connection goes through (ADR-0044).
+    via: Option<String>,
     /// Has carried an exchange already; the server may have closed it.
     reused: bool,
 }
@@ -46,6 +48,7 @@ pub(crate) struct Upstream {
 impl Upstream {
     pub(crate) fn new(opened: Opened) -> Self {
         let connected = opened.connected;
+        let via = opened.upstream;
         let (reader, writer) = tokio::io::split(opened.stream);
         // The slot and lease travel with the stream inside `Opened`; keeping
         // the stream keeps them. The lease guards every poll already.
@@ -53,6 +56,7 @@ impl Upstream {
             reader: HeadReader::new(reader),
             writer,
             connected,
+            via,
             reused: false,
         }
     }
@@ -430,6 +434,7 @@ impl Exchange<'_> {
 
         let mut response = RecordedResponse {
             remote_ip,
+            upstream: up.via.clone(),
             http_version: Some(response_head.version.as_str().to_owned()),
             status: Some(response_head.status),
             mime: mime_of(header_value(&response_head.headers, "content-type")),

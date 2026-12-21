@@ -162,6 +162,9 @@ pub struct HistoryRow {
     pub host: String,
     pub port: u16,
     pub remote_ip: Option<String>,
+    /// The upstream proxy that carried it, by name; absent for a direct
+    /// connection (ADR-0044).
+    pub upstream: Option<String>,
     pub http_version: String,
     pub method: String,
     pub path: String,
@@ -776,6 +779,8 @@ pub enum ScanPointKind {
     Json,
     /// A segment of the URL path, by position.
     PathSegment,
+    /// Element text or an attribute value inside an XML body, by path.
+    Xml,
 }
 
 /// The input or response part an issue is tied to, such as parameter `q` or
@@ -794,10 +799,12 @@ pub struct ScanPoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct ScanInsertionPoints {
-    /// Query-string and form-body parameter values.
+    /// Query-string, form-body and multipart form-field values.
     pub params: bool,
-    /// String values inside a JSON request body.
+    /// String and number values inside a JSON request body.
     pub json: bool,
+    /// Element text and attribute values inside an XML request body.
+    pub xml: bool,
     /// Cookie values in the `Cookie` header.
     pub cookies: bool,
     /// Request header values, other than `Host`, `Cookie` and the headers
@@ -808,18 +815,34 @@ pub struct ScanInsertionPoints {
 }
 
 impl Default for ScanInsertionPoints {
-    /// Parameters and JSON values, as before 0.12.0 offered: the inputs an
+    /// Parameters and values in JSON and XML bodies: the inputs an
     /// application most often reads. Headers, cookies and path segments are
     /// chosen per scan.
     fn default() -> Self {
         Self {
             params: true,
             json: true,
+            xml: true,
             cookies: false,
             headers: false,
             path_segments: false,
         }
     }
+}
+
+/// How much an active scan sends at each insertion point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanTier {
+    /// Only the checks read from how the value comes back (reflection,
+    /// database errors, redirects, header injection): the fewest requests.
+    Light,
+    /// Every check, one payload each.
+    #[default]
+    Normal,
+    /// Every check, with further payloads for the same weaknesses (quote and
+    /// backslash variants for database errors, a Windows path for traversal).
+    Thorough,
 }
 
 /// One logical issue: one root cause at one place, however many times the
@@ -869,6 +892,15 @@ pub struct ScanIssue {
     /// When the issue was last seen.
     #[ts(type = "number")]
     pub last_seen_at: i64,
+    /// When an active scan last re-tested this exact place with this check,
+    /// had every probe answered, and found nothing: "Not found in last scan".
+    /// Never set by a passive scan or an out-of-band check; cleared when the
+    /// issue is seen again or reopened.
+    #[ts(type = "number | null")]
+    pub retest_clean_at: Option<i64>,
+    /// When the operator dismissed the issue; cleared when they reopen it.
+    #[ts(type = "number | null")]
+    pub dismissed_at: Option<i64>,
 }
 
 /// One sighting of an issue: the exchange it was seen in, the exact request
@@ -1108,6 +1140,32 @@ pub struct ActiveScanReport {
     /// Collaborator payload hosts planted; callbacks to them become findings
     /// when Collaborator polls.
     pub oob_planted: u32,
+}
+
+/// How far a running active scan has got, counted by the engine as it goes.
+/// No estimate: only what has happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ActiveScanProgress {
+    /// Recorded requests this scan probes.
+    pub requests: u32,
+    /// The request being probed now, counted from 1; 0 before the first.
+    pub request: u32,
+    /// That request's method and URL as recorded. Target text: show it as text.
+    pub target: String,
+    /// Probes handed to the scope gate so far.
+    pub sent: u32,
+    /// Probes the target answered.
+    pub answered: u32,
+    /// Probes the scope refused, with every probe of a request it refused
+    /// before any was sent.
+    pub refused: u32,
+    /// Probes sent that failed (connection, TLS, timeout, invalid).
+    pub failed: u32,
+    /// Findings this scan has raised so far, before they are stored.
+    pub hits: u32,
+    /// The scan is paused and sends nothing until resumed.
+    pub paused: bool,
 }
 
 /// One reason probes failed, and how many failed for it.
