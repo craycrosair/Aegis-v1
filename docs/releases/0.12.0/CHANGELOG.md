@@ -48,8 +48,11 @@ says so.
 - Insertion points (first part of C2): an active scan chooses where payloads go among query and
   body parameters, JSON values by path, cookies, headers and path segments; each payload is
   encoded for its place; `Host` and framing headers are never touched; the scope is read again for
-  each request. XML, multipart, JSON numbers and scan tiers are left. (`fd922e7`, Scanner and
-  Collaborator)
+  each request. (`fd922e7`, Scanner and Collaborator)
+- Rest of C2: multipart form fields, XML element text and attribute values and JSON numbers are
+  insertion points too (XML on by default with parameters and JSON); an XML body with a document
+  type or that does not nest is left alone. Active scans take a depth: light, normal or thorough.
+  (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -70,6 +73,9 @@ says so.
   `~/.local/state/aegis/logs/`; TLS failures read as sentences. Fixes F-11. (`53adf1a`,
   `bf4ea64`)
 - A race in WebSocket replay's close is fixed. (`759c5c6`)
+- Aegis's own connections set TCP_NODELAY: a new intercepted HTTPS connection on loopback went
+  from a median 43.9 ms to 2.95 ms. Latency through the proxy (p50, p95, p99) is in
+  `PERFORMANCE.md`. (`c152231`)
 - A taken proxy port is named in a plain sentence and another port can be chosen; the Dashboard
   counts what History lists. Tests now cover the port-in-use error, the Site map from real
   captures, History against Logger counts, session handling, WebSocket intercept and HAR and
@@ -78,6 +84,10 @@ says so.
 - On VMware and VirtualBox, Aegis restarts itself once with WebKitGTK's DMA-BUF renderer off,
   for the dead region after a resize (F-04, cause not confirmed; needs the owner's Kali VM).
   It runs only its own binary, after the command line is read. (`76085af`, `224cfc7`, Design)
+
+- The Scanner and Collaborator views say plainly when there is nothing yet, when something
+  failed and when a scan or poll is still running. Tests now pin an issue's identity across
+  rescans. (`13be750`, `84cea91`)
 
 ### Collaborator
 
@@ -113,3 +123,13 @@ says so.
 - Manual pages for `aegis-desktop`, `aegis-mcp` and `aegis-oob`, and a package description
   wrapped to Debian's line length, which clears the two lintian warnings 0.11.0 had.
   (Integrator)
+
+### Developer notes
+
+- ADR-0044 (upstream proxy, work package B4) is proposed, not built; it reserves migration
+  `project_0017`. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
+  (`a0a2e31`, `18a0985`)
+
+- Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.
+  Accepted because schema 14 has never shipped: 0.11.0 is on schema 13. A development project
+  database created at schema 14 before `e617959` cannot store an XML point; recreate it.

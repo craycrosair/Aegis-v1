@@ -362,3 +362,82 @@ fn down_migration_to_13_loses_no_finding() {
     let issues = db.scan_findings().unwrap();
     assert_eq!(issues.len(), 2);
 }
+
+/// One name in different kinds of input, or a path that differs in case,
+/// percent-encoding or a trailing slash, is a different place: never merged.
+/// A query string, a fragment and the absolute form of the same target are
+/// the same place: always merged.
+#[test]
+fn changed_places_never_merge_and_equal_places_always_do() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let at = |path: &str, kind: ScanPointKind, name: &str| {
+        let mut f = reflected(path, ex, name);
+        f.point = Some(ScanPoint {
+            kind,
+            name: name.into(),
+        });
+        f
+    };
+    let distinct = [
+        at("/s?q=1", ScanPointKind::Param, "q"),
+        at("/s", ScanPointKind::Json, "q"),
+        at("/s", ScanPointKind::Json, "$.q"),
+        at("/s", ScanPointKind::Xml, "/q"),
+        at("/s", ScanPointKind::Cookie, "q"),
+        at("/s", ScanPointKind::Header, "q"),
+        at("/s", ScanPointKind::PathSegment, "1"),
+        at("/S?q=1", ScanPointKind::Param, "q"),
+        at("/s/?q=1", ScanPointKind::Param, "q"),
+        at("/%73?q=1", ScanPointKind::Param, "q"),
+    ];
+    db.scan_upsert(&distinct).unwrap();
+    let issues = db.scan_findings().unwrap();
+    assert_eq!(issues.len(), distinct.len(), "{issues:#?}");
+
+    let same = [
+        at("/s?q=2&z=9", ScanPointKind::Param, "q"),
+        at("/s#frag", ScanPointKind::Param, "q"),
+        at("http://127.0.0.1:8080/s?q=3", ScanPointKind::Param, "q"),
+    ];
+    db.scan_upsert(&same).unwrap();
+    let after = db.scan_findings().unwrap();
+    assert_eq!(after.len(), distinct.len(), "{after:#?}");
+    let ids = |v: &[aegis_model::ScanIssue]| {
+        let mut ids: Vec<i64> = v.iter().map(|i| i.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(&after), ids(&issues), "no issue changed its id");
+    let param = after
+        .iter()
+        .find(|i| i.path == "/s" && i.point.as_ref().unwrap().kind == ScanPointKind::Param)
+        .unwrap();
+    assert_eq!(param.occurrences, 4, "each target is its own sighting");
+}
+
+/// The id an issue was given survives deleting every exchange behind it,
+/// clearing nothing else, and a later scan of the same place.
+#[test]
+fn an_issue_keeps_its_id_when_its_exchanges_go_and_it_is_seen_again() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    db.scan_upsert(&[reflected("/s?q=1", ex, "q")]).unwrap();
+    let id = db.scan_findings().unwrap()[0].id;
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute("PRAGMA foreign_keys = ON", []).unwrap();
+    raw.execute("DELETE FROM exchange WHERE id = ?1", [ex])
+        .unwrap();
+    drop(raw);
+    let gone = db.scan_findings().unwrap();
+    assert_eq!(gone[0].id, id);
+    assert_eq!(gone[0].exchange_id, None);
+    let ex2 = fx.exchange("http", "127.0.0.1", 8080, "/s?q=7");
+    db.scan_upsert(&[reflected("/s?q=7", ex2, "q")]).unwrap();
+    let back = db.scan_findings().unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].id, id);
+    assert_eq!(back[0].occurrences, 2);
+}

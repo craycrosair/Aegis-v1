@@ -23,16 +23,17 @@ use aegis_model::{
     OrganizerState, PayloadRule, PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId,
     ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
     RepeaterVersion, RuleAction, ScanConfidence, ScanError, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput,
-    ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionMacroStep,
-    SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
-    WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage, WsReplayView,
+    ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity, ScanTier, Scheme, ScopeRule,
+    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
+    SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry, TagCount,
+    TokenAnalysis, TokenSource, WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage,
+    WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 114], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 115], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -55,6 +56,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 114], ts_rs::ExportErr
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
         ("ScanPoint.ts", ScanPoint::export_to_string(&cfg)?),
+        ("ScanTier.ts", ScanTier::export_to_string(&cfg)?),
         (
             "ScanInsertionPoints.ts",
             ScanInsertionPoints::export_to_string(&cfg)?,

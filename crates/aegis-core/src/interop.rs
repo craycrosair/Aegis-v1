@@ -1079,6 +1079,7 @@ fn point_word(k: aegis_model::ScanPointKind) -> &'static str {
         ScanPointKind::Cookie => "cookie",
         ScanPointKind::Json => "JSON value",
         ScanPointKind::PathSegment => "path segment",
+        ScanPointKind::Xml => "XML value",
     }
 }
 

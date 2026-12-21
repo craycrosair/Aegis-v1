@@ -1,22 +1,28 @@
 # Aegis design system
 
-Status: written by Claude on 15 December 2026 for the work branch. It extends
+Status: written by Claude on 15 December 2026 for the work branch; brand, layout and
+accessibility sections updated for 0.12.0 on 21 December 2026. It extends
 [`docs/ui/DESIGN_SYSTEM.md`](../ui/DESIGN_SYSTEM.md) and replaces nothing in it. The Aelo
 identity, the app icon, the component list there, the interaction contracts and the
 accessibility contracts (WP-UI-7) all still hold. This document adds the second theme,
 density, the new tokens and the shared components built for the shell.
 
 Everything here is in the code and covered by unit tests. Each section names its source file.
-No part of it has been checked in a real browser or Tauri window yet. The user has deferred
+In 0.12.0 the workbench was also run in a real Aegis window (WebKitGTK 2.52.6, software
+rendering, Xvfb with xfwm4) at the six review sizes; see
+[`docs/releases/0.12.0/UI_UX_REVIEW.md`](../releases/0.12.0/UI_UX_REVIEW.md). The user has deferred
 Kali runs until the app is useful to pentesters, so those checks stay open (see
 [`QUALITY_GATE.md`](QUALITY_GATE.md)).
 
 ## Principles kept from the existing system
 
-- One electric blue, the colour of Aelo, used to fill controls. White text sits on it. The
-  lighter violet (Night) or deeper indigo (Day) is used for text and links.
-- Neutral ink or paper surfaces. No gradients on content, no glass, no decorative shadows.
-  The only glow is Aelo's, and it is a token.
+- Graphite surfaces (0.12.0). One interaction colour, cyan, for actions, selection, links and
+  focus. Cyan fills carry dark text in Night and white text in Day.
+- Amber means caution: restricted or risky settings, and anything waiting for the operator's
+  approval (Aelo's pending cards and the count on the Aelo button).
+- Green and red carry meaning only (success, failure, severity), never decoration.
+- No gradients on content, no glass, no glows, no decorative shadows, no shields. Motion only
+  explains a change of state; nothing pulses or loops.
 - The desktop's own fonts. No web font is bundled (D15, CSP `font-src 'self'`).
 - State is carried by an attribute and a shape or fill, never by colour alone.
 - No inline `style` attribute in markup (CSP `style-src 'self'`). Sizes that change at run
@@ -58,7 +64,12 @@ The groups in `docs/ui/DESIGN_SYSTEM.md` stay as they are. These were added to b
 | Severity | `--sev-high`, `--sev-medium`, `--sev-low`, `--sev-info`, each with `-bg` | Hard-coded hex in the Scanner styles. There is no "critical": the engine has four levels. |
 | Diff | `--diff-add-bg`, `--diff-del-bg`, `--diff-add-strong-bg`, `--diff-del-strong-bg` | `rgba()` in Comparer |
 | Highlight | `--hl-red`, `--hl-orange`, `--hl-yellow`, `--hl-green`, `--hl-cyan`, `--hl-blue`, `--hl-pink`, `--hl-gray` | Hex in the History highlights |
-| Aelo light | `--aelo-edge`, `--aelo-halo-sm`, `--aelo-halo-lg` | `rgba()` in the Aelo button, panel edge and start screen |
+| Caution fill text | `--text-on-caution` (0.12.0) | White text on amber, which failed AA in Night |
+| Page width | `--page-width` (0.12.0) | The 1000 px reading width written twice in `styles.css` |
+| Window units | `--vh`, `--vw` (0.12.0) | `vh` and `vw` in stylesheets; written from the measured window (see Layout grammar) |
+
+0.12.0 removed `--kiro-glow`, `--kiro-sheen`, `--kiro-edge`, `--kiro-halo-sm` and
+`--kiro-halo-lg` with the glows they drew.
 
 The 17 reads of undefined `--ws-*` properties and one of `--text-muted` were mapped to
 existing tokens (`--border-strong`, `--bg-selected`, `--text-tertiary`).
@@ -85,23 +96,25 @@ and marks or control outlines 3:1 (WCAG 1.4.3 and 1.4.11).
 
 | Pair | Night | Day |
 |---|---|---|
-| primary text, lowest surface | 13.1 | 14.1 |
-| secondary text, lowest surface | 7.5 | 8.1 |
-| tertiary text, lowest surface | 5.7 | 5.3 |
-| muted status, lowest surface | 4.6 | 4.8 |
-| accent text on surface | 7.0 | 7.4 |
-| on-accent text on accent | 8.4 | 8.4 |
-| caution text on caution fill | 9.3 | 7.5 |
+| primary text, lowest surface | 12.0 | 14.4 |
+| secondary text, lowest surface | 7.2 | 8.2 |
+| tertiary text, lowest surface | 5.5 | 5.4 |
+| muted status, lowest surface | 4.8 | 4.9 |
+| accent text on surface | 9.4 | 6.0 |
+| on-accent text on accent | 8.6 | 5.8 |
+| on-caution text on caution | 9.3 | 5.8 |
+| caution text on caution fill | 8.8 | 7.5 |
 | error text on error fill | 8.4 | 7.1 |
-| error text on surface | 9.1 | 8.1 |
-| success on surface | 11.7 | 6.3 |
-| severity text, lowest of four, on surface | 7.5 | 5.8 |
+| error text on surface | 8.0 | 6.8 |
+| success on surface | 10.3 | 5.9 |
+| severity text, lowest of four, on surface | 7.7 | 6.4 |
 | severity text on its own chip fill, lowest | 6.1 | 5.5 |
-| HTTP syntax on code, lowest | 7.7 | 6.5 |
-| control outline against surface (non-text) | 3.6 | 4.5 |
-| focus ring against app (non-text) | 8.0 | 8.7 |
-| highlight marks against surface (non-text), lowest | 5.8 | 4.1 |
+| HTTP syntax on code, lowest | 7.6 | 6.5 |
+| control outline against surface (non-text) | 3.5 | 4.2 |
+| focus ring against app (non-text) | 11.1 | 6.4 |
+| highlight marks against surface (non-text), lowest | 4.8 | 3.5 |
 
+Recomputed from the 0.12.0 tokens with the same formula as the test.
 The test checks about 130 pairs per theme. This table is a summary of them.
 
 ## Shared components added
@@ -123,10 +136,15 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Focus after a swap | `ui/useFocusNext.ts` | When a keyboard action replaces the control that had focus, the screen names the control that takes it after the next render: Start proxy and Stop proxy, Lock and Unlock, the certificate delete confirmation (Esc backs out to its button), Collaborator's Clear callbacks confirmation, and moved, added or removed match and replace rules. |
 | Tool bar order | `toolbar.ts`, `views/settings/ToolbarSection.tsx` | Settings, Tool bar: each tool has Show and Up and Down. Tools move only within their stage, so the bar still reads from discovery to reporting. Dashboard, Projects and Settings cannot be hidden. A hidden tool stays in Ctrl+K; Ctrl+1 to Ctrl+9 follow the tools shown. A tool added in a later version keeps its default place in a saved order. Stored as `toolOrder` and `hiddenTools` in the preferences key. |
 | Clipboard | `ui/clipboard.ts` | `copyToClipboard(text, label?)` says in a toast whether the copy worked; a label names long text instead of repeating it. Used by Collaborator payloads and the Agents snippets. |
+| Workbench shell | `App.tsx`, `styles.css` | Compact top bar, a collapsible tool rail (labels, or icons only by choice and always below 1280 px), the content area and the status bar. The rail fits every tool without scrolling at 1280x720 and 1024x600. |
+| Split pane | `ui/primitives.tsx` (`SplitPane`) | `role="separator"` with a 10 to 90 percent range. Arrows move 2, Shift+arrows 10, Home and End go to the limits, Enter or a double-click restores the default. Each split is kept per tool and direction in `splits`; a detail pane with nothing selected collapses and its list takes the whole height. Settings, Reset layout clears them. |
+| Table columns | `tools/columnLayout.ts`, `tools/ColumnChooser.tsx`, `tools/VirtualTable.tsx` | Columns carry a priority; when room runs out the least important go first and Path never does. The column chooser (keyboard and mouse) shows, hides, orders and sizes them; header edges drag. Kept per table in `columns`. Rows are virtualised (fewer than 150 mounted at 100,000 rows). |
+| Message editor | `ui/MessageEditor.tsx` | One editor for requests and responses: Raw, Pretty (JSON bodies) and Hex views, Find (Ctrl+F, Enter and Shift+Enter), Wrap, an Edited mark, at least 10 lines (8 when it fills a pane), Ctrl+Enter runs the tool. Pretty and Hex are bounded (256 KB and 64 KB). Used by Repeater, Intercept, Intruder and Sequencer. |
+| Text size | `ui/preferences.ts`, `windowTheme.ts`, `window_zoom` | 90 to 200 percent in Settings, General, and Ctrl +, Ctrl -, Ctrl 0 anywhere. It is the WebView's page zoom, so everything scales together. |
 | Aelo panel edge | `ui/AeloResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 | Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
-| Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a slow live dot that stops under reduced motion). Each opens the screen that changes it. |
+| Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a still green dot; it no longer pulses). Each opens the screen that changes it. |
 | Empty state with Aelo | `ui/primitives.tsx` (`EmptyState` `aelo` prop) | Aelo replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
 | Segmented toggles | `styles.css` (`.segmented`) | A labelled `role="group"` of `aria-pressed` buttons for on and off choices that belong together: Intercept's Hold (Requests, Responses, WebSocket) and an Organizer entry's state. The label says what the group does, so each button is one word. |
 
@@ -162,6 +180,24 @@ sub-tab and the open Aelo panel.
 - The status bar names the scope (counts of include and exclude rules, or "no targets yet")
   and how many Aelo actions wait for approval.
 
+## Layout grammar
+
+`ui/layout.ts` holds the breakpoints: compact 960, standard 1280, wide 1600, xl 1920. Splits
+put their panes side by side from 1300 px of their own width (list and detail) or 900 px (two
+editors).
+
+- **Page and workspace.** Dashboard, Projects, Agents, Settings, Setup and the Scope form are
+  pages, kept to `--page-width`. Every tool is a workspace and takes the whole content area.
+- **The window class** (`useViewport`) is written on the shell as `data-viewport` (narrow,
+  compact, standard, wide, xl) and `data-short` (under 720 px tall). The rail and top bar read
+  it.
+- **The work class** (`useWorkWidth`) is written on the main pane as `data-work`, from its own
+  width, so a tool reflows when Aelo's panel opens. The tools read it.
+- **No size rules in CSS.** On WebKitGTK 2.52 a window resize could leave `@media` rules
+  evaluated for the old width, and at a text size above 100% `@container` rules and `vh`/`vw`
+  counted device pixels. So sizes are measured in script, and `design/layout.test.ts` fails on
+  any width or height `@media` rule, any `@container` rule and any raw `vh` or `vw`.
+
 ## Identity in use
 
 Aegis earns trust by showing, at every moment, what it may touch and what it is doing:
@@ -190,5 +226,8 @@ and action is still there. Guidance never changes scope, approval or what can be
   the Organizer worklist. Match and replace keeps an editable grid of fields, reached by Tab.
 - Row menus beyond HTTP history and Logger: the site map is a tree, and the other tables have
   no row actions to offer yet.
-- Screenshots of every tool in both themes, and an Orca pass. These are deferred with the
-  Kali runs.
+- Screenshots of the main tools at the six review sizes are in
+  `docs/releases/0.12.0/ui-review/` (Night, Xvfb). Day theme screenshots and an Orca pass are
+  still to do.
+- The mascot drawing keeps its own blue collar and rim (`aelo/mascot.ts`, brand asset); it was
+  left as drawn.

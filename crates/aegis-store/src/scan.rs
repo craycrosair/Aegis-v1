@@ -149,6 +149,7 @@ fn point_kind_text(k: ScanPointKind) -> &'static str {
         ScanPointKind::Cookie => "cookie",
         ScanPointKind::Json => "json",
         ScanPointKind::PathSegment => "path_segment",
+        ScanPointKind::Xml => "xml",
     }
 }
 
@@ -159,6 +160,7 @@ fn point_kind_of(text: &str) -> Option<ScanPointKind> {
         "cookie" => ScanPointKind::Cookie,
         "json" => ScanPointKind::Json,
         "path_segment" => ScanPointKind::PathSegment,
+        "xml" => ScanPointKind::Xml,
         _ => return None,
     })
 }
