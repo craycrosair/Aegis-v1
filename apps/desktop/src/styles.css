@@ -532,6 +532,16 @@ body {
   padding-right: var(--space-6);
 }
 
+/* A multi-line field is never one control tall: it starts at its rows and can be pulled taller. */
+textarea.text-input,
+textarea.text-area {
+  height: auto;
+  line-height: 1.5;
+  min-height: calc(3 * 1.5em + 2 * var(--space-2));
+  padding: var(--space-2);
+  resize: vertical;
+}
+
 .text-input:hover:not(:disabled),
 .select-input:hover:not(:disabled) {
   border-color: var(--text-tertiary);

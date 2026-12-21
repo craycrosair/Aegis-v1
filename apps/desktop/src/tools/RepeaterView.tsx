@@ -18,6 +18,7 @@ import { EnvironmentsPanel } from "./EnvironmentsPanel";
 import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
 import { SIDE_BY_SIDE } from "../ui/layout";
+import { MessageEditor } from "../ui/MessageEditor";
 
 const SAVE_DELAY_MS = 800;
 
@@ -583,26 +584,20 @@ export function RepeaterView(props: {
             a={
               <div className="panel">
                 <div className="panel-head">Request</div>
-                <label className="sr-only" htmlFor="repeater-request">
-                  Request text
-                </label>
-                <textarea
-                  id="repeater-request"
-                  className="text-area editor"
-                  spellCheck={false}
-                  value={tab.request}
-                  onChange={(e) =>
-                    update({
-                      request: restoreLineEndings(e.target.value, originals.current.get(tab.id) ?? ""),
-                    })
-                  }
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void send();
+                <div className="panel-body panel-pad msg-editor-host">
+                  <MessageEditor
+                    fill
+                    id="repeater-request"
+                    label="Request text"
+                    value={tab.request}
+                    onChange={(text) =>
+                      update({
+                        request: restoreLineEndings(text, originals.current.get(tab.id) ?? ""),
+                      })
                     }
-                  }}
-                />
+                    onRun={() => void send()}
+                  />
+                </div>
               </div>
             }
             b={
