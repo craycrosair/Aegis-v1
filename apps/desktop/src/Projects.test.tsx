@@ -47,6 +47,7 @@ vi.mock("./api", () => ({
   sessionMacros: vi.fn(() => Promise.resolve([])),
   sessionRules: vi.fn(() => Promise.resolve([])),
   scanIssueTypes: vi.fn(() => Promise.resolve([])),
+  scanOobState: vi.fn(() => Promise.resolve({ on: false, payload_domain: null, reason: "off" })),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanClear: vi.fn(() => Promise.resolve()),

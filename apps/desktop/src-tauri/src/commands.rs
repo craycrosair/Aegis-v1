@@ -17,7 +17,7 @@ use aegis_model::{
     MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
     ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
-    ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanTier, ScopeRuleInput, ScopeVerdict,
     SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
     UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
     UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
@@ -752,6 +752,15 @@ pub(crate) async fn scan_issue_types(
     aegis: State<'_, Aegis>,
 ) -> Result<Vec<ScanIssueType>, AegisError> {
     Ok(aegis.scan_issue_types())
+}
+
+/// Whether an active scan started now would place Collaborator payloads.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_oob_state(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ScanOobState, AegisError> {
+    Ok(aegis.scan_oob_state(&id))
 }
 
 /// How far this project's running active scan has got, or `None` when none

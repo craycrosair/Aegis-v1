@@ -11,6 +11,7 @@ import {
   scanIssueDismiss,
   scanIssueTypes,
   scanOccurrences,
+  scanOobState,
   scanPassive,
   scanPause,
   scanProgress,
@@ -25,6 +26,7 @@ import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
 import type { ScanTier } from "../bindings/ScanTier";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanIssueType } from "../bindings/ScanIssueType";
+import type { ScanOobState } from "../bindings/ScanOobState";
 import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
@@ -205,6 +207,21 @@ const COMPACT_KEYS = new Set(["sev", "issue", "path"]);
 
 /** How often the window asks a running active scan how far it has got. */
 export const PROGRESS_MS = 500;
+
+/** How often the setup re-reads whether out-of-band checks are on. A local read. */
+export const OOB_STATE_MS = 5_000;
+
+/**
+ * Says whether an active scan started now places Collaborator payloads, as
+ * the engine decides it, and why not when it does not.
+ */
+export function oobLine(state: ScanOobState | "error"): string {
+  if (state === "error") return "Whether out-of-band checks are on could not be read.";
+  if (state.on) {
+    return `Out-of-band checks are on: each place chosen also gets a blind SSRF URL and a blind command injection lookup under ${state.payload_domain ?? "the payload domain"}. A callback becomes a finding when Collaborator polls, also after the scan has ended.`;
+  }
+  return `Out-of-band checks are off: ${state.reason ?? "Collaborator is not set up"}. Active scans place no Collaborator payloads.`;
+}
 
 /** One line of a running scan's counts, all as the engine counted them. */
 export function progressLine(p: ActiveScanProgress): string {
@@ -509,6 +526,30 @@ export function ScannerView(props: {
     [props.projectId, points, tier],
   );
 
+  // Whether an active scan would plant Collaborator payloads. Collaborator's
+  // settings can change in its own tab while this view stays mounted, so
+  // the engine is asked again now and then.
+  const [oobState, setOobState] = useState<ScanOobState | "error" | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      scanOobState(props.projectId).then(
+        (s) => {
+          if (!cancelled) setOobState(s);
+        },
+        () => {
+          if (!cancelled) setOobState("error");
+        },
+      );
+    };
+    read();
+    const timer = window.setInterval(read, OOB_STATE_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [props.projectId]);
+
   // What each kind of finding is, from the engine's catalogue. Read once;
   // it does not change while the app runs.
   const [issueTypes, setIssueTypes] = useState<Map<string, ScanIssueType> | "error" | null>(null);
@@ -727,6 +768,12 @@ export function ScannerView(props: {
           {TIER_CHOICES.find((t) => t.value === tier)?.hint}
         </span>
       </label>
+
+      {oobState !== null && (
+        <p className="field-hint scanner-oob">
+          {visibleText(oobLine(oobState))}
+        </p>
+      )}
 
       <div className="scanner-actions">
         <button type="button" className="btn btn-primary" onClick={() => void runScan()} disabled={busy}>

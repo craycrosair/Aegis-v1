@@ -9,6 +9,7 @@ import {
   scanIssueDismiss,
   scanIssueTypes,
   scanOccurrences,
+  scanOobState,
   scanCancel,
   scanPassive,
   scanPause,
@@ -29,6 +30,7 @@ import {
   issueOrigin,
   issuePlace,
   issueState,
+  oobLine,
   progressLine,
   seenText,
 } from "./ScannerView";
@@ -41,6 +43,7 @@ vi.mock("../api", () => ({
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
   scanIssueTypes: vi.fn(() => Promise.resolve([])),
+  scanOobState: vi.fn(() => Promise.resolve({ on: false, payload_domain: null, reason: "off" })),
   scanProgress: vi.fn(() => Promise.resolve(null)),
   scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
@@ -632,5 +635,42 @@ describe("ScannerView issue catalogue", () => {
     expect(
       await screen.findByText("The description of this kind of issue could not be read."),
     ).toBeTruthy();
+  });
+});
+
+describe("ScannerView out-of-band checks", () => {
+  it("words the engine's state and reason", () => {
+    expect(oobLine({ on: true, payload_domain: "cb.example.org", reason: null })).toContain(
+      "Out-of-band checks are on: each place chosen also gets a blind SSRF URL and a blind command injection lookup under cb.example.org.",
+    );
+    expect(
+      oobLine({
+        on: false,
+        payload_domain: null,
+        reason: "the out-of-band client is off for this project; turn it on in Collaborator settings",
+      }),
+    ).toBe(
+      "Out-of-band checks are off: the out-of-band client is off for this project; turn it on in Collaborator settings. Active scans place no Collaborator payloads.",
+    );
+    expect(oobLine("error")).toBe("Whether out-of-band checks are on could not be read.");
+  });
+
+  it("says in the scan setup whether payloads will be planted and reads it again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(scanOobState).mockResolvedValue({
+        on: false,
+        payload_domain: null,
+        reason: "the out-of-band client is off for this project; turn it on in Collaborator settings",
+      });
+      render(<ScannerView projectId="p1" />);
+      expect(await screen.findByText(/Out-of-band checks are off: the out-of-band client is off/)).toBeTruthy();
+      vi.mocked(scanOobState).mockResolvedValue({ on: true, payload_domain: "cb.example.org", reason: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await screen.findByText(/Out-of-band checks are on: .* under cb\.example\.org\./)).toBeTruthy();
+      expect(scanOobState).toHaveBeenCalledWith("p1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
