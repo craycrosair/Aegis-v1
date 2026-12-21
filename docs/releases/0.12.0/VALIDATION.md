@@ -22,10 +22,16 @@ records the result here.
 
 ## The owner's checks
 
-The owner tested 0.11.0 on Kali (software-rendered WebKitGTK, local lab): 15 passed, 2 failed,
-1 partial, 8 not tested. Their findings are F-01 to F-13 in `IMPLEMENTATION_PLAN.md`. Each one
-is closed here only when it has a regression test in the cloud and, where it is about the
-window, a check on Kali.
+The owner tested 0.11.0 on 21 December 2026: Kali Rolling 2026.3, XFCE on X11, VMware without 3D
+acceleration (software-rendered WebKitGTK), 1920×982, every target a local service on 127.0.0.1,
+package sha256 `9c8880cc…230c0be`. They counted 15 passed, 2 failed, 1 partial and 8 not tested.
+Their report is copied as written to the channel's shared folder as
+`aegis/docs/owner-test-0.11.0.md`; `IMPLEMENTATION_PLAN.md` section 1 maps it to areas.
+
+### Findings
+
+Their findings are F-01 to F-13 and F-15 in `IMPLEMENTATION_PLAN.md`. Each one is closed here only
+when it has a regression test in the cloud and, where it is about the window, a check on Kali.
 
 | Finding | Cloud test | Kali check | Status |
 |---|---|---|---|
@@ -42,6 +48,36 @@ window, a check on Kali.
 | F-11 shutdown, command line, logs | | | Open |
 | F-12 approvals | | | Open |
 | F-13 Kiro chat | | | Open |
+| F-15 dashboard count | | | Open |
+
+### Paths that must keep working
+
+These passed in the owner's 0.11.0 run. 0.12.0 must not remove, mock or worsen them. The 0.12.0
+column is filled from the owner's next hand test; until then the cloud gate is the only check.
+
+| Path (owner's words, shortened) | 0.11.0 on Kali | 0.12.0 on Kali |
+|---|---|---|
+| One-form project with a scope rule for 127.0.0.1:8000 and private networks allowed | Passed | |
+| Proxy starts on 127.0.0.1:8080 when a project opens | Passed | |
+| CA created, locked and unlocked; key encrypted, held in the keyring | Passed | |
+| HTTPS to an in-scope local service intercepted; out-of-scope TLS passed through unread | Passed | |
+| History captures traffic (119 exchanges) | Passed | |
+| Dashboard counts and severity summaries | Passed, with F-15 | |
+| Request and response intercept: hold, edit, forward | Passed, with F-09 | |
+| Repeater sends a request | Passed | |
+| Intruder with three payloads and URL encoding | Passed, with F-08 | |
+| Sequencer analyses a planted weak token | Passed | |
+| Comparer takes items and shows the diff | Passed | |
+| Passive and active scan of the local lab, reflected XSS found | Passed, with F-10 | |
+| Collaborator DNS, HTTP and HTTPS callbacks tied to the payload | Passed, with F-05 | |
+| Ctrl+L, Ctrl+K, Ctrl+1 to Ctrl+9 | Passed | |
+| Claude Code over MCP: reads, masked headers, out-of-scope refusal, approve and reject, request sent, Repeater tab opened | Passed, with F-01 | |
+
+### Not tested in 0.11.0
+
+Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organizer; session
+handling, macros and cookie jar; theme controls; WebSocket intercept (blocked by F-03); import and
+export formats beyond the failed dialogs; other window sizes and accelerated graphics.
 
 ## Independent reviews
 
