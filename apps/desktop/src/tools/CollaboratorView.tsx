@@ -420,9 +420,10 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               <p className="field-hint">
                 The poll address must be on this machine (127.0.0.1, ::1 or localhost): reach a remote
                 server through an SSH tunnel to its poll port. Its port must not be one this
-                project's scope covers, so the poll never goes to a target; another port of an
-                in-scope host is fine. The payload domain must not be in scope, so a payload is never
-                a target.
+                project's scope covers on this machine (every loopback address and localhost count
+                as one host), so the poll never goes to a target; another port is fine. The address
+                is checked when you save. The payload domain must not be in scope, so a payload is
+                never a target.
               </p>
               {settings?.secret_problem != null && (
                 <div className="notice notice-error" role="alert">

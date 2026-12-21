@@ -231,7 +231,10 @@ fn poll_url_outside(scope: &Scope, url: &str) -> Result<()> {
     let port = destination.port();
     let named = scope.names_host_on_port(destination.host(), port)
         || matches!(destination.host(), Host::Ip(ip)
-            if scope.included_addresses_on_port(port).names(*ip));
+            if scope.included_addresses_on_port(port).names(*ip))
+        // Every loopback address and localhost are one host here (fifth
+        // amendment): a lab on loopback usually answers on all of them.
+        || (is_local_host(destination.host()) && scope.names_loopback_on_port(port));
     if named {
         return Err(error(
             ErrorCode::OutOfScope,
@@ -248,15 +251,51 @@ fn poll_url_outside(scope: &Scope, url: &str) -> Result<()> {
 /// and no address an include rule covers on the poll's port.
 fn refuse_for(scope: &Scope, port: u16) -> RefuseAddress {
     let named = scope.included_addresses_on_port(port);
+    let loopback_named = scope.names_loopback_on_port(port);
     std::sync::Arc::new(move |ip: std::net::IpAddr| {
         let ip = ip.to_canonical();
         if !ip.is_loopback() {
             return Some(format!("{ip}, which is not on this machine"));
         }
-        named
-            .names(ip)
-            .then(|| format!("{ip} port {port}, which this project's scope includes"))
+        (loopback_named || named.names(ip)).then(|| {
+            format!("{ip} port {port}, which this project's scope covers (every loopback address counts as one host)")
+        })
     })
+}
+
+/// Whether a written host is this machine by its own form: a loopback
+/// address, `localhost` or a name below it.
+fn is_local_host(host: &Host) -> bool {
+    match host {
+        Host::Ip(ip) => ip.to_canonical().is_loopback(),
+        Host::Domain(name) => name == "localhost" || name.ends_with(".localhost"),
+    }
+}
+
+/// Resolves the poll address once, when it is saved, and applies the checks
+/// a poll applies before it connects (fifth amendment, check P-2), so a name
+/// that every poll would refuse is refused at Save. Each poll checks again on
+/// the addresses it dials.
+async fn poll_address_usable(egress: &aegis_net::Egress, url: &str, scope: &Scope) -> Result<()> {
+    let port = poll_destination(url)?.port();
+    let refuse = refuse_for(scope, port);
+    egress
+        .service_check(&format!("{url}/"), Some(&refuse), POLL_TIMEOUT)
+        .await
+        .map_err(|e| match e {
+            aegis_net::NetError::Endpoint(reason) => error(
+                ErrorCode::OutOfScope,
+                format!("the poll address would be refused at every poll: {reason}"),
+            ),
+            aegis_net::NetError::Resolve | aegis_net::NetError::Timeout => error(
+                ErrorCode::InvalidInput,
+                "the poll address's name could not be resolved on this machine; check the name, or use 127.0.0.1 or [::1]",
+            ),
+            other => error(
+                ErrorCode::Network,
+                format!("the poll address could not be checked: {other}"),
+            ),
+        })
 }
 
 fn mac(secret: &str, message: &str, body: &[u8]) -> hmac::Hmac<sha2::Sha256> {
@@ -897,6 +936,11 @@ impl Aegis {
             } else {
                 let url = checked_poll_url(&input.poll_url)?;
                 poll_url_outside(&scope, &url)?;
+                let egress = inner
+                    .egress
+                    .as_ref()
+                    .map_err(|reason| error(ErrorCode::Network, reason))?;
+                poll_address_usable(egress, &url, &scope).await?;
                 url
             };
             let payload_domain = if input.payload_domain.trim().is_empty() {

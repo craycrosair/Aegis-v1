@@ -2987,44 +2987,75 @@ async fn the_poll_secret_never_crosses_the_connection_even_to_the_wrong_program(
     assert!(heads.iter().all(|h| !h.contains("s3cret")), "{heads:?}");
 }
 
-/// A resolver that answers one name with an address off this machine.
-#[derive(Debug)]
-struct OffMachine;
+/// A resolver whose answer for `rebind.test` moves off this machine after
+/// its first lookup, as a rebinding DNS server would.
+#[derive(Debug, Default)]
+struct Rebinding(std::sync::atomic::AtomicUsize);
 
-impl Resolver for OffMachine {
+impl Resolver for Rebinding {
     fn resolve<'a>(
         &'a self,
         host: &'a str,
         _port: u16,
     ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>> {
         Box::pin(async move {
-            Ok(vec![if host == "remote.test" {
-                IpAddr::from([10, 1, 2, 3])
-            } else {
-                IpAddr::from([127, 0, 0, 1])
-            }])
+            let first = host == "rebind.test"
+                && self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Ok(vec![
+                if host == "remote.test" || (host == "rebind.test" && !first) {
+                    IpAddr::from([10, 1, 2, 3])
+                } else {
+                    IpAddr::from([127, 0, 0, 1])
+                },
+            ])
         })
     }
 }
 
-/// Re-review RR-3: a poll name that resolves off this machine (a rebinding
-/// answer, say) is refused on the address that would be dialled.
+/// Re-review RR-3: a poll name that resolves off this machine is refused
+/// when it is saved (fifth amendment, check P-2) and, if its answer moves off
+/// this machine later (rebinding), on the address that would be dialled.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_poll_name_resolving_off_this_machine_is_refused_before_it_is_dialled() {
     let dir = tempfile::tempdir().unwrap();
-    let egress = Egress::new(Arc::new(OffMachine), RootCertStore::empty(), Vec::new()).unwrap();
+    let egress = Egress::new(
+        Arc::new(Rebinding::default()),
+        RootCertStore::empty(),
+        Vec::new(),
+    )
+    .unwrap();
     let aegis = Aegis::open_with(
         dir.path(),
         Arc::new(MemoryKeyring::default()),
         Ok(Arc::new(egress)),
     );
     let id = aegis.create_project("rr3").unwrap().id;
-    aegis
+    let at_save = aegis
         .oob_settings_set(
             &id,
             oob_input(
                 true,
                 "http://remote.test:8899",
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(at_save.code, ErrorCode::OutOfScope);
+    assert!(
+        at_save.message.contains("not on this machine"),
+        "{}",
+        at_save.message
+    );
+
+    // Loopback when saved, off this machine when polled.
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                "http://rebind.test:8899",
                 "cb.example.org",
                 Some(SECRET),
             ),
@@ -3353,23 +3384,30 @@ async fn a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together(
             "{written}"
         );
     }
-    // A name that resolves to the lab's address on the lab's port is refused
-    // on the address it dials (the test resolver answers 127.0.0.1).
+    // On the lab's port, every loopback address, localhost, and a name that
+    // resolves to loopback are refused when saved (fifth amendment, checks
+    // P-1 and P-2): nothing is sent.
     let before = oob.connections();
-    aegis
-        .oob_settings_set(
-            &id,
-            oob_input(
-                true,
-                &format!("callback.test:{lab_port}"),
-                "cb.example.org",
-                Some(SECRET),
-            ),
-        )
-        .await
-        .unwrap();
-    let refused = aegis.oob_poll(&id).await.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::OutOfScope, "{}", refused.message);
+    for written in [
+        format!("127.0.0.2:{lab_port}"),
+        format!("[::1]:{lab_port}"),
+        format!("localhost:{lab_port}"),
+        format!("callback.test:{lab_port}"),
+    ] {
+        let refused = aegis
+            .oob_settings_set(
+                &id,
+                oob_input(true, &written, "cb.example.org", Some(SECRET)),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.code,
+            ErrorCode::OutOfScope,
+            "{written}: {}",
+            refused.message
+        );
+    }
     assert_eq!(oob.connections(), before);
 }
 

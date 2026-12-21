@@ -40,7 +40,7 @@ when it has a regression test in the cloud and, where it is about the window, a 
 | F-02 file dialogs | | | Open |
 | F-03 Chromium loopback | | | Open |
 | F-04 resize | | | Open |
-| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent re-check and Kali pending; not for release |
+| F-05 Collaborator ports and schemes | `adversarial.rs` (`poll_checks_are_port_aware_and_agree_across_address_forms`, `prop_poll_check_covers_everything_the_scope_admits`), `oob.rs` unit tests, `live.rs` (`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`, R1 amended), aegis-oob `the_poll_address_takes_the_forms_aegis_takes`, `CollaboratorView.test.tsx` (`96b9d35`) | | Fixed in the cloud; independent check passed (`ADR-0038-collaborator-port-check.md`), its two residuals fixed (ADR-0038 fifth amendment); Kali pending |
 | F-06 scope wording | | | Open |
 | F-07 History path | `columnLayout.test.tsx` (`c563530`) | | Fixed in the cloud, Kali pending |
 | F-08 payload editors | `MessageEditor.test.tsx` (`8b508c7`) | | Fixed in the cloud, Kali pending |
@@ -100,4 +100,4 @@ only; none of it has been seen in a real window yet.
 | Subject | Reviewer | Status |
 |---|---|---|
 | Redaction boundary (F-01) | To be started when it lands | Not started |
-| Collaborator address model (F-05): port-aware poll scope check | Independent re-check when the commit lands. Collaborator is not for release until it passes | Not started |
+| Collaborator address model (F-05): port-aware poll scope check | Independent check of `96b9d35` (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); its Low residuals P-1 and P-2 fixed in the ADR-0038 fifth amendment | Passed |

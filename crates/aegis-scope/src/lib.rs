@@ -146,6 +146,17 @@ impl Scope {
             .any(|r| r.port_matches(port) && r.host_matches(host))
     }
 
+    /// Whether any include rule names an address of this machine (any
+    /// loopback address or range, or `localhost`) on `port`. A poll address
+    /// on loopback is refused on such a port whichever loopback address or
+    /// name it is written with, since a lab listening on loopback usually
+    /// answers on all of them (ADR-0038, fifth amendment).
+    #[must_use]
+    pub fn names_loopback_on_port(&self, port: u16) -> bool {
+        self.rules_with(RuleAction::Include)
+            .any(|r| r.port_matches(port) && r.names_loopback())
+    }
+
     /// The addresses and ranges of the include rules that cover `port` (no
     /// port, or that port), detached like [`Scope::included_addresses`], for
     /// checking what a poll name actually resolved to.
