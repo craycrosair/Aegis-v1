@@ -50,7 +50,8 @@ use tokio::task::{JoinHandle, JoinSet};
 pub use active::{
     Check as ActiveCheck, Hit as ActiveHit, MAX_INSERTION_POINTS, Point as ActivePoint,
     Probe as ActiveProbe, detect as active_detect, detect_against as active_detect_against,
-    insertion_points, oob_values, probes as active_probes, with_value,
+    insertion_points, insertion_points_for, oob_values, probes as active_probes,
+    probes_at as active_probes_at, with_value,
 };
 pub use crawl::{
     Link as CrawlLink, extract_links as crawl_links, request_for as crawl_request,

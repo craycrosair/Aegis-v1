@@ -13,6 +13,7 @@ import type { OobPayloadView } from "./bindings/OobPayloadView";
 import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
+import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanIssue } from "./bindings/ScanIssue";
 import type { ScanOccurrence } from "./bindings/ScanOccurrence";
 import type { ActiveScanReport } from "./bindings/ActiveScanReport";
@@ -341,11 +342,20 @@ export function scanClear(id: ProjectId): Promise<void> {
 
 /**
  * Actively probes the given exchanges at their own method (or recent GET history
- * when none is given) through the scope gate. Reports what was sent, refused
- * and failed, with every finding.
+ * when none is given) through the scope gate, placing payloads where `points`
+ * says (parameters and JSON values when absent). Reports what was sent,
+ * refused and failed, with every finding.
  */
-export function scanActive(id: ProjectId, exchangeIds?: number[]): Promise<ActiveScanReport> {
-  return invoke<ActiveScanReport>("scan_active", { id, exchange_ids: exchangeIds ?? null });
+export function scanActive(
+  id: ProjectId,
+  exchangeIds?: number[],
+  points?: ScanInsertionPoints,
+): Promise<ActiveScanReport> {
+  return invoke<ActiveScanReport>("scan_active", {
+    id,
+    exchange_ids: exchangeIds ?? null,
+    points: points ?? null,
+  });
 }
 
 /**
