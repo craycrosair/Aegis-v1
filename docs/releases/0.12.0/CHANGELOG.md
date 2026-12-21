@@ -30,17 +30,43 @@ says so.
   header. Every sighting is kept as an occurrence with its own exchange and evidence, up to 1000
   per issue. Reports and the Burp issues export print one issue with its occurrences. Fixes
   F-10. (`da262c0`, Scanner and Collaborator)
+- Sequencer gives a verdict only from 200 tokens and corrects for small samples; an active scan
+  can be paused and resumed; errors a target already returned before the scan are no longer
+  blamed on it. (`dee928f`, Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
+
+### Proxy, traffic and the desktop
+
+- Import and export dialogs work: GTK's file chooser now runs on the main thread (the old
+  dialog library waited on a second GTK thread and showed nothing). Saving fails with a sentence
+  and a log line on a read-only folder or a full disk. Fixes F-02. (`53adf1a`, `12b3449`, Proxy
+  and traffic)
+- Chromium and Firefox started by Aegis send loopback targets through the proxy. Fixes F-03.
+  (`95dec8c`)
+- Time held in Intercept is recorded apart from the server's time (schema 15, additive, with a
+  down migration). Fixes F-09. Dashboard and History read the count in one transaction and show
+  the same number. Fixes F-15. (`cc89fc2`, `a39f683`, `759c5c6`)
+- `aegis-desktop --version` and `--help` print and exit; Ctrl+Q quits; close, Ctrl+Q and SIGTERM
+  shut down in order and remove the agent socket; a log file under
+  `~/.local/state/aegis/logs/`; TLS failures read as sentences. Fixes F-11. (`53adf1a`,
+  `bf4ea64`)
+- A race in WebSocket replay's close is fixed. (`759c5c6`)
+- On VMware and VirtualBox, Aegis restarts itself once with WebKitGTK's DMA-BUF renderer off,
+  for the dead region after a resize (F-04, cause not confirmed; needs the owner's Kali VM).
+  It runs only its own binary, after the command line is read. (`76085af`, `224cfc7`, Design)
 
 ### Collaborator
 
 - The poll address is taken in the form `aegis-oob` prints it, and the scope check on it now
   looks at the port, so a poll server on another port of an in-scope host is accepted. ADR-0038
   fourth amendment. Fixes F-05. The independent re-check passed
-  (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); **Collaborator stays not for
-  release** until two Low residuals from it are fixed. (`96b9d35`, Scanner and Collaborator)
+  (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`) with two Low residuals, fixed
+  in the next entry. (`96b9d35`, Scanner and Collaborator)
+- Every loopback address and `localhost` count as one host for the poll check, and the poll
+  name is resolved and checked when it is saved (ADR-0038 fifth amendment). The reviewer passed
+  these fixes, so **Collaborator is releasable**. (`2538ede`)
 
 ### Kiro, agents and approvals
 
