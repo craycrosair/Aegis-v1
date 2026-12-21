@@ -185,7 +185,11 @@ async fn a_tunnel_connects_only_to_its_checked_address() {
     let destination =
         Destination::parse(&format!("https://elsewhere.test:{}/", server.port())).unwrap();
     let resolved = egress
-        .resolve_tunnel(destination.host(), destination.port())
+        .resolve_tunnel(
+            destination.host(),
+            destination.port(),
+            &aegis_net::Routes::direct(),
+        )
         .await
         .unwrap();
     let client = TunnelClient {
@@ -193,7 +197,10 @@ async fn a_tunnel_connects_only_to_its_checked_address() {
         bind: "127.0.0.1:8080".parse().unwrap(),
     };
     let target = AuthorizedTarget::passthrough(destination, &resolved, client, &[]).unwrap();
-    let (mut stream, connected) = egress.connect_tunnel(&target).await.unwrap();
+    let (mut stream, connected) = egress
+        .connect_tunnel(&target, &aegis_net::Routes::direct())
+        .await
+        .unwrap();
     assert_eq!(connected, server.address);
     stream.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
     let mut response = Vec::new();

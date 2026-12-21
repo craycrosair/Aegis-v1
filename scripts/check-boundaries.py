@@ -67,7 +67,7 @@ EXTERNAL = {
     "aegis-lease": "thiserror",
     "aegis-model": "serde serde_json ts-rs",
     "aegis-net": "http-body-util hyper hyper-util rcgen rustls rustls-native-certs"
-    " thiserror tokio tokio-rustls tokio-util tracing",
+    " thiserror tokio tokio-rustls tokio-util tracing zeroize",
     # regex: match-and-replace rules (pure text, size-limited when compiled).
     "aegis-proxy": "bytes h2 http regex rustls sha2 tempfile thiserror tokio tokio-rustls"
     " tokio-util tracing",

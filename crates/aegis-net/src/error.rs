@@ -36,6 +36,11 @@ pub enum NetError {
     Endpoint(crate::EndpointError),
     #[error("the service sent a response larger than Aegis accepts")]
     ResponseTooLarge,
+    #[error("upstream proxy \"{name}\": {failure}")]
+    Upstream {
+        name: String,
+        failure: crate::UpstreamFailure,
+    },
 }
 
 /// Why a TLS handshake failed, as a stable kind with a plain sentence.
@@ -131,6 +136,7 @@ impl NetError {
             Self::BadRedirect(_) | Self::AmbiguousRedirect | Self::InvalidRequest => {
                 ErrorCode::InvalidInput
             }
+            Self::Upstream { failure, .. } => failure.error_code(),
         }
     }
 }
