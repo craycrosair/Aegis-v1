@@ -273,6 +273,15 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), AegisError>
 /// they are read.
 pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, AegisError> {
     use std::io::Read as _;
+    // `stat` first: it never waits, where opening a named pipe would block
+    // until something writes to it (review A-2).
+    let first = std::fs::metadata(path).map_err(|e| io_error("open", path, &e))?;
+    if !first.is_file() {
+        return Err(error(
+            ErrorCode::InvalidInput,
+            "Choose a file, not a folder or device.",
+        ));
+    }
     let file = std::fs::File::open(path).map_err(|e| io_error("open", path, &e))?;
     let meta = file.metadata().map_err(|e| io_error("open", path, &e))?;
     if !meta.is_file() {
@@ -391,5 +400,32 @@ mod tests {
         assert_eq!(read_limited(&path, 4096).unwrap().len(), 2048);
         let err = read_limited(dir.path(), 4096).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput);
+    }
+
+    /// Review A-2: a named pipe is refused at once rather than opened, which
+    /// would wait for a writer forever.
+    #[test]
+    fn a_named_pipe_is_refused_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("traffic.har");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &pipe,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        let (done, waited) = std::sync::mpsc::channel();
+        let path = pipe.clone();
+        std::thread::spawn(move || {
+            let _ = done.send(read_limited(&path, 1024));
+        });
+        let answer = waited
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reading a named pipe blocked");
+        let err = answer.unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, "Choose a file, not a folder or device.");
     }
 }

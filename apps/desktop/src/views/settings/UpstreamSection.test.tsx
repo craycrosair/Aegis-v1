@@ -95,12 +95,31 @@ describe("Upstream proxy settings (ADR-0044)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Send the user name and password unencrypted/ }));
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "https" } });
     expect(screen.queryByRole("checkbox", { name: /unencrypted/ })).toBeNull();
+    // Another kind is another upstream: its password is not kept.
+    fireEvent.click(screen.getByRole("radio", { name: "Remove them from the keyring" }));
     fireEvent.click(screen.getByRole("button", { name: "Save upstream proxy" }));
     await waitFor(() => expect(api.upstreamProxySave).toHaveBeenCalledTimes(1));
     const [, id, proxy, credentials] = api.upstreamProxySave.mock.calls[0] as unknown[];
     expect(id).toBe(4);
     expect(proxy).toMatchObject({ kind: "https", allow_cleartext_credentials: false });
-    expect(credentials).toEqual({ action: "keep" });
+    expect(credentials).toEqual({ action: "clear" });
+  });
+
+  it("asks for the password again when the upstream moves", async () => {
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Edit jump host" }));
+    expect(screen.getByRole("radio", { name: "Keep the ones in the keyring" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: "10.0.0.9" } });
+    expect(screen.queryByRole("radio", { name: "Keep the ones in the keyring" })).toBeNull();
+    expect(screen.getByText(/stored user name and password are not\s+kept/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save upstream proxy" }));
+    await screen.findByText(/Enter both the user name and the password/);
+    expect(api.upstreamProxySave).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save upstream proxy" }));
+    await waitFor(() => expect(api.upstreamProxySave).toHaveBeenCalledTimes(1));
+    expect(api.upstreamProxySave.mock.calls[0]?.[3]).toEqual({ action: "set", user: "alice", password: "new" });
   });
 
   it("shows the engine's refusal as it is", async () => {
