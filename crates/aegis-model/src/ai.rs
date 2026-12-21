@@ -67,6 +67,9 @@ pub struct HostedAgent {
     pub path: Option<String>,
     /// How to install it and sign in.
     pub setup: String,
+    /// Aegis's conformance tests replay a real session start with this
+    /// agent. When false, the picker says it is not yet verified with Aegis.
+    pub verified: bool,
 }
 
 /// Every model and agent, and which one Aelo uses.

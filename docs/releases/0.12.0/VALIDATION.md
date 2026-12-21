@@ -81,6 +81,30 @@ column is filled from the owner's next hand test; until then the cloud gate is t
 | Ctrl+L, Ctrl+K, Ctrl+1 to Ctrl+9 | Passed | |
 | Claude Code over MCP: reads, masked headers, out-of-scope refusal, approve and reject, request sent, Repeater tab opened | Passed, with F-01 | |
 
+### Hosted agents: recordings the owner can add (ADR-0043)
+
+The conformance tests replay real session starts recorded from Gemini CLI 0.74.1 and Claude's ACP
+adapter 0.118.1. Antigravity (`agy`) and Codex (`codex-acp`) could not be installed where those were
+recorded, so Aelo's agent picker labels them **not yet verified with Aegis** until a recording
+exists. On a machine where the agent is installed (it need not be signed in):
+
+1. In the Aegis source folder, run the recorder with the agent's ACP command:
+   `scripts/record-acp.sh antigravity agy acp` (or `scripts/record-acp.sh codex-acp codex-acp`).
+   It starts the agent with an empty home folder, sends the same handshake Aegis sends, and
+   writes `crates/aegis-agenthost/tests/transcripts/<name>.jsonl`.
+2. Read the file. It must hold no path, name or token of yours; vendor model and command lists
+   are left out by the script.
+3. In `crates/aegis-agenthost/src/catalog.rs`, set that agent's `transcript` to the file's name,
+   and add a replay test beside `recorded_gemini_cli_needs_signing_in` in
+   `crates/aegis-agenthost/tests/conformance.rs`. The picker then drops the label.
+
+| Agent | Recording | Status |
+|---|---|---|
+| Claude Code (`claude-agent-acp`) | `transcripts/claude-agent-acp.jsonl` | Replayed; it starts in "auto" mode, which Aegis switches to asking first |
+| Gemini CLI (`gemini --acp`) | `transcripts/gemini-cli.jsonl` | Replayed; unsigned, it answers "sign in" |
+| Antigravity (`agy acp`) | none yet | Not yet verified with Aegis |
+| Codex (`codex-acp`) | none yet | Not yet verified with Aegis |
+
 ### Not tested in 0.11.0
 
 Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organizer; session

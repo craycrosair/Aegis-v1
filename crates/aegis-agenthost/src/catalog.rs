@@ -42,6 +42,10 @@ pub struct Known {
     pub env_keys: &'static [&'static str],
     /// How to install it and sign in, in the operator's words.
     pub setup: &'static str,
+    /// A real handshake with this agent is recorded in
+    /// `tests/transcripts/<transcript>.jsonl` and replayed by the conformance
+    /// tests. `None`: not yet verified with Aegis, and the picker says so.
+    pub transcript: Option<&'static str>,
 }
 
 pub const CATALOGUE: &[Known] = &[
@@ -55,6 +59,7 @@ pub const CATALOGUE: &[Known] = &[
         state_files: &[".claude.json"],
         env_keys: &["ANTHROPIC_API_KEY"],
         setup: "Install Claude Code and its ACP adapter (npm package @agentclientprotocol/claude-agent-acp), run `claude` once in a terminal and sign in, then start the session again.",
+        transcript: Some("claude-agent-acp"),
     },
     Known {
         id: AgentId::Antigravity,
@@ -66,6 +71,7 @@ pub const CATALOGUE: &[Known] = &[
         state_files: &[],
         env_keys: &["GEMINI_API_KEY"],
         setup: "Antigravity keeps a Google sign-in in the desktop keyring, which the sandbox does not open. Inside Aegis, set modelProvider to gemini in ~/.gemini/antigravity-cli/settings.json and start Aegis with GEMINI_API_KEY set.",
+        transcript: None,
     },
     Known {
         id: AgentId::GeminiCli,
@@ -77,6 +83,7 @@ pub const CATALOGUE: &[Known] = &[
         state_files: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         setup: "Install Gemini CLI, run `gemini` once in a terminal and sign in (or set GEMINI_API_KEY), then start the session again.",
+        transcript: Some("gemini-cli"),
     },
     Known {
         id: AgentId::Codex,
@@ -88,6 +95,7 @@ pub const CATALOGUE: &[Known] = &[
         state_files: &[],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
         setup: "Install Codex and its ACP adapter (codex-acp), run `codex login` once in a terminal, then start the session again.",
+        transcript: None,
     },
 ];
 

@@ -62,6 +62,13 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         .unwrap();
     assert_eq!(claude.name, "Claude Code");
     assert!(claude.path.is_some(), "found by its catalogue name");
+    assert!(claude.verified, "a real handshake is recorded");
+    let agy = settings
+        .agents
+        .iter()
+        .find(|a| a.key == "antigravity")
+        .unwrap();
+    assert!(!agy.verified, "not yet recorded, so not yet verified");
     aegis.ai_set_active("agent:claude-code").unwrap();
 
     let sending = {

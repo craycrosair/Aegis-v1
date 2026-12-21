@@ -129,6 +129,20 @@ fn replay(text: &str) -> impl Fn(&Value) -> Vec<Value> + Send + 'static {
     }
 }
 
+#[test]
+fn every_agent_called_verified_has_a_recording() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/transcripts");
+    for known in aegis_agenthost::CATALOGUE {
+        if let Some(t) = known.transcript {
+            assert!(
+                std::path::Path::new(&format!("{dir}/{t}.jsonl")).is_file(),
+                "{}",
+                known.name
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn recorded_gemini_cli_needs_signing_in() {
     let (_agent, r, w) = agent(replay(include_str!("transcripts/gemini-cli.jsonl")));

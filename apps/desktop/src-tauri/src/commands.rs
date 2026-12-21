@@ -560,6 +560,24 @@ pub(crate) async fn ai_chat_clear(
     run(aegis, move |a| a.ai_chat_clear(&id)).await
 }
 
+/// Asks the project's hosted agent to stop its current turn.
+#[tauri::command]
+pub(crate) async fn ai_chat_cancel(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    aegis.ai_chat_cancel(&id).await
+}
+
+/// Ends the project's hosted agent and its sandbox.
+#[tauri::command]
+pub(crate) async fn ai_agent_stop(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ChatView, AegisError> {
+    run(aegis, move |a| a.ai_agent_stop(&id)).await
+}
+
 /// Waits for the chat to change after `revision` (about 25 seconds at most)
 /// and returns it. The window keeps one open, so approval cards appear as
 /// they are proposed, with no polling.

@@ -116,6 +116,7 @@ pub(crate) fn agents_view(env: &AgentEnv) -> Vec<HostedAgent> {
                 name: known.name.to_owned(),
                 path: found.path.map(|p| p.to_string_lossy().into_owned()),
                 setup: known.setup.to_owned(),
+                verified: known.transcript.is_some(),
             }
         })
         .collect()
@@ -183,6 +184,21 @@ impl Aegis {
                 path,
                 home: Some(home).filter(|h| h.is_absolute()),
             });
+        }
+    }
+
+    /// Ends every hosted agent: on quit, before the engine stops.
+    pub(crate) fn ai_agents_stop_all(&self) {
+        let Ok(state) = self.ai() else { return };
+        let projects: Vec<ProjectId> = state
+            .hosted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for project in projects {
+            let _ = self.ai_agent_stop(&project);
         }
     }
 

@@ -20,4 +20,9 @@ path: string | null,
 /**
  * How to install it and sign in.
  */
-setup: string, };
+setup: string, 
+/**
+ * Aegis's conformance tests replay a real session start with this
+ * agent. When false, the picker says it is not yet verified with Aegis.
+ */
+verified: boolean, };

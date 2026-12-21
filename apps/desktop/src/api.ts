@@ -689,6 +689,16 @@ export function aiChatClear(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_clear", { id });
 }
 
+/** Asks the project's hosted agent to stop its current turn. */
+export function aiChatCancel(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_chat_cancel", { id });
+}
+
+/** Ends the project's hosted agent and its sandbox. */
+export function aiAgentStop(id: ProjectId): Promise<ChatView> {
+  return invoke<ChatView>("ai_agent_stop", { id });
+}
+
 /** Resolves when the chat changes after `revision`, or after about 25 seconds. */
 export function aiChatWatch(id: ProjectId, revision: number): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_watch", { id, revision });
