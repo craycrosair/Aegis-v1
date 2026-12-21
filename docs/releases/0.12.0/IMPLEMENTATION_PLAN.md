@@ -88,7 +88,7 @@ holds them (see `VALIDATION.md`, "Paths that must keep working").
 | 22 | Aelo chat and models | Broken | Owner cannot chat with Aelo (F-13); a proposal arriving with the panel open does not show until it is reopened, and the pending count hides while it is open (F-12) |
 | 23 | MCP bridge and agent sharing | Broken in part | Owner, with Claude Code: status, project, scope, history and exchange reads, masked headers, out-of-scope proposals refused, approve and reject, request sent, Repeater tab opened. Request bodies reach the agent unmasked (F-01, critical) |
 | 24 | Window, keyboard, shutdown, command line, logs | Broken in part | Owner: Ctrl+L, Ctrl+K and Ctrl+1 to Ctrl+9 worked. Resize dead region (F-04); raw TLS library errors, GLib errors on close, socket left behind, `--version` opens the window, no Ctrl+Q, empty logs (F-11). Theme controls not tested |
-| 25 | Upstream proxy | Planned | B4: ADR-0044 proposed (`18a0985`), not built; migration `project_0017` reserved |
+| 25 | Upstream proxy | Partial | B4: ADR-0044 accepted (`7c4f6e4`). Upstream HTTP, HTTPS and SOCKS5 handshakes in `aegis-net` with typed errors and tests (`fb988b5`, `1914f8f`). Not wired: the project policy always routes direct, and no screen or command sets an upstream. Migration `project_0017` reserved |
 | 26 | Scanner insertion points (JSON, XML, multipart, headers, path) | Unverified | C2 done in the cloud: parameters, JSON values and numbers, XML, multipart, cookies, headers and path segments, with light, normal and thorough depth (`fd922e7`, `e617959`). Cloud tests only |
 | 27 | Extension runtime | Planned | D1, ADR-0039 accepted |
 | 28 | Race sending (request groups) | Blocked | Stopped by a platform safety check; not retried |

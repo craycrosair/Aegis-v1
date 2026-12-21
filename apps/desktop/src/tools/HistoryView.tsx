@@ -197,7 +197,7 @@ const COLUMNS: Column<HistoryRow>[] = [
   {
     key: "method",
     header: "Method",
-    width: "72px",
+    width: "84px",
     mono: true,
     essential: true,
     render: (r) => r.method,

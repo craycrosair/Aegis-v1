@@ -391,8 +391,14 @@ export function scanReportSave(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string | null> {
-  return invoke<string | null>("scan_report_save", { id, project, format });
+  return invoke<string | null>("scan_report_save", {
+    id,
+    project,
+    format,
+    include_dismissed: includeDismissed,
+  });
 }
 
 /**
@@ -546,8 +552,9 @@ export function scanReport(
   id: ProjectId,
   project: string,
   format: "html" | "xml" | "burp-issues",
+  includeDismissed = false,
 ): Promise<string> {
-  return invoke<string>("scan_report", { id, project, format });
+  return invoke<string>("scan_report", { id, project, format, include_dismissed: includeDismissed });
 }
 
 /** Sends the request many times and measures how much the extracted tokens vary. */

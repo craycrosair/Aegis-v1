@@ -35,6 +35,10 @@ says so.
   clamped to that range; sizes are measured in script so WebKitGTK zoom and resizes lay out
   correctly. (`c4917b7`, `fd3060d`, Design)
 
+- Scanner's insertion-point and depth controls and Repeater's New tab fixed; the work area is
+  measured from the content area, not the window. Screenshots in `UI_UX_REVIEW.md` retaken with
+  Aelo. Forced colours are recorded as not verified. (`be41651`, Design)
+
 ### Scanner
 
 - One issue per root cause: an issue is the check, the origin, the path without its query
@@ -57,7 +61,9 @@ says so.
   exact place with that check, had every probe answered and saw nothing; a passive scan or a
   callback check never sets it, and the next sighting clears it. The tester can dismiss and reopen
   an issue; its sightings are kept either way. Reports state both. Project schema 16 (additive;
-  `migrations/down/project_0016.sql` goes back to 15). (Scanner and Collaborator)
+  `migrations/down/project_0016.sql` goes back to 15, checked byte for byte against schema 15). The Burp issues export leaves dismissed
+  issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
+  with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -131,8 +137,10 @@ says so.
 
 ### Developer notes
 
-- ADR-0044 (upstream proxy, work package B4) is proposed, not built; it reserves migration
-  `project_0017`. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
+- ADR-0044 (upstream proxy, work package B4) is accepted. `aegis-net` has the upstream
+  handshakes with typed errors and tests (`fb988b5`, `1914f8f`), but nothing uses them yet: the
+  project policy always routes direct and no screen or command sets an upstream. Migration
+  `project_0017` is reserved for it. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
   (`a0a2e31`, `18a0985`)
 
 - Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.
