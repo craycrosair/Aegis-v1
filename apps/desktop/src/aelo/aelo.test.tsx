@@ -238,6 +238,36 @@ describe("AeloPanel", () => {
     expect(screen.getAllByRole("button", { name: "Approve and send" })).toHaveLength(1);
   });
 
+  it("shows direction and invisible characters in a card as visible escapes", async () => {
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([
+        {
+          id: 3,
+          role: "agent",
+          text: "Send this\u202E please",
+          at: 1,
+          action: {
+            ...ACTION,
+            author: "agent",
+            title: "GET https://app.test/\u202Etxt.nimda",
+            detail: "GET /\u202Etxt.nimda HTTP/1.1\r\nX-Saf\u200Be: 1\r\n\r\n",
+            filled: [{ reference: "{{secret:abcdefghjk}}", field: "cookie s\u200Bid", origin: "https://app.test:443" }],
+          },
+        },
+      ]),
+    );
+    const { container } = render(
+      <AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />,
+    );
+    await screen.findByRole("button", { name: "Approve and send" });
+    const shown = container.textContent ?? "";
+    expect(shown).not.toMatch(/[\u200B\u202E]/);
+    expect(screen.getByText("GET https://app.test/\\u{202E}txt.nimda")).toBeTruthy();
+    expect(shown).toContain("X-Saf\\u{200B}e: 1");
+    expect(shown).toContain("cookie s\\u{200B}id");
+    expect(shown).toContain("Send this\\u{202E} please");
+  });
+
   it("closes on Escape", async () => {
     const onClose = vi.fn();
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);

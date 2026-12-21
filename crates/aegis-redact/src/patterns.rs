@@ -66,7 +66,12 @@ const TOKENS: &[(&str, usize, &str)] = &[
 
 /// Name, separator, then a quoted or bare value. The name is checked with
 /// [`keys::is_secret_name`] when a match is found.
-const PAIR: &str = r#"(["']?)([A-Za-z0-9_.\-\[\]$@]{1,80})(["']?)(\s*(?:=|:)\s*)("(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s&;,"'<>(){}\[\]]+)"#;
+///
+/// The separator stays on one line, so a YAML key with nothing after its
+/// colon is not paired with the key on the next line. A value may be quoted,
+/// quoted with escaped quotes (a pair inside a JSON string, such as a GraphQL
+/// argument), or bare.
+const PAIR: &str = r#"(["']?)([A-Za-z0-9_.\-\[\]$@]{1,80})(["']?)([ \t]*(?:=|:)[ \t]*)(\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?|"(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s&;,"'<>(){}\[\]\\]+)"#;
 
 fn shapes() -> Option<&'static Shapes> {
     static SHAPES: OnceLock<Option<Shapes>> = OnceLock::new();
@@ -148,35 +153,65 @@ pub(crate) fn scrub(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> S
             vault,
         );
     }
-    let current = text.clone();
-    replace(
-        &text,
-        &shapes.pair,
-        |caps| {
-            let name = caps.get(2)?;
-            // A quote opened before the name must close after it.
-            let open = caps.get(1).map_or("", |m| m.as_str());
-            let close = caps.get(3).map_or("", |m| m.as_str());
-            if open != close || !keys::is_secret_name(name.as_str()) {
-                return None;
-            }
-            let value = caps.get(5)?;
-            // `name=` right before a reference is a pair already hidden
-            // (`Cookie: sid={{secret:…}}`), not a value of its own.
-            if current[value.end()..].starts_with(crate::REFERENCE_START) {
-                return None;
-            }
-            let raw = value.as_str();
-            // A quoted value may be cut before its closing quote.
-            let opened = raw.starts_with(['"', '\'']);
-            let closed = opened && raw.len() >= 2 && raw.ends_with(&raw[..1]);
-            let start = value.start() + usize::from(opened);
-            let end = value.end() - usize::from(closed);
-            Some((start, end, Field::Text(name.as_str().to_owned())))
-        },
-        origin,
-        vault,
-    )
+    pairs(&text, &shapes.pair, origin, vault)
+}
+
+/// Hides the value of every `secret_name = value` pair. A pair whose name is
+/// not secret does not hide what follows it: the search starts again at its
+/// value, so `"body":"user=a&password=x"` still finds `password`.
+fn pairs(text: &str, pair: &Regex, origin: Option<&Origin>, vault: &mut Vault) -> String {
+    let spans = reference_spans(text);
+    let overlaps = |s: usize, e: usize| spans.iter().any(|&(a, b)| s < b && a < e);
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut at = 0;
+    while at < text.len() {
+        let Some(caps) = pair.captures_at(text, at) else {
+            break;
+        };
+        let (Some(whole), Some(name), Some(value)) = (caps.get(0), caps.get(2), caps.get(5)) else {
+            break;
+        };
+        // Always move forward: to the end of a hidden value, or to the start
+        // of a value that was not hidden.
+        let next = |end: usize| end.max(whole.start() + 1);
+        let open = caps.get(1).map_or("", |m| m.as_str());
+        let close = caps.get(3).map_or("", |m| m.as_str());
+        let secret = open == close && keys::is_secret_name(name.as_str());
+        // `name=` right before a reference is a pair already hidden
+        // (`Cookie: sid={{secret:…}}`), not a value of its own.
+        if !secret
+            || overlaps(whole.start(), whole.end())
+            || text[value.end()..].starts_with(crate::REFERENCE_START)
+        {
+            at = next(value.start());
+            continue;
+        }
+        let raw = value.as_str();
+        // A quoted value may be cut before its closing quote.
+        let quote = if raw.starts_with("\\\"") {
+            2
+        } else {
+            usize::from(raw.starts_with(['"', '\'']))
+        };
+        let closed = quote > 0 && raw.len() >= 2 * quote && raw.ends_with(&raw[..quote]);
+        let start = value.start() + quote;
+        let end = value.end() - if closed { quote } else { 0 };
+        if start < last || end <= start {
+            at = next(value.end());
+            continue;
+        }
+        out.push_str(&text[last..start]);
+        out.push_str(&vault.hide(
+            &text[start..end],
+            origin,
+            Field::Text(name.as_str().to_owned()),
+        ));
+        last = end;
+        at = next(value.end());
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 #[cfg(test)]
