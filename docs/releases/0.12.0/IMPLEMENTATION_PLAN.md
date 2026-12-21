@@ -149,18 +149,18 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 
 | Finding | Work item | Owner | Status | Evidence |
 |---|---|---|---|---|
-| F-01 | Redact request and response bodies before they reach an agent or a model | Trust and Kiro | Open | |
+| F-01 | Redact request and response bodies before they reach an agent or a model | Trust and Kiro | Fixed in the cloud, independent review pending; Kali check open | ADR-0042; `aegis-redact` unit and property tests (`tests/adversarial.rs`, the owner's `pass=password123` case); `aegis-core/tests/ai.rs` `request_bodies_and_response_secrets_never_reach_the_agent`, `references_are_filled_in_only_for_their_own_origin`; `docs/releases/0.12.0/SECURITY_REVIEW.md` |
 | F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Open | |
 | F-03 | Chromium proxies loopback targets | Proxy and traffic | Open | |
 | F-04 | Resize leaves no dead region | Design | Open | |
-| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Open | Port-aware scope check approved by the coordinator 21 Dec. Collaborator is not for release again until an independent re-check passes |
-| F-06 | Scope wording matches behaviour | Trust and Kiro | Open | |
+| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Fixed in the cloud, independent re-check passed (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); two Low residuals with the agent | `crates/aegis-scope/tests/adversarial.rs`, `crates/aegis-core/tests/live.rs`, `CollaboratorView.test.tsx` (`96b9d35`). Not for release until the agent fixes the two Low residuals; Kali check pending |
+| F-06 | Scope wording matches behaviour | Trust and Kiro | Fixed in the cloud | Start screen, Proxy listener, Scope and Agents copy name what is passed through, captured, decrypted and actively sent; `Scope.test.tsx` (`bc1543b`) |
 | F-07 | Path visible in History | Design | Fixed in the cloud | `apps/desktop/src/tools/columnLayout.test.tsx` (`c563530`); Kali check pending |
 | F-08 | Multi-line payload editors | Design | Fixed in the cloud | `apps/desktop/src/ui/MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Kali check pending |
 | F-09 | Hold time is not latency | Proxy and traffic | Open | |
 | F-10 | One finding per issue and location | Scanner and Collaborator | Fixed in the cloud | `crates/aegis-store/tests/scan_issues.rs`, `crates/aegis-core/tests/live.rs` in `da262c0`; Kali check pending |
 | F-11 | Clean shutdown, `--version`, Ctrl+Q, useful logs, readable TLS errors | Proxy and traffic | Open | |
-| F-12 | Approvals update without a reload | Trust and Kiro | Open | |
-| F-13 | Kiro chat works with the owner's model | Trust and Kiro | Open | |
+| F-12 | Approvals update without a reload | Trust and Kiro | Fixed in the cloud (`bc1543b`); Kali check open | `ai_chat_watch` long-poll (no polling); `the_window_hears_of_a_new_card_at_once`; `kiro.test.tsx` "shows a card the moment it is proposed, with the panel open" and "keeps the pending count while the panel is open" |
+| F-13 | Kiro chat works with the owner's model | Trust and Kiro | In progress: models without tool calling now answer, and errors say what to do; the owner's ask to chat with their own agents (Claude Code, agy) is planned in a proposed ADR | `a_model_without_tools_still_answers_and_says_so`, `an_unreachable_local_model_gets_a_useful_message` |
 | F-14 | Manual pages and a wrapped description | Integrator | Fixed | `packaging/man/*.1`, `scripts/build-deb.sh`, lintian run in `VALIDATION.md` |
 | F-15 | Dashboard and History agree on the count | Proxy and traffic | Open | |

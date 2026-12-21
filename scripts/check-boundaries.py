@@ -34,9 +34,11 @@ ALLOWED = {
     # Kiro's model client: pure request building and parsing, no I/O. The
     # engine gives it a transport that goes through aegis-net.
     "aegis-ai": {"aegis-model"},
+    # The redaction boundary (ADR-0042): pure text in, text out, no I/O.
+    "aegis-redact": set(),
     "aegis-core": {
         "aegis-model", "aegis-net", "aegis-scope", "aegis-store", "aegis-proxy", "aegis-ca",
-        "aegis-http", "aegis-browser", "aegis-ai",
+        "aegis-http", "aegis-browser", "aegis-ai", "aegis-redact",
     },
     "aegis-desktop": {"aegis-core", "aegis-ipc", "aegis-model"},
 }
@@ -50,6 +52,8 @@ EXTERNAL = {
     "aegis-oob": "hmac rcgen rustls serde serde_json sha2 thiserror tokio tokio-rustls tracing"
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
+    # regex: linear-time token patterns; proptest: adversarial tests only.
+    "aegis-redact": "proptest regex",
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
     "aegis-core": "base64 hmac quick-xml serde serde_json sha2 tempfile tokio tracing",
@@ -82,7 +86,7 @@ MINTERS = {"aegis-scope", "aegis-core"}
 TEST_MINTERS = {"aegis-net", "aegis-proxy"}
 
 # Belong to later work packages.
-NOT_YET = {"aegis-policy", "aegis-redact"}
+NOT_YET = {"aegis-policy"}
 
 # Only the named crates may depend on these directly. The CA issues
 # certificates; the proxy terminates the browser's TLS with them.

@@ -126,6 +126,32 @@ pub enum AiError {
     Malformed(String),
     #[error("Kiro stopped after {MAX_STEPS} steps without a final answer")]
     TooManySteps,
+    /// The server says this model cannot call tools.
+    #[error("the model cannot call tools: {0}")]
+    ToolsUnsupported(String),
+}
+
+/// No tools: for a model that cannot call them.
+#[derive(Debug, Clone, Copy)]
+pub struct NoTools;
+
+impl Toolbox for NoTools {
+    fn specs(&self) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    fn call<'a>(&'a self, name: &'a str, _arguments: Value) -> BoxFuture<'a, String> {
+        Box::pin(async move { format!("Error: there is no tool called {name}") })
+    }
+}
+
+/// Whether an error answer says the model cannot use tools (Ollama:
+/// "… does not support tools"; others word it alike).
+fn says_no_tools(status: u16, message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    matches!(status, 400 | 404 | 422 | 500)
+        && m.contains("tool")
+        && (m.contains("not support") || m.contains("unsupported") || m.contains("does not have"))
 }
 
 /// The request for one round trip.
@@ -232,7 +258,14 @@ pub async fn run(
     for _ in 0..MAX_STEPS {
         let call = build_request(provider, system, turns, &specs);
         let (status, body) = transport.send(call).await.map_err(AiError::Transport)?;
-        let reply = parse_reply(provider.kind, status, &body)?;
+        let reply = match parse_reply(provider.kind, status, &body) {
+            Err(AiError::Status { status, message })
+                if !specs.is_empty() && says_no_tools(status, &message) =>
+            {
+                return Err(AiError::ToolsUnsupported(message));
+            }
+            other => other?,
+        };
         turns.push(Turn::Assistant {
             text: reply.text.clone(),
             calls: reply.calls.clone(),

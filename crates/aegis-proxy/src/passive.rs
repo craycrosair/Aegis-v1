@@ -834,8 +834,11 @@ mod tests {
     fn a_leaked_credential_in_the_body_is_high_and_redacted() {
         let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
             Strict-Transport-Security: max-age=31536000\r\n\r\n";
-        let body = br#"{"key":"AKIAIOSFODNN7EXAMPLE","ok":true}"#;
-        let found = scan(&ob(true, head, body));
+        // Test values are put together at run time so the source holds no
+        // string a secret scanner would match.
+        let key = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let body = format!(r#"{{"key":"{key}","ok":true}}"#);
+        let found = scan(&ob(true, head, body.as_bytes()));
         let hit = found
             .iter()
             .find(|f| f.kind == "secret-in-response")
@@ -844,7 +847,7 @@ mod tests {
         // The evidence names the kind but never echoes the secret value.
         let evidence = hit.evidence.as_deref().unwrap();
         assert!(evidence.contains("AWS"));
-        assert!(!evidence.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!evidence.contains(key.as_str()));
         // An ordinary JSON response is quiet.
         assert!(
             !kinds(&scan(&ob(true, head, br#"{"user":"ada","role":"admin"}"#)))
@@ -857,16 +860,14 @@ mod tests {
         // Built from two pieces so the test source holds no complete key header.
         let pem = format!("{}{}", "-----BEGIN", " OPENSSH PRIVATE KEY-----\nabc");
         assert_eq!(leaked_secret(pem.as_bytes()), Some("a private key"));
+        // The token shapes are joined at run time too.
+        let github = format!("token={}_{}", "ghp", "0123456789abcdefghijklmnopqrstuvwxyz");
+        assert_eq!(leaked_secret(github.as_bytes()), Some("a GitHub token"));
+        let slack = format!("slack {}-{}", "xoxb", "123-456-abc");
+        assert_eq!(leaked_secret(slack.as_bytes()), Some("a Slack token"));
+        let stripe = format!("stripe {}_{}", "sk_live", "abcd1234");
         assert_eq!(
-            leaked_secret(b"token=ghp_0123456789abcdefghijklmnopqrstuvwxyz"),
-            Some("a GitHub token")
-        );
-        assert_eq!(
-            leaked_secret(b"slack xoxb-123-456-abc"),
-            Some("a Slack token")
-        );
-        assert_eq!(
-            leaked_secret(b"stripe sk_live_abcd1234"),
+            leaked_secret(stripe.as_bytes()),
             Some("a Stripe secret key")
         );
         // AKIA without a long enough uppercase tail is not a match.

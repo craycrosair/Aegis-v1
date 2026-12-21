@@ -3,4 +3,4 @@
 /**
  * Who wrote a chat entry.
  */
-export type ChatRole = "user" | "kiro" | "notice";
+export type ChatRole = "user" | "kiro" | "agent" | "notice";

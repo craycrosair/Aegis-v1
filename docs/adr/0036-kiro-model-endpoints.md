@@ -27,9 +27,10 @@ connects, and every target connection goes through `Egress::send` with a project
    cloud, because what a name resolves to can change. Anthropic is always cloud. A cloud
    model answers in a project only after the operator allows cloud models for that
    project; the allowance is kept per project in `ai.json` and audited.
-4. **What a cloud model sees.** Values of cookie, authorisation, API-key and CSRF headers
-   are replaced with `[masked by Aegis]` before anything goes to a cloud model. Aegis
-   puts the real values back only into requests the operator approves.
+4. **What a model sees.** *Superseded by ADR-0042 (21 December 2026):* every model,
+   local or cloud, and every outside agent reads through one redaction boundary that
+   replaces secrets in headers, URLs and bodies with origin-bound references. (This
+   item first masked ten header names for cloud models only.)
 5. **Keys.** API keys live only in the desktop keyring (Secret Service, purpose
    `ai-provider-key`). `ai.json` holds the model list without secrets. With no keyring
    running, saving a key fails and says so; nothing falls back to a file.

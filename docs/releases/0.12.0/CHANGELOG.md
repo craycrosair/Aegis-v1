@@ -34,6 +34,32 @@ says so.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
 
+### Collaborator
+
+- The poll address is taken in the form `aegis-oob` prints it, and the scope check on it now
+  looks at the port, so a poll server on another port of an in-scope host is accepted. ADR-0038
+  fourth amendment. Fixes F-05. The independent re-check passed
+  (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); **Collaborator stays not for
+  release** until two Low residuals from it are fixed. (`96b9d35`, Scanner and Collaborator)
+
+### Kiro, agents and approvals
+
+- One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
+  credential headers, cookies, query values, form, JSON, multipart and XML bodies, URL
+  passwords and known token shapes are masked before anything reaches Kiro or an MCP agent;
+  binary bodies are withheld. Secrets come back only as references tied to their origin and are
+  filled in for that origin when a card is shown. Operator evidence is unchanged. Fixes F-01.
+  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Kiro)
+- Approval cards are bound to the exact bytes, target, project and scope; they expire after
+  15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
+  is audited. (`bc1543b`)
+- A card proposed while the Kiro panel is open shows at once, and the pending count stays
+  visible. Fixes F-12. (`bc1543b`)
+- The start screen, Proxy listener, Scope and Agents views now say what the proxy passes
+  through, captures, decrypts and sends. Fixes F-06. (`bc1543b`)
+- Models without tool calling now answer and say so; an unreachable server, a wrong address or a
+  refused key gives a message that says what to do. First part of F-13. (`bc1543b`)
+
 ### Packaging
 
 - Manual pages for `aegis-desktop`, `aegis-mcp` and `aegis-oob`, and a package description

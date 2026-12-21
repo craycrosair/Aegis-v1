@@ -87,6 +87,6 @@ describe("Scope page", () => {
 
   it("states the precedence rule next to the rules", () => {
     setup([]);
-    expect(screen.getByText("Exclude rules always win. Anything not included is out of scope.")).toBeTruthy();
+    expect(screen.getByText(/Exclude rules always win\. Anything not included is out of scope:/)).toBeTruthy();
   });
 });

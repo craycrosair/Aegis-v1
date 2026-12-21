@@ -226,9 +226,41 @@
 }
 
 .kiro-card-digest,
-.kiro-card-outcome {
+.kiro-card-outcome,
+.kiro-card-by,
+.kiro-agent-label {
   font-size: var(--text-xs);
   margin: 0;
+}
+
+.kiro-card-filled {
+  font-size: var(--text-xs);
+}
+
+.kiro-card-filled p,
+.kiro-card-filled ul {
+  margin: 0;
+}
+
+.kiro-card-filled ul {
+  padding-left: var(--space-4);
+}
+
+.kiro-card-filled li {
+  overflow-wrap: anywhere;
+}
+
+.kiro-agent-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+}
+
+.kiro-preview {
+  max-height: 320px;
+  overflow: auto;
 }
 
 .kiro-card-actions {

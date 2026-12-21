@@ -60,3 +60,7 @@ ADR-0038's second amendment. It answers in pages: `GET /interactions?after=<id>&
 `{instance, oldest, more, interactions}`, where `instance` is random for each start of the
 server, `oldest` is the lowest id still held, and a page holds at most 192 KiB of
 callbacks measured as the JSON it sends, each detail cut at 16 KiB. A client of the earlier, unpaged API is told to update.
+
+On 21 December 2026 (0.12.0, F-05) `--poll-addr` takes `host:port`, `[::1]:port`,
+`localhost:port` or `http://host:port`, the same forms Aegis's Collaborator screen takes, and
+the server prints the poll address to paste into Aegis each time it starts.
