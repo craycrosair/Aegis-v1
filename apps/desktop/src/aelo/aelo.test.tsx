@@ -6,10 +6,12 @@ import {
   agentShare,
   agentShared,
   aiActionDecide,
+  aiAgentStop,
   aiChatGet,
   aiChatSend,
   aiChatWatch,
   aiModelSave,
+  aiSetActive,
   aiSetCloudAllowed,
   aiSettingsGet,
 } from "../api";
@@ -24,6 +26,8 @@ vi.mock("../api", () => ({
   agentShare: vi.fn(),
   agentShared: vi.fn(),
   aiActionDecide: vi.fn(),
+  aiAgentStop: vi.fn(),
+  aiChatCancel: vi.fn(),
   aiChatClear: vi.fn(),
   aiChatGet: vi.fn(),
   aiChatSend: vi.fn(),
@@ -266,6 +270,41 @@ describe("AeloPanel", () => {
     expect(shown).toContain("X-Saf\\u{200B}e: 1");
     expect(shown).toContain("cookie s\\u{200B}id");
     expect(shown).toContain("Send this\\u{202E} please");
+  });
+
+  it("offers the operator's agents by their own names, with their state", async () => {
+    const agents = [
+      { key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true },
+      { key: "antigravity", name: "Antigravity", path: "/usr/bin/agy", setup: "", verified: false },
+      { key: "codex", name: "Codex", path: null, setup: "Install Codex.", verified: false },
+    ];
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], agents, active: "m1" });
+    vi.mocked(aiSetActive).mockResolvedValue({ models: [LOCAL_MODEL], agents, active: "agent:claude-code" });
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const picker = await screen.findByLabelText("Model or agent");
+    expect(screen.getByRole("option", { name: "Claude Code" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Antigravity (not yet verified with Aegis)" })).toBeTruthy();
+    expect((screen.getByRole("option", { name: "Codex (not installed)" }) as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.change(picker, { target: { value: "agent:claude-code" } });
+    await waitFor(() => expect(aiSetActive).toHaveBeenCalledWith("agent:claude-code"));
+    expect(await screen.findByText("Claude Code · your agent, in its sandbox")).toBeTruthy();
+  });
+
+  it("labels a hosted agent's words with its name and stops it", async () => {
+    const agents = [
+      { key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true },
+    ];
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents, active: "agent:claude-code" });
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([{ id: 2, role: "agent", author: "Claude Code", text: "The login posts to /login.", at: 1, action: null }], {
+        agent: "Claude Code",
+      }),
+    );
+    vi.mocked(aiAgentStop).mockResolvedValue(chat([], { agent: null }));
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/^Claude Code\. Its words are its own/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Claude Code" }));
+    await waitFor(() => expect(aiAgentStop).toHaveBeenCalledWith(PROJECT));
   });
 
   it("closes on Escape", async () => {

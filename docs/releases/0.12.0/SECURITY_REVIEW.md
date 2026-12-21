@@ -135,6 +135,25 @@ design (agent host); it starts programs from Aegis, which the current invariants
 (`clippy.toml` bans `Command::new`), so it is proposed for the owner's decision before
 any code.
 
+## 6b. Aelo hosts the operator's own agents (F-13, ADR-0043)
+
+The owner's ask, to chat with Claude Code, agy or another agent from the panel, is built
+as ADR-0043, accepted by the coordinator under the owner's delegation, with conditions.
+Independent review of `aegis-agenthost` and the sandbox is queued (`dfb3f51`).
+
+| Control | Where | Test |
+|---|---|---|
+| Only catalogue agents start, by absolute path, fixed arguments, no shell, no `npx`, no installs | `aegis-agenthost/src/catalog.rs`, `sandbox.rs` | `catalog.rs` unit tests; `check-boundaries.py` allows starting an agent only in `sandbox.rs` and `session.rs` |
+| bubblewrap sandbox: the agent sees its own folders, a private working folder and the socket folder, not the rest of home, not `/run/user`; environment rebuilt from an allowlist; process group killed on Stop and on quit; no unsandboxed fallback | `sandbox.rs`; engine shutdown | `tests/sandbox.rs` and `aegis-core/tests/hosted.rs` in the real sandbox |
+| ACP v1 pinned; no file system or terminal offered; unknown requests refused | `session.rs` | `tests/conformance.rs` |
+| The agent's own tool use waits for an "Allow once" card; "always allow" is never offered; an agent that decides on its own is moved to a mode that asks, or not started | `session.rs` `ensure_asking`; `aegis-core/src/ai/hosted.rs` | `recorded_claude_adapter_is_moved_out_of_its_deciding_mode` (the real adapter starts in "auto"), `an_agent_that_cannot_be_made_to_ask_is_not_started`, `hosted.rs` |
+| The agent reads the project only through `aegis-mcp`, through the redaction boundary, and proposes only through cards | `hosted.rs` (bridge given in `session/new`) | ADR-0042 tests |
+| The operator's message to the agent passes the same redaction as for models | `converse_hosted` | engine wiring; same pass as `converse` |
+
+Limits: the agent's network is on (it must reach its provider), so whatever it reads,
+already redacted, reaches its provider; Antigravity and Codex are labelled "not yet
+verified with Aegis" until a real handshake is recorded (`VALIDATION.md`).
+
 ## 7. Not verified in a real window
 
 Everything above ran in the cloud: Rust tests, the UI test suite (jsdom) and a

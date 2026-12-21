@@ -26,7 +26,7 @@ vi.mock("./api", () => ({
   scopeCheck: vi.fn(),
   agentShared: vi.fn(() => Promise.resolve(null)),
   agentShare: vi.fn(() => Promise.resolve(null)),
-  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], active: null })),
+  aiSettingsGet: vi.fn(() => Promise.resolve({ models: [], agents: [], active: null })),
   aiChatGet: vi.fn(() => Promise.resolve({ entries: [], busy: false, cloud_allowed: false, revision: 1, pending: 0 })),
   aiChatWatch: vi.fn(() => new Promise(() => undefined)),
 }));

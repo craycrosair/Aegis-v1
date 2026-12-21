@@ -12,6 +12,8 @@ import {
   agentShare,
   agentShared,
   aiActionDecide,
+  aiAgentStop,
+  aiChatCancel,
   aiChatClear,
   aiChatSend,
   aiPreviewExchange,
@@ -21,6 +23,7 @@ import {
 } from "../api";
 import type { AiAction } from "../bindings/AiAction";
 import type { AiSettings } from "../bindings/AiSettings";
+import type { HostedAgent } from "../bindings/HostedAgent";
 import type { ChatEntry } from "../bindings/ChatEntry";
 import type { ProjectId } from "../bindings/ProjectId";
 import { visibleText } from "../tools/text";
@@ -174,8 +177,10 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
           <Icon name="agent" size={18} />
         </span>
         <div className="aelo-bubble">
-          <span className="sr-only">Outside agent:</span>
-          <p className="aelo-agent-label muted">Outside agent. Its words are its own; Aegis has not checked them.</p>
+          <span className="sr-only">{visibleText(entry.author ?? "Outside agent")}:</span>
+          <p className="aelo-agent-label muted">
+            {visibleText(entry.author ?? "Outside agent")}. Its words are its own; Aegis has not checked them.
+          </p>
           {entry.text !== "" && <EntryText text={entry.text} />}
           {entry.action !== null && (
             <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
@@ -239,6 +244,20 @@ function Toggle(props: { label: string; description: string; checked: boolean; d
   );
 }
 
+const AGENT_PREFIX = "agent:";
+
+/** The hosted agent an active setting names, if it names one. */
+function activeAgent(settings: AiSettings | null): HostedAgent | null {
+  const active = settings?.active ?? null;
+  if (active === null || !active.startsWith(AGENT_PREFIX)) return null;
+  return settings?.agents.find((a) => a.key === active.slice(AGENT_PREFIX.length)) ?? null;
+}
+
+function agentOptionLabel(agent: HostedAgent): string {
+  if (agent.path === null) return `${agent.name} (not installed)`;
+  return agent.verified ? agent.name : `${agent.name} (not yet verified with Aegis)`;
+}
+
 export function AeloPanel(props: {
   projectId: ProjectId | null;
   projectName: string | null;
@@ -294,6 +313,10 @@ export function AeloPanel(props: {
   }, [view, projectId]);
 
   const active = settings?.models.find((m) => m.id === settings.active) ?? null;
+  const agent = activeAgent(settings);
+  const running = chat?.agent ?? null;
+  const speaker = agent?.name ?? "Aelo";
+  const hasChoices = settings !== null && (settings.models.length > 0 || settings.agents.length > 0);
 
   const send = async () => {
     const text = draft.trim();
@@ -354,7 +377,7 @@ export function AeloPanel(props: {
         ? "focused"
         : pendingAction
           ? "curious"
-          : settings !== null && settings.models.length === 0
+          : !hasChoices
             ? "sleepy"
             : "idle";
 
@@ -377,7 +400,11 @@ export function AeloPanel(props: {
         <div className="aelo-head-text">
           <h2 className="aelo-title">Aelo</h2>
           <span className="muted aelo-sub">
-            {active === null ? "No model chosen" : `${active.name} · ${active.local ? "local" : "cloud"}`}
+            {agent !== null
+              ? `${agent.name} · your agent, in its sandbox`
+              : active === null
+                ? "No model chosen"
+                : `${active.name} · ${active.local ? "local" : "cloud"}`}
           </span>
         </div>
         <button
@@ -408,6 +435,30 @@ export function AeloPanel(props: {
         <div className="aelo-options">
           <h3 className="aelo-section-title">Models</h3>
           <AiModelsManager compact onChange={setSettings} />
+          <h3 className="aelo-section-title">Your agents</h3>
+          <p className="muted aelo-toggle-desc">
+            Coding agents you installed and signed in to yourself can answer here instead of a model. Each runs in a
+            sandbox that shows it only its own folders and a private working folder; it can reach the internet, and
+            it sees this project only through Aegis, with secrets hidden. Its own tool use waits for you to allow it,
+            once each time.
+          </p>
+          {settings !== null && settings.agents.length > 0 && (
+            <ul className="aelo-agents" aria-label="Your agents">
+              {settings.agents.map((a) => (
+                <li key={a.key}>
+                  <span className="aelo-toggle-label">{a.name}</span>{" "}
+                  <span className="muted">
+                    {a.path === null
+                      ? "not installed"
+                      : a.verified
+                        ? "found"
+                        : "found, not yet verified with Aegis"}
+                  </span>
+                  {a.path === null && <p className="muted aelo-toggle-desc">{a.setup}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
           <h3 className="aelo-section-title">This project</h3>
           {projectId === null ? (
             <p className="muted">Open a project to set what Aelo and outside agents may use.</p>
@@ -468,12 +519,20 @@ export function AeloPanel(props: {
           <ol className="aelo-log" ref={listRef} aria-label="Conversation" aria-live="polite" aria-busy={busy}>
             {chat !== null && chat.entries.length === 0 && pending === null && (
               <li className="aelo-empty">
-                <AeloMascot size={96} mood={active === null ? "sleepy" : "content"} />
-                <p>
-                  Hi, I&apos;m Aelo. Ask me about {props.projectName ?? "this project"}&apos;s traffic, or ask me to
-                  build a request. I send nothing until you approve it.
-                </p>
-                {active === null && (
+                <AeloMascot size={96} mood={active === null && agent === null ? "sleepy" : "content"} />
+                {agent === null ? (
+                  <p>
+                    Hi, I&apos;m Aelo. Ask me about {props.projectName ?? "this project"}&apos;s traffic, or ask me to
+                    build a request. I send nothing until you approve it.
+                  </p>
+                ) : (
+                  <p>
+                    {agent.name} answers here, signed in with its own account, in a sandbox. It reads{" "}
+                    {props.projectName ?? "this project"} through Aegis, with secrets hidden, and nothing it proposes
+                    runs until you approve it.
+                  </p>
+                )}
+                {active === null && agent === null && (
                   <button type="button" className="btn btn-primary" onClick={() => setView("options")}>
                     Add a model
                   </button>
@@ -496,7 +555,18 @@ export function AeloPanel(props: {
                 <span className="aelo-avatar" aria-hidden="true">
                   <AeloMascot size={26} mood="focused" />
                 </span>
-                <span className="muted">Aelo is working…</span>
+                <span className="muted">{visibleText(speaker)} is working…</span>
+                {agent !== null && running !== null && projectId !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      aiChatCancel(projectId).then((c) => mounted.current && setChat(c), fail);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
               </li>
             )}
           </ol>
@@ -508,10 +578,10 @@ export function AeloPanel(props: {
               void send();
             }}
           >
-            {settings !== null && settings.models.length > 0 && (
+            {settings !== null && hasChoices && (
               <div className="aelo-model-pick">
                 <label className="sr-only" htmlFor={`${ids}-model`}>
-                  Model
+                  Model or agent
                 </label>
                 <select
                   id={`${ids}-model`}
@@ -522,15 +592,42 @@ export function AeloPanel(props: {
                     if (id !== "") aiSetActive(id).then((s) => mounted.current && setSettings(s), fail);
                   }}
                 >
-                  {settings.active === null && <option value="">Choose a model…</option>}
-                  {settings.models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.local ? "local" : "cloud"})
-                    </option>
-                  ))}
+                  {settings.active === null && <option value="">Choose a model or an agent…</option>}
+                  {settings.models.length > 0 && (
+                    <optgroup label="Models">
+                      {settings.models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.local ? "local" : "cloud"})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {settings.agents.length > 0 && (
+                    <optgroup label="Your agents">
+                      {settings.agents.map((a) => (
+                        <option key={a.key} value={`${AGENT_PREFIX}${a.key}`} disabled={a.path === null}>
+                          {agentOptionLabel(a)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 {active !== null && !active.local && chat?.cloud_allowed !== true && (
                   <span className="aelo-warn">Cloud is off for this project</span>
+                )}
+                {agent !== null && !agent.verified && (
+                  <span className="aelo-warn">Not yet verified with Aegis</span>
+                )}
+                {running !== null && projectId !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      aiAgentStop(projectId).then((c) => mounted.current && setChat(c), fail);
+                    }}
+                  >
+                    Stop {running}
+                  </button>
                 )}
               </div>
             )}
@@ -544,7 +641,7 @@ export function AeloPanel(props: {
               rows={3}
               maxLength={MAX_MESSAGE}
               value={draft}
-              placeholder="Ask Aelo… (Enter sends, Shift+Enter for a new line)"
+              placeholder={`Ask ${speaker}… (Enter sends, Shift+Enter for a new line)`}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
             />
