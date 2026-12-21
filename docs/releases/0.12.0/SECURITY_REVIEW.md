@@ -78,13 +78,27 @@ Low and one Info. All seven are fixed, each with a test that fails on the code r
 | R-6 Low: the ten-card limit under two locks | Counted and queued under one lock | `the_card_limit_holds_under_concurrent_proposals` (a guard: the race was too narrow to fail reliably before) |
 | R-7 Info: forwarding headers and absolute-form targets | References refused there (ADR-0042 item 10) | `resolve.rs` `forbidden_places_are_refused` |
 
+### Response to the re-review (21 Dec 2026)
+
+`docs/evidence/reviews/ADR-0042-redaction-rereview.md` confirmed R-1 to R-7 fixed and
+found N-1 to N-5. All are addressed:
+
+| Finding | Fix | Test |
+|---|---|---|
+| N-1 High: a secret first seen percent-encoded was matched only encoded | Its decoded form (with `+` as a space or not), and every encoding of that, is looked for under the same handle as an encoded copy | `a_secret_first_seen_encoded_stays_hidden_when_echoed_decoded` (the reviewer's reproduction; fails without the decoded forms); `known.rs` `a_value_written_percent_encoded_is_found_decoded_and_re_encoded` |
+| N-2 Medium: eviction past 4,096 brought old values back | The vault never forgets; at 16,384 every redaction withholds and the chat tells the operator to restart | `many_new_values_do_not_bring_an_old_one_back` (the reviewer's reproduction); `a_full_vault_withholds_everything_and_says_so`; `lib.rs` `a_full_vault_forgets_nothing_and_withholds_everything` |
+| N-3 Low: serializer and template encodings | `\u` escapes (Go and Python style), numeric HTML entities, `&apos;`, double percent-encoding | `known.rs` `serializer_and_template_encodings_are_found` |
+| N-4 Low: ADR overstated the guarantee | ADR-0042 item 8 and Known limits now say exactly what is looked for and what is not | ADR text |
+| N-5 Info: Repeater fill had no list; some invisible characters | Repeater lists, before Send, each hidden value a tab will fill (reference, field, origin), or why Send would be refused (`ai_references_describe`); `visibleText` also shows soft hyphen, Hangul fillers, variation selectors and other characters fonts draw as nothing | `tools.test.tsx` `lists the hidden values a tab's Send will fill in, by reference only` and `visibleText`; the N-1 test checks the engine list |
+
 ### Limits (also in ADR-0042)
 
 Pattern matching misses a secret with an ordinary name and no recognisable shape that
 has never been seen elsewhere, a pair inside an opaque encoding whose value has never
 been seen, a form name encoded twice, and secrets in a body cut before the name that
-marks it. Hiding by value skips values under 4 characters and covers the newest 500
-exchanges plus new ones. Search timing still depends on how many rows it drops. Equal
+marks it. Hiding by value finds the listed encodings only, skips values under 4
+characters and covers the newest 500 exchanges plus new ones. Past 16,384 hidden values
+in a session, nothing more is shown to models or agents until a restart. Search timing still depends on how many rows it drops. Equal
 values from one origin share a reference. Redaction lowers exposure; the approval and
 scope gates remain the controls.
 

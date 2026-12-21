@@ -799,6 +799,131 @@ async fn a_hidden_value_moved_into_repeater_cannot_be_read_back() {
     assert_eq!(target.requests().len(), 2);
 }
 
+/// Re-review N-1, the reviewer's reproduction: a password first seen
+/// percent-encoded in a form is echoed decoded by the target after Aelo moved
+/// its reference into a reflected parameter. The decoded echo stays hidden.
+#[tokio::test]
+async fn a_secret_first_seen_encoded_stays_hidden_when_echoed_decoded() {
+    let (_dir, aegis, id, _target, target_url, exchange) = shared_with_target(
+        "POST /login HTTP/1.1\nHost: app.test\nContent-Type: application/x-www-form-urlencoded\n\nuser=bob&pass=p%40ss%26W0rd%3C9%3E",
+        vec![
+            (200, "ok".to_owned(), "text/plain"),
+            (200, "<h1>Results for p@ss&W0rd<9></h1>".to_owned(), "text/html"),
+        ],
+    )
+    .await;
+    let pass = reference(&aegis.agent_exchange(exchange).await.unwrap());
+    let model_server = scripted(vec![
+        tool(
+            "c1",
+            "open_in_repeater",
+            &json!({"target": target_url,
+                "request": format!("GET /search?q={pass} HTTP/1.1\nHost: app.test\n")}),
+        ),
+        text("done"),
+    ])
+    .await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    aegis
+        .ai_chat_send(&id, "Search for it".into(), None)
+        .await
+        .unwrap();
+    let tab = aegis
+        .repeater_tabs(&id)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.request.contains(&pass))
+        .unwrap();
+    // The window lists what Send will fill in, by reference only.
+    let listed = aegis.ai_references_describe(&id, &tab).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].field, "form field pass");
+    let result = aegis.repeater_send(&id, tab).await.unwrap();
+    let read = aegis.agent_exchange(result.exchange_id).await.unwrap();
+    for leak in ["p@ss&W0rd<9>", "p%40ss%26W0rd%3C9%3E", "W0rd"] {
+        assert!(!read.contains(leak), "{leak}: {read}");
+    }
+    assert!(read.contains("Results for {{secret:"), "{read}");
+}
+
+/// Re-review N-2, the reviewer's reproduction: one response with more than
+/// 4,096 token fields no longer pushes an earlier session cookie out of the
+/// value pass.
+#[tokio::test]
+async fn many_new_values_do_not_bring_an_old_one_back() {
+    let mut body = String::from("[");
+    for i in 0..4200 {
+        body.push_str(&format!("{{\"token\":\"tok-{i:06}-abcdef\"}},"));
+    }
+    body.push_str("{}]");
+    let (_dir, aegis, id, _target, target_url, first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=real-session-1\n",
+        vec![
+            (200, body, "application/json"),
+            (
+                200,
+                "welcome back, session real-session-1".to_owned(),
+                "text/plain",
+            ),
+        ],
+    )
+    .await;
+    let _ = aegis.agent_exchange(first).await.unwrap();
+    let reply = aegis
+        .agent_propose(
+            target_url,
+            "GET /hello HTTP/1.1\nHost: app.test\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let second = card(&aegis, &id, action.id).exchange_id.unwrap();
+    let read = aegis.agent_exchange(second).await.unwrap();
+    assert!(!read.contains("real-session-1"), "{read}");
+}
+
+/// Re-review N-2, the decision: a vault never forgets. Once it is full,
+/// nothing more is shown to models or agents, and the operator is told.
+#[tokio::test]
+async fn a_full_vault_withholds_everything_and_says_so() {
+    let mut body = String::from("[");
+    for i in 0..aegis_redact::MAX_SECRETS + 10 {
+        body.push_str(&format!("{{\"token\":\"t{i:06}x\"}},"));
+    }
+    body.push_str("{}]");
+    let (_dir, aegis, id, _target, _url, first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\n",
+        vec![(200, body, "application/json")],
+    )
+    .await;
+    let read = aegis.agent_exchange(first).await.unwrap();
+    assert_eq!(read, aegis_redact::WITHHELD_FULL);
+    let project = aegis.agent_project().await.unwrap();
+    assert_eq!(project, aegis_redact::WITHHELD_FULL);
+    let chat = aegis.ai_chat(&id).unwrap();
+    assert!(
+        chat.entries
+            .iter()
+            .any(|e| e.role == ChatRole::Notice && e.text.contains("Restart Aegis")),
+        "{:?}",
+        chat.entries
+    );
+}
+
 /// Review R-1: a response that echoes a value hidden elsewhere, in a place
 /// with an ordinary name, does not show it. The value is known from an
 /// exchange the agent never read.

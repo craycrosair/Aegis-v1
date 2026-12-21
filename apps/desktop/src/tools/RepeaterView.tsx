@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
-import { envList, envSetActive, historyExchange, repeaterDelete, repeaterSave, repeaterSend, repeaterTabs } from "../api";
+import {
+  aiReferencesDescribe,
+  envList,
+  envSetActive,
+  historyExchange,
+  repeaterDelete,
+  repeaterSave,
+  repeaterSend,
+  repeaterTabs,
+} from "../api";
+import type { AiFilledSecret } from "../bindings/AiFilledSecret";
 import type { Environments } from "../bindings/Environments";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterResult } from "../bindings/RepeaterResult";
@@ -13,7 +23,7 @@ import { HttpView } from "../ui/HttpView";
 import { Icon } from "../ui/Icon";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { useReportFocus } from "../aelo/context";
-import { formatBytes, parsePort, restoreLineEndings } from "./text";
+import { formatBytes, parsePort, restoreLineEndings, visibleText } from "./text";
 import { EnvironmentsPanel } from "./EnvironmentsPanel";
 import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
@@ -61,6 +71,56 @@ export function syncHost(request: string, oldAuthority: string, newAuthority: st
 }
 
 let nextLocalId = -1;
+
+/** References look like this; the engine checks them properly. */
+const REFERENCE_START = "{{secret:";
+
+/**
+ * A tab that holds references (Aelo or an agent put them there): what Send
+ * will fill in, for this host only, by reference, field and origin, never by
+ * value. Or why Send would be refused.
+ */
+function HiddenValues(props: { projectId: ProjectId; tab: RepeaterTabView }) {
+  const { projectId, tab } = props;
+  const [state, setState] = useState<{ filled: AiFilledSecret[] } | { refused: string } | null>(null);
+  const holds = tab.request.includes(REFERENCE_START);
+  useEffect(() => {
+    if (!holds) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      aiReferencesDescribe(projectId, tab).then(
+        (filled) => live && setState({ filled }),
+        (err: unknown) => live && setState({ refused: formatError(err) }),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, tab, holds]);
+  if (!holds || state === null) return null;
+  if ("refused" in state) {
+    return (
+      <p className="notice notice-error ws-alert" role="status">
+        {visibleText(state.refused)}
+      </p>
+    );
+  }
+  if (state.filled.length === 0) return null;
+  return (
+    <div className="notice notice-caution ws-alert" role="status">
+      <p>Send fills in these hidden values from your captured traffic, for this host only:</p>
+      <ul>
+        {state.filled.map((f) => (
+          <li key={f.reference}>
+            <span className="mono">{visibleText(f.reference)}</span>: the {visibleText(f.field)} captured from{" "}
+            <span className="mono">{visibleText(f.origin)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** Names the {{markers}} a send left as written, so nothing changes silently. */
 function unsetNotice(names: string[]) {
@@ -585,6 +645,7 @@ export function RepeaterView(props: {
               <div className="panel">
                 <div className="panel-head">Request</div>
                 <div className="panel-body panel-pad msg-editor-host">
+                  <HiddenValues projectId={projectId} tab={tab} />
                   <MessageEditor
                     fill
                     id="repeater-request"

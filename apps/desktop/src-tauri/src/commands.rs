@@ -9,16 +9,16 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiModelInput, AiSettings,
-    BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport, EnvironmentView,
-    Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail,
-    HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow,
-    ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
-    OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
-    OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue, ScanOccurrence,
-    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
-    SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
+    AccessReport, AccessRoleView, ActiveScanReport, AegisError, AiFilledSecret, AiModelInput,
+    AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport,
+    EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
+    HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery,
+    HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule,
+    MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput,
+    OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
+    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue,
+    ScanOccurrence, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
+    SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -558,6 +558,17 @@ pub(crate) async fn ai_chat_clear(
     id: ProjectId,
 ) -> Result<ChatView, AegisError> {
     run(aegis, move |a| a.ai_chat_clear(&id)).await
+}
+
+/// The hidden values a Repeater send of `tab` would fill in, by reference,
+/// field and origin, never by value.
+#[tauri::command]
+pub(crate) async fn ai_references_describe(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<Vec<AiFilledSecret>, AegisError> {
+    run(aegis, move |a| a.ai_references_describe(&id, &tab)).await
 }
 
 /// Asks the project's hosted agent to stop its current turn.

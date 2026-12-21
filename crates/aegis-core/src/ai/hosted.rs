@@ -362,6 +362,9 @@ impl Aegis {
     ) -> Result<ChatView> {
         let state = self.ai()?;
         self.ai_learn(project);
+        if let Some(view) = self.ai_vault_full(project) {
+            return Ok(view);
+        }
         let message = state.with_chat(project, |chat| -> Result<String> {
             if chat.busy {
                 return Err(error(ErrorCode::LimitExceeded, "an answer is still coming"));
