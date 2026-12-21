@@ -631,6 +631,7 @@ impl Tools {
             highlight: None,
             annotated: None,
             source: None,
+            sources: None,
         };
         let terms = text.as_deref().map(query_terms).unwrap_or_default();
         let wanted_url = url_contains.map(|u| u.to_lowercase());

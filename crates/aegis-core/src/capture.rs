@@ -396,6 +396,17 @@ pub(crate) fn filter(query: HistoryQuery) -> Result<HistoryFilter, AegisError> {
         highlight: query.highlight.map(highlight_in),
         annotated: query.annotated,
         source: query.source.map(source_in),
+        sources: query
+            .sources
+            .unwrap_or_default()
+            .into_iter()
+            .map(source_in)
+            .fold(Vec::new(), |mut seen, s| {
+                if !seen.contains(&s) {
+                    seen.push(s);
+                }
+                seen
+            }),
     })
 }
 

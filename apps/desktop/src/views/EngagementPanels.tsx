@@ -5,6 +5,7 @@
 // findings and the scope. Everything shown comes from the engine
 // (history_query, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
+import { HISTORY_SOURCES } from "../tools/historySources";
 import { useEffect, useRef, useState } from "react";
 import { historyQuery, scanFindings } from "../api";
 import { formatError } from "../App";
@@ -19,9 +20,9 @@ export const FINDINGS_POLL_MS = 10000;
 const LATEST_ROWS = 8;
 const TOP_FINDINGS = 5;
 
-// The same query HTTP history runs (proxied traffic only; Repeater and the
-// other tools' requests are in Logger), so "N recorded" here and the count in
-// History are one number (F-15).
+// The same query HTTP history runs (proxied and imported traffic; Repeater and
+// the other tools' requests are in Logger), so "N recorded" here and the count
+// in History are one number (F-15).
 const PROXIED: HistoryQuery = {
   host: null,
   method: null,
@@ -36,7 +37,8 @@ const PROXIED: HistoryQuery = {
   tag: null,
   highlight: null,
   annotated: null,
-  source: "proxy",
+  source: null,
+  sources: HISTORY_SOURCES,
 };
 
 type Live<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };

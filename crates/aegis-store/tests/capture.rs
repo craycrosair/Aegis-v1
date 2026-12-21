@@ -489,3 +489,73 @@ fn websocket_messages_page_in_order_and_go_with_their_exchange() {
     db.delete_exchange(id).unwrap();
     assert_eq!(db.ws_message_count(id).unwrap(), 0);
 }
+
+/// HTTP history lists proxied and imported traffic; the tools' requests are
+/// in Logger. The count is read with the page, so the Dashboard's number and
+/// History's agree.
+#[test]
+fn history_can_ask_for_several_sources_at_once() {
+    let (_dir, _store, db) = open();
+    let mut ids = Vec::new();
+    for source in [
+        ExchangeSource::Proxy,
+        ExchangeSource::Import,
+        ExchangeSource::Repeater,
+        ExchangeSource::Intruder,
+        ExchangeSource::Scanner,
+    ] {
+        let mut r = request("a.test", "/x", None, "");
+        r.source = source;
+        let id = db.begin_exchange(&r).unwrap();
+        db.complete_exchange(id, &response(200, "text/plain", b"ok", ""))
+            .unwrap();
+        ids.push((source, id));
+    }
+    let both = HistoryFilter {
+        sources: vec![ExchangeSource::Proxy, ExchangeSource::Import],
+        ..HistoryFilter::default()
+    };
+    let page = db.history(&both, None, 100).unwrap();
+    let mut got: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
+    got.sort_unstable();
+    let mut want = vec![
+        id_of(&ids, ExchangeSource::Proxy),
+        id_of(&ids, ExchangeSource::Import),
+    ];
+    want.sort_unstable();
+    assert_eq!(got, want);
+    assert_eq!(page.total, Some(2));
+
+    // A source Aegis records with a tool, mixed with a plain one.
+    let mixed = HistoryFilter {
+        sources: vec![ExchangeSource::Intruder, ExchangeSource::Import],
+        ..HistoryFilter::default()
+    };
+    let mut got: Vec<i64> = db
+        .history(&mixed, None, 100)
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    got.sort_unstable();
+    let mut want = vec![
+        id_of(&ids, ExchangeSource::Intruder),
+        id_of(&ids, ExchangeSource::Import),
+    ];
+    want.sort_unstable();
+    assert_eq!(got, want);
+
+    // With `source` too, both must hold.
+    let narrowed = HistoryFilter {
+        source: Some(ExchangeSource::Proxy),
+        ..both
+    };
+    let page = db.history(&narrowed, None, 100).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].id, id_of(&ids, ExchangeSource::Proxy));
+}
+
+fn id_of(ids: &[(ExchangeSource, i64)], source: ExchangeSource) -> i64 {
+    ids.iter().find(|(s, _)| *s == source).unwrap().1
+}
