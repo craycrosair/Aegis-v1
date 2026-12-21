@@ -104,6 +104,30 @@ impl std::fmt::Debug for UpstreamCredentials {
     }
 }
 
+/// What to do with an upstream's stored user name and password when it is
+/// saved.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "action")]
+pub enum UpstreamCredentialChange {
+    /// Leave what the keyring holds.
+    Keep,
+    /// Remove them from the keyring.
+    Clear,
+    /// Store these in the keyring, replacing any before.
+    Set { user: String, password: String },
+}
+
+/// The password is never printed.
+impl std::fmt::Debug for UpstreamCredentialChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Keep => f.write_str("Keep"),
+            Self::Clear => f.write_str("Clear"),
+            Self::Set { .. } => f.write_str("Set { .. }"),
+        }
+    }
+}
+
 /// Which target hosts a rule matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

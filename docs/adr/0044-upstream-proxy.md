@@ -88,12 +88,17 @@ cannot pin DNS resolution."
    scope decision and can never widen scope. History records which upstream
    carried each exchange.
 
-8. **Errors** are typed and shown as sentences, like `TlsFailure`: the upstream
-   cannot be reached; it asked for credentials (407, or SOCKS method 0xFF); the
-   credentials were refused; it refused the target (403 to CONNECT, SOCKS reply
-   0x02 or 0x05); it cannot reach the target; TLS to the upstream failed; it
-   answered with something that is not a proxy reply. The raw reply goes to the
-   debug log only.
+8. **Errors** are typed (`UpstreamFailure`, each with a stable code) and shown
+   as sentences, like `TlsFailure`: the upstream cannot be reached; it asks for
+   a user name and password (407, SOCKS method 0xFF with none offered, or
+   method 0x02 when none was offered); it accepts neither no password nor a user
+   name and password (SOCKS 0xFF after one was offered); the credentials were
+   refused; it refused the target (403 or 405 to CONNECT, SOCKS reply 0x02); it
+   cannot reach the target (502 to 504, SOCKS 0x03, 0x04, 0x06); the target
+   refused the connection (SOCKS 0x05); it does not support the request (SOCKS
+   0x07, 0x08); another status or reply code, named in the sentence (SOCKS 0x01
+   reads "a general failure"); TLS to the upstream failed; it closed the
+   connection early; it answered with something that is not a proxy reply.
 
 9. **Storage.** Migration `project_0017` (0016 is the scanner's) adds `upstream_proxy`
    (name, kind, host, port, the clear-text acknowledgement, at most 10) and
@@ -104,9 +109,14 @@ cannot pin DNS resolution."
 ## Consequences
 
 - One new dial path inside `aegis-net` (`dial::connect_upstream`, under the
-  lease) and a new `Upstream` authorisation type built only by `aegis-net` from
-  the operator's settings. `aegis-proxy` and the tools gain nothing that dials.
-  `check-boundaries.py` gets a test that no other crate builds an `Upstream`.
+  lease). Routes (`Routes`, `UpstreamRoute`, whose fields are private to
+  `aegis-net`) are built only by `Routes::from_settings` from the operator's
+  stored settings, and `check-boundaries.py` allows that call only in
+  `aegis-net` and the engine's `upstream.rs`; `scripts/test-guards.sh` proves
+  the check bites. `aegis-proxy` and the tools gain nothing that dials.
+- Target names are still looked up from this machine (decision 1), even when
+  traffic goes through a SOCKS jump host: the local resolver and the local
+  network see every name, as without an upstream. The settings screen says so.
 - Independent review before release (work package E3 covers new egress paths).
 - THREAT_MODEL §6 item 6 is replaced: with decision 1, Aegis still pins
   resolution; the remaining risk is that the upstream sees target addresses,

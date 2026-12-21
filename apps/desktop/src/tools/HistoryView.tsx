@@ -27,7 +27,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
-import { holdFlag, serverMs } from "./timing";
+import { holdFlag, serverMs, upstreamFlag } from "./timing";
 import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
@@ -271,7 +271,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     clip: true,
     priority: 7,
     render: (r) =>
-      [r.edited ? "edited" : "", holdFlag(r), r.in_scope ? "" : "out of scope"]
+      [r.edited ? "edited" : "", holdFlag(r), upstreamFlag(r), r.in_scope ? "" : "out of scope"]
         .filter(Boolean)
         .join(", "),
   },

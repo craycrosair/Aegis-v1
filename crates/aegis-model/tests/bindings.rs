@@ -26,15 +26,16 @@ use aegis_model::{
     ScanInsertionPoints, ScanIssue, ScanOccurrence, ScanPoint, ScanPointKind, ScanSeverity,
     ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
     SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap,
-    SiteMapEntry, TagCount, TokenAnalysis, TokenSource, UpstreamCredentials, UpstreamHostMatch,
-    UpstreamKind, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings,
-    WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage, WsReplayView,
+    SiteMapEntry, TagCount, TokenAnalysis, TokenSource, UpstreamCredentialChange,
+    UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput,
+    UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage, WsMessageView,
+    WsReplayMessage, WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 123], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 124], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -240,6 +241,10 @@ fn generate_bindings() -> Result<[(&'static str, String); 123], ts_rs::ExportErr
         (
             "UpstreamSettings.ts",
             UpstreamSettings::export_to_string(&cfg)?,
+        ),
+        (
+            "UpstreamCredentialChange.ts",
+            UpstreamCredentialChange::export_to_string(&cfg)?,
         ),
     ])
 }

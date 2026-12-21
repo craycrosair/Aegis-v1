@@ -121,6 +121,7 @@ function row(id: number, over: Partial<HistoryRow> = {}): HistoryRow {
     host: "shop.example.test",
     port: 443,
     remote_ip: null,
+    upstream: null,
     http_version: "HTTP/1.1",
     method: "GET",
     path: `/item/${id}`,

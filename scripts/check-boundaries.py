@@ -156,6 +156,15 @@ PASSTHROUGH_HOMES = {
     "crates/aegis-scope/src/lib.rs",
 }
 
+# Building upstream proxy routes belongs to aegis-net and to the engine module
+# that reads them from the project's stored settings (ADR-0044): no other code
+# may choose where target traffic is relayed.
+ROUTE_BUILDING = re.compile(r"\bfrom_settings\s*\(")
+ROUTE_HOMES = {
+    "crates/aegis-core/src/upstream.rs",
+    "crates/aegis-net/src/upstream.rs",
+}
+
 # Mentioning any of these in workspace code is how the bans get switched off, so
 # none may appear at all, however the attribute is spelled.
 BYPASS = re.compile(
@@ -268,6 +277,8 @@ def main() -> int:
                     problems.append(f"{relative}: may not create or name permission to send")
                 if relative not in PASSTHROUGH_HOMES and PASSTHROUGH.search(code):
                     problems.append(f"{relative}: may not open an unscoped tunnel")
+                if relative not in ROUTE_HOMES and ROUTE_BUILDING.search(code):
+                    problems.append(f"{relative}: may not build upstream proxy routes")
             if HIDDEN_SOURCE.search(text):
                 problems.append(f"{relative}: compiles source from elsewhere")
             if TLS_WEAKENING.search(text):

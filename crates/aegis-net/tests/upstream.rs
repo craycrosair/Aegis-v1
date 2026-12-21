@@ -18,11 +18,12 @@ use std::{
 };
 
 use aegis_model::{
-    HostKind, RuleAction, UpstreamHostMatch, UpstreamKind, UpstreamProxyInput, UpstreamRuleInput,
+    HostKind, RuleAction, UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput,
+    UpstreamRuleInput, UpstreamSettings,
 };
 use aegis_net::{
     Alpn, CancellationToken, Egress, NetError, Policy, PolicyRead, ProxyCredentials, Resolver,
-    Routes, RoutesRead, UpstreamFailure, UpstreamRoute, UpstreamSecret,
+    Routes, RoutesRead, UpstreamFailure, UpstreamSecret,
 };
 use aegis_scope::{AuthorizedTarget, Destination, TunnelClient};
 use support::*;
@@ -83,7 +84,7 @@ fn via(
     cleartext: bool,
     only: Option<&str>,
 ) -> Routes {
-    let proxy = UpstreamRoute {
+    let proxy = UpstreamProxy {
         id: 1,
         proxy: UpstreamProxyInput {
             name: "corp".to_owned(),
@@ -92,7 +93,7 @@ fn via(
             port,
             allow_cleartext_credentials: cleartext,
         },
-        secret,
+        has_credentials: !matches!(secret, UpstreamSecret::None),
     };
     let rule = UpstreamRuleInput {
         host_match: if only.is_some() {
@@ -104,7 +105,12 @@ fn via(
         port: None,
         upstream: Some(1),
     };
-    Routes::new(vec![proxy], vec![rule]).unwrap()
+    let settings = UpstreamSettings {
+        proxies: vec![proxy],
+        rules: vec![rule],
+    };
+    let mut secret = Some(secret);
+    Routes::from_settings(settings, |_| secret.take().unwrap()).unwrap()
 }
 
 fn routed(rules: Vec<aegis_model::ScopeRuleInput>, routes: Routes) -> Routed {
@@ -516,8 +522,8 @@ async fn a_direct_rule_ahead_of_an_upstream_rule_connects_directly() {
     let (proxy, seen) = http_proxy(None, None).await;
     let names = Names::new(&[("app.test", "127.0.0.1")]);
     let egress = Egress::new(names, rustls::RootCertStore::empty(), Vec::new()).unwrap();
-    let routes = Routes::new(
-        vec![UpstreamRoute {
+    let settings = UpstreamSettings {
+        proxies: vec![UpstreamProxy {
             id: 1,
             proxy: UpstreamProxyInput {
                 name: "corp".into(),
@@ -526,9 +532,9 @@ async fn a_direct_rule_ahead_of_an_upstream_rule_connects_directly() {
                 port: proxy.port(),
                 allow_cleartext_credentials: false,
             },
-            secret: UpstreamSecret::None,
+            has_credentials: false,
         }],
-        vec![
+        rules: vec![
             UpstreamRuleInput {
                 host_match: UpstreamHostMatch::Exact,
                 host: "app.test".into(),
@@ -542,8 +548,8 @@ async fn a_direct_rule_ahead_of_an_upstream_rule_connects_directly() {
                 upstream: Some(1),
             },
         ],
-    )
-    .unwrap();
+    };
+    let routes = Routes::from_settings(settings, |_| UpstreamSecret::None).unwrap();
     let policy = routed(vec![lab("app.test")], routes);
     let opened = open(
         &egress,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import { exchangeCount } from "./HistoryView";
-import { formatHold, holdFlag, serverMs } from "./timing";
+import { formatHold, holdFlag, serverMs, upstreamFlag } from "./timing";
 
 describe("hold time (F-09)", () => {
   it("takes the operator's wait out of the server's time", () => {
@@ -27,5 +27,12 @@ describe("History count (F-15)", () => {
     expect(exchangeCount(1, 1, false)).toBe("1 exchange");
     expect(exchangeCount(null, 100, true)).toBe("100+ exchanges");
     expect(exchangeCount(null, 7, false)).toBe("7 exchanges");
+  });
+});
+
+describe("upstream proxy flag (ADR-0044)", () => {
+  it("names the upstream that carried an exchange and nothing for a direct one", () => {
+    expect(upstreamFlag({ upstream: "jump host" })).toBe("via jump host");
+    expect(upstreamFlag({ upstream: null })).toBe("");
   });
 });

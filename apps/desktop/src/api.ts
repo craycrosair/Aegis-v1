@@ -12,6 +12,11 @@ import type { OobInteractionView } from "./bindings/OobInteractionView";
 import type { OobPayloadView } from "./bindings/OobPayloadView";
 import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
+import type { UpstreamCredentialChange } from "./bindings/UpstreamCredentialChange";
+import type { UpstreamProxy } from "./bindings/UpstreamProxy";
+import type { UpstreamProxyInput } from "./bindings/UpstreamProxyInput";
+import type { UpstreamRuleInput } from "./bindings/UpstreamRuleInput";
+import type { UpstreamSettings } from "./bindings/UpstreamSettings";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
@@ -453,6 +458,36 @@ export function oobSettings(id: ProjectId): Promise<OobSettingsView> {
 /** Saves the out-of-band client settings; a secret goes to the OS keyring. */
 export function oobSettingsSet(id: ProjectId, settings: OobSettingsInput): Promise<OobSettingsView> {
   return invoke<OobSettingsView>("oob_settings_set", { id, settings });
+}
+
+/** A project's upstream proxies and rules (ADR-0044). No password is returned. */
+export function upstreamSettings(id: ProjectId): Promise<UpstreamSettings> {
+  return invoke<UpstreamSettings>("upstream_settings", { id });
+}
+
+/** Adds (`proxyId` null) or changes an upstream proxy; a password goes to the OS keyring only. */
+export function upstreamProxySave(
+  id: ProjectId,
+  proxyId: number | null,
+  proxy: UpstreamProxyInput,
+  credentials: UpstreamCredentialChange,
+): Promise<UpstreamProxy> {
+  return invoke<UpstreamProxy>("upstream_proxy_save", {
+    id,
+    proxy_id: proxyId,
+    proxy,
+    credentials,
+  });
+}
+
+/** Deletes an upstream proxy and its keyring entry; refused while a rule uses it. */
+export function upstreamProxyDelete(id: ProjectId, proxyId: number): Promise<void> {
+  return invoke<void>("upstream_proxy_delete", { id, proxy_id: proxyId });
+}
+
+/** Replaces the upstream rules, in the order they are tried. */
+export function upstreamRulesSet(id: ProjectId, rules: UpstreamRuleInput[]): Promise<UpstreamRuleInput[]> {
+  return invoke<UpstreamRuleInput[]>("upstream_rules_set", { id, rules });
 }
 
 /** Hands out a new payload host. */

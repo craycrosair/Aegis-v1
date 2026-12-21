@@ -1343,6 +1343,7 @@ impl Aegis {
                             CapturedResponse {
                                 duration_ms: e.duration_ms,
                                 hold_ms: None,
+                                upstream: None,
                                 remote_ip: e.remote_ip,
                                 http_version: Some(e.http_version),
                                 status: e.status,
@@ -1358,6 +1359,7 @@ impl Aegis {
                         None => CapturedResponse {
                             duration_ms: e.duration_ms,
                             hold_ms: None,
+                            upstream: None,
                             remote_ip: e.remote_ip,
                             http_version: None,
                             status: None,

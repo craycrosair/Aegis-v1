@@ -23,7 +23,7 @@ use std::{
 
 use aegis_model::{
     ErrorCode, MAX_UPSTREAM_PROXIES, MAX_UPSTREAM_RULES, UpstreamInputError, UpstreamKind,
-    UpstreamProxyInput, UpstreamRuleInput,
+    UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings,
 };
 use aegis_scope::{AddressClass, Host, classify};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -70,12 +70,13 @@ pub enum UpstreamSecret {
     Unavailable(String),
 }
 
-/// One upstream proxy, ready to be used.
+/// One upstream proxy, ready to be used. Built only by [`Routes::from_settings`]
+/// from the operator's stored settings (ADR-0044); its fields are private.
 #[derive(Debug, Clone)]
 pub struct UpstreamRoute {
-    pub id: i64,
-    pub proxy: UpstreamProxyInput,
-    pub secret: UpstreamSecret,
+    pub(crate) id: i64,
+    pub(crate) proxy: UpstreamProxyInput,
+    pub(crate) secret: UpstreamSecret,
 }
 
 impl UpstreamRoute {
@@ -100,9 +101,31 @@ impl Routes {
         Self::default()
     }
 
-    /// Checks every proxy and rule again; a setting that does not pass is
-    /// refused whole, so a damaged row cannot quietly change the route.
-    pub fn new(
+    /// Builds a project's routes from its stored settings, with `secret`
+    /// giving each saved proxy's credentials from the keyring. Every proxy and
+    /// rule is checked again; a setting that does not pass is refused whole,
+    /// so a damaged row cannot quietly change the route.
+    ///
+    /// The one way to build routes outside this crate. The boundary check
+    /// allows it only in the engine's upstream module, which reads the
+    /// settings from the project database (ADR-0044).
+    pub fn from_settings(
+        settings: UpstreamSettings,
+        mut secret: impl FnMut(&UpstreamProxy) -> UpstreamSecret,
+    ) -> Result<Self, UpstreamInputError> {
+        let proxies = settings
+            .proxies
+            .iter()
+            .map(|saved| UpstreamRoute {
+                id: saved.id,
+                proxy: saved.proxy.clone(),
+                secret: secret(saved),
+            })
+            .collect();
+        Self::new(proxies, settings.rules)
+    }
+
+    pub(crate) fn new(
         proxies: Vec<UpstreamRoute>,
         rules: Vec<UpstreamRuleInput>,
     ) -> Result<Self, UpstreamInputError> {
@@ -164,10 +187,17 @@ pub enum UpstreamFailure {
     RefusedTarget,
     /// The upstream could not reach the target.
     TargetUnreachable,
+    /// The target refused the upstream's connection (SOCKS5 reply 0x05).
+    TargetRefusedConnection,
     /// The upstream does not support what Aegis asked for.
     Unsupported,
+    /// A SOCKS5 upstream accepts neither of the ways Aegis offered to sign
+    /// in (method 0xFF after a user name and password were offered).
+    NoAcceptableMethod,
     /// Another status to CONNECT.
     Status(u16),
+    /// Another SOCKS5 reply code, such as 0x01 (general failure).
+    SocksReply(u8),
     /// The upstream closed the connection before the tunnel was open.
     Closed,
     /// The answer is not a proxy's.
@@ -195,8 +225,20 @@ impl fmt::Display for UpstreamFailure {
             Self::CredentialsRefused => f.write_str("it refused the user name and password"),
             Self::RefusedTarget => f.write_str("it refused to connect to this target"),
             Self::TargetUnreachable => f.write_str("it could not reach the target"),
+            Self::TargetRefusedConnection => {
+                f.write_str("the target refused its connection (nothing is listening on that port)")
+            }
             Self::Unsupported => f.write_str("it does not support the connection Aegis asked for"),
-            Self::Status(status) => write!(f, "it answered {status} to the tunnel request"),
+            Self::NoAcceptableMethod => {
+                f.write_str("it accepts neither no password nor a user name and password")
+            }
+            Self::Status(status) => {
+                write!(f, "it answered HTTP status {status} to the tunnel request")
+            }
+            Self::SocksReply(0x01) => {
+                f.write_str("it reported a general failure (SOCKS reply 0x01)")
+            }
+            Self::SocksReply(code) => write!(f, "it reported failure code 0x{code:02x}"),
             Self::Closed => f.write_str("it closed the connection before the tunnel was open"),
             Self::NotAProxy => f.write_str("its answer is not a proxy's answer"),
             Self::TargetNotResolved => f.write_str(
@@ -223,8 +265,11 @@ impl UpstreamFailure {
             Self::CredentialsRefused => "upstream.credentials_refused",
             Self::RefusedTarget => "upstream.refused_target",
             Self::TargetUnreachable => "upstream.target_unreachable",
+            Self::TargetRefusedConnection => "upstream.target_refused_connection",
             Self::Unsupported => "upstream.unsupported",
+            Self::NoAcceptableMethod => "upstream.no_acceptable_method",
             Self::Status(_) => "upstream.status",
+            Self::SocksReply(_) => "upstream.socks_reply",
             Self::Closed => "upstream.closed",
             Self::NotAProxy => "upstream.not_a_proxy",
             Self::TargetNotResolved => "upstream.target_not_resolved",
@@ -445,7 +490,10 @@ async fn socks5<S: AsyncRead + AsyncWrite + Unpin>(
             }
         }
         (0xFF, None) => return Err(UpstreamFailure::NeedsCredentials.into()),
-        (0xFF, Some(_)) => return Err(UpstreamFailure::Unsupported.into()),
+        (0xFF, Some(_)) => return Err(UpstreamFailure::NoAcceptableMethod.into()),
+        // A user name and password, though Aegis offered none to send: it
+        // wants them.
+        (0x02, None) => return Err(UpstreamFailure::NeedsCredentials.into()),
         // A method Aegis did not offer.
         _ => return Err(UpstreamFailure::NotAProxy.into()),
     }
@@ -487,9 +535,10 @@ async fn socks5<S: AsyncRead + AsyncWrite + Unpin>(
     match head[1] {
         0x00 => Ok(()),
         0x02 => Err(UpstreamFailure::RefusedTarget.into()),
-        0x03..=0x06 => Err(UpstreamFailure::TargetUnreachable.into()),
+        0x03 | 0x04 | 0x06 => Err(UpstreamFailure::TargetUnreachable.into()),
+        0x05 => Err(UpstreamFailure::TargetRefusedConnection.into()),
         0x07 | 0x08 => Err(UpstreamFailure::Unsupported.into()),
-        _ => Err(UpstreamFailure::Status(u16::from(head[1])).into()),
+        code => Err(UpstreamFailure::SocksReply(code).into()),
     }
 }
 
@@ -844,28 +893,31 @@ mod tests {
     #[tokio::test]
     async fn socks5_refusals_become_typed_failures() {
         let c = || Some(ProxyCredentials::new("a".into(), "b".into()));
+        let reply = |code: u8| -> &'static [u8] {
+            match code {
+                1 => &[5, 0, 5, 1, 0, 1, 0, 0, 0, 0, 0, 0],
+                2 => &[5, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0],
+                4 => &[5, 0, 5, 4, 0, 1, 0, 0, 0, 0, 0, 0],
+                5 => &[5, 0, 5, 5, 0, 1, 0, 0, 0, 0, 0, 0],
+                7 => &[5, 0, 5, 7, 0, 1, 0, 0, 0, 0, 0, 0],
+                _ => &[5, 0, 5, 9, 0, 1, 0, 0, 0, 0, 0, 0],
+            }
+        };
         for (answer, credentials, expected) in [
             (&[5_u8, 0xFF][..], None, UpstreamFailure::NeedsCredentials),
-            (&[5, 0xFF], c(), UpstreamFailure::Unsupported),
+            (&[5, 0xFF], c(), UpstreamFailure::NoAcceptableMethod),
             (&[5, 2, 1, 1], c(), UpstreamFailure::CredentialsRefused),
-            (
-                &[5, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0],
-                None,
-                UpstreamFailure::RefusedTarget,
-            ),
-            (
-                &[5, 0, 5, 5, 0, 1, 0, 0, 0, 0, 0, 0],
-                None,
-                UpstreamFailure::TargetUnreachable,
-            ),
-            (
-                &[5, 0, 5, 7, 0, 1, 0, 0, 0, 0, 0, 0],
-                None,
-                UpstreamFailure::Unsupported,
-            ),
+            (reply(2), None, UpstreamFailure::RefusedTarget),
+            (reply(4), None, UpstreamFailure::TargetUnreachable),
+            (reply(5), None, UpstreamFailure::TargetRefusedConnection),
+            (reply(7), None, UpstreamFailure::Unsupported),
+            (reply(1), None, UpstreamFailure::SocksReply(1)),
+            (reply(9), None, UpstreamFailure::SocksReply(9)),
             (&[4, 0], None, UpstreamFailure::NotAProxy),
-            // A method that was not offered.
-            (&[5, 2], None, UpstreamFailure::NotAProxy),
+            // A user name and password when none was offered: it wants them.
+            (&[5, 2], None, UpstreamFailure::NeedsCredentials),
+            // A method that was not offered at all.
+            (&[5, 1], None, UpstreamFailure::NotAProxy),
             (&[5, 0, 5, 0, 0, 9], None, UpstreamFailure::NotAProxy),
             (&[5], None, UpstreamFailure::Closed),
         ] {
@@ -873,5 +925,21 @@ mod tests {
                 scripted(UpstreamKind::Socks5, "10.0.0.1:443", credentials, answer).await;
             assert_eq!(failure(result), expected, "{answer:?}");
         }
+    }
+
+    #[test]
+    fn every_failure_reads_as_a_sentence() {
+        assert_eq!(
+            UpstreamFailure::SocksReply(1).to_string(),
+            "it reported a general failure (SOCKS reply 0x01)"
+        );
+        assert_eq!(
+            UpstreamFailure::SocksReply(0x0a).to_string(),
+            "it reported failure code 0x0a"
+        );
+        assert_eq!(
+            UpstreamFailure::Status(418).to_string(),
+            "it answered HTTP status 418 to the tunnel request"
+        );
     }
 }

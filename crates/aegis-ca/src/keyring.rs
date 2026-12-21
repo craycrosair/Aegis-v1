@@ -78,8 +78,14 @@ pub struct ProviderKeyring;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CallbackKeyring;
 
+/// The Secret Service, for the user names and passwords of upstream proxies
+/// (ADR-0044). Kept apart from every other secret.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UpstreamKeyring;
+
 const PROVIDER_PURPOSE: &str = "ai-provider-key";
 const CALLBACK_PURPOSE: &str = "oob-poll-secret";
+const UPSTREAM_PURPOSE: &str = "upstream-proxy-credentials";
 
 async fn connect() -> Result<SecretService<'static>, KeyringError> {
     SecretService::connect(EncryptionType::Dh)
@@ -171,6 +177,25 @@ impl Keyring for CallbackKeyring {
 
     fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
         Box::pin(remove_items(CALLBACK_PURPOSE, id))
+    }
+}
+
+impl Keyring for UpstreamKeyring {
+    fn store<'a>(&'a self, id: &'a str, secret: &'a [u8]) -> Boxed<'a, ()> {
+        Box::pin(store_item(
+            UPSTREAM_PURPOSE,
+            "Aegis upstream proxy",
+            id,
+            secret,
+        ))
+    }
+
+    fn fetch<'a>(&'a self, id: &'a str) -> Boxed<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(fetch_item(UPSTREAM_PURPOSE, id))
+    }
+
+    fn remove<'a>(&'a self, id: &'a str) -> Boxed<'a, ()> {
+        Box::pin(remove_items(UPSTREAM_PURPOSE, id))
     }
 }
 
