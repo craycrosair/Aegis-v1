@@ -250,6 +250,7 @@
 
 .scope-verdict .kv-row dt {
   font-size: var(--text-xs);
+  min-width: 0;
 }
 
 .scope-verdict .kv-row dd {

@@ -231,8 +231,8 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
         {detail.rules.length === 0 ? (
           <div className="notice scope-empty">
             <EmptyState icon="scope" title="Nothing is in scope">
-              <span>Nothing is in scope, so Aegis will not contact any host.</span>{" "}
-              <span>Add an include rule in the Add rule form below.</span>
+              <span>Aegis will not contact any host until one is.</span>{" "}
+              <span>Add an include rule in the form below.</span>
             </EmptyState>
           </div>
         ) : (

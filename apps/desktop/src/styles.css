@@ -798,15 +798,21 @@ input[type="radio"]:focus-visible {
   background-color: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  /* One label column for every row: as wide as the longest label (at least
+     140px, at most 40%), so a long name such as an MCP tool never runs into
+     its description. */
+  display: grid;
+  grid-template-columns: fit-content(40%) 1fr;
   margin: 0;
 }
 
 .kv-row {
   align-items: baseline;
   border-bottom: 1px solid var(--border);
+  column-gap: var(--space-3);
   display: grid;
-  gap: var(--space-3);
-  grid-template-columns: 140px 1fr;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   padding: 6px var(--space-3);
 }
 
@@ -818,6 +824,8 @@ input[type="radio"]:focus-visible {
   color: var(--text-secondary);
   font-weight: 500;
   margin: 0;
+  min-width: 140px;
+  overflow-wrap: anywhere;
 }
 
 .kv-row dd {

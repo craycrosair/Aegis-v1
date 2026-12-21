@@ -81,7 +81,8 @@ describe("Scope page", () => {
 
   it("explains the empty state in plain words", () => {
     setup([]);
-    expect(screen.getByText("Nothing is in scope, so Aegis will not contact any host.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Nothing is in scope" })).toBeTruthy();
+    expect(screen.getByText("Aegis will not contact any host until one is.")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
