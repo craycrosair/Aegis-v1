@@ -31,12 +31,39 @@ fn form_decode(name: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `a=1&b=2` with the values of secret names hidden.
+/// Percent-encodes text for a form or query value. References stay as they
+/// are, so an agent can still see and use them.
+fn form_encode(text: &str) -> String {
+    let spans = crate::reference_spans(text);
+    let mut out = String::with_capacity(text.len() * 3 / 2);
+    let mut last = 0;
+    let encode = |part: &str, out: &mut String| {
+        for b in part.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                out.push(char::from(b));
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    };
+    for (start, end) in spans {
+        encode(&text[last..start], &mut out);
+        out.push_str(&text[start..end]);
+        last = end;
+    }
+    encode(&text[last..], &mut out);
+    out
+}
+
+/// `a=1&b=2` with the values of secret names hidden. With `nested`, an
+/// encoded value that holds a document of its own (URL-encoded JSON, a form)
+/// is decoded and redacted one level deep.
 fn redact_pairs(
     text: &str,
     origin: Option<&Origin>,
     vault: &mut Vault,
     field: fn(String) -> Field,
+    nested: bool,
 ) -> String {
     text.split('&')
         .map(|pair| match pair.split_once('=') {
@@ -46,16 +73,51 @@ fn redact_pairs(
                     vault.hide(value, origin, field(form_decode(name)))
                 )
             }
+            Some((name, value)) if nested && value.contains('%') => {
+                let decoded = form_decode(value);
+                if !decoded.contains(['{', '=', ':', '<']) {
+                    return pair.to_owned();
+                }
+                let redacted = embedded(&decoded, origin, vault);
+                if redacted == decoded {
+                    pair.to_owned()
+                } else {
+                    format!("{name}={}", form_encode(&redacted))
+                }
+            }
             _ => pair.to_owned(),
         })
         .collect::<Vec<_>>()
         .join("&")
 }
 
+/// Text found inside one value (a JSON string, a decoded form or query
+/// value), redacted as a body of whatever it looks like. Values inside it are
+/// not opened again: nesting stops at one level.
+pub(crate) fn embedded(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
+    let trimmed = text.trim_start();
+    let structured = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        json::redact_flat(text, origin, vault)
+    } else if looks_like_form(text) {
+        Some(redact_pairs(text, origin, vault, Field::Form, false))
+    } else if trimmed.starts_with('<') {
+        Some(markup::redact(text, origin, vault))
+    } else {
+        None
+    };
+    let text = structured.unwrap_or_else(|| text.to_owned());
+    patterns::scrub(&text, origin, vault)
+}
+
 /// A URL, path or request target: secret query values and URL passwords
-/// hidden, then token shapes.
+/// hidden, then token shapes, then every value the vault holds.
 #[must_use]
 pub fn redact_url(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
+    let out = url_pass(url, origin, vault);
+    vault.mask(&out, origin)
+}
+
+fn url_pass(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
     let (before, fragment) = match url.split_once('#') {
         Some((b, f)) => (b, Some(f)),
         None => (url, None),
@@ -63,14 +125,14 @@ pub fn redact_url(url: &str, origin: Option<&Origin>, vault: &mut Vault) -> Stri
     let mut out = match before.split_once('?') {
         Some((path, query)) => format!(
             "{path}?{}",
-            redact_pairs(query, origin, vault, Field::Query)
+            redact_pairs(query, origin, vault, Field::Query, true)
         ),
         None => before.to_owned(),
     };
     if let Some(fragment) = fragment {
         // Implicit-flow tokens arrive in the fragment.
         out.push('#');
-        out.push_str(&redact_pairs(fragment, origin, vault, Field::Query));
+        out.push_str(&redact_pairs(fragment, origin, vault, Field::Query, true));
     }
     patterns::scrub(&out, origin, vault)
 }
@@ -83,7 +145,8 @@ pub fn redact_text(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> St
     for line in text.split_inclusive('\n') {
         out.push_str(&header_line(line, origin, vault).unwrap_or_else(|| line.to_owned()));
     }
-    patterns::scrub(&out, origin, vault)
+    let out = patterns::scrub(&out, origin, vault);
+    vault.mask(&out, origin)
 }
 
 /// Splits a line into its content and its line ending.
@@ -214,6 +277,19 @@ fn boundary(value: &str) -> Option<String> {
     })
 }
 
+/// The boundary a multipart body actually uses: its first line, when that
+/// line starts with `--`. Used when the `Content-Type` names another
+/// boundary, or none.
+fn sniffed_boundary(body: &str) -> Option<String> {
+    let first = body.trim_start_matches(['\r', '\n']).lines().next()?;
+    let boundary = first.strip_prefix("--")?.trim_end();
+    (!boundary.is_empty()
+        && boundary.len() <= 200
+        && !boundary.contains(char::is_whitespace)
+        && body.to_ascii_lowercase().contains("content-disposition"))
+    .then(|| boundary.to_owned())
+}
+
 fn looks_like_form(body: &str) -> bool {
     let body = body.trim();
     !body.is_empty()
@@ -301,13 +377,15 @@ fn body(
         || (media.is_empty() || media.starts_with("text/plain")) && looks_like_form(body)
     {
         Some(
-            redact_pairs(body.trim_end(), origin, vault, Field::Form)
+            redact_pairs(body.trim_end(), origin, vault, Field::Form, true)
                 + &body[body.trim_end().len()..],
         )
-    } else if media.starts_with("multipart/") {
+    } else if media.starts_with("multipart/") || sniffed_boundary(body).is_some() {
+        // The boundary the body uses wins over one the header names.
         content_type
             .and_then(boundary)
-            .filter(|b| !b.is_empty())
+            .filter(|b| !b.is_empty() && body.contains(&format!("--{b}")))
+            .or_else(|| sniffed_boundary(body))
             .map(|b| multipart(body, &b, origin, vault))
     } else if media.contains("xml") || media.contains("html") || trimmed.starts_with('<') {
         Some(markup::redact(body, origin, vault))
@@ -321,9 +399,22 @@ fn body(
 
 /// A whole HTTP/1-style message as text (a request or a response, as Aegis
 /// shows them): the request target's query, credential headers, and the body
-/// by its type. Header names, order, casing and line endings are kept.
+/// by its type, then every value the vault holds wherever it appears. Header
+/// names, order, casing and line endings are kept.
 #[must_use]
 pub fn redact_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
+    let out = message_pass(text, origin, vault);
+    vault.mask(&out, origin)
+}
+
+/// Puts the secrets of a message into the vault without showing it, so their
+/// values are hidden wherever they turn up later, including in a message
+/// that an agent reads first.
+pub fn learn_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) {
+    let _ = message_pass(text, origin, vault);
+}
+
+fn message_pass(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
     if !patterns::available() {
         return crate::WITHHELD_UNAVAILABLE.to_owned();
     }
@@ -347,7 +438,7 @@ pub fn redact_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) ->
                 (Some(target), Some(version)) if version.starts_with("HTTP/") => {
                     out.push_str(&format!(
                         "{first} {} {version}{end}",
-                        redact_url(target, origin, vault)
+                        url_pass(target, origin, vault)
                     ));
                 }
                 _ => out.push_str(&patterns::scrub(line, origin, vault)),
@@ -387,7 +478,7 @@ pub fn redact_message(text: &str, origin: Option<&Origin>, vault: &mut Vault) ->
                 previous_secret = false;
                 // Referer, Location and others can hold a URL with a token.
                 let value = if value.contains("://") || value.trim_start().starts_with('/') {
-                    redact_url(value, origin, vault)
+                    url_pass(value, origin, vault)
                 } else {
                     patterns::scrub(value, origin, vault)
                 };
@@ -471,6 +562,40 @@ mod tests {
         let xml =
             run("POST / HTTP/1.1\r\nContent-Type: text/xml\r\n\r\n<a><secret>p-3</secret></a>");
         assert!(!xml.contains("p-3"), "{xml}");
+    }
+
+    #[test]
+    fn multipart_with_a_boundary_other_than_its_header_names() {
+        let out = run(
+            "POST / HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=WRONG\r\n\r\n--real\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\nm-9\r\n--real--\r\n",
+        );
+        assert!(!out.contains("m-9"), "{out}");
+        let out = run(
+            "POST / HTTP/1.1\r\n\r\n--x1\nContent-Disposition: form-data; name=pin\n\nm-8\n--x1--\n",
+        );
+        assert!(!out.contains("m-8"), "{out}");
+    }
+
+    #[test]
+    fn encoded_documents_inside_form_and_query_values() {
+        let out = run(
+            "POST /?state=%7B%22token%22%3A%22q-1%22%7D HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\npayload=%7B%22password%22%3A%22q-2%22%7D&next=%2Fhome",
+        );
+        for s in ["q-1", "q-2"] {
+            assert!(!out.contains(s), "{s}: {out}");
+        }
+        assert!(out.contains("next=%2Fhome"), "{out}");
+        assert!(out.contains("%22%3A%22{{secret:"), "{out}");
+    }
+
+    #[test]
+    fn yaml_and_graphql() {
+        let out = run("HTTP/1.1 200 OK\r\nContent-Type: text/yaml\r\n\r\ndb:\n  host: x\n  password: y-1\n");
+        assert!(!out.contains("y-1"), "{out}");
+        let out = run(
+            "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"query\":\"mutation { login(user:\\\"a\\\", password:\\\"y-2\\\") { ok } }\"}",
+        );
+        assert!(!out.contains("y-2"), "{out}");
     }
 
     #[test]

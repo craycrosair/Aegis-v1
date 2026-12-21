@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aho-corasick.workspace = true
 regex.workspace = true
 
 [dev-dependencies]

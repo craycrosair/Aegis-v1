@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XML and HTML: the text of elements with secret names
 //! (`<password>…</password>`, `<wsse:Password>…`), attributes with secret
-//! names, and the value of an HTML input whose name is secret or whose type is
-//! `password` (hidden CSRF fields included). Markup is matched by pattern, not
+//! names, the value of an HTML input whose name is secret or whose type is
+//! `password` (hidden CSRF fields included), the `content` of a `<meta>`
+//! whose name is secret (`<meta name="csrf-token" content="…">`), and CDATA
+//! inside a secret element. Markup is matched by pattern, not
 //! parsed, so nothing here expands entities or follows a DTD.
 
 use std::sync::OnceLock;
@@ -14,6 +16,7 @@ use crate::{Field, Origin, Vault, keys, reference_spans};
 
 struct Res {
     element: Regex,
+    cdata: Regex,
     attribute: Regex,
     input: Regex,
     input_name: Regex,
@@ -28,13 +31,18 @@ fn res() -> Option<&'static Res> {
                 r"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)(?:\s[^<>]*)?>([^<]+)</",
             )
             .ok()?,
-            attribute: Regex::new(r#"\s([A-Za-z_][\w.:-]*)\s*=\s*("[^"<>]*"|'[^'<>]*')"#).ok()?,
-            input: Regex::new(r"(?i)<input\b[^<>]*>").ok()?,
-            input_name: Regex::new(
-                r#"(?i)\b(?:name|id)\s*=\s*["']?([^"'\s>]+)|\btype\s*=\s*["']?(password)\b"#,
+            cdata: Regex::new(
+                r"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)(?:\s[^<>]*)?>\s*<!\[CDATA\[([\s\S]*?)\]\]>",
             )
             .ok()?,
-            input_value: Regex::new(r#"(?i)\bvalue\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).ok()?,
+            attribute: Regex::new(r#"\s([A-Za-z_][\w.:-]*)\s*=\s*("[^"<>]*"|'[^'<>]*')"#).ok()?,
+            input: Regex::new(r"(?i)<(?:input|meta)\b[^<>]*>").ok()?,
+            input_name: Regex::new(
+                r#"(?i)\b(?:name|id|property|http-equiv)\s*=\s*["']?([^"'\s>]+)|\btype\s*=\s*["']?(password)\b"#,
+            )
+            .ok()?,
+            input_value: Regex::new(r#"(?i)\b(?:value|content)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#)
+                .ok()?,
         })
     })
     .as_ref()
@@ -95,6 +103,24 @@ pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> 
             caps[0].replacen(raw, &hidden, 1)
         })
         .into_owned();
+    let text = res
+        .cdata
+        .replace_all(&text, |caps: &regex::Captures<'_>| {
+            let whole = &caps[0];
+            let (Some(name), Some(body)) = (caps.get(1), caps.get(2)) else {
+                return whole.to_owned();
+            };
+            if !keys::is_secret_name(name.as_str())
+                || body.as_str().trim().is_empty()
+                || crate::is_reference(body.as_str())
+            {
+                return whole.to_owned();
+            }
+            let at = body.start() - caps.get(0).map_or(0, |m| m.start());
+            let hidden = vault.hide(body.as_str(), origin, Field::Markup(name.as_str().to_owned()));
+            format!("{}{}{}", &whole[..at], hidden, &whole[at + body.len()..])
+        })
+        .into_owned();
     let spans = reference_spans(&text);
     res.element
         .replace_all(&text, |caps: &regex::Captures<'_>| {
@@ -153,5 +179,18 @@ mod tests {
         assert!(out.contains("value=\"shoes\""));
         assert!(!out.contains("c-9"), "{out}");
         assert!(!out.contains("pw1"), "{out}");
+    }
+
+    #[test]
+    fn meta_tokens_and_cdata_are_hidden() {
+        let out = run(
+            r#"<head><meta name="csrf-token" content="m-1"><meta name="viewport" content="width=device-width"></head>"#,
+        );
+        assert!(!out.contains("m-1"), "{out}");
+        assert!(out.contains("width=device-width"), "{out}");
+        let out = run("<login><user>bob</user><password><![CDATA[c-2]]></password></login>");
+        assert!(!out.contains("c-2"), "{out}");
+        assert!(out.contains("<password><![CDATA[{{secret:"), "{out}");
+        assert!(out.contains(">bob<"));
     }
 }

@@ -23,6 +23,10 @@
 //! - known token shapes anywhere: JWTs, bearer and basic credentials, private
 //!   key blocks, and API keys with a recognisable prefix.
 //!
+//! Then every value the vault already holds is hidden wherever it appears,
+//! as written or in its usual encoded forms (see the `known` module), so a
+//! value hidden in one place cannot be read back from another.
+//!
 //! A body that is not text is withheld whole, so what cannot be read cannot
 //! leak. This is pattern matching: it **will miss** a secret that has an
 //! ordinary name and no recognisable shape. ADR-0042 lists what is known to
@@ -32,6 +36,7 @@
 
 mod json;
 mod keys;
+mod known;
 mod markup;
 mod message;
 mod patterns;
@@ -44,7 +49,8 @@ use std::{
 };
 
 pub use keys::{is_secret_header, is_secret_name};
-pub use message::{redact_message, redact_text, redact_url};
+pub use known::{MIN_ENCODED_LEN, MIN_KNOWN_LEN};
+pub use message::{learn_message, redact_message, redact_text, redact_url};
 pub use resolve::{Filled, ResolveError, resolve_request};
 
 /// References start with this.
@@ -155,6 +161,9 @@ pub enum Field {
     UrlPassword,
     Token(&'static str),
     Text(String),
+    /// An encoded copy (percent, HTML, JSON or base64) of a value hidden as
+    /// the field named.
+    Encoded(String),
 }
 
 impl fmt::Display for Field {
@@ -170,6 +179,7 @@ impl fmt::Display for Field {
             Self::UrlPassword => f.write_str("password in a URL"),
             Self::Token(kind) => write!(f, "{kind}"),
             Self::Text(n) => write!(f, "value of {n}"),
+            Self::Encoded(n) => write!(f, "encoded copy of the {n}"),
         }
     }
 }
@@ -194,6 +204,7 @@ pub struct Vault {
     order: VecDeque<String>,
     keys: std::collections::hash_map::RandomState,
     counter: u64,
+    known: known::Known,
 }
 
 impl Default for Vault {
@@ -220,6 +231,7 @@ impl Vault {
             order: VecDeque::new(),
             keys: std::collections::hash_map::RandomState::new(),
             counter: 0,
+            known: known::Known::default(),
         }
     }
 
@@ -272,6 +284,7 @@ impl Vault {
             && let Some(secret) = self.by_handle.remove(&old)
         {
             self.by_value.remove(&(secret.origin, secret.value));
+            self.known.remove(&old);
         }
         self.by_handle.insert(
             handle.clone(),
@@ -283,7 +296,48 @@ impl Vault {
         );
         self.by_value.insert(key, handle.clone());
         self.order.push_back(handle.clone());
+        self.known.add(&handle, value);
         reference(&handle)
+    }
+
+    /// Hides every value this vault holds wherever it appears in `text`, as
+    /// written or encoded. A value from several origins is shown as the
+    /// reference for `origin` when it has one. An encoded copy gets a
+    /// reference of its own, which fills in the encoded bytes. Fails closed.
+    pub(crate) fn mask(&mut self, text: &str, origin: Option<&Origin>) -> String {
+        if self.known.is_empty() || text.is_empty() {
+            return text.to_owned();
+        }
+        let hits = self.known.find(text, &reference_spans(text));
+        if self.known.broken() {
+            return WITHHELD_UNAVAILABLE.to_owned();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for hit in hits {
+            let owner = hit
+                .owners
+                .iter()
+                .find(|o| self.get(&o.handle).is_some_and(|s| s.origin.as_ref() == origin))
+                .or_else(|| hit.owners.first());
+            let Some(owner) = owner else { continue };
+            let Some(secret) = self.get(&owner.handle).cloned() else {
+                continue;
+            };
+            out.push_str(&text[last..hit.start]);
+            if owner.raw {
+                out.push_str(&reference(&owner.handle));
+            } else {
+                out.push_str(&self.hide(
+                    &text[hit.start..hit.end],
+                    secret.origin.as_ref(),
+                    Field::Encoded(secret.field.to_string()),
+                ));
+            }
+            last = hit.end;
+        }
+        out.push_str(&text[last..]);
+        out
     }
 
     fn get(&self, handle: &str) -> Option<&Secret> {
@@ -376,6 +430,35 @@ mod tests {
         let spans = reference_spans(&text);
         assert_eq!(spans.len(), 1);
         assert_eq!(&text[spans[0].0..spans[0].1], p);
+    }
+
+    #[test]
+    fn known_values_are_hidden_wherever_they_appear() {
+        let mut v = Vault::new();
+        let o = Origin::of_url("https://a.test").unwrap();
+        let r = v.hide("real-session-1", Some(&o), Field::Cookie("sid".into()));
+        let out = v.mask("GET /search?q=real-session-1 HTTP/1.1", Some(&o));
+        assert_eq!(out, format!("GET /search?q={r} HTTP/1.1"));
+        // Encoded copies get references of their own.
+        let r2 = v.hide("two words/here", Some(&o), Field::Json("note".into()));
+        let out = v.mask("q=two+words%2Fhere b=cmVhbC1zZXNzaW9uLTE=", Some(&o));
+        assert!(!out.contains("words") && !out.contains("cmVhbC1zZXNzaW9uLTE"), "{out}");
+        assert!(out.ends_with("}}="), "{out}");
+        assert_ne!(r2, r);
+        assert_eq!(reference_spans(&out).len(), 2, "{out}");
+        // References already in the text are left alone.
+        assert_eq!(v.mask(&r, Some(&o)), r);
+    }
+
+    #[test]
+    fn a_value_hidden_for_two_origins_shows_the_reference_for_this_one() {
+        let mut v = Vault::new();
+        let a = Origin::of_url("https://a.test").unwrap();
+        let b = Origin::of_url("https://b.test").unwrap();
+        let ra = v.hide("shared-value-9", Some(&a), Field::Cookie("x".into()));
+        let rb = v.hide("shared-value-9", Some(&b), Field::Cookie("x".into()));
+        assert_eq!(v.mask("shared-value-9", Some(&a)), ra);
+        assert_eq!(v.mask("shared-value-9", Some(&b)), rb);
     }
 
     #[test]

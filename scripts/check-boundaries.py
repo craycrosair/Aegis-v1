@@ -53,7 +53,7 @@ EXTERNAL = {
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
     # regex: linear-time token patterns; proptest: adversarial tests only.
-    "aegis-redact": "proptest regex",
+    "aegis-redact": "aho-corasick proptest regex",
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
     "aegis-core": "base64 hmac quick-xml serde serde_json sha2 tempfile tokio tracing",

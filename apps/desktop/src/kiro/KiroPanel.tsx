@@ -23,6 +23,7 @@ import type { AiAction } from "../bindings/AiAction";
 import type { AiSettings } from "../bindings/AiSettings";
 import type { ChatEntry } from "../bindings/ChatEntry";
 import type { ProjectId } from "../bindings/ProjectId";
+import { visibleText } from "../tools/text";
 import { Icon } from "../ui/Icon";
 import { AiModelsManager } from "./AiModelsManager";
 import { useReadFocus } from "./context";
@@ -65,11 +66,11 @@ function EntryText({ text }: { text: string }) {
       {splitFences(text).map((part, i) =>
         part.code ? (
           <pre key={i} className="kiro-code">
-            <code>{part.text}</code>
+            <code>{visibleText(part.text)}</code>
           </pre>
         ) : (
           <p key={i} className="kiro-text">
-            {part.text.trim()}
+            {visibleText(part.text.trim())}
           </p>
         ),
       )}
@@ -97,7 +98,7 @@ function ActionCard(props: {
   const { action } = props;
   const kind = action.kind === "send_request" ? "Send request" : "Add scope rule";
   return (
-    <div className="kiro-card" data-state={action.state} role="group" aria-label={`${kind}: ${action.title}`}>
+    <div className="kiro-card" data-state={action.state} role="group" aria-label={`${kind}: ${visibleText(action.title)}`}>
       <div className="kiro-card-head">
         <Icon name={action.kind === "send_request" ? "send" : "scope"} size={14} />
         <span className="kiro-card-kind">{kind}</span>
@@ -106,9 +107,9 @@ function ActionCard(props: {
       <div className="kiro-card-by muted">
         {action.author === "agent" ? "Proposed by an outside agent" : "Proposed by Kiro"}
       </div>
-      <div className="kiro-card-title mono">{action.title}</div>
+      <div className="kiro-card-title mono">{visibleText(action.title)}</div>
       <pre className="kiro-code kiro-card-detail">
-        <code>{action.detail}</code>
+        <code>{visibleText(action.detail)}</code>
       </pre>
       {action.filled.length > 0 && (
         <div className="kiro-card-filled">
@@ -116,8 +117,8 @@ function ActionCard(props: {
           <ul>
             {action.filled.map((f) => (
               <li key={f.reference}>
-                <span className="mono">{f.reference}</span>: the {f.field} captured from{" "}
-                <span className="mono">{f.origin}</span>
+                <span className="mono">{visibleText(f.reference)}</span>: the {visibleText(f.field)} captured from{" "}
+                <span className="mono">{visibleText(f.origin)}</span>
               </li>
             ))}
           </ul>
@@ -129,7 +130,7 @@ function ActionCard(props: {
         {action.state === "pending" && ` It can be approved until ${clock(action.expires_at)}.`} Scope is checked again
         when it runs.
       </div>
-      {action.outcome !== null && <p className="kiro-card-outcome">{action.outcome}</p>}
+      {action.outcome !== null && <p className="kiro-card-outcome">{visibleText(action.outcome)}</p>}
       {action.exchange_id !== null && (
         <p className="kiro-card-outcome muted">Saved in HTTP history as #{action.exchange_id}.</p>
       )}
