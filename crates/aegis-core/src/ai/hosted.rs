@@ -261,7 +261,7 @@ impl Aegis {
             data: data_dir,
             session_dir,
             private: private.binds,
-            credentials: private.credentials,
+            sign_ins: private.sign_ins,
             workdir: workdir.clone(),
             // The bridge program alone, not the folder it is in (review H-2).
             read_only: bridge.as_ref().map(|b| b.mcp.clone()).into_iter().collect(),
@@ -466,7 +466,7 @@ impl Aegis {
             }
         };
         if let Some(hosted) = hosted {
-            hosted.session.stop();
+            let told = hosted.session.stop();
             state.drop_permissions(project, None);
             if self.agent_shared().as_ref() == Some(project)
                 && hosted.previous_share.as_ref() != Some(project)
@@ -491,6 +491,10 @@ impl Aegis {
                 ),
                 // The reason is already in the chat.
                 Ending::ByAegis => {}
+            }
+            // What happened to its sign-in (review V-1).
+            for line in told {
+                notice(state, project, line);
             }
         }
         Ok(state.view(project))
@@ -605,7 +609,6 @@ async fn pump(
                         ),
                     );
                     let _ = aegis.end_hosted(&project, Some(&session), Ending::ByAegis);
-                    session.stop();
                     return;
                 }
             }

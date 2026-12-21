@@ -14,6 +14,7 @@ pub mod catalog;
 mod rpc;
 pub mod sandbox;
 pub mod session;
+pub mod signin;
 
 pub use catalog::{AgentId, CATALOGUE, Found, Known};
 pub use rpc::RpcError;

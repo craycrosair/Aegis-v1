@@ -110,8 +110,9 @@ pub struct Launch {
     pub session_dir: PathBuf,
     /// Private copies, bound read-write: (source in `session_dir`, place).
     pub private: Vec<(PathBuf, PathBuf)>,
-    /// The agent's real sign-in files, bound read-write at the same place.
-    pub credentials: Vec<PathBuf>,
+    /// The agent's sign-in files: private copies (inside `private`), finished
+    /// when the session ends.
+    pub sign_ins: Vec<crate::signin::SignIn>,
     /// The private working folder, bound read-write and used as the cwd.
     pub workdir: PathBuf,
     /// Single files bound read-only at the same place (`aegis-mcp`).
@@ -325,10 +326,10 @@ impl Launch {
                 ));
             }
         }
-        for file in &self.credentials {
-            if !under(file, &self.home) || file == &self.home {
+        for sign_in in &self.sign_ins {
+            if !under(&sign_in.private, &self.session_dir) {
                 return Err(SandboxError::Layout(
-                    "a sign-in file must be under the home folder".to_owned(),
+                    "a sign-in copy must be in the session folder".to_owned(),
                 ));
             }
         }
@@ -398,11 +399,6 @@ impl Launch {
             a.push("--bind".into());
             a.push(source.clone().into_os_string());
             a.push(place.clone().into_os_string());
-        }
-        for file in &self.credentials {
-            a.push("--bind-try".into());
-            a.push(file.clone().into_os_string());
-            a.push(file.clone().into_os_string());
         }
         a.push("--bind".into());
         a.push(self.workdir.clone().into_os_string());
@@ -654,12 +650,12 @@ pub async fn preflight() -> Result<(), SandboxError> {
 const MAX_COPIED: u64 = 1024 * 1024;
 
 /// The private side of one session's home folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Private {
     /// (private folder in the session folder, place under the home folder).
     pub binds: Vec<(PathBuf, PathBuf)>,
-    /// Real sign-in files that exist, bound read-write.
-    pub credentials: Vec<PathBuf>,
+    /// Sign-in files that exist, as private copies to finish at the end.
+    pub sign_ins: Vec<crate::signin::SignIn>,
     /// Variables pointing the agent at its settings.
     pub env: Vec<(String, OsString)>,
 }
@@ -680,7 +676,7 @@ pub fn private_state(
     home: &Path,
     session_dir: &Path,
 ) -> std::io::Result<Private> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let root = session_dir.join("home");
     let mut private = Private::default();
     let mut dirs = std::fs::DirBuilder::new();
@@ -699,15 +695,28 @@ pub fn private_state(
             std::fs::copy(&source, &place)?;
         }
     }
-    for file in known.credentials {
-        if regular(&home.join(file)).is_some() {
+    for (file, identity) in known.credentials {
+        let real = home.join(file);
+        if let Some(original) = crate::signin::read_plain(&real) {
             let place = root.join(file);
             if let Some(parent) = place.parent() {
                 dirs.create(parent)?;
             }
-            // Where the real file is bound over.
-            std::fs::write(&place, b"")?;
-            private.credentials.push(home.join(file));
+            // The agent signs in from a copy (review V-1).
+            let mut copy = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&place)?;
+            std::io::Write::write_all(&mut copy, &original)?;
+            private.sign_ins.push(crate::signin::SignIn {
+                agent: known.name,
+                private: place,
+                real,
+                identity: *identity,
+                original,
+            });
         }
     }
     for (key, place) in known.home_env {
@@ -824,7 +833,7 @@ mod tests {
             data: data.clone(),
             session_dir: session_dir.clone(),
             private: vec![(session_dir.join("home/.claude"), h.home.join(".claude"))],
-            credentials: vec![h.home.join(".claude/.credentials.json")],
+            sign_ins: vec![],
             workdir: data.join("agent-work/p1"),
             read_only: vec![],
             socket_dir: Some(PathBuf::from("/run/user/1000/aegis")),
@@ -895,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_private_copies_and_only_the_sign_in_file_is_real() {
+    fn settings_and_sign_in_are_private_copies() {
         let h = home();
         let l = launch(&h);
         let argv = strings(&l.argv().unwrap());
@@ -907,14 +916,16 @@ mod tests {
             .position(|w| w[0] == "--bind" && w[2] == real_settings)
             .unwrap();
         assert!(Path::new(&argv[i + 1]).starts_with(&l.session_dir));
-        let sign_in = h.home.join(".claude/.credentials.json");
-        assert!(bound(&argv, "--bind-try", &sign_in.to_string_lossy()));
-        assert!(
-            i < argv
-                .iter()
-                .position(|a| *a == sign_in.to_string_lossy())
-                .unwrap()
-        );
+        // No real file under the home folder is bound read-write (V-1).
+        for (k, a) in argv.iter().enumerate() {
+            if a.starts_with("--bind") {
+                assert!(
+                    Path::new(&argv[k + 1]).starts_with(&l.data),
+                    "{} is bound read-write",
+                    argv[k + 1]
+                );
+            }
+        }
     }
 
     #[test]
@@ -1068,15 +1079,20 @@ mod tests {
             "{\"a\":1}"
         );
         assert!(session.join("home/.claude/settings.json").is_file());
-        assert!(p.credentials.is_empty(), "a link is not a sign-in file");
+        assert!(p.sign_ins.is_empty(), "a link is not a sign-in file");
 
         std::fs::remove_file(home.join(".claude/.credentials.json")).unwrap();
         std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
         let session = dir.path().join("session2");
         std::fs::create_dir_all(&session).unwrap();
         let p = private_state(known, &home, &session).unwrap();
-        assert_eq!(p.credentials, vec![home.join(".claude/.credentials.json")]);
-        assert!(session.join("home/.claude/.credentials.json").is_file());
+        assert_eq!(p.sign_ins.len(), 1);
+        assert_eq!(p.sign_ins[0].real, home.join(".claude/.credentials.json"));
+        assert_eq!(
+            std::fs::read_to_string(session.join("home/.claude/.credentials.json")).unwrap(),
+            "{}",
+            "the agent signs in from a copy"
+        );
     }
 
     #[test]

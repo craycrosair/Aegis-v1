@@ -6,6 +6,7 @@
 //! Agent Client Protocol mode, where it keeps its settings and its sign-in,
 //! and the API-key variables it reads. Nothing else can be started.
 
+use crate::signin::Identity;
 use std::{
     ffi::OsStr,
     os::unix::fs::PermissionsExt,
@@ -41,9 +42,10 @@ pub struct Known {
     /// starts, as (real place, place inside), both under the home folder.
     /// Never written back.
     pub copied: &'static [(&'static str, &'static str)],
-    /// Its sign-in files, the only real files it may change, bound
-    /// read-write so a refreshed sign-in is kept.
-    pub credentials: &'static [&'static str],
+    /// Its sign-in files, given to it as private copies and written back
+    /// at the end of a session only when they still sign in the same account
+    /// ([`crate::signin`]), with where the file names that account.
+    pub credentials: &'static [(&'static str, crate::signin::Identity)],
     /// Variables set to a place under the home folder, so the agent looks
     /// for its settings where Aegis puts them.
     pub home_env: &'static [(&'static str, &'static str)],
@@ -71,7 +73,8 @@ pub const CATALOGUE: &[Known] = &[
             (".claude.json", ".claude/.claude.json"),
             (".claude/settings.json", ".claude/settings.json"),
         ],
-        credentials: &[".claude/.credentials.json"],
+        // Claude Code's file names no account: never written back.
+        credentials: &[(".claude/.credentials.json", Identity::Unreadable)],
         home_env: &[("CLAUDE_CONFIG_DIR", ".claude")],
         env_keys: &["ANTHROPIC_API_KEY"],
         setup: "Install Claude Code and its ACP adapter (npm package @agentclientprotocol/claude-agent-acp), run `claude` once in a terminal and sign in, then start the session again.",
@@ -109,7 +112,7 @@ pub const CATALOGUE: &[Known] = &[
             ),
             (".gemini/installation_id", ".gemini/installation_id"),
         ],
-        credentials: &[".gemini/oauth_creds.json"],
+        credentials: &[(".gemini/oauth_creds.json", Identity::Google)],
         home_env: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         setup: "Install Gemini CLI, run `gemini` once in a terminal and sign in (or set GEMINI_API_KEY), then start the session again.",
@@ -123,7 +126,7 @@ pub const CATALOGUE: &[Known] = &[
         args: &[],
         settings_dirs: &[".codex"],
         copied: &[(".codex/config.toml", ".codex/config.toml")],
-        credentials: &[".codex/auth.json"],
+        credentials: &[(".codex/auth.json", Identity::Codex)],
         home_env: &[("CODEX_HOME", ".codex")],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
         setup: "Install Codex and its ACP adapter (codex-acp), run `codex login` once in a terminal, then start the session again.",
@@ -229,7 +232,7 @@ mod tests {
             for (from, to) in a.copied {
                 assert!(plain(from) && plain(to) && inside(to), "{to}");
             }
-            for c in a.credentials {
+            for (c, _) in a.credentials {
                 assert!(plain(c) && inside(c), "{c}");
             }
             for (_, place) in a.home_env {

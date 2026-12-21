@@ -118,7 +118,7 @@ async fn the_agent_sees_only_what_it_needs() {
         data: data.clone(),
         session_dir: session_dir.clone(),
         private: private.binds,
-        credentials: private.credentials,
+        sign_ins: private.sign_ins,
         workdir: workdir.clone(),
         read_only: vec![],
         socket_dir: Some(socket_dir.clone()),
@@ -177,11 +177,12 @@ async fn the_agent_sees_only_what_it_needs() {
         "{\"real\":true}"
     );
     assert!(!home.join(".claude/hooks.json").exists());
-    // Its sign-in file is the real one.
+    // It signs in from a copy: what it writes there does not reach the
+    // operator's own sign-in file (review V-1).
     assert_eq!(p["write:credentials"], true);
     assert_eq!(
         std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),
-        "{}written inside"
+        "{}"
     );
     // M-1: the socket folder can be used but not changed.
     assert_eq!(p["socket_connect"], true);
@@ -219,7 +220,18 @@ async fn the_agent_sees_only_what_it_needs() {
         );
     }
     assert!(text.ends_with("permission:no"), "{text}");
-    session.stop();
+    let told = session.stop();
+    // Claude Code's file names no account, so its change is dropped, and the
+    // operator is told what to do.
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("sign in") && told[0].contains("terminal"),
+        "{told:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),
+        "{}"
+    );
     assert!(
         !session_dir.exists(),
         "the private folder is emptied at the end"
