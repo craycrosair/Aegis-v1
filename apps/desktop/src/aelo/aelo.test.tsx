@@ -6,10 +6,12 @@ import {
   agentShare,
   agentShared,
   aiActionDecide,
+  aiAgentStop,
   aiChatGet,
   aiChatSend,
   aiChatWatch,
   aiModelSave,
+  aiSetActive,
   aiSetCloudAllowed,
   aiSettingsGet,
 } from "../api";
@@ -24,6 +26,8 @@ vi.mock("../api", () => ({
   agentShare: vi.fn(),
   agentShared: vi.fn(),
   aiActionDecide: vi.fn(),
+  aiAgentStop: vi.fn(),
+  aiChatCancel: vi.fn(),
   aiChatClear: vi.fn(),
   aiChatGet: vi.fn(),
   aiChatSend: vi.fn(),
@@ -67,11 +71,11 @@ const ACTION: AiAction = {
 
 function chat(entries: ChatView["entries"] = [], extra: Partial<ChatView> = {}): ChatView {
   const pending = entries.filter((e) => e.action?.state === "pending").length;
-  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, ...extra };
+  return { entries, busy: false, cloud_allowed: false, revision: 1, pending, agent: null, ...extra };
 }
 
 beforeEach(() => {
-  vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], active: "m1" });
+  vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], agents: [], active: "m1" });
   vi.mocked(agentShared).mockResolvedValue(null);
   vi.mocked(aiChatGet).mockResolvedValue(chat());
 });
@@ -104,7 +108,7 @@ describe("AeloPanel", () => {
   });
 
   it("sends a message with what the open tool reports", async () => {
-    vi.mocked(aiChatSend).mockResolvedValue(chat([{ id: 1, role: "user", text: "hi", at: 1, action: null }]));
+    vi.mocked(aiChatSend).mockResolvedValue(chat([{ id: 1, role: "user", author: null, text: "hi", at: 1, action: null }]));
     function Tool() {
       useReportFocus({ exchange_id: 42 });
       return null;
@@ -139,13 +143,13 @@ describe("AeloPanel", () => {
 
   it("approves an action with the digest it shows", async () => {
     vi.mocked(aiChatGet).mockResolvedValue(
-      chat([{ id: 3, role: "aelo", text: "I can send this.", at: 1, action: ACTION }]),
+      chat([{ id: 3, role: "aelo", author: null, text: "I can send this.", at: 1, action: ACTION }]),
     );
     vi.mocked(aiActionDecide).mockResolvedValue(
       chat([
         {
           id: 3,
-          role: "aelo",
+          role: "aelo", author: null,
           text: "I can send this.",
           at: 1,
           action: { ...ACTION, state: "done", outcome: "200 OK", exchange_id: 9 },
@@ -162,9 +166,9 @@ describe("AeloPanel", () => {
   });
 
   it("rejects an action", async () => {
-    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "notice", text: "", at: 1, action: ACTION }]));
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "notice", author: null, text: "", at: 1, action: ACTION }]));
     vi.mocked(aiActionDecide).mockResolvedValue(
-      chat([{ id: 3, role: "notice", text: "", at: 1, action: { ...ACTION, state: "rejected" } }]),
+      chat([{ id: 3, role: "notice", author: null, text: "", at: 1, action: { ...ACTION, state: "rejected" } }]),
     );
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
@@ -175,7 +179,7 @@ describe("AeloPanel", () => {
   it("warns when a cloud model is picked and cloud is off for the project", async () => {
     vi.mocked(aiSettingsGet).mockResolvedValue({
       models: [{ ...LOCAL_MODEL, id: "c1", name: "OpenAI", local: false, has_key: true }],
-      active: "c1",
+      agents: [], active: "c1",
     });
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
     expect(await screen.findByText("Cloud is off for this project")).toBeTruthy();
@@ -206,7 +210,7 @@ describe("AeloPanel", () => {
     await waitFor(() => expect(aiChatWatch).toHaveBeenCalledWith(PROJECT, 1));
     expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
     answer({
-      ...chat([{ id: 4, role: "agent", text: "An outside agent asks to send this request.", at: 1, action: { ...ACTION, author: "agent" } }]),
+      ...chat([{ id: 4, role: "agent", author: null, text: "An outside agent asks to send this request.", at: 1, action: { ...ACTION, author: "agent" } }]),
       revision: 2,
     });
     expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();
@@ -219,7 +223,7 @@ describe("AeloPanel", () => {
       chat([
         {
           id: 3,
-          role: "aelo",
+          role: "aelo", author: null,
           text: "",
           at: 1,
           action: {
@@ -228,7 +232,7 @@ describe("AeloPanel", () => {
             filled: [{ reference: "{{secret:abcdefghjk}}", field: "cookie sid", origin: "https://app.test:443" }],
           },
         },
-        { id: 5, role: "aelo", text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
+        { id: 5, role: "aelo", author: null, text: "", at: 2, action: { ...ACTION, id: 8, state: "expired", outcome: "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent." } },
       ]),
     );
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
@@ -243,7 +247,7 @@ describe("AeloPanel", () => {
       chat([
         {
           id: 3,
-          role: "agent",
+          role: "agent", author: null,
           text: "Send this\u202E please",
           at: 1,
           action: {
@@ -268,6 +272,41 @@ describe("AeloPanel", () => {
     expect(shown).toContain("Send this\\u{202E} please");
   });
 
+  it("offers the operator's agents by their own names, with their state", async () => {
+    const agents = [
+      { key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true },
+      { key: "antigravity", name: "Antigravity", path: "/usr/bin/agy", setup: "", verified: false },
+      { key: "codex", name: "Codex", path: null, setup: "Install Codex.", verified: false },
+    ];
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [LOCAL_MODEL], agents, active: "m1" });
+    vi.mocked(aiSetActive).mockResolvedValue({ models: [LOCAL_MODEL], agents, active: "agent:claude-code" });
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const picker = await screen.findByLabelText("Model or agent");
+    expect(screen.getByRole("option", { name: "Claude Code" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Antigravity (not yet verified with Aegis)" })).toBeTruthy();
+    expect((screen.getByRole("option", { name: "Codex (not installed)" }) as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.change(picker, { target: { value: "agent:claude-code" } });
+    await waitFor(() => expect(aiSetActive).toHaveBeenCalledWith("agent:claude-code"));
+    expect(await screen.findByText("Claude Code · your agent, in its sandbox")).toBeTruthy();
+  });
+
+  it("labels a hosted agent's words with its name and stops it", async () => {
+    const agents = [
+      { key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true },
+    ];
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents, active: "agent:claude-code" });
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([{ id: 2, role: "agent", author: "Claude Code", text: "The login posts to /login.", at: 1, action: null }], {
+        agent: "Claude Code",
+      }),
+    );
+    vi.mocked(aiAgentStop).mockResolvedValue(chat([], { agent: null }));
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/^Claude Code\. Its words are its own/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Claude Code" }));
+    await waitFor(() => expect(aiAgentStop).toHaveBeenCalledWith(PROJECT));
+  });
+
   it("closes on Escape", async () => {
     const onClose = vi.fn();
     render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={onClose} />);
@@ -278,10 +317,10 @@ describe("AeloPanel", () => {
 
 describe("AiModelsManager", () => {
   it("adds a cloud model with its key and never shows the key again", async () => {
-    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], active: null });
+    vi.mocked(aiSettingsGet).mockResolvedValue({ models: [], agents: [], active: null });
     vi.mocked(aiModelSave).mockResolvedValue({
       models: [{ ...LOCAL_MODEL, id: "c1", name: "OpenAI", kind: "openai_compatible", base_url: "https://api.openai.com/v1", model: "gpt-x", local: false, has_key: true }],
-      active: "c1",
+      agents: [], active: "c1",
     });
     render(<AiModelsManager />);
     fireEvent.change(await screen.findByLabelText("Kind of model to add"), { target: { value: "openai" } });
@@ -324,7 +363,7 @@ describe("the watched chat", () => {
   }
 
   it("keeps the pending count while the panel is open, from one watch", async () => {
-    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "aelo", text: "", at: 1, action: ACTION }]));
+    vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "aelo", author: null, text: "", at: 1, action: ACTION }]));
     render(<Shell open />);
     expect(await screen.findByText("pending 1")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Approve and send" })).toBeTruthy();

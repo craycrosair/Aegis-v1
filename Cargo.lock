@@ -19,6 +19,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-agenthost"
+version = "0.11.0"
+dependencies = [
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "aegis-ai"
 version = "0.11.0"
 dependencies = [
@@ -64,6 +76,7 @@ dependencies = [
 name = "aegis-core"
 version = "0.11.0"
 dependencies = [
+ "aegis-agenthost",
  "aegis-ai",
  "aegis-browser",
  "aegis-ca",

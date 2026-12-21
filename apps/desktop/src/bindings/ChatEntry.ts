@@ -5,7 +5,11 @@ import type { ChatRole } from "./ChatRole";
 /**
  * One entry of the chat.
  */
-export type ChatEntry = { id: number, role: ChatRole, text: string, 
+export type ChatEntry = { id: number, role: ChatRole, 
+/**
+ * For an agent's entry, the agent's own name when Aegis knows it.
+ */
+author: string | null, text: string, 
 /**
  * Unix milliseconds.
  */
