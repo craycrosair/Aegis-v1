@@ -3,11 +3,3 @@
 # looks for in response bodies, as detection needles. No key material was ever
 # committed; 0.9.1 split the literals so the current tree does not match.
 bb855ed9dfbdfbdc9eeb1440ec9662454d1cc9c0:crates/aegis-proxy/src/passive.rs:private-key:103
-# gitleaks 8.30.1 (the version CI pins) is reported to match two more lines of
-# the same 0.9.0 commit: line 105 (another detection needle) and line 757 (a
-# made-up GitHub token in a test). Neither is a real credential. These entries
-# are taken from that report; gitleaks 8.28.0 in the integrator's workspace does
-# not flag either line, so they are pending a run with 8.30.1. The current tree
-# builds such test values at run time (see passive.rs tests).
-bb855ed9dfbdfbdc9eeb1440ec9662454d1cc9c0:crates/aegis-proxy/src/passive.rs:private-key:105
-bb855ed9dfbdfbdc9eeb1440ec9662454d1cc9c0:crates/aegis-proxy/src/passive.rs:github-pat:757

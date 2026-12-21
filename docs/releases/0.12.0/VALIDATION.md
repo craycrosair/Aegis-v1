@@ -17,10 +17,9 @@ records the result here.
 | 21 Dec 2026 | `b20b63b` (merge of trust and Kiro `bc1543b`; four conflicts resolved) | 609 passed, 0 failed, 5 ignored | 553 passed in 34 files | 19 of 20 exit 0 | Includes `cargo deny`, `cargo audit`, guards and forgery, which the branch had not run. Gitleaks here is 8.28.0; CI pins 8.30.1 (see the secret-scan note below) |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
-test credentials in `crates/aegis-proxy/src/passive.rs`, in the 0.9.0 commit `bb855ed` and in the
-current tree. The current tree now builds those test values at run time, and `.gitleaksignore`
-pins the two reported lines of `bb855ed` by fingerprint. The integrator's workspace has 8.28.0,
-which flags none of them, so a run with 8.30.1 is still needed to show the gate green there.
+test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
+time (`794c185`). On `794c185` gitleaks 8.30.1 exits 0 for history and for the tree (run by the
+coordinator), so `.gitleaksignore` keeps only its one verified entry for `bb855ed`.
 
 ## Package checks
 
