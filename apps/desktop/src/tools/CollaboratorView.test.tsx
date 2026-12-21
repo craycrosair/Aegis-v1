@@ -7,7 +7,7 @@ import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import { keyboardProblems } from "../test/keyboardAudit";
 import { ToastRegion, clearToasts } from "../ui/toast";
-import { CollaboratorView, callbackSummary, secretProblem } from "./CollaboratorView";
+import { CollaboratorView, callbackSummary, checkPollAddress, secretProblem } from "./CollaboratorView";
 
 vi.mock("../api", () => ({
   oobSettings: vi.fn(),
@@ -336,5 +336,63 @@ describe("CollaboratorView", () => {
     expect(secretProblem("a".repeat(512))).toBeNull();
     expect(secretProblem("a".repeat(513))).toBe("At most 512 characters.");
     expect(secretProblem(`${"a".repeat(32)}\u00e9`)).toContain("visible ASCII");
+  });
+
+  // F-05: the same table as aegis-core's `poll_addresses_are_accepted_as_aegis_oob_prints_them`.
+  it("takes the poll address in the forms aegis-oob prints and the engine keeps", () => {
+    const accepted: Array<[string, string]> = [
+      ["127.0.0.1:8666", "http://127.0.0.1:8666"],
+      [" 127.0.0.1:8899/ ", "http://127.0.0.1:8899"],
+      ["[::1]:8666", "http://[::1]:8666"],
+      ["localhost:8666", "http://localhost:8666"],
+      ["HTTP://127.0.0.1:8666", "http://127.0.0.1:8666"],
+      ["https://127.0.0.1:8666", "https://127.0.0.1:8666"],
+      ["http://[::1]:8666/", "http://[::1]:8666"],
+      ["http://127.0.0.1:8666/oob", "http://127.0.0.1:8666/oob"],
+    ];
+    for (const [raw, kept] of accepted) {
+      expect(checkPollAddress(raw), raw).toEqual({ url: kept });
+    }
+    const refused: Array<[string, string]> = [
+      ["127.0.0.1", "Add the poll port"],
+      ["localhost", "Add the poll port"],
+      ["::1:8666", "in brackets"],
+      ["127.0.0.1:0", "1 to 65535"],
+      ["127.0.0.1:70000", "1 to 65535"],
+      ["127.0.0.1:8666/x", "plain address"],
+      ["tcp://127.0.0.1:8666", "http:// or https://"],
+      ["192.0.2.1:8666", "on this machine"],
+      ["http://10.0.0.1:8666", "on this machine"],
+      ["[2001:db8::1]:8666", "on this machine"],
+    ];
+    for (const [raw, said] of refused) {
+      const got = checkPollAddress(raw);
+      expect("problem" in got && got.problem.includes(said), `${raw}: ${JSON.stringify(got)}`).toBe(true);
+    }
+  });
+
+  it("says why a poll address would be refused before saving, and saves the form aegis-oob prints", async () => {
+    vi.mocked(oobSettings).mockResolvedValue(OFF);
+    vi.mocked(oobInteractions).mockResolvedValue([]);
+    vi.mocked(oobSettingsSet).mockResolvedValue(ON);
+    render(<CollaboratorView projectId="p1" />);
+    await waitFor(() => expect(oobSettings).toHaveBeenCalled());
+    const field = screen.getByLabelText("Poll address of your aegis-oob server") as HTMLInputElement;
+    expect(screen.getByText(/As aegis-oob prints it when it starts/)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "192.0.2.1:8666" } });
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    fireEvent.blur(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById("collab-poll-problem")?.textContent).toContain("must be on this machine");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(oobSettingsSet).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "127.0.0.1:8666" } });
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(oobSettingsSet).toHaveBeenCalledWith("p1", expect.objectContaining({ poll_url: "127.0.0.1:8666" })),
+    );
+    expect(keyboardProblems(document.body)).toEqual([]);
   });
 });

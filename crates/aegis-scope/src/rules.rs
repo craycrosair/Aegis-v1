@@ -194,6 +194,11 @@ impl Rule {
             && self.input.port.is_none_or(|p| p == to.port())
     }
 
+    /// Whether this rule covers `port`: it names no port, or that one.
+    pub(crate) fn port_matches(&self, port: u16) -> bool {
+        self.input.port.is_none_or(|p| p == port)
+    }
+
     pub(crate) fn host_matches(&self, host: &Host) -> bool {
         match (&self.host, host) {
             (HostMatch::Name(rule), Host::Domain(name)) => rule == name,

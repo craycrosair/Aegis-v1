@@ -3156,30 +3156,35 @@ async fn a_wrong_server_proof_or_a_wrongly_signed_page_is_refused() {
     );
 }
 
-/// Review R1: a rule limited to another port, scheme or path still makes the
-/// poll host a target, so it is refused when set and before each poll.
+/// Review R1 as amended on 21 December 2026 (F-05): a poll address is
+/// refused when an include rule covers its host on its port, whatever scheme
+/// or path that rule is limited to; a rule with no port covers every port. A
+/// rule for another port of the same host does not make the poll a target.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_scheme_or_path() {
+async fn a_poll_host_covered_on_its_port_is_refused_whatever_scheme_or_path() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
     let port = poll_api(SECRET, oob.clone()).await;
     let poll_url = format!("http://callback.test:{port}");
-    let variants = [
+    let refused = [
+        lab("callback.test"),
         ScopeRuleInput {
-            port: Some(9999),
+            port: Some(port),
             ..lab("callback.test")
         },
         ScopeRuleInput {
+            port: Some(port),
             scheme: Some(Scheme::Https),
             ..lab("callback.test")
         },
         ScopeRuleInput {
+            port: Some(port),
             path_prefix: Some("/app/".to_owned()),
             ..lab("callback.test")
         },
     ];
-    for (n, rule) in variants.iter().enumerate() {
+    for (n, rule) in refused.iter().enumerate() {
         let id = aegis.create_project(&format!("r1-{n}")).unwrap().id;
         aegis.add_rule(&id, rule).unwrap();
         assert_eq!(
@@ -3195,7 +3200,31 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
             "variant {n}"
         );
     }
-    // Added after the settings were saved: refused before anything is sent.
+    // Another port of the same host is not the poll's: saved and polled.
+    let other = if port == 9999 { 9998 } else { 9999 };
+    let id = aegis.create_project("r1-other-port").unwrap().id;
+    aegis
+        .add_rule(
+            &id,
+            &ScopeRuleInput {
+                port: Some(other),
+                ..lab("callback.test")
+            },
+        )
+        .unwrap();
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(true, &poll_url, "cb.example.org", Some(SECRET)),
+        )
+        .await
+        .unwrap();
+    aegis.oob_poll(&id).await.unwrap();
+    assert!(oob.connections() > 0);
+
+    // Added on the poll's port after the settings were saved: refused before
+    // anything is sent.
+    let before = oob.connections();
     let id = aegis.create_project("r1-late").unwrap().id;
     aegis
         .oob_settings_set(
@@ -3205,13 +3234,88 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
         .await
         .unwrap();
     let mut rule = lab("callback.test");
-    rule.port = Some(9999);
+    rule.port = Some(port);
     aegis.add_rule(&id, &rule).unwrap();
     assert_eq!(
         aegis.oob_poll(&id).await.unwrap_err().code,
         ErrorCode::OutOfScope
     );
-    assert_eq!(oob.connections(), 0);
+    assert_eq!(oob.connections(), before);
+}
+
+/// F-05, the owner's 0.11.0 setup: a lab on 127.0.0.1:8000 in scope and
+/// aegis-oob's poll API on another port of 127.0.0.1. The address is taken
+/// as aegis-oob prints it (host:port) or as a URL, and polling works; the lab's
+/// own port, written either way or reached through a name, is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api(SECRET, oob.clone()).await;
+    let lab_port = if port == 8000 { 8001 } else { 8000 };
+    let id = aegis.create_project("owner-lab").unwrap().id;
+    let mut lab_rule = lab("127.0.0.1");
+    lab_rule.port = Some(lab_port);
+    aegis.add_rule(&id, &lab_rule).unwrap();
+
+    for written in [
+        format!("127.0.0.1:{port}"),
+        format!("http://127.0.0.1:{port}/"),
+    ] {
+        let saved = aegis
+            .oob_settings_set(
+                &id,
+                oob_input(true, &written, "cb.example.org", Some(SECRET)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.poll_url,
+            format!("http://127.0.0.1:{port}"),
+            "{written}"
+        );
+        aegis.oob_poll(&id).await.unwrap();
+    }
+    assert!(oob.connections() > 0);
+
+    // The lab's own port is a target in every form.
+    for written in [
+        format!("127.0.0.1:{lab_port}"),
+        format!("http://127.0.0.1:{lab_port}"),
+        format!("https://127.0.0.1:{lab_port}"),
+    ] {
+        assert_eq!(
+            aegis
+                .oob_settings_set(
+                    &id,
+                    oob_input(true, &written, "cb.example.org", Some(SECRET)),
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::OutOfScope,
+            "{written}"
+        );
+    }
+    // A name that resolves to the lab's address on the lab's port is refused
+    // on the address it dials (the test resolver answers 127.0.0.1).
+    let before = oob.connections();
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("callback.test:{lab_port}"),
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap();
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope, "{}", refused.message);
+    assert_eq!(oob.connections(), before);
 }
 
 /// Review R2: a poll name that resolves into an in-scope range is refused on
