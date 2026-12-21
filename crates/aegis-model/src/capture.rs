@@ -105,6 +105,11 @@ pub struct HistoryQuery {
     pub annotated: Option<bool>,
     /// Captured by the proxy, or made by this tool.
     pub source: Option<HistorySource>,
+    /// Any of these sources; absent or empty for any. History asks for the
+    /// proxy's traffic and imported traffic together.
+    #[serde(default)]
+    #[ts(optional)]
+    pub sources: Option<Vec<HistorySource>>,
 }
 
 /// A row colour the operator picks for an exchange.

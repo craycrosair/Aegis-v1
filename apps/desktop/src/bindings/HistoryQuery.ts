@@ -34,4 +34,9 @@ annotated: boolean | null,
 /**
  * Captured by the proxy, or made by this tool.
  */
-source: HistorySource | null, };
+source: HistorySource | null, 
+/**
+ * Any of these sources; absent or empty for any. History asks for the
+ * proxy's traffic and imported traffic together.
+ */
+sources?: Array<HistorySource>, };
