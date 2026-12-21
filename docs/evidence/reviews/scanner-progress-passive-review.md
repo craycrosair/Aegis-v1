@@ -78,3 +78,30 @@ from the same tally the final report uses.
 
 `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `eb5b259`: 661 passed,
 0 failed. Scratch tests were not committed; the tree was restored.
+
+## Re-check of P-1 to P-5 (`2e9d1e4`) and migration 18 (`c2a7b66`), 2026-12-21
+
+**Verdict: releasable.** All five are fixed, and migration 18 is sound.
+
+| Finding | Status | Evidence |
+|---------|--------|----------|
+| P-1 Medium | Fixed | `mask_target` runs each occurrence's target through `aegis-redact`'s URL pass and shows secret values as `[hidden]`: the HTML report's "where" column, the XML report's `<request>`, the Burp detail's occurrence list and the request line in the Burp export, and the occurrences the window reads. Test: `/login?user=a&password=Hunter2SecretXyz` becomes `/login?user=a&password=[hidden]`; `api_key` too; plain queries unchanged. The raw exchange stays in the project for the operator. |
+| P-2 Low | Fixed | Cookies named with `csrf` or `xsrf` no longer count as a sign-in; tests cover `csrftoken`, `XSRF-TOKEN`, `_csrf`, `csrf_token`. |
+| P-3 Low | Fixed | Medium instead of High, and values such as `reset`, `forgot`, `true`, `1` or `null` do not count as a password. |
+| P-4 Info | Fixed | No match right after a letter (`v10.2.3.4`) or when followed by `/` and digits (`10.0.0.0/8`). |
+| P-5 Low | Fixed | `ScanRun`'s `Drop` clears the scan's cancel, pause and progress state however the scan ends, early errors included; covered by a unit test. |
+
+**Migration 18** adds `evidence_exchange_id` and `evidence_gone` to issues and
+occurrences, with indexes, and an `AFTER DELETE ON exchange` trigger that clears the id
+and sets the flag, so no id points at a deleted exchange (exchange ids are AUTOINCREMENT,
+so an id is never reused). The only place that deletes exchanges deletes them one row at a
+time, so the trigger always runs. The upsert keeps the probe exchange with the evidence it
+belongs to and clears the flag when newer evidence replaces it. The down migration drops
+the trigger, both indexes and the four columns inside one transaction and keeps every
+issue, occurrence and exchange (tested by `down_migration_to_17_keeps_every_issue`).
+Archive import still compares the whole schema, triggers included, with this build's own,
+so an archive cannot bring a different trigger. The probe exchange is shown through the
+same text-only views as every other exchange.
+
+Tests: `cargo test --no-fail-fast --workspace --exclude aegis-desktop` at `c2a7b66`: 706
+passed, 0 failed.
