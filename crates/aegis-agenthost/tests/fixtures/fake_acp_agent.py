@@ -100,6 +100,8 @@ while True:
         # The prompt picks the tool input: "long input" (more than a screen),
         # "huge input" (more than a card shows) or a plain `ls`.
         said = "".join(p.get("text", "") for p in m["params"].get("prompt", []))
+        if "refresh sign-in" in said:
+            try_write(os.path.join(os.environ.get("HOME", ""), ".claude", ".credentials.json"), " refreshed")
         command = "ls"
         if "long input" in said:
             command = "ls " + " ".join("file-%d" % i for i in range(1500)) + " END-OF-INPUT"

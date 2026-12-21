@@ -138,7 +138,14 @@ pub struct Session {
     child: std::sync::Mutex<Option<tokio::process::Child>>,
     /// The sandbox's network helper and the session's private folder, ended
     /// and emptied with the agent.
-    sandbox: std::sync::Mutex<Option<(Option<u32>, PathBuf)>>,
+    sandbox: std::sync::Mutex<Option<Cleanup>>,
+}
+
+/// What ending a sandboxed session tidies up.
+struct Cleanup {
+    pasta: Option<u32>,
+    dir: PathBuf,
+    sign_ins: Vec<crate::signin::SignIn>,
 }
 
 impl std::fmt::Debug for Session {
@@ -401,8 +408,11 @@ impl Session {
         *session
             .sandbox
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((pasta, launch.session_dir.clone()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Cleanup {
+            pasta,
+            dir: launch.session_dir.clone(),
+            sign_ins: launch.sign_ins.clone(),
+        });
         Ok((session, events))
     }
 
@@ -545,8 +555,9 @@ impl Session {
     }
 
     /// Ends the agent: its whole process group, sandbox included, then its
-    /// network helper, and empties its private folder.
-    pub fn stop(&self) {
+    /// network helper; finishes its sign-in copies ([`crate::signin`]) and
+    /// empties its private folder. Returns what the operator should be told.
+    pub fn stop(&self) -> Vec<String> {
         let child = self
             .child
             .lock()
@@ -559,11 +570,26 @@ impl Session {
             .take();
         if let Some(mut child) = child {
             kill_group(&mut child);
+            // Let it go before its sign-in copy is read.
+            for _ in 0..50 {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
-        if let Some((pasta, dir)) = sandbox {
-            end_network(pasta);
-            let _ = crate::sandbox::wipe(&dir);
+        let mut told = Vec::new();
+        if let Some(cleanup) = sandbox {
+            end_network(cleanup.pasta);
+            told.extend(
+                cleanup
+                    .sign_ins
+                    .iter()
+                    .filter_map(crate::signin::SignIn::finish),
+            );
+            let _ = crate::sandbox::wipe(&cleanup.dir);
         }
+        told
     }
 
     #[must_use]
@@ -604,7 +630,7 @@ fn end(child: &mut tokio::process::Child, pasta: Option<u32>, session_dir: &Path
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 

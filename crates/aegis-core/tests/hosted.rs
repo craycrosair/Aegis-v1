@@ -56,6 +56,7 @@ async fn setup() -> Option<Setup> {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/marker"), "").unwrap();
     std::fs::write(home.join("secret.txt"), "private").unwrap();
+    std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let program = bin.join("claude-agent-acp");
@@ -149,7 +150,7 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         .unwrap();
     assert!(!agy.verified, "not yet recorded, so not yet verified");
 
-    let sending = send(&s, "hello");
+    let sending = send(&s, "hello, refresh sign-in");
     // The agent asks to run a tool: a card waits, and the agent waits with it.
     let card = wait_for("a card", || pending_card(aegis, id)).await;
     assert!(card.detail.contains("Run ls"), "{}", card.detail);
@@ -208,6 +209,14 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         stopped.entries
     );
     assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
+    // Its sign-in changed inside; Claude Code's file names no account, so the
+    // change is dropped and the operator is told (review V-1).
+    assert!(said(aegis, id, "cannot tell which account"));
+    let home = std::fs::canonicalize(s._dir.path()).unwrap().join("home");
+    assert_eq!(
+        std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),
+        "{}"
+    );
 }
 
 #[tokio::test]

@@ -62,7 +62,7 @@ client never sees the credential.
 7. **A sandbox around the agent process** with bubblewrap (`bwrap`, Debian package
    `bubblewrap`, added to the `.deb`'s Depends): the agent sees a private working
    directory under the project's data folder, its own install (narrowed), private copies
-   of its settings and its real sign-in files (see the decision record), read-only system
+   of its settings and its sign-in files (see the decision record), read-only system
    paths, and no other home files, no Aegis databases, no CA, no keyring socket, no X11
    or Wayland socket. It has its own network namespace with outbound access only. Where `bwrap`
    cannot create namespaces (some hardened kernels), the session does not start and says
@@ -105,9 +105,17 @@ client never sees the credential.
      folders Aegis owns under `<data>/agent-state/<project>/<agent>`, emptied when a
      session starts and ends. Its settings files are copied in at start and never
      written back, so a hook, MCP server or notify command the agent writes there never
-     reaches the real settings. Only its sign-in files (`.claude/.credentials.json`,
-     `.gemini/oauth_creds.json`, `.codex/auth.json`) are the real ones, bound read-write
-     one by one so a token refresh is kept. Links are not followed. Claude Code and
+     reaches the real settings. Its sign-in files (`.claude/.credentials.json`,
+     `.gemini/oauth_creds.json`, `.codex/auth.json`) are private copies too (re-review
+     V-1). At the end of a session a changed copy is written back, owner-only, only
+     when the real file has not changed meanwhile and the copy names the same account
+     as before: Gemini CLI by its `id_token`'s `sub` and `email` and its refresh token,
+     Codex by `account_id`, its `id_token`'s claims and its API key. Otherwise the copy
+     is dropped and the panel says plainly that the operator's own sign-in is as it was
+     and to sign in again in a terminal if the agent asks. Claude Code's file names no
+     account, so it is never written back. The account is read from the file, not
+     checked with the provider: this stops a swapped sign-in, not one forged to name
+     the operator's own account. Links are not followed. Claude Code and
      Codex are pointed at the private folder with `CLAUDE_CONFIG_DIR` and `CODEX_HOME`,
      so Claude's `.claude.json` is a private copy too.
    - **Installs are narrowed (H-2).** The agent's program is bound by itself, or its npm
@@ -179,10 +187,11 @@ client never sees the credential.
   open. Inside Aegis, `agy` works with an API key (`GEMINI_API_KEY`, with its
   `modelProvider` setting on `gemini`); a keyring sign-in shows as not signed in.
 - An agent that keeps its sign-in only in the keyring has the same limit. Claude Code,
-  Gemini CLI and Codex keep theirs in files, which are the only real files bound
-  read-write. An agent that replaces its sign-in file by renaming a new one over it
-  cannot do so (the file is a mount point): the refreshed token lasts for that session
-  only, and a later session may need signing in again in a terminal.
+  Gemini CLI and Codex keep theirs in files, given to them as private copies. A token
+  Claude Code refreshes inside Aegis is not kept, because its file names no account;
+  if its provider then refuses the older token, the operator signs in again in a
+  terminal. Gemini CLI's and Codex's refreshes are kept when they name the same
+  account.
 - Settings changed inside Aegis (a model choice in the agent's own `/config`, say) last
   for that session only, because they are made in the private copy.
 - The agent can reach any internet address; DNS goes through the host's resolver.

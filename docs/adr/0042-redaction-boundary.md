@@ -53,7 +53,12 @@ design; this ADR records how it is built.
    values: a message that holds more is replaced, on its own, by a marker that says so,
    and adds nothing, however often it is read (re-check N-6). Learning ahead of reads
    stops at 8,192 values and takes the newest exchanges first, so a restart starts well
-   below the limit and does clear a full vault.
+   below the limit and does clear a full vault. The first answer of a session waits
+   only for the newest 500 exchanges; after it, the rest of the history is learned in
+   the background, newest first, off the path of any answer. That background pass has
+   finished when it has read every older exchange or the vault holds 8,192 values,
+   whichever comes first; until then, an older exchange it has not reached yet is found
+   by place and shape only.
 5. **Putting values back** (`resolve_request`) happens when a proposal is made, before
    the card is shown, so the approval covers the bytes that will be sent. A reference
    resolves only for the origin (scheme, host, port) it was captured from, and only in a
@@ -130,8 +135,10 @@ design; this ADR records how it is built.
 - A project whose traffic holds more than 16,384 different hidden values in one
   session, across many messages, stops showing anything to models and agents until
   Aegis restarts. A restart clears it, because a new session learns at most 8,192
-  values ahead of reads. Values in older exchanges that priming left out are found by
-  place and shape until those exchanges are read.
+  values ahead of reads. In a history that holds more than that, the oldest exchanges
+  are not learned ahead of reads; their values are found by place and shape until those
+  exchanges are read. Shortly after a session's first answer, before the background
+  pass reaches them, the same holds for exchanges older than the newest 500.
 - A search reads up to 1,000 rows to fill a page of visible matches; how long it takes
   still depends on how many rows it had to drop.
 - Short ordinary-looking names that are often secret but often not (`code`, `state`,

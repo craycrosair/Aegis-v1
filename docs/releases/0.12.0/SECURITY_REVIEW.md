@@ -91,6 +91,7 @@ found N-1 to N-5. All are addressed:
 | N-4 Low: ADR overstated the guarantee | ADR-0042 item 8 and Known limits now say exactly what is looked for and what is not | ADR text |
 | N-5 Info: Repeater fill had no list; some invisible characters | Repeater lists, before Send, each hidden value a tab will fill (reference, field, origin), or why Send would be refused (`ai_references_describe`); `visibleText` also shows soft hyphen, Hangul fillers, variation selectors and other characters fonts draw as nothing | `tools.test.tsx` `lists the hidden values a tab's Send will fill in, by reference only` and `visibleText`; the N-1 test checks the engine list |
 | N-6 Low (second re-check): one response fills the vault; restart does not clear it | One message may add at most 512 new values; a larger one is withheld on its own with a labelled marker and adds nothing, however often it is read; priming takes the newest exchanges first and stops at 8,192 values, so a restart clears a full vault; the marker, chat notice and ADR say so | `one_oversized_response_is_withheld_alone_and_survives_a_restart` (the reviewer's 16,500-field case, then a restart on the same data); `one_message_with_too_many_values_is_withheld_alone`; `learning_ahead_of_reads_stops_at_half_the_vault` |
+| N-6 follow-up (reviewer, eaa92d2): priming covers only the newest 500 exchanges | After the first priming, the rest of the history is learned in the background, newest first, off the path of any answer, until it is read or the vault holds 8,192 values; the ADR says when that has finished | `older_history_is_learned_in_the_background` (a cookie only in the oldest of 602 exchanges, echoed by the newest: hidden; fails without the background pass) |
 
 ### Limits (also in ADR-0042)
 
@@ -98,7 +99,8 @@ Pattern matching misses a secret with an ordinary name and no recognisable shape
 has never been seen elsewhere, a pair inside an opaque encoding whose value has never
 been seen, a form name encoded twice, and secrets in a body cut before the name that
 marks it. Hiding by value finds the listed encodings only, skips values under 4
-characters and covers the newest 500 exchanges (up to 8,192 values) plus new ones. One
+characters and covers the newest 500 exchanges before the first answer, then the
+rest of the history in the background, up to 8,192 values, plus new ones. One
 message with more than 512 values to hide is shown to models and agents only as a
 marker. Past 16,384 hidden values in a session, nothing more is shown to models or
 agents until a restart, which clears it. Search timing still depends on how many rows it drops. Equal
@@ -163,7 +165,7 @@ the response follows the table. Re-review of all three commits and the fixes is 
 | Control | Where | Test |
 |---|---|---|
 | Only catalogue agents start, by absolute path, fixed arguments, no shell, no `npx`, no installs | `aegis-agenthost/src/catalog.rs`, `sandbox.rs` | `catalog.rs` unit tests; `check-boundaries.py` allows starting an agent only in `sandbox.rs` and `session.rs` |
-| bubblewrap sandbox: the agent sees private copies of its settings, its real sign-in files, its narrowed install, a private working folder and the socket folder (read-only), not the rest of home, not Aegis's data, not `/run/user`; own network namespace with outbound access only (pasta); environment rebuilt from an allowlist; process group, network helper and private folder ended on Stop, on quit and when the agent exits; no unsandboxed fallback | `sandbox.rs`; `session.rs` `stop`; engine shutdown | `tests/sandbox.rs` and `aegis-core/tests/hosted.rs` in the real sandbox |
+| bubblewrap sandbox: the agent sees private copies of its settings and its sign-in files, its narrowed install, a private working folder and the socket folder (read-only), not the rest of home, not Aegis's data, not `/run/user`; own network namespace with outbound access only (pasta); environment rebuilt from an allowlist; process group, network helper and private folder ended on Stop, on quit and when the agent exits; no unsandboxed fallback | `sandbox.rs`; `session.rs` `stop`; engine shutdown | `tests/sandbox.rs` and `aegis-core/tests/hosted.rs` in the real sandbox |
 | ACP v1 pinned; no file system or terminal offered; unknown requests refused | `session.rs` | `tests/conformance.rs` |
 | The agent's own tool use waits for an "Allow once" card showing the whole input; "always allow" is never offered; an agent that decides on its own is moved to a mode that asks (session modes or a mode session option), or not started; an agent without modes is named as such in the panel | `session.rs` `ensure_asking`; `aegis-core/src/ai/hosted.rs` | `recorded_claude_adapter_is_moved_out_of_its_deciding_mode` (the real adapter starts in "auto"), `an_agent_whose_modes_are_a_session_option_is_moved_to_asking`, `an_agent_that_cannot_be_made_to_ask_is_not_started`, `hosted.rs` |
 | The agent reads the project only through `aegis-mcp`, through the redaction boundary, and proposes only through cards | `hosted.rs` (bridge given in `session/new`) | ADR-0042 tests |
@@ -182,6 +184,7 @@ run on `92eeebf` with the new stand-in agent to show it):
 | L-1 card cut at 4,000 characters | Whole title and input shown, scrollable; over 64 KiB refused | `the_card_shows_the_whole_tool_input_and_refuses_one_too_large_to_show` |
 | L-2 unbounded queue | 1 MiB lines, 32 queued, 32 events; a reply keeps 256 KiB | a compile-time bound in `rpc.rs` (64 MiB at most waiting); `requests_get_their_own_answers_and_overlong_lines_close` |
 | I-1 test passes without bubblewrap; exit leaves sharing | Tests skip with a reason only without `bwrap` or `pasta` installed, fail otherwise; an agent that exits is tidied up and sharing goes back | `an_agent_that_ends_on_its_own_gives_sharing_back` |
+| V-1 (re-review) sign-in files writable from inside | Sign-in files are private copies; a changed copy is written back only when the real file is unchanged and the copy names the same account (Gemini CLI, Codex); Claude Code's file names no account and is never written back; otherwise the operator is told to sign in again in a terminal | `signin.rs` tests (same account kept, other account or unreadable dropped, real file changed meanwhile wins, Codex key swap dropped); `tests/sandbox.rs` (the write inside no longer reaches the real file); `hosted.rs` (the panel says so) |
 
 Limits: the agent reaches the internet (it must reach its provider), so whatever it
 reads, already redacted, reaches its provider; settings changed inside Aegis last one
