@@ -1016,6 +1016,10 @@ pub struct CrawlReport {
     pub truncated: bool,
     /// Issues the passive checks raised on the crawled responses.
     pub findings: Vec<ScanIssue>,
+    /// The history ids of the exchanges the crawl recorded, in the order
+    /// fetched, so a scan can audit exactly what the crawl found.
+    #[ts(type = "Array<number>")]
+    pub exchange_ids: Vec<i64>,
 }
 
 /// A WebSocket message's kind.

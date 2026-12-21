@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import {
+  crawlCancel,
+  crawlRun,
   historyExchange,
   scanActive,
   scanCancel,
@@ -19,11 +21,13 @@ import {
 } from "../api";
 import type { ActiveScanProgress } from "../bindings/ActiveScanProgress";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
+import type { CrawlReport } from "../bindings/CrawlReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanInsertionPoints } from "../bindings/ScanInsertionPoints";
 import type { ScanTier } from "../bindings/ScanTier";
+import type { Scheme } from "../bindings/Scheme";
 import type { ScanIssue } from "../bindings/ScanIssue";
 import type { ScanIssueType } from "../bindings/ScanIssueType";
 import type { ScanOobState } from "../bindings/ScanOobState";
@@ -179,10 +183,45 @@ const TIER_CHOICES: Array<{ value: ScanTier; label: string; hint: string }> = [
   },
 ];
 
-/** A request sent here from history, waiting for the user to pick a scan. */
+/** A host chosen in the site map, to crawl and then audit. */
+export interface ScanHost {
+  scheme: Scheme;
+  host: string;
+  port: number;
+}
+
+/**
+ * What was sent here, waiting for the user: a request from history, to pick a
+ * scan for, or a host from the site map, to crawl and audit.
+ */
 export interface ScannerSeed {
-  row: HistoryRow;
+  row?: HistoryRow;
+  host?: ScanHost;
   nonce: number;
+}
+
+/** The address a host scan's crawl starts from: the host's root. */
+export function hostRoot(h: ScanHost): string {
+  const host = h.host.includes(":") && !h.host.startsWith("[") ? `[${h.host}]` : h.host;
+  const usual = (h.scheme === "https" && h.port === 443) || (h.scheme === "http" && h.port === 80);
+  return `${h.scheme}://${host}${usual ? "" : `:${h.port}`}/`;
+}
+
+/** The most pages and the deepest link depth a host scan's crawl may take. */
+export const HOST_MAX_PAGES = 300;
+export const HOST_MAX_DEPTH = 10;
+
+/** What a host scan's crawl did, and whether the active scan follows. */
+export function crawlSummary(root: string, c: CrawlReport, stopped: boolean): string {
+  const pages = c.pages_fetched === 1 ? "1 page" : `${c.pages_fetched} pages`;
+  const links = c.links_found === 1 ? "1 new link" : `${c.links_found} new links`;
+  let line = `Crawl of ${root}: ${pages} fetched and recorded, ${links} found. The passive checks read each page.`;
+  if (c.truncated) line += " It stopped at the page limit with links left to fetch.";
+  if (stopped) return `${line} Stopped before the active scan; nothing more was sent.`;
+  if (c.exchange_ids.length === 0) {
+    return `${line} Nothing was fetched (the scope refused it or the host did not answer), so no active scan ran.`;
+  }
+  return `${line} The active scan audits exactly these ${c.exchange_ids.length} requests.`;
 }
 
 /** One line saying what an active scan did, so a scan that sent nothing is visible. */
@@ -472,6 +511,21 @@ export function ScannerView(props: {
   const [burpDismissed, setBurpDismissed] = useState(false);
   // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
+  // A host from the site map, waiting for Start; the crawl's limits.
+  const [hostQueued, setHostQueued] = useState<ScanHost | null>(props.seed?.host ?? null);
+  const [hostPages, setHostPages] = useState("100");
+  const [hostDepth, setHostDepth] = useState("3");
+  const [crawling, setCrawling] = useState(false);
+  const [crawl, setCrawl] = useState<{ root: string; report: CrawlReport; stopped: boolean } | null>(
+    null,
+  );
+  const crawlStopped = useRef(false);
+  const pagesNumber = /^\d+$/.test(hostPages.trim()) ? Number(hostPages.trim()) : NaN;
+  const depthNumber = /^\d+$/.test(hostDepth.trim()) ? Number(hostDepth.trim()) : NaN;
+  const pagesProblem =
+    pagesNumber >= 1 && pagesNumber <= HOST_MAX_PAGES ? null : `Give a whole number from 1 to ${HOST_MAX_PAGES}.`;
+  const depthProblem =
+    depthNumber >= 0 && depthNumber <= HOST_MAX_DEPTH ? null : `Give a whole number from 0 to ${HOST_MAX_DEPTH}.`;
 
   const load = useCallback(() => {
     scanFindings(props.projectId).then(
@@ -605,6 +659,48 @@ export function ScannerView(props: {
       window.clearInterval(timer);
     };
   }, [active, props.projectId]);
+
+  // Scan this host: crawl from its root within scope (the crawl keeps to the
+  // host and the scope gate checks each request), passive checks on each page,
+  // then an active scan of exactly what the crawl recorded.
+  const runHost = useCallback(
+    async (h: ScanHost) => {
+      const root = hostRoot(h);
+      crawlStopped.current = false;
+      setBusy(true);
+      setCrawling(true);
+      setError(null);
+      setReport(null);
+      setCrawl(null);
+      let ids: number[] = [];
+      try {
+        const c = await crawlRun(props.projectId, [root], pagesNumber, depthNumber);
+        setFindings(c.findings);
+        setLoaded(true);
+        setLoadError(null);
+        setLastScan("passive");
+        setCrawl({ root, report: c, stopped: crawlStopped.current });
+        if (!crawlStopped.current) ids = c.exchange_ids;
+      } catch (e) {
+        setError(formatError(e));
+      } finally {
+        setCrawling(false);
+        setStopping(false);
+        setBusy(false);
+      }
+      if (ids.length > 0) await runActive(ids);
+    },
+    [props.projectId, pagesNumber, depthNumber, runActive],
+  );
+
+  const stopCrawl = useCallback(() => {
+    crawlStopped.current = true;
+    setStopping(true);
+    crawlCancel(props.projectId).catch((e: unknown) => {
+      setStopping(false);
+      setError(formatError(e));
+    });
+  }, [props.projectId]);
 
   const stopActive = useCallback(() => {
     setStopping(true);
@@ -749,6 +845,71 @@ export function ScannerView(props: {
         </section>
       )}
 
+      {hostQueued !== null && (
+        <section className="scanner-queued scanner-host" aria-label="Host to scan">
+          <span className="mono wrap">
+            <strong>Scan this host</strong> {visibleText(hostRoot(hostQueued))}
+          </span>
+          <p className="field-hint">
+            Crawls from the root, following links on this host only; the scope is checked for each
+            request. Each page is recorded and passive-checked, then the active scan audits what the
+            crawl found, with the places and depth chosen below.
+          </p>
+          <span className="scanner-queued-actions">
+            <label className="scanner-host-field">
+              <span>Pages at most</span>
+              <input
+                className="text-input"
+                inputMode="numeric"
+                value={hostPages}
+                disabled={busy}
+                aria-invalid={pagesProblem !== null}
+                aria-describedby={pagesProblem !== null ? "scanner-host-pages-problem" : undefined}
+                onChange={(e) => setHostPages(e.target.value)}
+              />
+            </label>
+            <label className="scanner-host-field">
+              <span>Link depth</span>
+              <input
+                className="text-input"
+                inputMode="numeric"
+                value={hostDepth}
+                disabled={busy}
+                aria-invalid={depthProblem !== null}
+                aria-describedby={depthProblem !== null ? "scanner-host-depth-problem" : undefined}
+                onChange={(e) => setHostDepth(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void runHost(hostQueued)}
+              disabled={busy || noPoints || pagesProblem !== null || depthProblem !== null}
+            >
+              Crawl and scan
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setHostQueued(null)}
+              disabled={busy}
+            >
+              Dismiss
+            </button>
+          </span>
+          {pagesProblem !== null && (
+            <span id="scanner-host-pages-problem" className="field-error">
+              Pages at most: {pagesProblem}
+            </span>
+          )}
+          {depthProblem !== null && (
+            <span id="scanner-host-depth-problem" className="field-error">
+              Link depth: {depthProblem}
+            </span>
+          )}
+        </section>
+      )}
+
       <fieldset className="scanner-points" disabled={busy}>
         <legend>Where active scans place payloads</legend>
         {POINT_CHOICES.map(({ key, label }) => (
@@ -803,6 +964,11 @@ export function ScannerView(props: {
                 : "Active scanning…"
             : "Active scan GET history"}
         </button>
+        {crawling && (
+          <button type="button" className="btn btn-danger" onClick={stopCrawl} disabled={stopping}>
+            {stopping ? "Stopping…" : "Stop crawl"}
+          </button>
+        )}
         {active && (
           <>
             <button
@@ -905,6 +1071,19 @@ export function ScannerView(props: {
       {saved !== null && (
         <div className="notice notice-ok ws-alert" role="status">
           {saved}
+        </div>
+      )}
+
+      {crawling && (
+        <div className="scanner-progress" role="status">
+          Crawling {hostQueued === null ? "" : visibleText(hostRoot(hostQueued))}. Pages are recorded
+          in history as they are fetched; the active scan starts when the crawl ends.
+        </div>
+      )}
+
+      {crawl !== null && (
+        <div className="notice ws-alert" role="status">
+          <p>{visibleText(crawlSummary(crawl.root, crawl.report, crawl.stopped))}</p>
         </div>
       )}
 

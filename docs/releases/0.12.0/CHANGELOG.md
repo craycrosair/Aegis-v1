@@ -105,6 +105,12 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   its findings again, so a late callback shows as a finding without a rescan. The status bar shows
   the last poll time and whether the last poll failed. **Under independent review, not releasable
   yet.** (Scanner and Collaborator)
+- Scan this host: select an in-scope host at the top of the Target site map and choose Scan this
+  host. The Scanner crawls from the host's root, following links on that host only with the scope
+  checked for each request, records and passive-checks each page, then runs the active scan on
+  exactly the requests the crawl recorded, with the places and depth chosen. The page limit and link
+  depth are set first; the crawl can be stopped, and then no active scan runs. (Scanner and
+  Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names

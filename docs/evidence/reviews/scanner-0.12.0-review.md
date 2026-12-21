@@ -149,3 +149,57 @@ Reviewed 21 Dec 2026, read-only. **Releasable; nothing to fix.**
 - Info: the command runs its database reads on the async thread instead of through the
   blocking pool that most commands use (`run`). They are two small reads every 5 s, so
   this does not matter now.
+
+## "Scan this host" (`c9b4afc`) and the down-migration tests (`80d9487`), on `claude/project-thread-48re2n`
+
+Reviewed 21 Dec 2026, read-only. **Both releasable.**
+
+### `c9b4afc`: crawl a host from the site map, then audit what the crawl recorded
+
+- **Scope on every crawl request.** The crawl is the existing `crawl_run`; this commit
+  only adds `exchange_ids` to its report. Each fetch goes through `send_with_session` to
+  `repeater::send_as` with the project's policy, so the scope gate is applied per request.
+  A refused fetch is skipped (`continue`) before it is counted or recorded, so it never
+  reaches `exchange_ids` and is never given to the active scan. Links are followed only
+  when `same_origin` (scheme, host and port), so a page cannot lead the crawl to another
+  host; a link into an excluded folder of the same host is queued and then refused by the
+  gate. Existing test `crawl_follows_links_and_records_new_pages_through_the_scope_gate`
+  (off-scope seed: nothing fetched, nothing recorded) passes here.
+- **Redirects** are not followed: the crawl reads links only from HTML bodies and never
+  from `Location`, and the send is a single request. A redirect to another host is
+  recorded as the in-scope page's answer and goes no further.
+- **Button.** `SiteMapView` offers Scan this host only for a node at the top of the tree
+  (a host) whose `inScope` is set; folders and out-of-scope hosts get no button
+  (`tools.test.tsx` "offers to scan an in-scope host, and only a host").
+- **Nothing is sent before Crawl and scan.** Choosing the host only fills the Scanner's
+  form. The page limit (1 to 300) and link depth (0 to 10) are checked in the form and the
+  button stays disabled while either is out of range; the engine also clamps both to the
+  same bounds, so an out-of-range value from elsewhere cannot exceed them.
+- **Stop crawl prevents the active phase.** `stopCrawl` sets `crawlStopped` before
+  calling `crawl_cancel`; after the crawl returns, the active scan is given
+  `exchange_ids` only if that flag is clear, and the summary says "Stopped before the
+  active scan; nothing more was sent". If the cancel call itself fails, the flag is still
+  set, so the active phase still does not run. Covered by the "ScannerView scan this host"
+  tests.
+- **The active phase** audits exactly the crawl's recorded exchanges, through the active
+  scanner's own per-request scope check.
+- Tests run here: `live.rs` `scanning_a_host_crawls_it_then_audits_what_the_crawl_found`
+  and the crawl scope test pass; `ScannerView.test.tsx` and `tools.test.tsx`, 97 tests,
+  pass.
+
+Info, not blocking:
+
+- A host node counts as in scope when any endpoint under it is. If scope admits only a
+  folder (say `/app`), the button shows, the root `/` is refused, and the crawl fetches
+  nothing; the summary then says there was nothing to audit. Starting from the host's
+  first in-scope endpoint when the root is out of scope would make the button useful there.
+- The crawl takes its scheme and port from the first endpoint under the host node; a host
+  seen on both http and https is crawled on one of them only.
+
+### `80d9487`: down-migration tests
+
+Test-only (`aegis-store` `tests/scan_issues.rs`). The tests now read the migration files
+and step down from `PROJECT_SCHEMA_VERSION` one schema at a time, so they keep working as
+schemas are added. A side benefit for M-1 in `misc-0.12.0-review.md`: the step-down
+panics if any `down/project_NNNN.sql` between the target and the current schema is
+missing, so a numbering gap fails the suite. `aegis-store`: 92 passed here.

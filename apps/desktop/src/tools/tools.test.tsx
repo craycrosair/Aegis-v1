@@ -1197,6 +1197,32 @@ describe("Site map", () => {
     expect(keyboardProblems(document.body)).toEqual([]);
   });
 
+  it("offers to scan an in-scope host, and only a host", async () => {
+    vi.mocked(siteMap).mockResolvedValue({
+      entries: [
+        entry({ path: "/api/items", latest_id: 9 }),
+        entry({ scheme: "http", host: "zz.test", port: 8080, path: "/x", in_scope: false, latest_id: 6 }),
+      ],
+      truncated: false,
+    });
+    const onScanHost = vi.fn();
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} onScanHost={onScanHost} />);
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    expect(screen.queryByRole("button", { name: "Scan this host" })).toBeNull();
+    const host = within(tree).getByRole("treeitem", { name: /^https:\/\/shop\.example\.test,/ });
+    fireEvent.click(host.querySelector(".sitemap-label") as Element);
+    fireEvent.click(await screen.findByRole("button", { name: "Scan this host" }));
+    expect(onScanHost).toHaveBeenCalledWith({ scheme: "https", host: "shop.example.test", port: 443 });
+    // A folder under the host is not a host.
+    fireEvent.click(host.querySelector(".sitemap-toggle") as Element);
+    fireEvent.click(within(tree).getByRole("treeitem", { name: /^api\// }).querySelector(".sitemap-label") as Element);
+    expect(screen.queryByRole("button", { name: "Scan this host" })).toBeNull();
+    // A host out of scope is not offered.
+    const off = within(tree).getByRole("treeitem", { name: /^http:\/\/zz\.test:8080,/ });
+    fireEvent.click(off.querySelector(".sitemap-label") as Element);
+    expect(screen.queryByRole("button", { name: "Scan this host" })).toBeNull();
+  });
+
   it("explains an empty site map", async () => {
     vi.mocked(siteMap).mockResolvedValue({ entries: [], truncated: false });
     render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} />);

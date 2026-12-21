@@ -3,6 +3,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  crawlCancel,
+  crawlRun,
   historyExchange,
   scanActive,
   scanFindings,
@@ -17,6 +19,7 @@ import {
   scanReportSave,
 } from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
+import type { CrawlReport } from "../bindings/CrawlReport";
 import type { ExchangeView } from "../bindings/ExchangeView";
 import { findMark } from "../ui/HttpView";
 import type { HistoryRow } from "../bindings/HistoryRow";
@@ -26,6 +29,8 @@ import {
   DEFAULT_POINTS,
   ScannerView,
   activeSummary,
+  crawlSummary,
+  hostRoot,
   evidenceMark,
   issueOrigin,
   issuePlace,
@@ -36,6 +41,8 @@ import {
 } from "./ScannerView";
 
 vi.mock("../api", () => ({
+  crawlCancel: vi.fn(() => Promise.resolve()),
+  crawlRun: vi.fn(),
   historyExchange: vi.fn(() => new Promise(() => {})),
   scanActive: vi.fn(),
   scanCancel: vi.fn(() => Promise.resolve()),
@@ -687,5 +694,78 @@ describe("ScannerView Collaborator refresh", () => {
     // The same count again reads nothing more.
     rerender(<ScannerView projectId="p1" oobFindingsSeq={1} />);
     expect(scanFindings).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ScannerView scan this host", () => {
+  const crawled = (over: Partial<CrawlReport>): CrawlReport => ({
+    pages_fetched: 2,
+    links_found: 1,
+    truncated: false,
+    findings: [],
+    exchange_ids: [51, 52],
+    ...over,
+  });
+  const host = { scheme: "http" as const, host: "lab.test", port: 8080 };
+
+  it("starts the crawl at the host's root", () => {
+    expect(hostRoot(host)).toBe("http://lab.test:8080/");
+    expect(hostRoot({ scheme: "https", host: "a.test", port: 443 })).toBe("https://a.test/");
+    expect(hostRoot({ scheme: "http", host: "::1", port: 80 })).toBe("http://[::1]/");
+  });
+
+  it("says what the crawl did and whether the active scan follows", () => {
+    expect(crawlSummary("http://a.test/", crawled({}), false)).toBe(
+      "Crawl of http://a.test/: 2 pages fetched and recorded, 1 new link found. The passive checks read each page. The active scan audits exactly these 2 requests.",
+    );
+    expect(crawlSummary("http://a.test/", crawled({ truncated: true }), true)).toContain(
+      "It stopped at the page limit with links left to fetch. Stopped before the active scan; nothing more was sent.",
+    );
+    expect(
+      crawlSummary("http://a.test/", crawled({ pages_fetched: 0, links_found: 0, exchange_ids: [] }), false),
+    ).toContain("so no active scan ran.");
+  });
+
+  it("crawls the host, then actively scans exactly what the crawl recorded", async () => {
+    vi.mocked(crawlRun).mockResolvedValue(crawled({}));
+    vi.mocked(scanActive).mockResolvedValue(report({ exchanges: 2, answered: 8 }));
+    render(<ScannerView projectId="p1" seed={{ host, nonce: 1 }} />);
+    const panel = await screen.findByRole("region", { name: "Host to scan" });
+    expect(panel.textContent).toContain("http://lab.test:8080/");
+    fireEvent.change(within(panel).getByLabelText("Pages at most"), { target: { value: "40" } });
+    fireEvent.change(within(panel).getByLabelText("Link depth"), { target: { value: "2" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Crawl and scan" }));
+    await waitFor(() => expect(crawlRun).toHaveBeenCalledWith("p1", ["http://lab.test:8080/"], 40, 2));
+    await waitFor(() => expect(scanActive).toHaveBeenCalledWith("p1", [51, 52], DEFAULT_POINTS, "normal"));
+    expect(await screen.findByText(/The active scan audits exactly these 2 requests/)).toBeTruthy();
+    expect(await screen.findByText(/Active scan of 2 requests/)).toBeTruthy();
+  });
+
+  it("stops at the crawl when asked and sends no active scan", async () => {
+    let finish: (r: CrawlReport) => void = () => {};
+    vi.mocked(crawlRun).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<ScannerView projectId="p1" seed={{ host, nonce: 1 }} />);
+    const panel = await screen.findByRole("region", { name: "Host to scan" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Crawl and scan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop crawl" }));
+    expect(crawlCancel).toHaveBeenCalledWith("p1");
+    finish(crawled({ pages_fetched: 1, exchange_ids: [51] }));
+    expect(await screen.findByText(/Stopped before the active scan; nothing more was sent/)).toBeTruthy();
+    expect(scanActive).not.toHaveBeenCalled();
+  });
+
+  it("holds the crawl until its limits are whole numbers in range", async () => {
+    render(<ScannerView projectId="p1" seed={{ host, nonce: 1 }} />);
+    const panel = await screen.findByRole("region", { name: "Host to scan" });
+    const start = within(panel).getByRole("button", { name: "Crawl and scan" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(false);
+    fireEvent.change(within(panel).getByLabelText("Pages at most"), { target: { value: "0" } });
+    expect(start.disabled).toBe(true);
+    expect(within(panel).getByText("Pages at most: Give a whole number from 1 to 300.")).toBeTruthy();
+    fireEvent.change(within(panel).getByLabelText("Pages at most"), { target: { value: "10" } });
+    fireEvent.change(within(panel).getByLabelText("Link depth"), { target: { value: "11" } });
+    expect(start.disabled).toBe(true);
+    expect(within(panel).getByText("Link depth: Give a whole number from 0 to 10.")).toBeTruthy();
+    expect(crawlRun).not.toHaveBeenCalled();
   });
 });

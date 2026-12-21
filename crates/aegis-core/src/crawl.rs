@@ -178,6 +178,7 @@ impl Aegis {
         let mut links_found: u32 = 0;
         let mut truncated = false;
         let mut findings: Vec<NewFinding> = Vec::new();
+        let mut exchange_ids: Vec<i64> = Vec::new();
 
         while let Some((link, depth)) = queue.pop_front() {
             if cancel.is_cancelled() {
@@ -215,6 +216,7 @@ impl Aegis {
                 Err(_) => continue,
             };
             pages_fetched += 1;
+            exchange_ids.push(got.exchange_id);
 
             let Ok(response) = got.response else {
                 continue;
@@ -282,6 +284,7 @@ impl Aegis {
             links_found,
             truncated,
             findings,
+            exchange_ids,
         })
     }
 

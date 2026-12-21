@@ -2349,6 +2349,87 @@ async fn crawl_follows_links_and_records_new_pages_through_the_scope_gate() {
     assert_eq!(before, after, "no out-of-scope page should be recorded");
 }
 
+/// A small site: its root links to a search page that reflects `q` without
+/// escaping it, so only a crawl that follows the link reaches the weakness.
+async fn linked_reflect_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let line = req.lines().next().unwrap_or("");
+                let target = line.split(' ').nth(1).unwrap_or("");
+                let body = if let Some(qs) = target.strip_prefix("/search?") {
+                    let q = qs
+                        .split('&')
+                        .find_map(|p| p.strip_prefix("q="))
+                        .unwrap_or("")
+                        .replace("%22", "\"")
+                        .replace("%27", "'")
+                        .replace("%3C", "<")
+                        .replace("%3E", ">");
+                    format!("<html><body>You searched for {q}</body></html>")
+                } else {
+                    "<html><body><a href=\"/search?q=hello\">search</a></body></html>".to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// "Scan this host": a crawl from the host's root, then an active scan of
+/// exactly what the crawl recorded, finds a weakness nobody browsed to.
+#[tokio::test(flavor = "multi_thread")]
+async fn scanning_a_host_crawls_it_then_audits_what_the_crawl_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = linked_reflect_origin().await;
+    let id = aegis.create_project("host-scan").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let mut settings = aegis.project_detail(&id).unwrap().settings;
+    settings.rate_per_sec = 100.0;
+    aegis.set_settings(&id, settings).unwrap();
+
+    let crawl = aegis
+        .crawl_run(&id, vec![format!("http://lab.test:{port}/")], 50, 3)
+        .await
+        .unwrap();
+    assert_eq!(crawl.pages_fetched, 2, "{crawl:?}");
+    assert_eq!(crawl.exchange_ids.len(), 2);
+    // The ids are the crawl's own exchanges, in the order fetched.
+    let all = rows(&aegis, &id, HistoryQuery::default()).await;
+    let path_of = |ex: i64| all.iter().find(|r| r.id == ex).unwrap().path.clone();
+    assert_eq!(path_of(crawl.exchange_ids[0]), "/");
+    assert_eq!(path_of(crawl.exchange_ids[1]), "/search?q=hello");
+
+    let active = aegis
+        .scan_active(&id, Some(crawl.exchange_ids.clone()), None, None)
+        .await
+        .unwrap();
+    assert_eq!(active.exchanges, 2);
+    assert_eq!(active.refused, 0);
+    let found = active
+        .findings
+        .iter()
+        .find(|f| f.kind == "reflected-input" && f.path == "/search")
+        .unwrap_or_else(|| panic!("{:?}", active.findings));
+    assert_eq!(found.host, "lab.test");
+    assert_eq!(found.exchange_id, Some(crawl.exchange_ids[1]));
+}
+
 async fn session_origin() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

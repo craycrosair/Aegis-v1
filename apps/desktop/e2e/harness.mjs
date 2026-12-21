@@ -126,7 +126,7 @@ export function initScript(scenario) {
           case "scan_report": return "<!doctype html><html></html>";
           case "sequencer_run": return { collected: 0, errors: 0, sample: [], analysis: null, verdict: "", truncated: false };
           case "sequencer_cancel": return null;
-          case "crawl_run": return { pages_fetched: 0, links_found: 0, truncated: false, findings: [] };
+          case "crawl_run": return { pages_fetched: 0, links_found: 0, truncated: false, findings: [], exchange_ids: [] };
           case "crawl_cancel": return null;
           case "organizer_add": return { id: 1, exchange_id: null, scheme: "https", method: "GET", host: "", path: "/", status: null, title: "", note: "", state: "open", created_at: 0 };
           case "organizer_items": return [];
