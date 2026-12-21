@@ -251,6 +251,28 @@ Restyled on Trust's agent hosting after its fixes (kacl8s 4143db5, passed review
 - Tested: the state tags in order, the setup and unverified notes, the warning under the picker,
   the framed notice, the running line and Stop, and the keyboard audit.
 
+## Release-readiness pass
+
+All 22 views (every tool, Target's and Proxy's sub-tabs, Projects, Agents and Settings) in the
+"UI review" project at 1280x720 and 1920x1080, Night and Day, 88 screens.
+
+- **"Kiro":** none left in the app. The name remains only where it is history: the Debian
+  changelog of earlier releases, BRAND.md's note on the rename, and the settings migration that
+  reads a width saved under the old name.
+- **Fixed:**
+  - Match and replace had a small section label where every other tab has a page title; it now
+    has the same title and description as the other tools, with "Try the rules" as a section.
+  - Intercept said "Nothing is held" twice, in the list and in the message pane; the list now says
+    "Held messages are listed here."
+  - Comparer showed an empty area under the two items; it now says the differences appear there as
+    soon as either item has text.
+- **Checked and left:** alignment, spacing and wording read consistently across both themes and
+  sizes; no text is cut where it matters (long URLs and paths end in an ellipsis with the whole
+  value in the row's detail). Scope and Settings put the project name in the title ("Scope — UI
+  review"); the other tools do not name the project, which the top bar always shows. The
+  Collaborator keyring error and the Agents channel's "XDG_RUNTIME_DIR is not set" are true in this
+  workspace (no Secret Service, no runtime directory under Xvfb).
+
 ## WebKitGTK behaviour found
 
 Both seen on WebKitGTK 2.52.6 with software rendering under Xvfb:

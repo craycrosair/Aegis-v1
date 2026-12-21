@@ -200,6 +200,12 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
         </div>
       )}
 
+      {result === null && (
+        <p className="muted comparer-hint">
+          The differences appear here, line by line or word by word, as soon as either item has text.
+        </p>
+      )}
+
       {result !== null && "ok" in result && (
         <div
           ref={viewRef}

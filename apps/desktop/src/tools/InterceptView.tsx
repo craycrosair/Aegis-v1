@@ -345,7 +345,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
                     { key: "status", header: "Status", width: "60px", numeric: true, render: (h) => h.status ?? "" },
                     { key: "at", header: "Held at", width: "100px", render: (h) => formatTime(h.held_at).slice(11, 19) },
                   ]}
-                  empty={<p className="muted panel-pad">Nothing is held.</p>}
+                  empty={<p className="muted panel-pad">Held messages are listed here.</p>}
                 />
               </div>
             }

@@ -286,16 +286,16 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
         className="mr-rules"
         onKeyDown={(e) => primaryActionKey(() => void save(), dirty && !saving)(e)}
       >
-        <h2 id="mr-title" className="section-title">
-          Match and replace
-        </h2>
-        <p className="field-hint">
-          The proxy applies these rules, top to bottom, to every request and
-          response it passes, before Intercept shows them. Header rules work
-          line by line: a rule with nothing to match adds its replacement as a
-          new line, and a line replaced with nothing is removed. History keeps
-          the message as it was before the rules. Ctrl+Enter saves.
-        </p>
+        <header className="view-header">
+          <h1 id="mr-title">Match and replace</h1>
+          <p className="view-sub">
+            The proxy applies these rules, top to bottom, to every request and
+            response it passes, before Intercept shows them. Header rules work
+            line by line: a rule with nothing to match adds its replacement as a
+            new line, and a line replaced with nothing is removed. History keeps
+            the message as it was before the rules. Ctrl+Enter saves.
+          </p>
+        </header>
         {rules.length === 0 ? (
           <EmptyState icon="swap" title="No rules">
             Add a rule to change traffic as it passes, for example to swap a
@@ -387,12 +387,10 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
 
       <section
         aria-labelledby="mr-test-title"
-        className="mr-test"
+        className="section mr-test"
         onKeyDown={(e) => primaryActionKey(() => void test(), !testing && sample !== "")(e)}
       >
-        <h2 id="mr-test-title" className="section-title">
-          Try the rules
-        </h2>
+        <h2 id="mr-test-title">Try the rules</h2>
         <p className="field-hint">
           Paste a whole request or response to see what the rules on this page,
           saved or not, would make of it. Nothing is sent. Ctrl+Enter tries
