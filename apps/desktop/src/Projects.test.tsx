@@ -21,6 +21,8 @@ import {
   caCreate,
   historyExchange,
   historyQuery,
+  oobPoll,
+  oobSettings,
   proxyStart,
   proxyStatus,
   projectCreate,
@@ -270,6 +272,38 @@ describe("Projects and Scope UI", () => {
     expect(
       (screen.getByLabelText("Project") as HTMLSelectElement).value,
     ).toBe(PROJECT_A.id);
+  });
+
+  it("polls Collaborator for the open project whichever tool is shown and says how it went in the status bar", async () => {
+    const off = { enabled: false, poll_url: "", payload_domain: "", secret_set: false, secret_problem: null };
+    vi.mocked(oobSettings).mockResolvedValue({
+      enabled: true,
+      poll_url: "http://127.0.0.1:8899",
+      payload_domain: "cb.example.org",
+      secret_set: true,
+      secret_problem: null,
+    });
+    vi.mocked(oobPoll)
+      .mockResolvedValueOnce({ added: [], ignored: 0, warnings: [] })
+      .mockRejectedValue({ code: "unavailable", message: "connection refused" });
+    try {
+      mockProjectCreate.mockResolvedValue(PROJECT_A);
+      mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+      render(<App />);
+      await startWithoutProject();
+      expect(oobPoll).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+      fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Alpha" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Open Alpha" }));
+      const status = screen.getByRole("contentinfo", { name: "Status" });
+      await waitFor(() => expect(status.textContent).toMatch(/Collaborator: polled at \d\d:\d\d:\d\d/));
+      expect(oobPoll).toHaveBeenCalledWith(PROJECT_A.id);
+      expect(screen.queryByRole("heading", { name: "Callbacks" })).toBeNull();
+    } finally {
+      vi.mocked(oobSettings).mockResolvedValue(off);
+      vi.mocked(oobPoll).mockReset();
+    }
   });
 
   it("switching projects shows only the new project's rules", async () => {

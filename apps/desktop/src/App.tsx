@@ -75,6 +75,7 @@ import { DecoderView } from "./tools/DecoderView";
 import { HistoryView, messageText, type ComparerItem } from "./tools/HistoryView";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import { CollaboratorView } from "./tools/CollaboratorView";
+import { pollerStatus, useCollaboratorPoller } from "./tools/collaboratorPoller";
 import { InterceptView } from "./tools/InterceptView";
 import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
@@ -853,6 +854,10 @@ function AppShell({ initial }: AppProps) {
     currentProjectState.status === "ready"
       ? currentProjectState.data.project
       : null;
+  // Collaborator's poll runs while a project is open and the client is on,
+  // whichever tool is shown (ADR-0038 rule 5).
+  const collaborator = useCollaboratorPoller(currentProject?.id ?? null);
+  const collaboratorStatus = pollerStatus(collaborator.state);
 
   const navigate = useCallback((view: ViewId) => {
     setStarted(true);
@@ -1384,8 +1389,8 @@ function AppShell({ initial }: AppProps) {
         // Rendered below and kept mounted, so a sample stays while other tools are open.
         return null;
       case "collaborator":
-        // Mounted only while shown: it polls the callback server only then.
-        return <CollaboratorView key={projectId} projectId={projectId} />;
+        // Mounted only while shown; the project's poller runs either way.
+        return <CollaboratorView key={projectId} projectId={projectId} poller={collaborator} />;
       case "organizer":
         // Rendered below and kept mounted, so the worklist and any open note stay while other tools are open.
         return null;
@@ -1820,6 +1825,7 @@ function AppShell({ initial }: AppProps) {
               }`}
               projectId={currentProject.id}
               projectName={currentProject.name}
+              oobFindingsSeq={collaborator.state.findingsSeq}
               seed={
                 scannerSeed !== null && scannerSeed.projectId === currentProject.id
                   ? scannerSeed
@@ -1895,6 +1901,13 @@ function AppShell({ initial }: AppProps) {
                   return `${include} included${exclude > 0 ? `, ${exclude} excluded` : ""}`;
                 })()}
               </span>
+            </span>
+          )}
+          {hasOpenProject && collaboratorStatus !== null && (
+            <span
+              className={`status-bar-item${collaborator.state.problem !== null || collaborator.state.settingsProblem !== null ? " status-error" : ""}`}
+            >
+              <span>{collaboratorStatus}</span>
             </span>
           )}
           {aeloPending > 0 && (

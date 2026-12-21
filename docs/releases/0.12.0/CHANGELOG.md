@@ -85,6 +85,14 @@ says so.
   blind command injection), by the same check the scan makes, and why not when it will not. It
   reads this again every few seconds, so a change in the Collaborator tab shows. (Scanner and
   Collaborator)
+- Collaborator polls the callback server while the project is open and the client is on, whichever
+  tool is shown, not only while its own tab is open (ADR-0038 rule 5). Closing the project, turning
+  the client off or editing its settings drops what was waiting and polls again only under the new
+  settings. After a failed poll it waits longer before the next, doubling up to five minutes; a
+  poll that works goes back to every 10 seconds. A poll that brings callbacks makes the Scanner read
+  its findings again, so a late callback shows as a finding without a rescan. The status bar shows
+  the last poll time and whether the last poll failed. **Under independent review, not releasable
+  yet.** (Scanner and Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names
