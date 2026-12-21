@@ -50,7 +50,7 @@ pub use organizer::{
 pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
-pub use scan::NewFinding;
+pub use scan::{Breadth, MAX_OCCURRENCES_PER_ISSUE, NewFinding, breadth, identity, normalise_path};
 pub use session::{
     MAX_COOKIES, MAX_MACRO_STEPS, MAX_MACROS, MAX_SESSION_RULES, MAX_STEP_EXTRACTORS,
     normalize_cookie, normalize_macro, normalize_rule,
