@@ -8,13 +8,17 @@
  */
 export type ScanInsertionPoints = { 
 /**
- * Query-string and form-body parameter values.
+ * Query-string, form-body and multipart form-field values.
  */
 params: boolean, 
 /**
- * String values inside a JSON request body.
+ * String and number values inside a JSON request body.
  */
 json: boolean, 
+/**
+ * Element text and attribute values inside an XML request body.
+ */
+xml: boolean, 
 /**
  * Cookie values in the `Cookie` header.
  */

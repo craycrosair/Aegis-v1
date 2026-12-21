@@ -17,6 +17,7 @@ records the result here.
 | 21 Dec 2026 | `b20b63b` (merge of trust and Aelo `bc1543b`; four conflicts resolved) | 609 passed, 0 failed, 5 ignored | 553 passed in 34 files | 19 of 20 exit 0 | Includes `cargo deny`, `cargo audit`, guards and forgery, which the branch had not run. Gitleaks here is 8.28.0; CI pins 8.30.1 (see the secret-scan note below) |
 | 21 Dec 2026 | `86e5e30` (scanner `2538ede`, design `224cfc7`, ADR-0043, proxy `759c5c6`, reviewer records) | 634 passed, 0 failed, 5 ignored | 558 passed in 35 files | 19 of 20 exit 0 | gitleaks 8.28.0 here; `test-netns.sh` not runnable here |
 | 21 Dec 2026 | design `1ecb34f` merged on the Aelo rename `3f05291` (with scanner `fd922e7`, design `fd3060d`, proxy `416dbe5`) | 644 passed, 0 failed, 6 ignored | 565 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
+| 21 Dec 2026 | `d8643d5` (scanner `e617959`, rest of C2) | 651 passed, 0 failed, 6 ignored | 566 passed in 35 files | 19 of 20 exit 0 | `test-netns.sh` not runnable here |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
@@ -116,6 +117,7 @@ only; none of it has been seen in a real window yet.
 | A database error or system file the page already showed is not reported as caused by the probe | `active.rs` `an_error_or_file_the_page_already_showed_is_not_blamed_on_the_probe` | Passes |
 | Sequencer does not rate tokens from a small sample, corrects for small samples before calling tokens predictable, and states its estimate as an upper bound | `sequencer.rs` tests | Passes |
 | C2 insertion points: parameters, JSON values, cookies, headers and path segments chosen per scan; payloads encoded for each place; `Host` and framing headers never touched; the scope read again for each request before its probes | `active.rs` `c2_points_cover_headers_cookies_json_and_path_but_never_routing`, `c2_payloads_keep_each_part_of_the_request_well_formed`; `live.rs` `active_scan_probes_the_insertion_points_chosen`, `active_scan_probes_a_selected_post_but_not_a_broad_scan`; `ScannerView.test.tsx` | Passes |
+| C2 bodies and tiers: multipart form fields (file parts skipped, a boundary inside a value cannot end the part), XML element text and attributes (escaped; document types, declarations, bad nesting and deep nesting give no points), JSON numbers sent as strings; light, normal and thorough tiers | `active.rs` `c2_json_numbers_become_strings_holding_the_payload`, `c2_multipart_fields_are_points_and_files_are_not`, `c2_xml_text_and_attributes_are_points`, `c2_xml_with_declarations_or_bad_nesting_gives_no_points`, `scan_tiers_choose_how_many_payloads_each_point_gets`, `a_windows_traversal_probe_looks_for_win_ini_not_passwd`; `live.rs` `active_scan_reaches_xml_multipart_and_json_numbers_at_each_tier`; `ScannerView.test.tsx` depth test | Passes |
 
 ## Independent reviews
 

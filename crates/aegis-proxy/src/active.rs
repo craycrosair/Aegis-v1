@@ -11,7 +11,9 @@
 //! Each probe carries a per-point unique id so a reflection cannot be confused
 //! with text the page already held.
 
-use aegis_model::{ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity};
+use aegis_model::{
+    ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity, ScanTier,
+};
 
 /// Most query parameters one request is probed at, so a request with a huge
 /// query does not expand without bound.
@@ -53,6 +55,16 @@ const CMDI_B: u32 = 101; // 91 * 101 = 9191
 /// A traversal payload that climbs well past any web root to a readable file,
 /// percent-encoded on the way out like every other value.
 const TRAVERSAL_UNIX: &str = "../../../../../../../../etc/passwd";
+
+/// The thorough tier's traversal for Windows hosts, and the marker that tells
+/// the check which file to look for.
+const TRAVERSAL_WINDOWS: &str = "..\\..\\..\\..\\..\\..\\..\\..\\windows\\win.ini";
+const WIN_INI: &str = "win.ini";
+
+/// The thorough tier's further database-error payloads: a trailing
+/// backslash (escapes the closing quote in MySQL-style strings) and a quote
+/// that also closes a bracket.
+const SQL_THOROUGH: &[&str] = &["aegis\\", "aegis')"];
 
 /// Database error signatures, matched case-insensitively against the body.
 const SQL_ERRORS: &[&str] = &[
@@ -121,6 +133,14 @@ pub enum Where {
     Json,
     /// One segment of the URL path, named by its position from 1.
     PathSegment,
+    /// A field of a `multipart/form-data` body (not a file).
+    Multipart,
+    /// A number in a JSON body, named by its path; a payload replaces it as a
+    /// JSON string.
+    JsonNumber,
+    /// Element text or an attribute value in an XML body, named by its path
+    /// (`/order/item/@id`).
+    Xml,
 }
 
 /// One input in a request, with the byte range of its raw value so a probe
@@ -139,11 +159,12 @@ impl Point {
     #[must_use]
     pub fn scan_point(&self) -> ScanPoint {
         let kind = match self.location {
-            Where::Query | Where::Body => ScanPointKind::Param,
+            Where::Query | Where::Body | Where::Multipart => ScanPointKind::Param,
             Where::Header => ScanPointKind::Header,
             Where::Cookie => ScanPointKind::Cookie,
-            Where::Json => ScanPointKind::Json,
+            Where::Json | Where::JsonNumber => ScanPointKind::Json,
             Where::PathSegment => ScanPointKind::PathSegment,
+            Where::Xml => ScanPointKind::Xml,
         };
         ScanPoint {
             kind,
@@ -156,11 +177,12 @@ impl Point {
     #[must_use]
     pub fn label(&self) -> String {
         match self.location {
-            Where::Query | Where::Body => self.name.clone(),
+            Where::Query | Where::Body | Where::Multipart => self.name.clone(),
             Where::Header => format!("header {}", self.name),
             Where::Cookie => format!("cookie {}", self.name),
-            Where::Json => format!("JSON value {}", self.name),
+            Where::Json | Where::JsonNumber => format!("JSON value {}", self.name),
             Where::PathSegment => format!("path segment {}", self.name),
+            Where::Xml => format!("XML value {}", self.name),
         }
     }
 }
@@ -309,6 +331,13 @@ pub fn insertion_points_for(request: &[u8], which: &ScanInsertionPoints) -> Vec<
         {
             parse_pairs(bs, &request[bs..], Where::Body, &mut points);
         }
+        if points.len() < MAX_INSERTION_POINTS
+            && let Some(bs) = body_start(request)
+            && let Some(boundary) =
+                request_header(head, "content-type").and_then(multipart_boundary)
+        {
+            multipart_points(bs, &request[bs..], &boundary, &mut points);
+        }
     }
     if which.json
         && points.len() < MAX_INSERTION_POINTS
@@ -319,6 +348,16 @@ pub fn insertion_points_for(request: &[u8], which: &ScanInsertionPoints) -> Vec<
         })
     {
         json_points(bs, &request[bs..], &mut points);
+    }
+    if which.xml
+        && points.len() < MAX_INSERTION_POINTS
+        && let Some(bs) = body_start(request)
+        && request_header(head, "content-type").is_some_and(|v| {
+            let v = v.to_ascii_lowercase();
+            v.contains("/xml") || v.contains("+xml")
+        })
+    {
+        xml_points(bs, &request[bs..], &mut points);
     }
     if which.cookies {
         for (line_start, line) in head_lines(head) {
@@ -454,13 +493,17 @@ fn json_points(base: usize, body: &[u8], points: &mut Vec<Point>) {
     if walk.at != body.len() {
         return;
     }
-    for (path, start, end) in found {
+    for (path, start, end, number) in found {
         if points.len() >= MAX_INSERTION_POINTS {
             break;
         }
         points.push(Point {
             name: path,
-            location: Where::Json,
+            location: if number {
+                Where::JsonNumber
+            } else {
+                Where::Json
+            },
             value_start: base + start,
             value_end: base + end,
         });
@@ -472,7 +515,9 @@ fn json_points(base: usize, body: &[u8], points: &mut Vec<Point>) {
 struct JsonWalk<'a, 'b> {
     bytes: &'a [u8],
     at: usize,
-    found: &'b mut Vec<(String, usize, usize)>,
+    /// Path, value span and whether the value is a number (a string's span
+    /// is between its quotes).
+    found: &'b mut Vec<(String, usize, usize, bool)>,
 }
 
 /// Deepest nesting read; deeper bodies give no points.
@@ -518,7 +563,7 @@ impl JsonWalk<'_, '_> {
         match *self.bytes.get(self.at)? {
             b'"' => {
                 let (start, end) = self.string()?;
-                self.found.push((path.to_owned(), start, end));
+                self.found.push((path.to_owned(), start, end, false));
                 Some(())
             }
             b'{' => {
@@ -560,6 +605,8 @@ impl JsonWalk<'_, '_> {
             }
             _ => {
                 // A number, true, false or null: read to the next delimiter.
+                // Numbers are points (a payload replaces one as a string);
+                // true, false and null are not.
                 let start = self.at;
                 while self
                     .bytes
@@ -568,10 +615,261 @@ impl JsonWalk<'_, '_> {
                 {
                     self.at += 1;
                 }
-                (self.at > start).then_some(())
+                let token = &self.bytes[start..self.at];
+                let numeric = token.iter().any(u8::is_ascii_digit)
+                    && token.iter().all(|b| {
+                        b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E')
+                    });
+                match token {
+                    b"" => None,
+                    b"true" | b"false" | b"null" => Some(()),
+                    _ if numeric => {
+                        self.found.push((path.to_owned(), start, self.at, true));
+                        Some(())
+                    }
+                    _ => None,
+                }
             }
         }
     }
+}
+
+/// The boundary of a `multipart/form-data` content type, if it is one.
+fn multipart_boundary(content_type: &str) -> Option<String> {
+    if !content_type
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("multipart/form-data")
+    {
+        return None;
+    }
+    content_type.split(';').skip(1).find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim()
+            .eq_ignore_ascii_case("boundary")
+            .then(|| v.trim().trim_matches('"').to_owned())
+            .filter(|b| !b.is_empty() && b.len() <= 200)
+    })
+}
+
+/// Appends a point for each form field of a multipart body that begins at
+/// byte `base` of the request. File parts (with a `filename`) are left
+/// alone. A body that does not follow its boundary gives no further points.
+fn multipart_points(base: usize, body: &[u8], boundary: &str, points: &mut Vec<Point>) {
+    let delimiter = format!("--{boundary}");
+    let d = delimiter.as_bytes();
+    // A delimiter counts only at the start of a line, as a server reads it;
+    // the same characters inside a value are part of the value.
+    let find = |from: usize| {
+        let mut from = from;
+        loop {
+            let p = body
+                .get(from..)
+                .and_then(|rest| rest.windows(d.len()).position(|w| w == d))
+                .map(|p| from + p)?;
+            if p == 0 || (p >= 2 && &body[p - 2..p] == b"\r\n") {
+                return Some(p);
+            }
+            from = p + 1;
+        }
+    };
+    let Some(mut at) = find(0) else {
+        return;
+    };
+    while points.len() < MAX_INSERTION_POINTS {
+        let after = at + d.len();
+        if body.get(after..after + 2) == Some(b"--") {
+            return;
+        }
+        // The part starts after the delimiter's line break.
+        let Some(part_start) = body
+            .get(after..)
+            .and_then(|r| r.windows(2).position(|w| w == b"\r\n"))
+            .map(|p| after + p + 2)
+        else {
+            return;
+        };
+        let Some(next) = find(part_start) else {
+            return;
+        };
+        // The part's value ends at the line break before the next delimiter.
+        let part_end = next.saturating_sub(2).max(part_start);
+        let part = &body[part_start..part_end];
+        if let Some(blank) = part.windows(4).position(|w| w == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&part[..blank]);
+            let disposition = headers.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("content-disposition")
+                    .then(|| v.to_owned())
+            });
+            if let Some(disposition) = disposition {
+                let param = |name: &str| {
+                    disposition.split(';').skip(1).find_map(|p| {
+                        let (k, v) = p.split_once('=')?;
+                        k.trim()
+                            .eq_ignore_ascii_case(name)
+                            .then(|| v.trim().trim_matches('"').to_owned())
+                    })
+                };
+                if param("filename").is_none()
+                    && let Some(name) = param("name").filter(|n| !n.is_empty())
+                {
+                    points.push(Point {
+                        name,
+                        location: Where::Multipart,
+                        value_start: base + part_start + blank + 4,
+                        value_end: base + part_end,
+                    });
+                }
+            }
+        }
+        at = next;
+    }
+}
+
+/// Deepest XML nesting read; deeper bodies give no points.
+const MAX_XML_DEPTH: usize = 32;
+
+/// Appends a point for each element text and attribute value of an XML body
+/// that begins at byte `base`, named by its path. A body with a document
+/// type declaration gives no points: entity definitions can change what a
+/// value means, and Aegis does not resolve them. A body that is not
+/// well-nested gives none either.
+fn xml_points(base: usize, body: &[u8], points: &mut Vec<Point>) {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return;
+    };
+    if text.to_ascii_lowercase().contains("<!doctype") {
+        return;
+    }
+    let mut stack: Vec<String> = Vec::new();
+    let mut found: Vec<(String, usize, usize)> = Vec::new();
+    let mut at = 0usize;
+    while at < text.len() {
+        let rest = &text[at..];
+        if !rest.starts_with('<') {
+            // Text up to the next tag, trimmed; a point inside an element.
+            let end = rest.find('<').map_or(text.len(), |p| at + p);
+            let run = &text[at..end];
+            let lead = run.len() - run.trim_start().len();
+            let trimmed = run.trim();
+            if !trimmed.is_empty() && !stack.is_empty() {
+                found.push((
+                    format!("/{}", stack.join("/")),
+                    at + lead,
+                    at + lead + trimmed.len(),
+                ));
+            }
+            at = end;
+            continue;
+        }
+        let past = |close: &str| rest.find(close).map(|p| at + p + close.len());
+        if rest.starts_with("<?") {
+            let Some(next) = past("?>") else { return };
+            at = next;
+        } else if rest.starts_with("<!--") {
+            let Some(next) = past("-->") else { return };
+            at = next;
+        } else if rest.starts_with("<![CDATA[") {
+            let Some(next) = past("]]>") else { return };
+            at = next;
+        } else if rest.starts_with("<!") {
+            // Any other declaration (an entity or element declaration outside
+            // a document type) is not ordinary content: no points.
+            return;
+        } else if rest.starts_with("</") {
+            let Some(next) = past(">") else { return };
+            let name = rest[2..next - at - 1].trim();
+            if stack.pop().as_deref() != Some(name) {
+                return;
+            }
+            at = next;
+        } else {
+            // A start tag: its name, then attributes written name="value".
+            let Some(close) = rest.find('>') else { return };
+            let inner = &rest[1..close];
+            let self_closing = inner.ends_with('/');
+            let tag = inner.strip_suffix('/').unwrap_or(inner);
+            let name_len = tag.find(char::is_whitespace).unwrap_or(tag.len());
+            let name = &tag[..name_len];
+            if name.is_empty() || stack.len() >= MAX_XML_DEPTH {
+                return;
+            }
+            let mut path = format!("/{}", stack.join("/"));
+            if !stack.is_empty() {
+                path.push('/');
+            }
+            path.push_str(name);
+            let mut i = name_len;
+            while let Some(eq) = tag[i..].find('=') {
+                let attr = tag[i..i + eq].trim();
+                let after_eq = i + eq + 1;
+                let Some(q) = tag[after_eq..]
+                    .find(|c: char| !c.is_whitespace())
+                    .map(|p| after_eq + p)
+                else {
+                    return;
+                };
+                let quote = tag.as_bytes()[q];
+                if quote != b'"' && quote != b'\'' {
+                    return;
+                }
+                let Some(end) = tag[q + 1..].find(char::from(quote)).map(|p| q + 1 + p) else {
+                    return;
+                };
+                if !attr.is_empty() {
+                    // The tag text starts one byte after `at`, past the '<'.
+                    found.push((format!("{path}/@{attr}"), at + 1 + q + 1, at + 1 + end));
+                }
+                i = end + 1;
+            }
+            if !self_closing {
+                stack.push(name.to_owned());
+            }
+            at += close + 1;
+        }
+    }
+    if !stack.is_empty() {
+        return;
+    }
+    for (path, start, end) in found {
+        if points.len() >= MAX_INSERTION_POINTS {
+            break;
+        }
+        points.push(Point {
+            name: path,
+            location: Where::Xml,
+            value_start: base + start,
+            value_end: base + end,
+        });
+    }
+}
+
+/// Text or an attribute value for `raw` in XML: the five special characters
+/// as entities and control characters as character references, so the
+/// document stays well-formed.
+fn xml_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 8);
+    for c in raw.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("&#x{:x};", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A multipart field value for `raw`: as written, since a part may hold any
+/// bytes, except that line breaks are percent-encoded so no payload can
+/// start a line that reads as a boundary.
+fn multipart_safe(raw: &str) -> String {
+    raw.replace('\r', "%0D").replace('\n', "%0A")
 }
 
 /// A JSON string's content for `raw`: quotes, backslashes and control
@@ -609,6 +907,9 @@ fn place(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
         Where::Query | Where::Body | Where::Cookie | Where::PathSegment => percent_encode(raw),
         Where::Header => header_safe(raw),
         Where::Json => json_escape(raw),
+        Where::JsonNumber => format!("\"{}\"", json_escape(raw)),
+        Where::Xml => xml_escape(raw),
+        Where::Multipart => multipart_safe(raw),
     };
     let mut out = Vec::with_capacity(request.len() + value.len());
     out.extend_from_slice(&request[..point.value_start]);
@@ -650,11 +951,50 @@ pub fn with_value(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
 /// Builds the probes for one request. `seq` makes each reflection marker unique
 /// across the whole run.
 pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
-    probes_at(request, &insertion_points(request), seq)
+    probes_at(request, &insertion_points(request), ScanTier::Normal, seq)
 }
 
-/// Builds the probes for the given points of one request.
-pub fn probes_at(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> {
+/// Checks a light scan keeps: those read from how the value comes back,
+/// with one request each and nothing evaluated on the server.
+const LIGHT_CHECKS: &[Check] = &[
+    Check::ReflectedHtml,
+    Check::SqlError,
+    Check::OpenRedirect,
+    Check::HeaderInjection,
+];
+
+/// Builds the probes for the given points of one request, as many as the
+/// tier asks for.
+pub fn probes_at(request: &[u8], points: &[Point], tier: ScanTier, seq: &mut u64) -> Vec<Probe> {
+    let mut out = probes_normal(request, points, seq);
+    match tier {
+        ScanTier::Light => out.retain(|p| LIGHT_CHECKS.contains(&p.check)),
+        ScanTier::Normal => {}
+        ScanTier::Thorough => {
+            for point in points {
+                for value in SQL_THOROUGH {
+                    out.push(Probe {
+                        check: Check::SqlError,
+                        point: point.label(),
+                        target: point.scan_point(),
+                        request: place(request, point, value),
+                        marker: String::new(),
+                    });
+                }
+                out.push(Probe {
+                    check: Check::PathTraversal,
+                    point: point.label(),
+                    target: point.scan_point(),
+                    request: place(request, point, TRAVERSAL_WINDOWS),
+                    marker: WIN_INI.to_owned(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> {
     let mut out = Vec::new();
     for point in points {
         let id = *seq;
@@ -772,6 +1112,14 @@ fn near(body: &str, marker: &str, needle: &str, window: usize) -> Option<usize> 
 
 /// True when a line of the body looks like a Unix `/etc/passwd`: a name field
 /// followed later by `:0:0:` (root's uid and gid).
+/// True when the body holds a Windows `win.ini`: both of its standard
+/// sections, whatever their case.
+fn looks_like_win_ini(body: &str) -> Option<usize> {
+    let lower = body.to_ascii_lowercase();
+    let fonts = lower.find("[fonts]")?;
+    lower.contains("[extensions]").then_some(fonts)
+}
+
 fn looks_like_passwd(body: &str) -> Option<usize> {
     body.lines().find_map(|line| {
         (line.contains(":0:0:") && line.starts_with("root:")).then(|| body.find(line).unwrap_or(0))
@@ -922,7 +1270,11 @@ pub fn detect(
         }
         Check::PathTraversal => {
             let body = String::from_utf8_lossy(response_body);
-            let at = looks_like_passwd(&body)?;
+            let at = if probe.marker == WIN_INI {
+                looks_like_win_ini(&body)?
+            } else {
+                looks_like_passwd(&body)?
+            };
             Some(Hit {
                 severity: ScanSeverity::High,
                 confidence: ScanConfidence::Firm,
@@ -992,7 +1344,14 @@ pub fn detect_against(
             let base = String::from_utf8_lossy(base).to_ascii_lowercase();
             SQL_ERRORS.iter().any(|sig| base.contains(*sig))
         }
-        Check::PathTraversal => looks_like_passwd(&String::from_utf8_lossy(base)).is_some(),
+        Check::PathTraversal => {
+            let base = String::from_utf8_lossy(base);
+            if probe.marker == WIN_INI {
+                looks_like_win_ini(&base).is_some()
+            } else {
+                looks_like_passwd(&base).is_some()
+            }
+        }
         _ => false,
     };
     (!already).then_some(hit)
@@ -1160,7 +1519,9 @@ mod tests {
     fn a_json_body_has_no_form_points() {
         let req = b"POST /api HTTP/1.1\r\nHost: x\r\n\
             Content-Type: application/json\r\n\r\n{\"a\":1}";
-        assert!(insertion_points(req).is_empty());
+        // Its one value is a JSON number, never a form pair.
+        let points = insertion_points(req);
+        assert_eq!(names(&points), [(Where::JsonNumber, "$.a".to_owned())]);
     }
 
     #[test]
@@ -1300,6 +1661,7 @@ mod tests {
         ScanInsertionPoints {
             params: true,
             json: true,
+            xml: true,
             cookies: true,
             headers: true,
             path_segments: true,
@@ -1324,6 +1686,7 @@ Content-Length: 41\r\n\r\n{\"user\":{\"name\":\"amy\",\"age\":3},\"t\":[\"a\"]}"
             [
                 (Where::Query, "x".to_owned()),
                 (Where::Json, "$.user.name".to_owned()),
+                (Where::JsonNumber, "$.user.age".to_owned()),
                 (Where::Json, "$.t[0]".to_owned()),
                 (Where::Cookie, "sid".to_owned()),
                 (Where::Cookie, "theme".to_owned()),
@@ -1343,6 +1706,7 @@ Content-Length: 41\r\n\r\n{\"user\":{\"name\":\"amy\",\"age\":3},\"t\":[\"a\"]}"
             [
                 "1",
                 "amy",
+                "3",
                 "a",
                 "abc",
                 "dark",
@@ -1359,12 +1723,13 @@ Content-Length: 41\r\n\r\n{\"user\":{\"name\":\"amy\",\"age\":3},\"t\":[\"a\"]}"
                 && ["host", "cookie", "content-length"]
                     .contains(&p.name.to_ascii_lowercase().as_str())
         }));
-        // The default is parameters and JSON values only, as before.
+        // The default is parameters, JSON and XML values.
         assert_eq!(
             names(&insertion_points(req)),
             [
                 (Where::Query, "x".to_owned()),
                 (Where::Json, "$.user.name".to_owned()),
+                (Where::JsonNumber, "$.user.age".to_owned()),
                 (Where::Json, "$.t[0]".to_owned()),
             ]
         );
@@ -1403,7 +1768,7 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
         assert!(sent.starts_with(b"POST /..%2Fx/b HTTP/1.1\r\n"));
         // The host line is untouched by every probe of every point.
         let mut seq = 0;
-        for probe in probes_at(req, &points, &mut seq) {
+        for probe in probes_at(req, &points, ScanTier::Normal, &mut seq) {
             assert!(
                 probe.request.starts_with(b"POST /")
                     && String::from_utf8_lossy(&probe.request).contains("\r\nHost: lab.test\r\n"),
@@ -1431,9 +1796,291 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
         let req = b"GET / HTTP/1.1\r\nHost: lab.test\r\nCookie: sid=1\r\n\r\n";
         let points = insertion_points_for(req, &all());
         let mut seq = 0;
-        let probes = probes_at(req, &points, &mut seq);
+        let probes = probes_at(req, &points, ScanTier::Normal, &mut seq);
         let cookie = probes.iter().find(|p| p.point == "cookie sid").unwrap();
         assert_eq!(cookie.target.kind, ScanPointKind::Cookie);
         assert_eq!(cookie.target.name, "sid");
+    }
+
+    fn body_of(request: &[u8]) -> &[u8] {
+        &request[request.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..]
+    }
+
+    #[test]
+    fn c2_json_numbers_become_strings_holding_the_payload() {
+        let req = b"POST /a HTTP/1.1\r\nHost: lab.test\r\nContent-Type: application/json\r\n\r\n\
+{\"id\":-12.5e3,\"ok\":true,\"n\":null,\"list\":[1, 2]}";
+        let points = insertion_points_for(req, &all());
+        let numbers: Vec<_> = points
+            .iter()
+            .filter(|p| p.location == Where::JsonNumber)
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    String::from_utf8_lossy(&req[p.value_start..p.value_end]).into_owned(),
+                )
+            })
+            .collect();
+        // Numbers are points; booleans and null are not.
+        assert_eq!(
+            numbers,
+            [
+                ("$.id".to_owned(), "-12.5e3".to_owned()),
+                ("$.list[0]".to_owned(), "1".to_owned()),
+                ("$.list[1]".to_owned(), "2".to_owned()),
+            ]
+        );
+        let id = points.iter().find(|p| p.name == "$.id").unwrap();
+        let sent = with_value(req, id, "aegis'\"");
+        assert_eq!(
+            body_of(&sent),
+            br#"{"id":"aegis'\"","ok":true,"n":null,"list":[1, 2]}"#
+        );
+        // Read again, the same path is now a string point: the body still parses.
+        let again = insertion_points_for(&sent, &all());
+        assert!(
+            again
+                .iter()
+                .any(|p| p.location == Where::Json && p.name == "$.id")
+        );
+        let probe = probes_at(req, std::slice::from_ref(id), ScanTier::Normal, &mut 0)
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(probe.target.kind, ScanPointKind::Json);
+        assert_eq!(probe.point, "JSON value $.id");
+    }
+
+    #[test]
+    fn c2_multipart_fields_are_points_and_files_are_not() {
+        let req = b"POST /up HTTP/1.1\r\nHost: lab.test\r\n\
+Content-Type: multipart/form-data; boundary=\"XyZ\"\r\n\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nholiday\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"pic\"; filename=\"a.png\"\r\n\
+Content-Type: image/png\r\n\r\nPNGDATA\r\n\
+--XyZ\r\ncontent-disposition: form-data; name=note\r\n\r\ntwo\r\nlines\r\n\
+--XyZ--\r\n";
+        let points = insertion_points_for(req, &all());
+        let parts: Vec<_> = points
+            .iter()
+            .filter(|p| p.location == Where::Multipart)
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    String::from_utf8_lossy(&req[p.value_start..p.value_end]).into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("title".to_owned(), "holiday".to_owned()),
+                ("note".to_owned(), "two\r\nlines".to_owned()),
+            ]
+        );
+        // A payload cannot start a new line, so it cannot forge a boundary.
+        let title = points.iter().find(|p| p.name == "title").unwrap();
+        let sent = with_value(req, title, "x\r\n--XyZ--\r\n");
+        let text = String::from_utf8_lossy(&sent);
+        assert!(
+            text.contains("\r\n\r\nx%0D%0A--XyZ--%0D%0A\r\n--XyZ\r\n"),
+            "{text}"
+        );
+        // The rewritten body has the same fields, the file left as it was.
+        let again: Vec<_> = insertion_points_for(&sent, &all())
+            .into_iter()
+            .filter(|p| p.location == Where::Multipart)
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(again, ["title", "note"]);
+        assert!(text.contains("PNGDATA"));
+        assert_eq!(title.label(), "title");
+        assert_eq!(title.scan_point().kind, ScanPointKind::Param);
+        // Fields are parameters: off with parameters, and absent without a boundary.
+        let off = ScanInsertionPoints {
+            params: false,
+            ..all()
+        };
+        assert!(
+            !insertion_points_for(req, &off)
+                .iter()
+                .any(|p| p.location == Where::Multipart)
+        );
+        let no_boundary = b"POST /up HTTP/1.1\r\nContent-Type: multipart/form-data\r\n\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nv\r\n--XyZ--\r\n";
+        assert!(
+            !insertion_points_for(no_boundary, &all())
+                .iter()
+                .any(|p| p.location == Where::Multipart)
+        );
+    }
+
+    #[test]
+    fn c2_xml_text_and_attributes_are_points() {
+        let req =
+            b"POST /x HTTP/1.1\r\nHost: lab.test\r\nContent-Type: text/xml; charset=utf-8\r\n\r\n\
+<?xml version=\"1.0\"?>\n<!-- note --><order id='7' kind=\"web\">\n  <item sku=\"a1\"/>\n\
+  <name> Amy </name><raw><![CDATA[<b>]]></raw></order>";
+        let points = insertion_points_for(req, &all());
+        let got: Vec<_> = points
+            .iter()
+            .filter(|p| p.location == Where::Xml)
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    String::from_utf8_lossy(&req[p.value_start..p.value_end]).into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("/order/@id".to_owned(), "7".to_owned()),
+                ("/order/@kind".to_owned(), "web".to_owned()),
+                ("/order/item/@sku".to_owned(), "a1".to_owned()),
+                ("/order/name".to_owned(), "Amy".to_owned()),
+            ]
+        );
+        let name = points.iter().find(|p| p.name == "/order/name").unwrap();
+        assert_eq!(name.label(), "XML value /order/name");
+        assert_eq!(name.scan_point().kind, ScanPointKind::Xml);
+        // A payload with markup stays text: escaped, the document still nests.
+        let sent = with_value(req, name, "</name><evil x=\"1\">&\r");
+        let text = String::from_utf8_lossy(&sent);
+        assert!(
+            text.contains("<name> &lt;/name&gt;&lt;evil x=&quot;1&quot;&gt;&amp;&#xd; </name>"),
+            "{text}"
+        );
+        let again = insertion_points_for(&sent, &all());
+        assert!(again.iter().any(|p| p.name == "/order/name"));
+        assert_eq!(again.len(), points.len());
+        let attr = points.iter().find(|p| p.name == "/order/@kind").unwrap();
+        let sent = with_value(req, attr, "a' b=\"c");
+        assert!(
+            String::from_utf8_lossy(&sent).contains("kind=\"a&apos; b=&quot;c\""),
+            "{}",
+            String::from_utf8_lossy(&sent)
+        );
+    }
+
+    #[test]
+    fn c2_xml_with_declarations_or_bad_nesting_gives_no_points() {
+        let head =
+            "POST /x HTTP/1.1\r\nHost: lab.test\r\nContent-Type: application/soap+xml\r\n\r\n";
+        let xml_only = ScanInsertionPoints {
+            params: false,
+            json: false,
+            xml: true,
+            cookies: false,
+            headers: false,
+            path_segments: false,
+        };
+        for body in [
+            "<!DOCTYPE r [<!ENTITY e \"x\">]><r>&e;</r>",
+            "<!doctype r><r>v</r>",
+            "<!ENTITY e \"x\"><r>v</r>",
+            "<r><a>v</r></a>",
+            "<r><a>v</a>",
+            "<r a=v>t</r>",
+            "<r>unclosed <!-- comment",
+        ] {
+            let req = format!("{head}{body}");
+            assert!(
+                insertion_points_for(req.as_bytes(), &xml_only).is_empty(),
+                "{body}"
+            );
+        }
+        // Deeper than the limit gives none either.
+        let deep = format!(
+            "{head}{}v{}",
+            "<a>".repeat(MAX_XML_DEPTH + 1),
+            "</a>".repeat(MAX_XML_DEPTH + 1)
+        );
+        assert!(insertion_points_for(deep.as_bytes(), &xml_only).is_empty());
+        // XML values are off when not chosen.
+        let ok = format!("{head}<r>v</r>");
+        let off = ScanInsertionPoints {
+            xml: false,
+            ..xml_only
+        };
+        assert!(insertion_points_for(ok.as_bytes(), &off).is_empty());
+        assert_eq!(insertion_points_for(ok.as_bytes(), &xml_only).len(), 1);
+    }
+
+    #[test]
+    fn scan_tiers_choose_how_many_payloads_each_point_gets() {
+        let req = b"GET /p?q=1 HTTP/1.1\r\nHost: lab.test\r\n\r\n";
+        let points = insertion_points(req);
+        let checks = |tier| {
+            probes_at(req, &points, tier, &mut 0)
+                .into_iter()
+                .map(|p| (p.check, String::from_utf8_lossy(&p.request).into_owned()))
+                .collect::<Vec<_>>()
+        };
+        let light = checks(ScanTier::Light);
+        let normal = checks(ScanTier::Normal);
+        let thorough = checks(ScanTier::Thorough);
+        // Light keeps only the checks read from how the value comes back.
+        assert!(light.iter().all(|(c, _)| LIGHT_CHECKS.contains(c)));
+        assert!(!light.iter().any(|(c, _)| matches!(
+            c,
+            Check::Ssti | Check::CommandInjection | Check::PathTraversal
+        )));
+        assert!(light.len() < normal.len());
+        // Normal is what an unnamed tier sends.
+        assert_eq!(
+            normal.len(),
+            probes(req, &mut 0).len(),
+            "probes() is the normal tier"
+        );
+        // Thorough adds payloads, and only adds.
+        assert_eq!(thorough.len(), normal.len() + SQL_THOROUGH.len() + 1);
+        assert!(normal.iter().all(|n| thorough.contains(n)));
+        assert!(
+            thorough
+                .iter()
+                .any(|(c, r)| *c == Check::SqlError && r.contains("q=aegis%5C "))
+        );
+        assert!(
+            thorough
+                .iter()
+                .any(|(c, r)| *c == Check::PathTraversal && r.contains("windows%5Cwin.ini"))
+        );
+    }
+
+    #[test]
+    fn a_windows_traversal_probe_looks_for_win_ini_not_passwd() {
+        let req = b"GET /f?name=a HTTP/1.1\r\nHost: lab.test\r\n\r\n";
+        let points = insertion_points(req);
+        let probe = probes_at(req, &points, ScanTier::Thorough, &mut 0)
+            .into_iter()
+            .find(|p| p.check == Check::PathTraversal && p.marker == WIN_INI)
+            .unwrap();
+        let ini = b"; for 16-bit app support\r\n[fonts]\r\n[extensions]\r\n[mci extensions]\r\n";
+        let hit = detect(&probe, Some(200), b"HTTP/1.1 200 OK\r\n\r\n", ini).unwrap();
+        assert_eq!(hit.severity, ScanSeverity::High);
+        assert!(hit.evidence.unwrap().contains("[fonts]"));
+        // One section alone, or a passwd file, is not a win.ini.
+        assert!(detect(&probe, Some(200), b"HTTP/1.1 200 OK\r\n\r\n", b"[fonts]").is_none());
+        assert!(
+            detect(
+                &probe,
+                Some(200),
+                b"HTTP/1.1 200 OK\r\n\r\n",
+                b"root:x:0:0:root:/root:/bin/bash"
+            )
+            .is_none()
+        );
+        // A page that already showed a win.ini is no proof.
+        assert!(
+            detect_against(
+                &probe,
+                Some(200),
+                b"HTTP/1.1 200 OK\r\n\r\n",
+                ini,
+                Some(ini)
+            )
+            .is_none()
+        );
     }
 }

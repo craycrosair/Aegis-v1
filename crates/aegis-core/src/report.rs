@@ -64,6 +64,7 @@ fn point_text(f: &ScanIssue) -> Option<String> {
             ScanPointKind::Cookie => "cookie",
             ScanPointKind::Json => "JSON value",
             ScanPointKind::PathSegment => "path segment",
+            ScanPointKind::Xml => "XML value",
         };
         format!("{what} {}", p.name)
     })
@@ -458,6 +459,7 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 ScanPointKind::Cookie => "cookie",
                 ScanPointKind::Json => "json",
                 ScanPointKind::PathSegment => "path_segment",
+                ScanPointKind::Xml => "xml",
             };
             let _ = writeln!(out, "      <point kind=\"{kind}\">{}</point>", x(&p.name));
         }
