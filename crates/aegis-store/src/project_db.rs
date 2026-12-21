@@ -1101,7 +1101,7 @@ impl RawHistoryRow {
     }
 }
 
-/// SQL conditions joined with AND, written with `?` placeholders only; every
+/// SQL conditions joined with AND, written with `?` bind parameters only; every
 /// value goes in the parameter list in the same order.
 #[derive(Default)]
 struct Conditions(Vec<String>);
