@@ -285,6 +285,9 @@ describe("CollaboratorView", () => {
     // Focus goes to Poll now after clearing only when it can take focus: it is
     // disabled until the settings have loaded (the callbacks can arrive first,
     // which under load made this test depend on which promise settled first).
+    // The project's poller asks once when the project opens; Poll now is
+    // disabled while that poll waits, so wait for it to be done.
+    expect(await screen.findByText(/^Polled at /)).toBeTruthy();
     const pollNow = screen.getByRole("button", { name: "Poll now" }) as HTMLButtonElement;
     await waitFor(() => expect(pollNow.disabled).toBe(false));
     const clearButton = screen.getByRole("button", { name: "Clear callbacks" });
