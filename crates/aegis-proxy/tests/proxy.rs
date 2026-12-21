@@ -827,7 +827,10 @@ fn percentiles(mut samples: Vec<Duration>) -> (u128, u128, u128) {
 }
 
 /// One GET on an open connection, timed to the last body byte.
-#[allow(clippy::unwrap_used, reason = "test helper: a failed write fails the measurement")]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test helper: a failed write fails the measurement"
+)]
 async fn timed_get<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     request: &str,
