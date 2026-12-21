@@ -11,7 +11,8 @@
 //! browsers do; the body and its headers then go. When the redirect leaves
 //! the host, the `Cookie` header goes, and when it leaves the origin, so do
 //! `Authorization` and `Proxy-Authorization`. Cookies the redirect sets are
-//! added only when the operator has ticked that setting.
+//! added only when the operator has ticked that setting; one that Max-Age or
+//! Expires says has expired removes the cookie of that name instead.
 
 use aegis_http::escape_for_display;
 use aegis_model::{
@@ -73,7 +74,112 @@ struct SetCookie {
     delete: bool,
 }
 
-fn parse_set_cookie(value: &str) -> Option<SetCookie> {
+/// Seconds since the Unix epoch for a civil date (proleptic Gregorian).
+fn unix_seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    // Howard Hinnant's days_from_civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + hour * 3_600 + minute * 60 + second
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Leading ASCII digits of `token`, at least `min` and at most `max` of
+/// them, and only when what follows (if anything) starts with a non-digit.
+fn leading_number(token: &str, min: usize, max: usize) -> Option<i64> {
+    let digits = token.bytes().take_while(u8::is_ascii_digit).count();
+    (min..=max)
+        .contains(&digits)
+        .then(|| token[..digits].parse().ok())
+        .flatten()
+}
+
+/// One or two digits and nothing else, as an hour or minute field.
+fn all_digits(field: &str) -> Option<i64> {
+    ((1..=2).contains(&field.len()) && field.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| field.parse().ok())
+        .flatten()
+}
+
+/// A cookie date as RFC 6265 section 5.1.1 reads it, as seconds since the
+/// Unix epoch; `None` when it is not one. The algorithm accepts the date forms
+/// servers send in practice (RFC 1123, RFC 850, asctime and their variants).
+fn cookie_date(value: &str) -> Option<i64> {
+    let delimiter = |c: char| matches!(c, '\t' | '\x20'..='\x2F' | '\x3B'..='\x40' | '\x5B'..='\x60' | '\x7B'..='\x7E');
+    let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+    for token in value.split(delimiter).filter(|t| !t.is_empty()) {
+        if time.is_none() {
+            let mut fields = token.splitn(3, ':');
+            if let (Some(h), Some(m), Some(rest)) = (fields.next(), fields.next(), fields.next())
+                && let (Some(h), Some(m), Some(sec)) =
+                    (all_digits(h), all_digits(m), leading_number(rest, 1, 2))
+            {
+                time = Some((h, m, sec));
+                continue;
+            }
+        }
+        if day.is_none()
+            && let Some(d) = leading_number(token, 1, 2)
+        {
+            day = Some(d);
+            continue;
+        }
+        if month.is_none() && token.len() >= 3 {
+            const MONTHS: [&str; 12] = [
+                "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+            ];
+            if let Some(m) = token
+                .get(..3)
+                .and_then(|p| MONTHS.iter().position(|m| p.eq_ignore_ascii_case(m)))
+            {
+                month = Some(i64::try_from(m).ok()? + 1);
+                continue;
+            }
+        }
+        if year.is_none()
+            && let Some(y) = leading_number(token, 2, 4)
+        {
+            year = Some(y);
+        }
+    }
+    let (hour, minute, second) = time?;
+    let (day, month, mut year) = (day?, month?, year?);
+    if (70..=99).contains(&year) {
+        year += 1900;
+    } else if (0..=69).contains(&year) {
+        year += 2000;
+    }
+    if year < 1601 || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some(unix_seconds(year, month, day, hour, minute, second))
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// A cookie from a `Set-Cookie` value. It is a deletion when Max-Age is zero
+/// or less, or, without a Max-Age, when Expires is at or before `now`
+/// (RFC 6265 section 5.2: Max-Age wins over Expires).
+fn parse_set_cookie(value: &str, now: i64) -> Option<SetCookie> {
     let mut parts = value.split(';');
     let (name, value) = parts.next()?.split_once('=')?;
     let name = name.trim();
@@ -88,6 +194,8 @@ fn parse_set_cookie(value: &str) -> Option<SetCookie> {
         secure: false,
         delete: false,
     };
+    let mut max_age: Option<i64> = None;
+    let mut expires: Option<i64> = None;
     for attribute in parts {
         let (key, val) = attribute
             .split_once('=')
@@ -99,9 +207,28 @@ fn parse_set_cookie(value: &str) -> Option<SetCookie> {
         } else if key.eq_ignore_ascii_case("secure") {
             cookie.secure = true;
         } else if key.eq_ignore_ascii_case("max-age") {
-            cookie.delete = val.parse::<i64>().is_ok_and(|age| age <= 0);
+            // A leading digit or '-' and digits after it; anything else is
+            // ignored. A number too long to hold is far in the future.
+            let body = val.strip_prefix('-').unwrap_or(val);
+            if !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
+                max_age = Some(val.parse::<i64>().unwrap_or(if val.starts_with('-') {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                }));
+            }
+        } else if key.eq_ignore_ascii_case("expires") {
+            // The last valid one counts; an invalid one is ignored.
+            if let Some(at) = cookie_date(val) {
+                expires = Some(at);
+            }
         }
     }
+    cookie.delete = match (max_age, expires) {
+        (Some(age), _) => age <= 0,
+        (None, Some(at)) => at <= now,
+        (None, None) => false,
+    };
     Some(cookie)
 }
 
@@ -139,6 +266,15 @@ fn cookie_applies(cookie: &SetCookie, from: &Destination, to: &Destination) -> b
 pub(crate) fn next_hop(
     detail: &ExchangeDetail,
     cookies: bool,
+) -> std::result::Result<Option<NextHop>, String> {
+    next_hop_at(detail, cookies, now_seconds())
+}
+
+/// `next_hop` with the clock given, for cookies' Expires.
+fn next_hop_at(
+    detail: &ExchangeDetail,
+    cookies: bool,
+    now: i64,
 ) -> std::result::Result<Option<NextHop>, String> {
     let entry = &detail.entry;
     let Some(status) = entry.status.filter(|s| REDIRECTS.contains(s)) else {
@@ -261,7 +397,7 @@ pub(crate) fn next_hop(
         headers.insert(0, format!("Host: {}", next.authority()));
     }
     if cookies {
-        for set in values(response_head, "set-cookie").filter_map(|v| parse_set_cookie(&v)) {
+        for set in values(response_head, "set-cookie").filter_map(|v| parse_set_cookie(&v, now)) {
             if !cookie_applies(&set, &current, &next) {
                 continue;
             }
@@ -706,6 +842,68 @@ mod tests {
         let on = text(&next_hop(&d, true).unwrap().unwrap());
         assert!(on.contains("Cookie: session=abc\r\n"), "{on}");
         assert!(!on.contains("other=") && !on.contains("admin="), "{on}");
+    }
+
+    #[test]
+    fn cookie_dates_are_read_as_rfc_6265_reads_them() {
+        let at = unix_seconds(2015, 10, 21, 7, 28, 0);
+        assert_eq!(at, 1_445_412_480);
+        for form in [
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
+            "Wed Oct 21 07:28:00 2015",
+            "21 oct 2015 7:28:00",
+            "Wed, 21-Oct-2015 07:28:00 GMT",
+        ] {
+            assert_eq!(cookie_date(form), Some(at), "{form}");
+        }
+        assert_eq!(cookie_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(
+            cookie_date("Sat, 29 Feb 2020 00:00:00 GMT"),
+            Some(1_582_934_400)
+        );
+        for bad in [
+            "",
+            "tomorrow",
+            "Wed, 21 Oct 2015 GMT",
+            "Fri, 30 Feb 2024 00:00:00 GMT",
+            "Wed, 21 Oct 1600 07:28:00 GMT",
+            "Wed, 21 Oct 2015 24:00:00 GMT",
+            "Wed, 32 Oct 2015 07:28:00 GMT",
+            "Wed, 21 Foo 2015 07:28:00 GMT",
+            "Wed, 21 Oct 2015 7a:28:00 GMT",
+        ] {
+            assert_eq!(cookie_date(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_expired_cookie_is_a_deletion_and_max_age_wins_over_expires() {
+        let now = unix_seconds(2026, 12, 21, 12, 0, 0);
+        let past = "Thu, 01 Jan 2015 00:00:00 GMT";
+        let future = "Fri, 01 Jan 2100 00:00:00 GMT";
+        let delete = |v: &str| parse_set_cookie(v, now).unwrap().delete;
+        assert!(delete(&format!("a=1; Expires={past}")));
+        assert!(!delete(&format!("a=1; Expires={future}")));
+        assert!(!delete(&format!("a=1; Max-Age=60; Expires={past}")));
+        assert!(delete(&format!("a=1; Expires={future}; Max-Age=0")));
+        assert!(delete("a=1; Max-Age=-1"));
+        assert!(!delete("a=1; Max-Age=99999999999999999999999"));
+        // Not a valid Max-Age or date: ignored, so the cookie stays.
+        assert!(!delete("a=1; Max-Age=+5; Expires=soon"));
+        assert!(!delete("a=1"));
+    }
+
+    #[test]
+    fn a_cookie_the_redirect_expires_is_not_sent_on_the_next_hop() {
+        let now = unix_seconds(2026, 12, 21, 12, 0, 0);
+        let response = "HTTP/1.1 302 Found\r\nLocation: /home\r\n\
+                        Set-Cookie: a=gone; Expires=Thu, 01 Jan 2015 00:00:00 GMT\r\n\
+                        Set-Cookie: fresh=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT\r\n\r\n";
+        let d = detail(POST, None, 302, response);
+        let t = text(&next_hop_at(&d, true, now).unwrap().unwrap());
+        assert!(t.contains("Cookie: fresh=1\r\n"), "{t}");
+        assert!(!t.contains("a=1") && !t.contains("a=gone"), "{t}");
     }
 
     #[test]
