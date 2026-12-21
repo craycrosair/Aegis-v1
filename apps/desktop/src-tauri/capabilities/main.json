@@ -38,6 +38,8 @@
     "allow-history-tags",
     "allow-ws-messages",
     "allow-history-export-save",
+    "allow-history-import-pick",
+    "allow-app-quit",
     "allow-project-export-archive",
     "allow-project-import-archive",
     "allow-scan-report-save",
