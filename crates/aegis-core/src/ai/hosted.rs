@@ -455,6 +455,8 @@ impl Aegis {
             .parent()
             .map(std::path::Path::to_path_buf)
             .ok_or_else(|| error(ErrorCode::Internal, "no data folder".to_owned()))?;
+        // One check at a time: they share a folder (review C-1).
+        let _one = SANDBOX_CHECK.lock().await;
         let scratch = data_dir.join("agent-state").join("check");
         let _ = aegis_agenthost::sandbox::wipe(&scratch);
         let steps = aegis_agenthost::check::check(&scratch).await;
@@ -546,6 +548,9 @@ impl Aegis {
         Ok(state.view(project))
     }
 }
+
+/// Runs the sandbox check one at a time.
+static SANDBOX_CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Why a hosted agent's session ended, for the line in the chat.
 #[derive(Debug, Clone, Copy)]

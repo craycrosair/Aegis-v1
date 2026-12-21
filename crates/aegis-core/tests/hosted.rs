@@ -316,4 +316,17 @@ async fn the_sandbox_check_runs_every_step() {
         );
         assert!(step.fix.is_none());
     }
+    // Two checks at once run one after the other and both pass (review C-1).
+    let (a, b) = tokio::join!(
+        s.aegis.ai_agent_sandbox_check(),
+        s.aegis.ai_agent_sandbox_check()
+    );
+    for steps in [a.unwrap(), b.unwrap()] {
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.state == aegis_model::SandboxStepState::Passed),
+            "{steps:?}"
+        );
+    }
 }

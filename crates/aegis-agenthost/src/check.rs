@@ -136,6 +136,10 @@ impl Settings {
     }
 }
 
+/// An AppArmor profile that lets bubblewrap, and nothing else, make user
+/// namespaces where AppArmor restricts them (Ubuntu 24.04 and later).
+pub const BWRAP_PROFILE: &str = "abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }";
+
 /// What the operator can do when the sandbox cannot start, from the setting
 /// that stops it. Aegis only says; it never changes a setting.
 pub(crate) fn namespace_fix(settings: &Settings) -> String {
@@ -152,7 +156,7 @@ pub(crate) fn namespace_fix(settings: &Settings) -> String {
     }
     if settings.apparmor_restrict.as_deref() == Some("1") {
         return format!(
-            "AppArmor stops programs from making user namespaces (kernel.apparmor_restrict_unprivileged_userns is 1). Allow bubblewrap in AppArmor, or run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0. {keep}"
+            "AppArmor stops programs from making user namespaces (kernel.apparmor_restrict_unprivileged_userns is 1). The narrow fix is an AppArmor profile that allows bubblewrap alone: put these lines in a file /etc/apparmor.d/bwrap, then run sudo apparmor_parser -r /etc/apparmor.d/bwrap. {BWRAP_PROFILE} Turning the restriction off instead (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0) removes this protection for every program on this computer, not only bubblewrap. {keep}"
         );
     }
     "bubblewrap could not start a sandbox here for the reason shown. Check that it is the version from your distribution (sudo apt install --reinstall bubblewrap). Aegis does not start agents without the sandbox."
@@ -227,7 +231,19 @@ mod tests {
             apparmor_restrict: Some("1".into()),
             ..Settings::default()
         };
-        assert!(namespace_fix(&apparmor).contains("apparmor_restrict_unprivileged_userns=0"));
+        // The narrow fix comes first; the setting that affects every program
+        // comes second and says so (review C-1).
+        let text = namespace_fix(&apparmor);
+        let profile = text.find("/etc/apparmor.d/bwrap").unwrap();
+        let sysctl = text
+            .find("apparmor_restrict_unprivileged_userns=0")
+            .unwrap();
+        assert!(profile < sysctl, "{text}");
+        assert!(text.contains("profile bwrap /usr/bin/bwrap") && text.contains("userns,"));
+        assert!(
+            text.contains("for every program on this computer"),
+            "{text}"
+        );
         let none = Settings {
             max_user_namespaces: Some("0".into()),
             ..Settings::default()
