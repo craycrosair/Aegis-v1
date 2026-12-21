@@ -116,6 +116,18 @@
   width: 100%;
 }
 
+.whats-new-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+}
+.whats-new-list p { color: var(--text-secondary); margin: var(--space-1) 0 0; }
+.whats-new-fixed { font-size: var(--text-sm); margin: var(--space-4) 0 0; }
+.whats-new-actions { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
+
 .sheet-head {
   align-items: center;
   display: flex;
