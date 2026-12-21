@@ -22,6 +22,8 @@ use aegis_model::{
 };
 use tauri::State;
 
+use crate::file_dialog;
+
 async fn run<T: Send + 'static>(
     aegis: State<'_, Aegis>,
     work: impl FnOnce(Aegis) -> Result<T, AegisError> + Send + 'static,
@@ -1046,64 +1048,45 @@ pub(crate) async fn session_rule_delete(
 // ---- Saving exports to a file the operator picks --------------------------
 
 fn save_error(code: ErrorCode, message: impl Into<String>) -> AegisError {
-    AegisError {
-        code,
-        message: message.into(),
-    }
+    file_dialog::error(code, message)
 }
 
-/// Asks where to save, with the native GTK file chooser, run on the main
-/// thread as GTK requires. `None` when the operator closes it without
-/// choosing.
 async fn ask_save_path(
     app: &tauri::AppHandle,
     file_name: String,
-    filter: (&'static str, &'static [&'static str]),
+    filter: file_dialog::Filter,
 ) -> Result<Option<std::path::PathBuf>, AegisError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Save export")
-            .set_file_name(file_name)
-            .add_filter(filter.0, filter.1)
-            .save_file();
-        let _ = tx.send(chosen);
-    })
-    .map_err(|_| save_error(ErrorCode::Internal, "the save dialog could not open"))?;
-    rx.await
-        .map_err(|_| save_error(ErrorCode::Internal, "the save dialog closed unexpectedly"))
+    file_dialog::ask(
+        app,
+        file_dialog::Ask::Save {
+            title: "Save export",
+            file_name,
+        },
+        filter,
+    )
+    .await
 }
 
 /// Writes an export, readable by its owner only: exports hold captured
 /// traffic, which can carry credentials.
-async fn write_export(path: std::path::PathBuf, text: String) -> Result<String, AegisError> {
+async fn write_export(
+    path: std::path::PathBuf,
+    what: &'static str,
+    text: String,
+) -> Result<String, AegisError> {
+    let bytes = text.len();
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| {
-                save_error(
-                    ErrorCode::PermissionDenied,
-                    format!("could not write {}: {e}", path.display()),
-                )
-            })?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| {
-                save_error(
-                    ErrorCode::Internal,
-                    format!("could not write {}: {e}", path.display()),
-                )
-            })?;
+        file_dialog::write_private(&path, text.as_bytes())?;
+        tracing::info!(export = what, bytes, "export saved");
         Ok(path.display().to_string())
     })
     .await
-    .map_err(|_| save_error(ErrorCode::Internal, "saving the export failed unexpectedly"))?
+    .map_err(|_| {
+        save_error(
+            ErrorCode::Internal,
+            "Saving the export stopped unexpectedly. The log has the details.",
+        )
+    })?
 }
 
 fn file_slug(name: &str) -> String {
@@ -1161,8 +1144,13 @@ pub(crate) async fn scan_report_save(
     let Some(path) = ask_save_path(&app, file_name, filter).await? else {
         return Ok(None);
     };
-    let text = aegis.scan_report(&id, project, format).await?;
-    write_export(path, text).await.map(Some)
+    let text = aegis
+        .scan_report(&id, project, format)
+        .await
+        .inspect_err(|e| {
+            tracing::error!(code = e.code.as_str(), "scan report could not be built");
+        })?;
+    write_export(path, "scan report", text).await.map(Some)
 }
 
 /// Writes exchanges (or the whole history) as HAR or Burp XML to a file the
@@ -1193,25 +1181,77 @@ pub(crate) async fn history_export_save(
     let Some(path) = ask_save_path(&app, file_name, filter).await? else {
         return Ok(None);
     };
-    let text = aegis.history_export(&id, exchange_ids, format).await?;
-    write_export(path, text).await.map(Some)
+    let text = aegis
+        .history_export(&id, exchange_ids, format)
+        .await
+        .inspect_err(|e| {
+            tracing::error!(code = e.code.as_str(), "traffic export could not be built")
+        })?;
+    write_export(path, "traffic", text).await.map(Some)
 }
 
 async fn ask_open_path(
     app: &tauri::AppHandle,
-    filter: (&'static str, &'static [&'static str]),
+    title: &'static str,
+    filter: file_dialog::Filter,
 ) -> Result<Option<std::path::PathBuf>, AegisError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Open project archive")
-            .add_filter(filter.0, filter.1)
-            .pick_file();
-        let _ = tx.send(chosen);
+    file_dialog::ask(app, file_dialog::Ask::Open { title }, filter).await
+}
+
+/// The largest traffic file read, the same as the engine's import limit.
+const MAX_TRAFFIC_FILE: u64 = 256 * 1024 * 1024;
+
+/// Asks for a HAR or Burp saved-items file, reads it and records it in
+/// history as imported traffic. `None` when the operator cancelled. Nothing
+/// is sent. The page never sees the path or the file's bytes.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_import_pick(
+    app: tauri::AppHandle,
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Option<HistoryImportReport>, AegisError> {
+    let Some(path) = ask_open_path(
+        &app,
+        "Import traffic",
+        ("HAR or Burp XML", &["har", "json", "xml"]),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let read_path = path.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        file_dialog::read_limited(&read_path, MAX_TRAFFIC_FILE)
     })
-    .map_err(|_| save_error(ErrorCode::Internal, "the open dialog could not open"))?;
-    rx.await
-        .map_err(|_| save_error(ErrorCode::Internal, "the open dialog closed unexpectedly"))
+    .await
+    .map_err(|_| {
+        save_error(
+            ErrorCode::Internal,
+            "Reading the file stopped unexpectedly.",
+        )
+    })??;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let text = String::from_utf8(bytes).map_err(|_| {
+        save_error(
+            ErrorCode::InvalidInput,
+            format!("{name} is not a text file. Choose a HAR (JSON) or Burp XML export."),
+        )
+    })?;
+    let report = aegis
+        .history_import(&id, None, text)
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(code = e.code.as_str(), "traffic import refused");
+        })?;
+    tracing::info!(
+        format = %report.format,
+        imported = report.imported,
+        skipped = report.skipped,
+        "traffic imported"
+    );
+    Ok(Some(report))
 }
 
 /// Seals the project into an encrypted archive (ADR-0041) at a place the
@@ -1250,6 +1290,7 @@ pub(crate) async fn project_import_archive(
     let passphrase = aegis_core::Zeroizing::new(passphrase);
     let Some(path) = ask_open_path(
         &app,
+        "Open project archive",
         ("Aegis project archive", &[aegis_core::ARCHIVE_EXTENSION]),
     )
     .await?
@@ -1381,7 +1422,9 @@ mod export_tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.har");
-        let written = write_export(path.clone(), "{}".to_owned()).await.unwrap();
+        let written = write_export(path.clone(), "traffic", "{}".to_owned())
+            .await
+            .unwrap();
         assert_eq!(written, path.display().to_string());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;

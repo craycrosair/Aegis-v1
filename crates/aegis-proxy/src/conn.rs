@@ -113,6 +113,7 @@ pub(crate) async fn serve(
             shared: &shared,
             origin: &destination,
             cancel: &cancel,
+            held_ms: crate::record::HoldClock::default(),
         };
         let mut upstream = None;
         match exchange
@@ -240,6 +241,7 @@ async fn connect(
         shared,
         origin: &destination,
         cancel,
+        held_ms: crate::record::HoldClock::default(),
     };
     let Some(ca) = shared.certs.get() else {
         let reason = "the certificate authority is locked, so this in-scope host cannot be \
@@ -378,6 +380,7 @@ async fn raw(
         shared,
         origin: destination,
         cancel,
+        held_ms: crate::record::HoldClock::default(),
     };
     let opened = shared
         .egress

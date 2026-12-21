@@ -92,7 +92,11 @@ impl fmt::Debug for RecordedRequest {
 /// The response half, or how the exchange failed.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct RecordedResponse {
+    /// From the first byte received to the last passed on, holds included.
     pub duration_ms: Option<i64>,
+    /// Time spent waiting in Intercept for the operator, request and response
+    /// together; `None` when nothing was held (F-09).
+    pub hold_ms: Option<i64>,
     pub remote_ip: Option<String>,
     pub http_version: Option<String>,
     pub status: Option<u16>,
@@ -110,6 +114,7 @@ impl fmt::Debug for RecordedResponse {
         f.debug_struct("RecordedResponse")
             .field("status", &self.status)
             .field("duration_ms", &self.duration_ms)
+            .field("hold_ms", &self.hold_ms)
             .field("body", &self.body)
             .field("error", &self.error)
             .finish_non_exhaustive()
@@ -196,6 +201,29 @@ pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Time an exchange spent held in Intercept, summed over the request and the
+/// response hold (F-09). Lives with the connection; reset per exchange.
+#[derive(Debug, Default)]
+pub(crate) struct HoldClock(std::sync::atomic::AtomicI64);
+
+impl HoldClock {
+    pub(crate) fn reset(&self) {
+        self.0.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn add(&self, since: std::time::Instant) {
+        // Kept at least 1 ms once held, so "held" and "not held" differ.
+        let ms = elapsed_ms(since).max(1);
+        self.0.fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `None` when nothing was held.
+    pub(crate) fn total(&self) -> Option<i64> {
+        let ms = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        (ms > 0).then_some(ms)
+    }
 }
 
 pub(crate) fn elapsed_ms(since: std::time::Instant) -> i64 {

@@ -281,6 +281,22 @@ impl Aegis {
         }
     }
 
+    /// Why the engine has no storage, when it has none (another Aegis holds
+    /// the data folder, unsafe permissions, a newer database, ...).
+    #[must_use]
+    pub fn unavailable_reason(&self) -> Option<AegisError> {
+        self.inner.as_ref().err().cloned()
+    }
+
+    /// True when another Aegis process holds this data folder.
+    #[must_use]
+    pub fn data_folder_in_use(&self) -> bool {
+        self.inner
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.message == aegis_store::StoreError::InUse.to_string())
+    }
+
     fn inner(&self) -> Result<&Arc<Inner>> {
         self.inner.as_ref().map_err(Clone::clone)
     }

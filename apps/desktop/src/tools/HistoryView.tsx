@@ -27,6 +27,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
 import type { TagCount } from "../bindings/TagCount";
 import type { Column } from "../ui/DataTable";
+import { holdFlag, serverMs } from "./timing";
 import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
@@ -260,7 +261,8 @@ const COLUMNS: Column<HistoryRow>[] = [
     width: "60px",
     numeric: true,
     priority: 6,
-    render: (r) => r.duration_ms ?? "",
+    // The server's time; time held in Intercept is shown under Flags (F-09).
+    render: (r) => serverMs(r) ?? "",
   },
   {
     key: "flags",
@@ -269,7 +271,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     clip: true,
     priority: 7,
     render: (r) =>
-      [r.edited ? "edited" : "", r.in_scope ? "" : "out of scope"]
+      [r.edited ? "edited" : "", holdFlag(r), r.in_scope ? "" : "out of scope"]
         .filter(Boolean)
         .join(", "),
   },
@@ -616,6 +618,13 @@ function rowSendItems(
   return items;
 }
 
+/** The list's count: the query's total when known, else what is loaded. */
+export function exchangeCount(total: number | null, loaded: number, more: boolean): string {
+  const n = total ?? loaded;
+  const noun = n === 1 ? "exchange" : "exchanges";
+  return total === null && more ? `${n}+ ${noun}` : `${n.toLocaleString()} ${noun}`;
+}
+
 export function ExchangeDetail(props: {
   projectId: ProjectId;
   view: ExchangeView;
@@ -744,6 +753,8 @@ export function HistoryView(props: {
   const [formError, setFormError] = useState<string | null>(null);
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [next, setNext] = useState<string | null>(null);
+  // Everything the query matches, counted with the first page (F-15).
+  const [total, setTotal] = useState<number | null>(null);
   const [pages, setPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -778,6 +789,7 @@ export function HistoryView(props: {
           if (!current()) return;
           setRows(page.rows);
           setNext(page.next);
+          setTotal(page.total);
           setPages(1);
           setError(null);
           setLoading(false);
@@ -1102,7 +1114,7 @@ export function HistoryView(props: {
               <div className="panel-head">
                 {loading
                   ? "Loading…"
-                  : `${rows.length}${next !== null ? "+" : ""} exchanges`}
+                  : exchangeCount(total, rows.length, next !== null)}
               </div>
               <VirtualTable
                 label="Captured exchanges"

@@ -77,13 +77,13 @@ how the code behaves today, not a promise about later milestones.
 
 | Area | Limit |
 |---|---|
-| Browsers | Firefox and Chromium send `localhost` and loopback requests straight to the target, not through a proxy. Aegis keeps that default, so a target on the same machine is captured only when it is reached by another host name. |
+| Browsers | Since 0.12.0 (F-03) the browsers Aegis starts send `localhost`, 127.0.0.0/8 and `::1` through the proxy too (Chromium `--proxy-bypass-list=<-loopback>`, Firefox `network.proxy.allow_hijacking_localhost`). A loopback target is recorded only when a scope rule allows private addresses; otherwise it passes through unrecorded. Requests aimed at the proxy's own port are refused. |
 | Browsers | Chromium runs with `HOME` set to a directory Aegis owns, because Chromium on Linux reads extra trust only from `$HOME/.pki/nssdb` ([ADR-0017](../adr/0017-dedicated-browser-profiles-and-launcher.md)). |
 | Proxy | One proxy runs at a time. Opening another project stops the previous project's proxy; archiving or deleting a project stops its proxy. |
 | Proxy | Whether a CONNECT tunnel is intercepted is decided from its host and port with the path `/`, because the path is not known before the tunnel opens. A host whose only include rule has a path prefix is tunnelled, not intercepted. |
 | Proxy | Bodies are kept in memory up to 32 MiB; the rest is counted and the stored body is marked truncated. A chunked request body over 32 MiB is answered with 413 and not forwarded. |
 | Storage | Each project keeps at most 2 GiB of bodies. Past that, an exchange is still recorded but its body is marked not stored ([ADR-0014](../adr/0014-body-storage-cap.md)). |
-| Intercept | A held message with no decision after 5 minutes is not passed on: a held request gets a 504 and is never sent; the plan said 60 seconds. |
+| Intercept | History records how long each exchange was held (`hold_ms`) apart from its total, so the ms column shows the server's time (F-09). A held message with no decision after 5 minutes is not passed on: a held request gets a 504 and is never sent; the plan said 60 seconds. |
 | Intercept | A message whose body is binary can be forwarded or dropped, not edited. |
 | History | A text search needs at least three characters (FTS5 trigram index). It covers URLs, headers and the first 1 MiB of each decoded text body. The viewer shows bodies up to 2 MiB. |
 | Repeater | HTTP/1.1 requests need an origin-form target (`/path` or `*`); the request is sent as written, so its `Host` header is not forced to match the target. HTTP/2 sends are HTTPS only. |

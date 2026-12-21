@@ -19,6 +19,7 @@ import {
   proxyStart,
   proxyStatus,
   proxyStop,
+  appQuit,
   scopeAddRule,
   scopeRemoveRule,
   DEFAULT_PROXY_PORT,
@@ -926,6 +927,9 @@ function AppShell({ initial }: AppProps) {
           break;
         case "back":
           goBack();
+          break;
+        case "quit":
+          void appQuit();
           break;
         case "tool": {
           const tool = toolsRef.current[action.index];

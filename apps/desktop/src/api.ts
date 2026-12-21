@@ -477,6 +477,20 @@ export function historyImport(
 }
 
 /**
+ * Asks for a HAR or Burp saved-items file with the native open dialog, reads
+ * it in the engine and records it in history. Resolves to null when the
+ * operator cancelled. The page never sees the file's path or bytes.
+ */
+export function historyImportPick(id: ProjectId): Promise<HistoryImportReport | null> {
+  return invoke<HistoryImportReport | null>("history_import_pick", { id });
+}
+
+/** Quits Aegis after an orderly shutdown (Ctrl+Q). */
+export function appQuit(): Promise<void> {
+  return invoke<void>("app_quit");
+}
+
+/**
  * Asks where to save exchanges (or the whole history) as HAR or Burp XML with
  * the native save dialog, then writes them there. Resolves to the path
  * written, or null when the operator cancelled.
