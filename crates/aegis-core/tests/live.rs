@@ -3730,3 +3730,142 @@ async fn a_project_round_trips_through_an_encrypted_archive_and_bad_ones_fail_cl
     assert_eq!(detail.rules[0].rule.host, "app.acme.test");
     assert_eq!(aegis.projects().unwrap().len(), before + 1);
 }
+
+/// Item 6: a proxy port already taken by another program is refused with a
+/// sentence that says what to do, the project's proxy stays off, and a free
+/// port then works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_port_already_taken_is_named_and_another_one_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("busy").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = taken.local_addr().unwrap().port();
+
+    let refused = aegis.proxy_start(&id, port).await.unwrap_err();
+    assert_eq!(refused.code, aegis_model::ErrorCode::InvalidInput);
+    assert!(
+        refused
+            .message
+            .contains(&format!("port {port} is already used by another program")),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("os error"), "{}", refused.message);
+    assert!(!aegis.proxy_status(&id).unwrap().running);
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    assert!(status.running);
+    drop(taken);
+}
+
+/// Item 6: the Site Map is built from what the proxy really recorded: one
+/// entry per method and path, queries counted, the newest status kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_map_is_built_from_captured_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("map").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let proxy: SocketAddr = aegis
+        .proxy_start(&id, 0)
+        .await
+        .unwrap()
+        .address
+        .unwrap()
+        .parse()
+        .unwrap();
+    for path in ["/a", "/a?x=1", "/a?x=2", "/b"] {
+        let answer = through(proxy, get(server.port, path)).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    let rows = completed(&aegis, &id, 4).await;
+    let newest_a = rows
+        .iter()
+        .filter(|r| r.path.starts_with("/a"))
+        .map(|r| r.id)
+        .max()
+        .unwrap();
+
+    let map = aegis.site_map(&id).unwrap();
+    assert!(!map.truncated);
+    let a = map
+        .entries
+        .iter()
+        .find(|e| e.path == "/a")
+        .expect("no entry for /a");
+    assert_eq!((a.host.as_str(), a.port), ("lab.test", server.port));
+    assert_eq!(a.method, "GET");
+    assert_eq!(a.count, 3);
+    assert_eq!(a.with_query, 2);
+    assert_eq!(a.latest_id, newest_a);
+    assert_eq!(a.latest_status, Some(200));
+    assert!(a.in_scope);
+    let b = map.entries.iter().find(|e| e.path == "/b").unwrap();
+    assert_eq!((b.count, b.with_query), (1, 0));
+    assert_eq!(map.entries.len(), 2, "{:?}", map.entries);
+}
+
+/// Item 6 and F-15: HTTP history lists proxied traffic, Logger lists every
+/// source; each page's total counts exactly what that view lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn history_counts_proxied_traffic_and_logger_counts_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let server = origin().await;
+    let id = aegis.create_project("logger").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let proxy: SocketAddr = aegis
+        .proxy_start(&id, 0)
+        .await
+        .unwrap()
+        .address
+        .unwrap()
+        .parse()
+        .unwrap();
+    for path in ["/one", "/two"] {
+        through(proxy, get(server.port, path)).await;
+    }
+    let rows = completed(&aegis, &id, 2).await;
+    let tab = aegis.repeater_from_exchange(&id, rows[0].id).unwrap();
+    let sent = aegis.repeater_send(&id, tab).await.unwrap();
+    assert_eq!(sent.response.unwrap().status, 200);
+
+    let proxied = aegis
+        .history(
+            &id,
+            HistoryQuery {
+                source: Some(aegis_model::HistorySource::Proxy),
+                ..HistoryQuery::default()
+            },
+            None,
+            100,
+        )
+        .unwrap();
+    assert_eq!(proxied.rows.len(), 2);
+    assert_eq!(proxied.total, Some(2));
+    let everything = aegis
+        .history(&id, HistoryQuery::default(), None, 100)
+        .unwrap();
+    assert_eq!(everything.rows.len(), 3);
+    assert_eq!(everything.total, Some(3));
+    assert!(
+        everything
+            .rows
+            .iter()
+            .any(|r| r.source == aegis_model::HistorySource::Repeater)
+    );
+    // A later page carries no total of its own.
+    let first = aegis
+        .history(&id, HistoryQuery::default(), None, 2)
+        .unwrap();
+    assert_eq!(first.total, Some(3));
+    let cursor = first.next.expect("a second page");
+    let second = aegis
+        .history(&id, HistoryQuery::default(), Some(cursor), 2)
+        .unwrap();
+    assert_eq!(second.total, None);
+    assert_eq!(second.rows.len(), 1);
+}

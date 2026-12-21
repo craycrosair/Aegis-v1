@@ -81,6 +81,18 @@ Step-by-step setup; the port-in-use error; Site map; Decoder, Logger and Organiz
 handling, macros and cookie jar; theme controls; WebSocket intercept (blocked by F-03); import and
 export formats beyond the failed dialogs; other window sizes and accelerated graphics.
 
+Cloud coverage added for the proxy and traffic paths among these (the owner's hand check on Kali
+is still the only window check):
+
+| Path | Cloud test |
+|---|---|
+| Port already in use | `aegis-core` `a_proxy_port_already_taken_is_named_and_another_one_works`: plain sentence, proxy stays off, another port works |
+| Site map from real captures | `aegis-core` `the_site_map_is_built_from_captured_traffic`: entries per method and path, query count, newest status |
+| Logger | `aegis-core` `history_counts_proxied_traffic_and_logger_counts_every_tool`: History lists proxied traffic, Logger every source, totals match each view |
+| Session handling, macros, cookie jar | existing `aegis-core` `session_*` and `refresh_before_send_*` tests and `aegis-store` `session.rs` |
+| WebSocket intercept | existing `aegis-proxy` `ws_replay.rs` hold, edit and drop in both directions; loopback reach now fixed by F-03 |
+| Import and export formats | `aegis-core` `har_and_burp_xml_round_trips_keep_every_exchange` (HAR then Burp XML, byte for byte) and `har_import_records_history_marks_scope_and_exports_again` |
+
 ## Independent reviews
 
 | Subject | Reviewer | Status |
