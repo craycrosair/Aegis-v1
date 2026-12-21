@@ -214,7 +214,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
         <div className="hint scope-policy-hint" role="group" aria-label="Guidance">
           <Icon name="info" />
           <span>
-            Exclude rules always win. Anything not included is out of scope: Aegis&apos;s tools, Kiro and agents
+            Exclude rules always win. Anything not included is out of scope: Aegis&apos;s tools, Aelo and agents
             will not send to it, and the proxy passes its traffic through without recording it.
           </span>
         </div>

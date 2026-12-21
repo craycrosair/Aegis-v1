@@ -723,8 +723,8 @@ describe("Projects and Scope UI", () => {
     await act(async () => {
       fireEvent.keyDown(window, { key: "l", ctrlKey: true });
     });
-    await screen.findByRole("separator", { name: "Kiro panel width" });
-    audit("Kiro panel");
+    await screen.findByRole("separator", { name: "Aelo panel width" });
+    audit("Aelo panel");
     expect([...new Set(problems)]).toEqual([]);
     // The walk reached the sub-tabs, not only the tools.
     expect(visited).toEqual(expect.arrayContaining(["target / Scope", "proxy / HTTP history", "proxy / Proxy settings"]));
@@ -968,6 +968,13 @@ describe("Projects and Scope UI", () => {
       // total History shows), not the figure read at open time or a summary.
       expect(await screen.findByText(`${(1204).toLocaleString()} recorded`)).toBeTruthy();
       expect(screen.queryByText(`${(1203).toLocaleString()} recorded`)).toBeNull();
+      // It counts what HTTP history lists: proxied traffic only.
+      expect(vi.mocked(historyQuery)).toHaveBeenCalledWith(
+        PROJECT_A.id,
+        expect.objectContaining({ source: "proxy" }),
+        null,
+        expect.any(Number),
+      );
       expect(within(latest).getByText("POST")).toBeTruthy();
       expect(within(latest).getByText("/login")).toBeTruthy();
       expect(screen.getByRole("list", { name: "Included targets" }).textContent).toContain("alpha.example.com");

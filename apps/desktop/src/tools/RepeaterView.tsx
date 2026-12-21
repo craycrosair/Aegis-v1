@@ -12,7 +12,7 @@ import type { Scheme } from "../bindings/Scheme";
 import { HttpView } from "../ui/HttpView";
 import { Icon } from "../ui/Icon";
 import { EmptyState, SplitPane } from "../ui/primitives";
-import { useReportFocus } from "../kiro/context";
+import { useReportFocus } from "../aelo/context";
 import { formatBytes, parsePort, restoreLineEndings } from "./text";
 import { EnvironmentsPanel } from "./EnvironmentsPanel";
 import { ImportPanel } from "./ImportPanel";

@@ -28,7 +28,7 @@ import {
   SecuritySection,
 } from "./settings/SecurityIntegrationsSections";
 import { SettingsNav } from "./settings/SettingsNav";
-import { AiModelsManager } from "../kiro/AiModelsManager";
+import { AiModelsManager } from "../aelo/AiModelsManager";
 import "./settings/settings.css";
 import { ToolbarSection } from "./settings/ToolbarSection";
 
@@ -98,7 +98,7 @@ export function SettingsView({
           return <GeneralSection />;
         case "toolbar":
           return <ToolbarSection />;
-        case "kiro":
+        case "aelo":
           return <AiModelsManager />;
         case "security":
           return <SecuritySection />;
@@ -115,7 +115,7 @@ export function SettingsView({
         return <GeneralSection />;
       case "toolbar":
         return <ToolbarSection />;
-      case "kiro":
+      case "aelo":
         return <AiModelsManager />;
       case "project":
         return <ProjectSection detail={detail} onRename={onRename} onNavigate={onNavigate} />;

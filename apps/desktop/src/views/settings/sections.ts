@@ -5,7 +5,7 @@ import type { IconName } from "../../ui/Icon";
 export type SettingsSectionId =
   | "general"
   | "toolbar"
-  | "kiro"
+  | "aelo"
   | "project"
   | "limits"
   | "scope"
@@ -27,7 +27,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     id: "general",
     title: "General",
     icon: "settings",
-    keywords: "appearance dark light day night theme density compact comfortable guidance hints kiro startup shortcuts panel width",
+    keywords: "appearance dark light day night theme density compact comfortable guidance hints aelo startup shortcuts panel width",
   },
   {
     id: "toolbar",
@@ -36,10 +36,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: "tools tool bar toolbar tabs order reorder move hide show customise customize",
   },
   {
-    id: "kiro",
-    title: "Kiro models",
+    id: "aelo",
+    title: "Aelo models",
     icon: "agent",
-    keywords: "ai kiro chat model models ollama openai anthropic api key keyring local cloud assistant",
+    keywords: "ai aelo chat model models ollama openai anthropic api key keyring local cloud assistant",
   },
   {
     id: "project",

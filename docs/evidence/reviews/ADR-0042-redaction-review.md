@@ -1,5 +1,7 @@
 # ADR-0042 independent review: the agent redaction boundary and approval binding
 
+> Note, 21 December 2026: the assistant called Kiro here is now named **Aelo**, and `apps/desktop/src/kiro/` is now `apps/desktop/src/aelo/` (`KiroPanel.tsx` is `AeloPanel.tsx`). The review keeps its original wording.
+
 Target: `794c185ac1df4d18d768d738829b72fc1398d011` on `claude/project-thread-765j5h`
 (source commit `bc1543b`, merged as `b20b63b`). Reviewed 2026-12-21, read-only,
 by a reviewer session that did not write `aegis-redact` or the Kiro and agent

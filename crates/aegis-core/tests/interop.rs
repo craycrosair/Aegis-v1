@@ -137,3 +137,63 @@ async fn imports_refuse_what_they_cannot_read() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidInput);
 }
+
+/// Item 6: every traffic format survives its own round trip. HAR out of one
+/// project and into another, then Burp XML out of that one and into a
+/// third, keeps each request and response byte for byte.
+#[tokio::test]
+async fn har_and_burp_xml_round_trips_keep_every_exchange() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = Aegis::open(&dir.path().join("data"));
+    let first = aegis.create_project("First").unwrap().id;
+    aegis.add_rule(&first, &include("lab.example")).unwrap();
+    aegis
+        .history_import(&first, None, HAR.to_owned())
+        .await
+        .unwrap();
+
+    let har = aegis
+        .history_export(&first, None, "har".to_owned())
+        .await
+        .unwrap();
+    let second = aegis.create_project("Second").unwrap().id;
+    let via_har = aegis
+        .history_import(&second, Some("har".to_owned()), har)
+        .await
+        .unwrap();
+    assert_eq!((via_har.imported, via_har.skipped), (2, 0), "{via_har:?}");
+
+    let xml = aegis
+        .history_export(&second, None, "burp-xml".to_owned())
+        .await
+        .unwrap();
+    let third = aegis.create_project("Third").unwrap().id;
+    let via_xml = aegis
+        .history_import(&third, Some("burp-xml".to_owned()), xml)
+        .await
+        .unwrap();
+    assert_eq!((via_xml.imported, via_xml.skipped), (2, 0), "{via_xml:?}");
+
+    let by_path = |id: &aegis_model::ProjectId| {
+        let mut out: Vec<(String, String, String)> = aegis
+            .history(id, HistoryQuery::default(), None, 10)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| {
+                let view = aegis.exchange(id, row.id).unwrap();
+                (
+                    format!("{} {}{}", row.method, row.host, row.path),
+                    format!("{:?}", view.request),
+                    format!("{:?}", view.response),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let original = by_path(&first);
+    assert_eq!(original.len(), 2);
+    assert_eq!(by_path(&second), original, "HAR round trip");
+    assert_eq!(by_path(&third), original, "Burp XML round trip");
+}

@@ -6,6 +6,12 @@ says so.
 
 ## Since 0.11.0 (`8856ba7`)
 
+### Name
+
+- The assistant and mascot is now **Aelo**, formerly Kiro, because AWS ships an AI agent called
+  Kiro. The art, the panel and Ctrl+L are unchanged; the panel keeps the width saved under the
+  old name. Historical ADRs and reviews keep their wording with a note. (Integrator)
+
 ### Interface
 
 - Keyboard use on every remaining screen: Start, Set up, Dashboard, Scope, Access, Session,
@@ -23,6 +29,12 @@ says so.
   positions and Sequencer's base request are no longer two lines high, and Enter adds a payload
   line. Fixes F-08. (`8b508c7`, Design)
 
+- Brand colours graphite, cyan and amber, without glow; panes fill the window; the window's
+  layout class comes from its measured width. (`ca0a7df`, `936cf71`, Design)
+- Text size from 90% to 200% (Ctrl+plus, Ctrl+minus, Ctrl+0) through a new `window_zoom` command
+  clamped to that range; sizes are measured in script so WebKitGTK zoom and resizes lay out
+  correctly. (`c4917b7`, `fd3060d`, Design)
+
 ### Scanner
 
 - One issue per root cause: an issue is the check, the origin, the path without its query
@@ -33,6 +45,11 @@ says so.
 - Sequencer gives a verdict only from 200 tokens and corrects for small samples; an active scan
   can be paused and resumed; errors a target already returned before the scan are no longer
   blamed on it. (`dee928f`, Scanner and Collaborator)
+- Insertion points (first part of C2): an active scan chooses where payloads go among query and
+  body parameters, JSON values by path, cookies, headers and path segments; each payload is
+  encoded for its place; `Host` and framing headers are never touched; the scope is read again for
+  each request. XML, multipart, JSON numbers and scan tiers are left. (`fd922e7`, Scanner and
+  Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)
@@ -53,6 +70,11 @@ says so.
   `~/.local/state/aegis/logs/`; TLS failures read as sentences. Fixes F-11. (`53adf1a`,
   `bf4ea64`)
 - A race in WebSocket replay's close is fixed. (`759c5c6`)
+- A taken proxy port is named in a plain sentence and another port can be chosen; the Dashboard
+  counts what History lists. Tests now cover the port-in-use error, the Site map from real
+  captures, History against Logger counts, session handling, WebSocket intercept and HAR and
+  Burp XML round trips. History gets an index by source (schema 15, amended before release);
+  measurements in `PERFORMANCE.md`. (`2c479bd`, `416dbe5`)
 - On VMware and VirtualBox, Aegis restarts itself once with WebKitGTK's DMA-BUF renderer off,
   for the dead region after a resize (F-04, cause not confirmed; needs the owner's Kali VM).
   It runs only its own binary, after the command line is read. (`76085af`, `224cfc7`, Design)
@@ -68,18 +90,18 @@ says so.
   name is resolved and checked when it is saved (ADR-0038 fifth amendment). The reviewer passed
   these fixes, so **Collaborator is releasable**. (`2538ede`)
 
-### Kiro, agents and approvals
+### Aelo, agents and approvals
 
 - One redaction boundary for every model and agent (new crate `aegis-redact`, ADR-0042):
   credential headers, cookies, query values, form, JSON, multipart and XML bodies, URL
-  passwords and known token shapes are masked before anything reaches Kiro or an MCP agent;
+  passwords and known token shapes are masked before anything reaches Aelo or an MCP agent;
   binary bodies are withheld. Secrets come back only as references tied to their origin and are
   filled in for that origin when a card is shown. Operator evidence is unchanged. Fixes F-01.
-  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Kiro)
+  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Aelo)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)
-- A card proposed while the Kiro panel is open shows at once, and the pending count stays
+- A card proposed while the Aelo panel is open shows at once, and the pending count stays
   visible. Fixes F-12. (`bc1543b`)
 - The start screen, Proxy listener, Scope and Agents views now say what the proxy passes
   through, captures, decrypts and sends. Fixes F-06. (`bc1543b`)

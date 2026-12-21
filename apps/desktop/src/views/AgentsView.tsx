@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Outside agents (Claude Code, Antigravity, any MCP client) reach Aegis
 // through the aegis-mcp bridge. They see one shared project, read-only, and
-// can only propose requests, which wait for approval in Kiro's panel.
+// can only propose requests, which wait for approval in Aelo's panel.
 import { useEffect, useRef, useState } from "react";
 import { formatError, type LoadState } from "../App";
 import { agentShare, agentShared } from "../api";
@@ -18,7 +18,7 @@ const TOOLS: Array<{ name: string; text: string }> = [
   { name: "aegis_search_history", text: "Search HTTP history by text, host, method or status (up to 50 rows)." },
   { name: "aegis_get_exchange", text: "One exchange in full, with secret headers masked." },
   { name: "aegis_check_scope", text: "Whether a URL is in scope. Nothing is sent." },
-  { name: "aegis_propose_request", text: "Proposes a request. It waits in Kiro's panel until you approve or reject it." },
+  { name: "aegis_propose_request", text: "Proposes a request. It waits in Aelo's panel until you approve or reject it." },
   { name: "aegis_action_status", text: "Whether a proposed request was approved, sent, failed or rejected." },
 ];
 
@@ -173,7 +173,7 @@ export function AgentsView(props: {
       <section className="section" aria-labelledby="section-limits">
         <h2 id="section-limits">Limits</h2>
         <ul className="plain-list">
-          <li>Agents never send anything themselves. Each proposed request waits for your approval in Kiro&apos;s panel.</li>
+          <li>Agents never send anything themselves. Each proposed request waits for your approval in Aelo&apos;s panel.</li>
           <li>Scope is checked again when an approved request runs; out-of-scope proposals are refused.</li>
           <li>
             Passwords, tokens, cookies, keys and similar values in headers, URLs and bodies are replaced with

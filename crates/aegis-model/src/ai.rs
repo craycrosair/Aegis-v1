@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-//! Kiro, the AI assistant: model settings, chat entries and the actions that
+//! Aelo, the AI assistant: model settings, chat entries and the actions that
 //! wait for the operator's approval (D10, D11, D18).
 
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ pub struct AiModelInput {
     pub clear_key: bool,
 }
 
-/// Every model and which one Kiro uses.
+/// Every model and which one Aelo uses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct AiSettings {
@@ -67,7 +67,7 @@ pub struct AiSettings {
 #[serde(rename_all = "snake_case")]
 pub enum ChatRole {
     User,
-    Kiro,
+    Aelo,
     /// An outside agent (MCP). Its words are its own: Aegis has not checked them.
     Agent,
     /// Something Aegis reports, such as a model error.
@@ -103,7 +103,7 @@ pub enum AiActionState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum AiAuthor {
-    Kiro,
+    Aelo,
     /// An outside agent through the MCP bridge.
     Agent,
 }
@@ -121,7 +121,7 @@ pub struct AiFilledSecret {
     pub origin: String,
 }
 
-/// An action Kiro proposed. Nothing happens until the operator approves this
+/// An action Aelo proposed. Nothing happens until the operator approves this
 /// exact content: approval names the digest shown, and a different digest is
 /// refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -168,7 +168,7 @@ pub struct ChatEntry {
     pub action: Option<AiAction>,
 }
 
-/// What the operator is looking at, sent with each message so Kiro can use it.
+/// What the operator is looking at, sent with each message so Aelo can use it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct ChatContext {
@@ -186,7 +186,7 @@ pub struct ChatContext {
 #[serde(rename_all = "snake_case")]
 pub struct ChatView {
     pub entries: Vec<ChatEntry>,
-    /// Kiro is waiting for the model.
+    /// Aelo is waiting for the model.
     pub busy: bool,
     /// Cloud models may be used for this project (D10: off unless enabled).
     pub cloud_allowed: bool,

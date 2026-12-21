@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-//! Kiro through the real engine, against a local model server that speaks the
+//! Aelo through the real engine, against a local model server that speaks the
 //! OpenAI chat API: model settings and keys, the cloud gate, tools reading the
 //! project, an action card that sends nothing until approved, approval bound
 //! to the digest shown, and the result going back to the model.
@@ -172,11 +172,11 @@ fn model(name: &str, kind: AiProviderKind, base_url: String, key: Option<&str>) 
 }
 
 fn project(aegis: &Aegis) -> ProjectId {
-    aegis.create_project("Kiro test").unwrap().id
+    aegis.create_project("Aelo test").unwrap().id
 }
 
 #[tokio::test]
-async fn with_no_model_kiro_says_how_to_add_one() {
+async fn with_no_model_aelo_says_how_to_add_one() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
     let id = project(&aegis);
@@ -265,7 +265,7 @@ async fn keys_stay_in_the_keyring_and_cloud_models_need_the_project_to_allow_the
 }
 
 #[tokio::test]
-async fn kiro_reads_the_project_and_sends_only_what_the_operator_approves() {
+async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
     let id = project(&aegis);
@@ -350,7 +350,7 @@ async fn kiro_reads_the_project_and_sends_only_what_the_operator_approves() {
     assert_eq!(wrong.code, ErrorCode::ApprovalRequired);
     assert!(target.requests().is_empty());
 
-    // Approved: sent once, recorded, and Kiro reads the result.
+    // Approved: sent once, recorded, and Aelo reads the result.
     let view = aegis
         .ai_action_decide(&id, card.id, &card.digest, true)
         .await
@@ -449,7 +449,7 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
     aegis.agent_share(Some(id.clone())).unwrap();
     assert_eq!(
         aegis.agent_status().shared_project.as_deref(),
-        Some("Kiro test")
+        Some("Aelo test")
     );
     assert!(aegis.agent_project().await.unwrap().contains("app.test"));
     assert!(
@@ -836,7 +836,7 @@ async fn a_model_without_tools_still_answers_and_says_so() {
         texts.iter().any(|t| t.contains("cannot use tools")),
         "{texts:?}"
     );
-    assert_eq!(view.entries.last().unwrap().role, ChatRole::Kiro);
+    assert_eq!(view.entries.last().unwrap().role, ChatRole::Aelo);
 }
 
 #[tokio::test]

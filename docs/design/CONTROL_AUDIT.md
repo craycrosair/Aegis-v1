@@ -39,7 +39,7 @@ Each of these was checked to show its reason on the same screen:
 - **Access, Run access test:** "Add requests from history first."
 - **Sequencer, Start collection:** "Set the target host."
 - **Open browser:** "Not installed. Install the … package."
-- **Kiro with no model:** "Add a model".
+- **Aelo with no model:** "Add a model".
 - **Decoder, Apply** with empty input.
 - **Match and replace, Save** with nothing changed.
 

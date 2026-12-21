@@ -9,7 +9,7 @@ adds to the approved decisions; where it touches one, it says so and does not ch
 Everything on screen either helps them read, decide or act on traffic, or it is not there.
 
 Personality lives at the edges, as the master plan already says: in the ink-and-electric-blue
-colour world and in Kiro, the white companion who keeps watch. It never lives inside a table,
+colour world and in Aelo, the white companion who keeps watch. It never lives inside a table,
 an editor or a report.
 
 ## Where the principles come from
@@ -20,8 +20,8 @@ their look.
 | From | What Aegis takes | How it shows in Aegis |
 |---|---|---|
 | Apple | Consistency as a contract | One component per job, the same states everywhere, every control the same height in a row, no one-off styles |
-| Anthropic | Clarity and honest conversation | Plain words, problems first, no claim that something happened before it did; Kiro speaks like a careful colleague |
-| OpenAI | Intelligence in context | Kiro sees what is open and selected, and offers a next step there; it never takes over the screen |
+| Anthropic | Clarity and honest conversation | Plain words, problems first, no claim that something happened before it did; Aelo speaks like a careful colleague |
+| OpenAI | Intelligence in context | Aelo sees what is open and selected, and offers a next step there; it never takes over the screen |
 | Google | Accessibility as engineering | Contrast tested in CI for both themes, full keyboard operation, screen-reader names, forced colours, 200 % zoom |
 | Linear | Speed through the keyboard | One palette that reaches every place and action, a key for every frequent action, instant navigation, remembered state |
 
@@ -41,7 +41,7 @@ screen must pass.
    text.
 
 3. **State you can see, never state you must remember.** Project, scope, proxy, intercept,
-   Kiro's pending approvals and the agent channel are always in view. The open tool and its
+   Aelo's pending approvals and the agent channel are always in view. The open tool and its
    sub-tabs come back when the project reopens.
 
 4. **Every action has a key and a place.** Each action lives where its data is (a button or a
@@ -53,7 +53,7 @@ screen must pass.
    sample or demo data ever appears as real. A feature that is not built has no tab.
 
 6. **Safety is the frame, not an interruption.** The scope gate is visible in the status bar
-   and named where it applies ("Only in-scope traffic is held"). Anything Kiro or an agent
+   and named where it applies ("Only in-scope traffic is held"). Anything Aelo or an agent
    would send waits on an inline approval card bound to the request digest (D10, D11). Modal
    walls are kept for irreversible acts only.
 
@@ -62,8 +62,8 @@ screen must pass.
    the mandate's Guided and Professional modes fit D19 (see "Two experiences, one tool").
 
 8. **Motion explains a change, then gets out of the way.** 120 to 180 ms, one easing, used for
-   panels opening and state changes. Off under reduced motion. Kiro's breathing and blinking
-   belong to Kiro alone.
+   panels opening and state changes. Off under reduced motion. Aelo's breathing and blinking
+   belong to Aelo alone.
 
 9. **Calm under load.** 100,000 rows scroll like 100. Lists are virtualised, polls are bounded,
    and the interface never blocks on the engine.
@@ -80,24 +80,24 @@ change to D19:
 - **Guided** is the *Guidance* layer over the same screens, on by default for a new install
   and switched in Settings, General or from the palette. It adds and never removes:
   - the `Hint` explanations beside controls;
-  - concept notes in empty states and in Kiro's suggestions;
+  - concept notes in empty states and in Aelo's suggestions;
   - helpful error explanations, which are shown whatever the setting.
 - Both share one set of components, one scope gate and one approval model. Turning Guidance off
   changes what is explained, never what can be done.
 
-## Kiro in the product
+## Aelo in the product
 
-Kiro is the companion who keeps watch (ADR-0032, master plan "Brand idea").
+Aelo is the companion who keeps watch (ADR-0032, master plan "Brand idea").
 
-- **Where Kiro appears:** the top-bar button, the assistant panel, the start screen, empty
+- **Where Aelo appears:** the top-bar button, the assistant panel, the start screen, empty
   states that start a workflow, and the launch error screen. Mood matches the moment: idle,
   content when the panel is open, curious when approvals wait, worried on failure.
-- **Where Kiro never appears:** inside tables, editors, request or response views, or reports.
-- **How Kiro speaks:** first person, plain, short; problems before greetings; never says an
+- **Where Aelo never appears:** inside tables, editors, request or response views, or reports.
+- **How Aelo speaks:** first person, plain, short; problems before greetings; never says an
   action happened before it did; names the rule where it applies.
-- **What Kiro can do:** read and explain what is open, propose a next test, draft a finding;
+- **What Aelo can do:** read and explain what is open, propose a next test, draft a finding;
   any send or configuration change waits on an approval card, and the scope gate applies after
-  approval (D10, D11). Kiro is useful without being in the way: the panel is closed by default
+  approval (D10, D11). Aelo is useful without being in the way: the panel is closed by default
   (D18) and nothing requires it.
 
 ## What Aegis avoids
@@ -149,7 +149,7 @@ Claude, Apple and Google products as the bar. These decisions follow from that.
    (`project_summary`), findings by severity and the scope, read from the engine while it is
    open. It holds no "next step" and no ticks.
 7. **Motion explains a change and nothing else.** The workspace after the start screen, each
-   tool as it is shown, the Kiro panel, first results and notices enter over 160 ms with a 4 px
+   tool as it is shown, the Aelo panel, first results and notices enter over 160 ms with a 4 px
    rise. Motion tokens go to zero under reduced motion, and every entrance is switched off there
    as well.
 8. **Setup is optional, never in the way** (the user's correction the same day: "setup steps

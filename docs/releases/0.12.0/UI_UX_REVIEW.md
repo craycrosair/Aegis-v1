@@ -18,7 +18,7 @@ was checked, how, and what is still open. It does not stand in for the owner's K
 - **Traffic in the screenshots** is from a throwaway `python3 -m http.server` on 127.0.0.1:8000,
   driven by `curl` through the proxy, in a project made for the review. None of it ships.
 - The screenshots are in [`ui-review/`](ui-review/), Night theme. They were taken before the
-  owner's rename of Kiro to Aelo, so they still show the old name.
+  owner's rename of the assistant from Kiro to Aelo, so they still show the old name.
 
 ## Responsive checks
 
@@ -68,14 +68,14 @@ What changed in this round, by screen. "Seen" means checked in the real window.
 | Every tool header | Long descriptions right-aligned beside the title | Under the title, left-aligned, at most 90 characters wide | Yes |
 | Dashboard | Certificate notice wider than the page below it | Notice lines up with the page | Yes |
 | Start screen | Radial gradient and glow; shield icon for scope | Flat graphite; a framed check for scope | Yes |
-| Kiro panel | Electric blue glow on the button, input and model rows; halo on the mascot | No glows. Pending approval cards and the count on the Kiro button are amber; expired cards step back in grey; card headings are labels, not cyan | Panel yes; cards no (needs a model) |
+| Aelo panel | Electric blue glow on the button, input and model rows; halo on the mascot | No glows. Pending approval cards and the count on the Aelo button are amber; expired cards step back in grey; card headings are labels, not cyan | Panel yes; cards no (needs a model) |
 | Settings | No text size | Text size, 90 to 200 percent | Yes |
 
 ## Brand
 
 - Graphite surfaces in both themes; cyan for interaction and focus; amber for caution and for
   anything waiting on approval; green and red only for meaning.
-- Removed: Kiro's glow, sheen, edge and halo tokens and every drop shadow and gradient they drew,
+- Removed: the mascot's glow, sheen, edge and halo tokens and every drop shadow and gradient they drew,
   and the endless pulse of the live dot.
 - Contrast: every text pair at least 4.5:1 and every mark and outline at least 3:1 in both
   themes (`design/contrast.test.ts`; summary in `docs/design/AEGIS_DESIGN_SYSTEM.md`).
@@ -110,7 +110,7 @@ So the shell's window class (`data-viewport`, `data-short`), the content area's 
 
 - F-04 on the owner's VMware machine.
 - Scanner's insertion-point checkboxes (C2, `fd922e7`) once they are merged.
-- Intercept with held traffic and Kiro's approval cards with a model, seen in the window.
+- Intercept with held traffic and Aelo's approval cards with a model, seen in the window.
 - Day theme screenshots, an Orca pass and a forced-colours session.
 - Three panes at 1920 px and up: History shows table and detail; showing request and response
   side by side inside the detail is not done.

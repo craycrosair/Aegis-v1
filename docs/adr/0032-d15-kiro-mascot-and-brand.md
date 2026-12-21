@@ -1,5 +1,7 @@
 # ADR-0032: Kiro mascot and brand (D15)
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Decision: D15 in the Aegis 1.0 master plan decision register
 
 Status: **Accepted**: approved by the owner on 14 December 2026

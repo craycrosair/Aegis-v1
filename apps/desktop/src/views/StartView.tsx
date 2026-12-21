@@ -5,7 +5,7 @@ import { formatError, formatTimestamp, type LoadState } from "../App";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScopeRuleInput } from "../bindings/ScopeRuleInput";
-import { KiroMascot } from "../kiro/KiroMascot";
+import { AeloMascot } from "../aelo/AeloMascot";
 import { Icon } from "../ui/Icon";
 import { parseTarget } from "../ui/target";
 import { notify } from "../ui/toast";
@@ -166,10 +166,10 @@ export function StartView({
     <main className="start-screen">
       <div className="start-card" ref={cardRef}>
         <div className="start-hero">
-          <KiroMascot mood={showForm ? "curious" : "content"} size={88} />
+          <AeloMascot mood={showForm ? "curious" : "content"} size={88} />
           <div>
             <h1 className="start-title">Aegis</h1>
-            <p className="muted">Web security testing, with Kiro beside you.</p>
+            <p className="muted">Web security testing, with Aelo beside you.</p>
           </div>
         </div>
 
@@ -177,7 +177,7 @@ export function StartView({
           <li>
             <Icon name="scope" size={16} />
             <span>
-              <strong>Scope decides what Aegis touches.</strong> Aegis&apos;s tools, Kiro and connected agents
+              <strong>Scope decides what Aegis touches.</strong> Aegis&apos;s tools, Aelo and connected agents
               send requests to in-scope hosts only. Your browser&apos;s traffic to other hosts still passes through
               the proxy, but it is not recorded or shown, and HTTPS to those hosts is not decrypted.
             </span>
@@ -185,7 +185,7 @@ export function StartView({
           <li>
             <Icon name="agent" size={16} />
             <span>
-              <strong>Nothing without your yes.</strong> A request Kiro or a connected agent proposes waits
+              <strong>Nothing without your yes.</strong> A request Aelo or a connected agent proposes waits
               until you approve that exact request.
             </span>
           </li>

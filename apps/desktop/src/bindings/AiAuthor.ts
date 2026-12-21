@@ -3,4 +3,4 @@
 /**
  * Who proposed an action.
  */
-export type AiAuthor = "kiro" | "agent";
+export type AiAuthor = "aelo" | "agent";

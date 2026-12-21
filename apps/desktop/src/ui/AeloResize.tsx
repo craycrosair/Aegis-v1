@@ -1,29 +1,29 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Kiro panel's left edge: drag it, or focus it and use the arrow keys, to
+// The Aelo panel's left edge: drag it, or focus it and use the arrow keys, to
 // change the panel's width. The width is remembered on this machine.
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
-import { KIRO_WIDTH_MAX, KIRO_WIDTH_MIN, setPreference, usePreferences } from "./preferences";
+import { AELO_WIDTH_MAX, AELO_WIDTH_MIN, setPreference, usePreferences } from "./preferences";
 
 const STEP = 16;
 
-export function KiroResize() {
-  const { kiroWidth } = usePreferences();
+export function AeloResize() {
+  const { aeloWidth } = usePreferences();
   const dragging = useRef(false);
 
   const widthAt = (clientX: number) =>
-    Math.round(Math.min(KIRO_WIDTH_MAX, Math.max(KIRO_WIDTH_MIN, window.innerWidth - clientX)));
+    Math.round(Math.min(AELO_WIDTH_MAX, Math.max(AELO_WIDTH_MIN, window.innerWidth - clientX)));
 
   const onKey = (event: KeyboardEvent) => {
     let next: number;
-    if (event.key === "ArrowLeft") next = kiroWidth + STEP;
-    else if (event.key === "ArrowRight") next = kiroWidth - STEP;
-    else if (event.key === "Home") next = KIRO_WIDTH_MIN;
-    else if (event.key === "End") next = KIRO_WIDTH_MAX;
+    if (event.key === "ArrowLeft") next = aeloWidth + STEP;
+    else if (event.key === "ArrowRight") next = aeloWidth - STEP;
+    else if (event.key === "Home") next = AELO_WIDTH_MIN;
+    else if (event.key === "End") next = AELO_WIDTH_MAX;
     else return;
     event.preventDefault();
-    setPreference("kiroWidth", next);
+    setPreference("aeloWidth", next);
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -36,25 +36,25 @@ export function KiroResize() {
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragging.current) return;
     // Live feedback without writing storage on every move.
-    document.documentElement.style.setProperty("--kiro-panel-width", `${widthAt(event.clientX)}px`);
+    document.documentElement.style.setProperty("--aelo-panel-width", `${widthAt(event.clientX)}px`);
   };
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragging.current) return;
     dragging.current = false;
-    setPreference("kiroWidth", widthAt(event.clientX));
+    setPreference("aeloWidth", widthAt(event.clientX));
   };
 
   return (
     <div
-      className="kiro-resize"
+      className="aelo-resize"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Kiro panel width"
-      aria-valuemin={KIRO_WIDTH_MIN}
-      aria-valuemax={KIRO_WIDTH_MAX}
-      aria-valuenow={kiroWidth}
-      aria-valuetext={`${kiroWidth} pixels`}
+      aria-label="Aelo panel width"
+      aria-valuemin={AELO_WIDTH_MIN}
+      aria-valuemax={AELO_WIDTH_MAX}
+      aria-valuenow={aeloWidth}
+      aria-valuetext={`${aeloWidth} pixels`}
       tabIndex={0}
       onKeyDown={onKey}
       onPointerDown={onPointerDown}

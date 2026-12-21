@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-// Add, edit, choose and remove the models Kiro can use. Keys go to the desktop
+// Add, edit, choose and remove the models Aelo can use. Keys go to the desktop
 // keyring through the engine; this window never stores them.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { formatError } from "../App";
@@ -130,8 +130,8 @@ function ModelForm(props: {
   };
 
   return (
-    <form className="form-panel kiro-model-form" onSubmit={(e) => void submit(e)} aria-label={draft.id === null ? "Add a model" : `Edit ${props.draft.name}`}>
-      <div className="kiro-form-grid">
+    <form className="form-panel aelo-model-form" onSubmit={(e) => void submit(e)} aria-label={draft.id === null ? "Add a model" : `Edit ${props.draft.name}`}>
+      <div className="aelo-form-grid">
         <label className="form-label" htmlFor={`${ids}-name`}>
           Name
         </label>
@@ -172,7 +172,7 @@ function ModelForm(props: {
         <label className="form-label" htmlFor={`${ids}-key`}>
           API key
         </label>
-        <div className="kiro-key-row">
+        <div className="aelo-key-row">
           <input
             id={`${ids}-key`}
             className="text-input mono"
@@ -198,7 +198,7 @@ function ModelForm(props: {
         <label className="form-label" htmlFor={`${ids}-model`}>
           Model
         </label>
-        <div className="kiro-key-row">
+        <div className="aelo-key-row">
           <input
             id={`${ids}-model`}
             className="text-input mono"
@@ -249,7 +249,7 @@ function ModelForm(props: {
   );
 }
 
-/** The model list and its forms. `compact` is the Kiro panel's narrower layout. */
+/** The model list and its forms. `compact` is the Aelo panel's narrower layout. */
 export function AiModelsManager({ compact = false, onChange }: { compact?: boolean; onChange?: (s: AiSettings) => void }) {
   const [state, setState] = useState<AiSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -304,27 +304,27 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
   if (state === null) return <p className="muted">Loading models…</p>;
 
   return (
-    <div className={`settings-stack kiro-models${compact ? " kiro-models-compact" : ""}`}>
+    <div className={`settings-stack aelo-models${compact ? " aelo-models-compact" : ""}`}>
       {state.models.length === 0 ? (
         <p className="muted">
           No models yet. Add a local model such as Ollama, or a cloud model with your own API key.
         </p>
       ) : (
-        <ul className="kiro-model-list" aria-label="Models">
+        <ul className="aelo-model-list" aria-label="Models">
           {state.models.map((m) => (
-            <li key={m.id} className="kiro-model-row" data-active={state.active === m.id ? "true" : undefined}>
-              <div className="kiro-model-text">
-                <span className="kiro-model-name">{m.name}</span>
-                <span className="muted mono kiro-model-detail">
+            <li key={m.id} className="aelo-model-row" data-active={state.active === m.id ? "true" : undefined}>
+              <div className="aelo-model-text">
+                <span className="aelo-model-name">{m.name}</span>
+                <span className="muted mono aelo-model-detail">
                   {m.model} · {KIND_NAMES[m.kind]}
                 </span>
-                <span className="kiro-model-badges">
+                <span className="aelo-model-badges">
                   <span className={`badge ${m.local ? "badge-ok" : "badge-caution"}`}>{m.local ? "Local" : "Cloud"}</span>
                   {m.has_key && <span className="badge">Key in keyring</span>}
                   {state.active === m.id && <span className="badge badge-accent">In use</span>}
                 </span>
               </div>
-              <div className="kiro-model-actions">
+              <div className="aelo-model-actions">
                 {state.active !== m.id && (
                   <button type="button" className="btn btn-sm" onClick={() => void act(() => aiSetActive(m.id))}>
                     Use
@@ -378,7 +378,7 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
           }}
         />
       ) : (
-        <div className="kiro-add-row">
+        <div className="aelo-add-row">
           <label className="sr-only" htmlFor={`${ids}-preset`}>
             Kind of model to add
           </label>

@@ -1,7 +1,7 @@
 # Aegis information architecture
 
 Status: proposed by Claude on 15 December 2026. It works inside the accepted decisions:
-D18 (Kiro panel on the right, closed by default, Ctrl+L), D19 (every tool its own top-level
+D18 (Aelo panel on the right, closed by default, Ctrl+L), D19 (every tool its own top-level
 tab, no Guided/Expert switch), D20 (project start-up, landing on Target), D10 and D11
 (approvals bound to the request digest, scope gate always applies). Nothing here reopens them.
 
@@ -32,27 +32,27 @@ reads as the engagement does.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Top bar   Kiro·Aegis │ Project ▾ │                 Go to… Ctrl K │ Kiro Ctrl L│
+│ Top bar   Aelo·Aegis │ Project ▾ │                 Go to… Ctrl K │ Aelo Ctrl L│
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ Tool bar  Dashboard │ Target Proxy Crawl │ Repeater Intruder Access Session   │
 │           Sequencer │ Scanner Logger Organizer │ Decoder Comparer │ Projects …  │
 ├──────────────────────────────────────────────────────────┬───────────────────┤
 │ Sub-tabs (Target: Site map, Scope; Proxy: Intercept, …)   │                   │
-│                                                          │  Kiro panel (D18) │
+│                                                          │  Aelo panel (D18) │
 │ Open tool: tables, editors, split panes                  │  closed by default│
 │                                                          │                   │
 ├──────────────────────────────────────────────────────────┴───────────────────┤
-│ Status bar  Agent channel · Project · Scope · Proxy/intercept · Kiro · ver.  │
+│ Status bar  Agent channel · Project · Scope · Proxy/intercept · Aelo · ver.  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Region | Holds | Rule |
 |---|---|---|
-| Top bar | Kiro and the product name, the project switcher, Go to (palette), the Kiro button with pending approvals | Nothing else; it is the same on every screen |
+| Top bar | Aelo and the product name, the project switcher, Go to (palette), the Aelo button with pending approvals | Nothing else; it is the same on every screen |
 | Tool bar | The top-level tool tabs, in five groups | One tab stop; arrows move between tools; groups are separated, not labelled, to save space |
 | Sub-tabs | A tool's own views | WAI-ARIA tabs; restored per project |
 | Main pane | The open tool | Tools that hold work (Decoder, Comparer, Access, Intruder, Scanner, Crawl, Sequencer, Organizer) stay mounted so their work survives a tab change |
-| Kiro panel | The assistant (D18) | Right side; never covers an intercept decision or an approval card |
+| Aelo panel | The assistant (D18) | Right side; never covers an intercept decision or an approval card |
 | Status bar | Always-visible state (master plan principle 4) | Each item names its state in words, not colour alone |
 
 ## Tool order and groups
@@ -100,12 +100,12 @@ shortcut sheet all read it, so a shortcut is never shown in one place and missin
 | Keys | Action |
 |---|---|
 | Ctrl+K | Go to: the command palette |
-| Ctrl+L | Open or close Kiro (D18) |
+| Ctrl+L | Open or close Aelo (D18) |
 | Ctrl+1 … Ctrl+9 | The first nine tool tabs, in bar order |
 | Ctrl+, | Settings |
 | Alt+← | Back to the previous tool (after a "Send to" jump, for example) |
 | Ctrl+/ or F1 | The keyboard shortcut sheet |
-| Esc | Close the palette, the sheet, a menu or Kiro, and return focus |
+| Esc | Close the palette, the sheet, a menu or Aelo, and return focus |
 | Shift+F10 or the Menu key | Open the context menu of the focused row, where one exists |
 | Ctrl+Enter | Send (Repeater) or forward (Intercept), as today |
 | Arrows, Home, End | Move within tables, tabs, the tool bar and menus |
@@ -118,7 +118,7 @@ typing in an editor never switches tools.
 The palette is the one place that reaches everything. It lists, in sections:
 
 1. **Tools and views:** every tool and sub-tab ("Proxy: HTTP history", "Target: Scope").
-2. **Actions:** open Kiro, switch theme (Night, Day, match the system), change density,
+2. **Actions:** open Aelo, switch theme (Night, Day, match the system), change density,
    turn guidance on or off, show keyboard shortcuts, go back.
 3. **Projects:** open any active project by name.
 4. **Settings:** each settings section by name and keyword.
@@ -163,14 +163,14 @@ inherits this pattern.
 ## Remembered state
 
 Kept in the webview's local storage under one versioned key (`aegis.ui.v1`). It holds UI state
-only: theme, density, guidance, the Kiro panel's width, and per project the open tool and the
+only: theme, density, guidance, the Aelo panel's width, and per project the open tool and the
 Proxy and Target sub-tabs. It never holds captured data, secrets, scope rules or anything the
 engine owns. Clearing it resets the interface and loses no work.
 
 | State | Scope | Restored when |
 |---|---|---|
 | Theme, density, guidance | app | the app starts |
-| Kiro panel width | app | the panel opens |
+| Aelo panel width | app | the panel opens |
 | Open tool, Proxy sub-tab, Target sub-tab | per project | that project opens |
 
 ## Guidance layer
@@ -191,5 +191,5 @@ As set in the design philosophy: on by default, switchable, never hides a contro
 | Project | Name, or "No project" | Where traffic is recorded |
 | Scope | "Scope: N include rules", or "Scope: none, nothing will be sent" | The safety frame, always visible |
 | Proxy | Address or "Stopped"; "intercept on, N held" | Red means act: held traffic waits on the tester |
-| Kiro | "N approvals waiting" when there are any | Approvals must not be missed |
+| Aelo | "N approvals waiting" when there are any | Approvals must not be missed |
 | Version | Version | Support |

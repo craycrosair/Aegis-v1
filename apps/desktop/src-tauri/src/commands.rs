@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 //! Project, scope, CA, proxy, Intercept, history, Repeater, browser and
-//! Kiro commands. Each is a thin call into `aegis-core`, run off
+//! Aelo commands. Each is a thin call into `aegis-core`, run off
 //! the UI thread because it touches disk.
 //!
 //! These exist only on the UI interface: the agent socket protocol has no
@@ -16,9 +16,9 @@ use aegis_model::{
     ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
     OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanIssue, ScanOccurrence, ScopeRuleInput, ScopeVerdict,
-    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
-    WsMessagePage, WsReplayMessage, WsReplayView,
+    RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue, ScanOccurrence,
+    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
+    SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -486,7 +486,7 @@ pub(crate) async fn browser_remove_trust(
     aegis.browser_remove_trust().await
 }
 
-// ---- Kiro ------------------------------------------------------------------
+// ---- Aelo ------------------------------------------------------------------
 
 #[tauri::command]
 pub(crate) async fn ai_settings_get(aegis: State<'_, Aegis>) -> Result<AiSettings, AegisError> {
@@ -572,7 +572,7 @@ pub(crate) async fn ai_chat_watch(
     aegis.ai_chat_watch(&id, revision).await
 }
 
-/// One exchange exactly as Kiro and outside agents are shown it.
+/// One exchange exactly as Aelo and outside agents are shown it.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_preview_exchange(
     aegis: State<'_, Aegis>,
@@ -582,7 +582,7 @@ pub(crate) async fn ai_preview_exchange(
     run(aegis, move |a| a.ai_preview_exchange(&id, exchange_id)).await
 }
 
-/// The operator's decision on one of Kiro's action cards. Approval must name
+/// The operator's decision on one of Aelo's action cards. Approval must name
 /// the digest of the content the card showed.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn ai_action_decide(
@@ -683,14 +683,16 @@ pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result
 /// Probes the chosen recorded requests at their own method (or recent GET
 /// history with no ids): sends crafted values through the scope gate as
 /// Scanner, reads the answers, and records a finding when a probe lands.
-/// Returns what was sent, what failed and why, and every finding.
+/// `points` chooses where payloads go (parameters and JSON values when
+/// absent). Returns what was sent, what failed and why, and every finding.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_active(
     aegis: State<'_, Aegis>,
     id: ProjectId,
     exchange_ids: Option<Vec<i64>>,
+    points: Option<ScanInsertionPoints>,
 ) -> Result<ActiveScanReport, AegisError> {
-    aegis.scan_active(&id, exchange_ids).await
+    aegis.scan_active(&id, exchange_ids, points).await
 }
 
 /// Cancels this project's running active scan. What was sent stays in history.

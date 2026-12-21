@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-//! Kiro's side of a conversation with a model: building requests in the two
+//! Aelo's side of a conversation with a model: building requests in the two
 //! wire formats Aegis supports, reading the answers, and running the tool loop.
 //!
 //! This crate performs no I/O. The engine passes in a [`Transport`] (which goes
@@ -124,7 +124,7 @@ pub enum AiError {
     Status { status: u16, message: String },
     #[error("the model server's answer could not be read: {0}")]
     Malformed(String),
-    #[error("Kiro stopped after {MAX_STEPS} steps without a final answer")]
+    #[error("Aelo stopped after {MAX_STEPS} steps without a final answer")]
     TooManySteps,
     /// The server says this model cannot call tools.
     #[error("the model cannot call tools: {0}")]

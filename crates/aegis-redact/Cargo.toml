@@ -1,6 +1,6 @@
 [package]
 name = "aegis-redact"
-description = "The one redaction boundary for everything Kiro and outside agents read. Pure text in, text out; no I/O."
+description = "The one redaction boundary for everything Aelo and outside agents read. Pure text in, text out; no I/O."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

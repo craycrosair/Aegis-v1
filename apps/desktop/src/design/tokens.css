@@ -35,7 +35,7 @@
   /* Sizes. Compact density; Comfortable is below. */
   --topbar-height: 46px;
   --tabbar-height: 38px;
-  --kiro-panel-width: 400px;
+  --aelo-panel-width: 400px;
   /* Reading width of a page view (prose, forms, the dashboard). */
   --page-width: 1000px;
   /* One hundredth of the window's height in CSS pixels; layout.ts writes the

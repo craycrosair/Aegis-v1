@@ -50,7 +50,8 @@ use tokio::task::{JoinHandle, JoinSet};
 pub use active::{
     Check as ActiveCheck, Hit as ActiveHit, MAX_INSERTION_POINTS, Point as ActivePoint,
     Probe as ActiveProbe, detect as active_detect, detect_against as active_detect_against,
-    insertion_points, oob_values, probes as active_probes, with_value,
+    insertion_points, insertion_points_for, oob_values, probes as active_probes,
+    probes_at as active_probes_at, with_value,
 };
 pub use crawl::{
     Link as CrawlLink, extract_links as crawl_links, request_for as crawl_request,
@@ -103,8 +104,28 @@ const MAX_CLIENTS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProxyError {
+    #[error(
+        "port {port} is already used by another program on this computer; \
+         choose another port, or close that program"
+    )]
+    PortInUse { port: u16 },
+    #[error("ports below 1024 need system rights; choose port 1024 or higher")]
+    PortNeedsRights { port: u16 },
     #[error("the proxy could not listen on 127.0.0.1:{port}: {reason}")]
     Bind { port: u16, reason: String },
+}
+
+impl ProxyError {
+    fn bind(port: u16, e: &std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::AddrInUse => Self::PortInUse { port },
+            std::io::ErrorKind::PermissionDenied => Self::PortNeedsRights { port },
+            kind => Self::Bind {
+                port,
+                reason: kind.to_string(),
+            },
+        }
+    }
 }
 
 /// What the proxy needs from the engine.
@@ -219,14 +240,10 @@ impl Proxy {
     ) -> Result<Self, ProxyError> {
         let listener = listener::bind_loopback(port)
             .await
-            .map_err(|e| ProxyError::Bind {
-                port,
-                reason: e.kind().to_string(),
-            })?;
-        let bind = listener.local_addr().map_err(|e| ProxyError::Bind {
-            port,
-            reason: e.kind().to_string(),
-        })?;
+            .map_err(|e| ProxyError::bind(port, &e))?;
+        let bind = listener
+            .local_addr()
+            .map_err(|e| ProxyError::bind(port, &e))?;
         deps.egress.set_own_listeners(vec![bind]);
         let shared = Arc::new(Shared {
             egress: deps.egress,

@@ -1,5 +1,7 @@
 # ADR-0043: Kiro hosts the operator's own agents (Agent Client Protocol)
 
+> Note, 21 December 2026: the assistant and mascot this record calls Kiro is now named **Aelo**. The owner renamed it because AWS ships an AI agent called Kiro. The record keeps its original wording.
+
 Status: **Proposed, awaiting the owner's decision** (21 December 2026). Nothing in this
 record is built. It relaxes a workspace invariant (a second process-launch exception
 beside ADR-0017) and adds a runtime dependency, so it needs the owner's yes first.

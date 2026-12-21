@@ -159,11 +159,11 @@ review shell commands during engagements.
 | `aegis_search_history` | one line per exchange; text, host, method, status filters; at most 50 |
 | `aegis_get_exchange` | one exchange, bodies cut, secrets replaced with placeholders |
 | `aegis_check_scope` | whether a URL is in scope; sends nothing |
-| `aegis_propose_request` | queues a request as a card in the Kiro panel; sends nothing |
+| `aegis_propose_request` | queues a request as a card in the Aelo panel; sends nothing |
 | `aegis_action_status` | waiting, approved and sent (with exchange id), failed or rejected |
 
 - **Sharing.** Agents see one project, and only after the operator chooses
-  **Share with agents** in the Kiro panel. Sharing is held in memory and ends
+  **Share with agents** in the Aelo panel. Sharing is held in memory and ends
   when the app closes. With nothing shared every read answers
   `no_shared_project`.
 - **Redaction (ADR-0042).** Everything an agent reads passes one boundary:

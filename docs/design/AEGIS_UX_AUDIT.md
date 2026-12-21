@@ -35,12 +35,12 @@ names as the quality bar.
 | Production JS | 472.28 kB (130.56 kB gzip) | `npm run build` |
 | Runtime dependencies | 3 (`react`, `react-dom`, `@tauri-apps/api`) | `package.json` |
 | Top-level tool tabs | 16 | `TOOL_TABS` in `App.tsx` |
-| Tab stops from the top bar to the open tool | 19 (project picker, Go to, Kiro, 16 tool tabs) | each tool tab is its own button |
+| Tab stops from the top bar to the open tool | 19 (project picker, Go to, Aelo, 16 tool tabs) | each tool tab is its own button |
 | Global keyboard shortcuts | 2 (Ctrl+K, Ctrl+L); plus Ctrl+Enter in Repeater and Intercept | `App.tsx`, `RepeaterView.tsx`, `InterceptView.tsx` |
-| Command palette entries | 17 (16 tools and Kiro); destinations only, no actions | `paletteItems` in `App.tsx` |
+| Command palette entries | 17 (16 tools and Aelo); destinations only, no actions | `paletteItems` in `App.tsx` |
 | Themes | 1 (dark) | `design/tokens.css` |
 | Undefined CSS variables read with a fallback colour | 17 reads of 6 `--ws-*` names | grep |
-| Hard-coded colours outside the token file | 26 in `tools/workbench.css` (diff fills, 8 highlight colours), 6 glow `rgba` values in `styles.css` and `kiro/kiro.css` | grep |
+| Hard-coded colours outside the token file | 26 in `tools/workbench.css` (diff fills, 8 highlight colours), 6 glow `rgba` values in `styles.css` and `aelo/aelo.css` | grep |
 | Raw pixel spacing outside the 4 px scale variables | 65 declarations | grep for `padding`, `margin`, `gap` without `var(--space-*)` |
 | "Send to" handlers that drop errors silently | 4 of 7 (Intruder, Scanner, Sequencer, Organizer) | `() => {}` in `App.tsx` lines 682 to 727 |
 | UI state kept across restarts | none (the open tool, sub-tabs, panel width and filters reset) | no persistence in app code |
@@ -56,14 +56,14 @@ tool). Sizes therefore include both.
 | Production CSS | 55.93 kB (10.21 kB gzip) | 63.30 kB (11.61 kB gzip) | `npm run build` |
 | Production JS | 472.28 kB (130.56 kB gzip) | 519.83 kB (142.89 kB gzip) | `npm run build` |
 | Runtime dependencies | 3 | 3 | `package.json` |
-| Tab stops from the top bar to the open tool | 19 | 4 (project picker, Go to, Kiro, the tool bar) | the tool bar is one tab stop with arrow keys |
+| Tab stops from the top bar to the open tool | 19 | 4 (project picker, Go to, Aelo, the tool bar) | the tool bar is one tab stop with arrow keys |
 | Global keyboard shortcuts | 2 | 7 entries in the registry (Ctrl+K, Ctrl+1–9, Ctrl+comma, Alt+Left, Ctrl+L, Esc, Ctrl+/ or F1) | `ui/shortcuts.tsx` |
 | Command palette entries | 17 destinations | 31 plus one per project and the history search (17 tools, 6 sub-tabs, 8 actions) | `paletteItems` in `App.tsx` |
 | Themes | 1 | 2 plus "match the system" | `design/tokens.css` |
 | Undefined custom properties read | 17 | 0 | `design/tokens-only.test.ts` |
 | Hard-coded colours outside the token file | 32 | 0 | `design/tokens-only.test.ts` |
 | "Send to" handlers that drop errors | 4 of 7 | 0 | `App.tsx` |
-| UI state kept across restarts | none | theme, density, guidance, Kiro width, and per project the open tool and the Proxy and Target sub-tabs | `ui/preferences.ts` |
+| UI state kept across restarts | none | theme, density, guidance, Aelo width, and per project the open tool and the Proxy and Target sub-tabs | `ui/preferences.ts` |
 | Raw pixel spacing outside the scale | 65 | 37, all 1, 2, 3 or 6 px nudges (none larger) | `design/tokens-only.test.ts` |
 
 ## What already works and must be preserved
@@ -71,7 +71,7 @@ tool). Sizes therefore include both.
 These are approved and in good shape. The design work builds on them; it does not replace
 them.
 
-1. **Kiro identity (D15, ADR-0032).** One set of mascot paths (`kiro/mascot.ts`) drives the UI
+1. **Aelo identity (D15, ADR-0032).** One set of mascot paths (`aelo/mascot.ts`) drives the UI
    and the app icon, six moods, decorative by default. The ink-and-electric-blue palette follows
    the Elvyn pack, with the tertiary text colour already raised to pass WCAG AA.
 2. **Contrast discipline.** `docs/ui/DESIGN_SYSTEM.md` lists computed ratios for every text
@@ -81,7 +81,7 @@ them.
    splitters. These are the strongest part of the frontend.
 4. **Security boundary in the UI.** One IPC module (`api.ts`, 80 commands), no network from the
    webview, captured data rendered as text nodes only, strict CSP (`style-src 'self'`).
-5. **D19 tool tabs, D18 Kiro panel, D20 start-up.** Each tool is a top-level tab; Kiro is closed
+5. **D19 tool tabs, D18 Aelo panel, D20 start-up.** Each tool is a top-level tab; Aelo is closed
    by default and opens with Ctrl+L; the start screen offers last, open, new or no project.
 6. **Honest states.** Tools that do not exist have no tab; the Dashboard counts only real data;
    empty states say what to do next.
@@ -100,8 +100,8 @@ common path; **Low** is polish.
 |---|---|---|---|
 | IA-1 | The 16 tool tabs are one flat row in Burp's order. Related tools (Repeater, Intruder, Access, Sequencer) are not next to each other in a way the bar shows, and nothing marks the stages of an engagement. | `TOOL_TABS`, one separator before Projects | Medium |
 | IA-2 | Four tools share two icons: Sequencer reuses Repeater's, Comparer and Organizer both use `list`, Decoder uses the `command` glyph. At icon-only widths (below 1100 px the labels hide) they cannot be told apart. | `App.tsx` `TOOL_TABS`, `styles.css` narrow-window rule | Medium |
-| IA-3 | Settings is disabled until a project is open, so app-level choices (theme, Kiro models, About) are unreachable from the start of a session. | `needsProject: true` on Settings | Medium |
-| IA-4 | Nothing is remembered. The open tool, Proxy and Target sub-tabs, Kiro's state and every split position reset on restart and on project switch. The master plan requires the open tab to be restored per project. | no persistence in `App.tsx` | Medium |
+| IA-3 | Settings is disabled until a project is open, so app-level choices (theme, Aelo models, About) are unreachable from the start of a session. | `needsProject: true` on Settings | Medium |
+| IA-4 | Nothing is remembered. The open tool, Proxy and Target sub-tabs, Aelo's state and every split position reset on restart and on project switch. The master plan requires the open tab to be restored per project. | no persistence in `App.tsx` | Medium |
 | IA-5 | There is no way back. "Send to Repeater" jumps tabs; returning to the exact place in History takes a tab click plus a sub-tab click, and the History selection is kept only because the view stays mounted. | `handleSendTo*` set `activeView` | Low |
 | IA-6 | Findings are not linked to their evidence. A scanner finding carries `exchange_id`, but the Scanner detail pane shows only text; reaching the request and response means searching History by host and path. | `ScanIssue.exchange_id`, `ScannerView.tsx` detail | High |
 
@@ -123,9 +123,9 @@ common path; **Low** is polish.
 | # | Finding | Evidence | Severity |
 |---|---|---|---|
 | VS-1 | Dark only. The master plan (UI section) and the execution sequence (step 12) require a Day theme with its own contrast pass. | `color-scheme: dark` in `tokens.css` | Medium |
-| VS-2 | Colours outside the token file: diff fills and the eight highlight colours in `workbench.css`, glows in `styles.css` and `kiro.css`. They cannot follow a theme. | grep, 32 values | Medium |
+| VS-2 | Colours outside the token file: diff fills and the eight highlight colours in `workbench.css`, glows in `styles.css` and `aelo.css`. They cannot follow a theme. | grep, 32 values | Medium |
 | VS-2b | Scanner, Crawl and Sequencer styles read six `--ws-*` variables that no file defines (`--ws-danger`, `--ws-warning`, `--ws-accent`, `--ws-muted`, `--ws-border`, `--ws-surface-*`), so they always fall back to hard-coded colours from another palette (`#f85149`, `#d29922`, `#58a6ff`). Scanner's severity colours are therefore off-brand and untested for contrast. | `workbench.css` lines 541 to 590 | Medium |
-| VS-3 | Severity has no tokens. Scanner severity colours live in `workbench.css` classes, so the Dashboard, reports and Kiro cannot reuse them, and there is no "critical" level for future checks. | `.sev-*` in `workbench.css` | Low |
+| VS-3 | Severity has no tokens. Scanner severity colours live in `workbench.css` classes, so the Dashboard, reports and Aelo cannot reuse them, and there is no "critical" level for future checks. | `.sev-*` in `workbench.css` | Low |
 | VS-4 | Spacing drift: 65 padding, margin and gap declarations use raw pixel values rather than the scale. | grep | Low |
 | VS-5 | Page headings are inconsistent. Proxy, Intercept, History, Repeater, Scope and Settings open with `h1`; Intruder, Scanner, Crawl, Sequencer and Organizer open with `h2` and no `h1`. Screen-reader users get a different outline per tool. | grep `<h1`/`<h2` | Medium |
 | VS-6 | No density setting. The plan names Compact (default) and Comfortable. | `tokens.css` | Low |

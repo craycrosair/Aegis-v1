@@ -13,7 +13,7 @@ run covers all of it.
 window on WebKitGTK 2.52.6 with software rendering under Xvfb and xfwm4. The six review sizes
 (1024x600 to 1920x1080) and 200% text size were seen there for the shell, History, Repeater,
 Intruder, Sequencer, Scanner, the Dashboard, Settings, the start screen, the site map and the
-Kiro panel, in Night. Results and screenshots are in
+Aelo panel, in Night. Results and screenshots are in
 [`docs/releases/0.12.0/UI_UX_REVIEW.md`](../releases/0.12.0/UI_UX_REVIEW.md). Forced colours,
 Orca, Day theme screenshots and a Kali run are still open, so no row below is marked done.
 
@@ -43,7 +43,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Command palette | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (groups, disabled items skipped, history search) | pass (code read) | open |
 | Shortcut sheet | pass | n/a (dialog) | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (Ctrl+/ opens, Esc closes) | pass (registry) | open |
 | Toasts | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (dismiss button, error stays) | pass | open |
-| Kiro panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
+| Aelo panel edge | pass | n/a | pass (opened in `ui/design.test.tsx`) | pass: `ui/design.test.tsx` (arrows, Home, End, remembered) | pass | open |
 | Start screen | pass | pass | pass (and the archive import panel, `views/StartView.test.tsx`) | pass: Enter starts, Back returns focus to New project or Import archive, and the archive import opens on its passphrase and returns there after a refusal (`views/StartView.test.tsx`) | pass (code read) | open |
 | Set up | pass | pass | pass (each step audited in `Projects.test.tsx`) | pass: Next lands on the new step's heading (`Projects.test.tsx`) | pass: done marks from scope rules, proxy status and certificate status | open |
 | Dashboard | pass | pass | pass | pass: audited with live traffic, findings and scope in place; each card's link opens its tool (`Projects.test.tsx`) | pass: newest traffic, recorded count, findings and scope from engine commands while open | open |
@@ -65,7 +65,7 @@ a row menu open (`tools/tools.test.tsx`).
 | Comparer | pass | pass | pass | pass: N and P (or J and K) step through changes in the focused differences, with Previous and Next buttons and "Change 1 of 2" (`tools/workbench.test.tsx`) | pass | open |
 | Projects | pass | pass | pass | pass: each row's Open, Restore and Delete is named by its project; the delete confirmation takes focus, Enter deletes once the name matches, Esc backs out (`Projects.test.tsx`) | pass | open |
 | Agents | pass | pass | pass | pass: a Copy for each snippet that says whether it worked; Share and Stop sharing hand focus to each other (`App.test.tsx`) | pass | open |
-| Kiro panel | pass | n/a (panel) | pass (opened with Ctrl+L in the walk) | Ctrl+L opens and closes it (`App.test.tsx`); edge resize (`ui/design.test.tsx`) | pass (code read) | open |
+| Aelo panel | pass | n/a (panel) | pass (opened with Ctrl+L in the walk) | Ctrl+L opens and closes it (`App.test.tsx`); edge resize (`ui/design.test.tsx`) | pass (code read) | open |
 | Settings | pass | pass | pass | pass: General controls (`ui/design.test.tsx`), sections without a project (`Projects.test.tsx`), Tool bar reorder, hide and restore with focus kept (`views/settings/Settings.test.tsx`) | pass | open |
 
 "Not yet" in Keyboard use means the screen's behaviour has tests that click, and the audit shows

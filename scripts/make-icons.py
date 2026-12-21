@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 The Aegis Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Draw the Aegis app icons: Kiro on a blue tile, at the freedesktop sizes.
+"""Draw the Aegis app icons: Aelo on a blue tile, at the freedesktop sizes.
 
-Kiro's shapes come from apps/desktop/src/kiro/mascot.ts, the same strings the
-window draws as SVG, so the icon and the app always show the same Kiro. The
+Aelo's shapes come from apps/desktop/src/aelo/mascot.ts, the same strings the
+window draws as SVG, so the icon and the app always show the same Aelo. The
 path reader below handles the commands that file uses: M, L, Q, A and Z.
 
 Needs Pillow only. Run, then commit the outputs:
@@ -20,13 +20,13 @@ import sys
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MASCOT = ROOT / "apps/desktop/src/kiro/mascot.ts"
+MASCOT = ROOT / "apps/desktop/src/aelo/mascot.ts"
 TAURI_ICONS = ROOT / "apps/desktop/src-tauri/icons"
 SIZES = (16, 24, 32, 48, 64, 128, 256, 512, 1024)
 GRID = 64  # mascot.ts draws on a 64 by 64 grid
 
-TILE_CENTRE = (74, 56, 255)  # Kiro sheen
-TILE_MID = (27, 0, 255)  # Kiro blue
+TILE_CENTRE = (74, 56, 255)  # Aelo sheen
+TILE_MID = (27, 0, 255)  # Aelo blue
 TILE_EDGE = (16, 8, 92)
 GLOW = (255, 255, 255)
 
@@ -38,9 +38,9 @@ def hex_rgb(value: str) -> tuple[int, int, int]:
 
 def read_mascot() -> dict[str, str]:
     text = MASCOT.read_text(encoding="utf-8")
-    found = dict(re.findall(r'^export const (KIRO_\w+) = "([^"]*)";$', text, re.MULTILINE))
-    needed = ("KIRO_BODY", "KIRO_FOOT_LEFT", "KIRO_FOOT_RIGHT", "KIRO_COLLAR", "KIRO_EYES_CONTENT",
-              "KIRO_WHITE", "KIRO_INK", "KIRO_BLUE")
+    found = dict(re.findall(r'^export const (AELO_\w+) = "([^"]*)";$', text, re.MULTILINE))
+    needed = ("AELO_BODY", "AELO_FOOT_LEFT", "AELO_FOOT_RIGHT", "AeloOLLAR", "AELO_EYES_CONTENT",
+              "AELO_WHITE", "AELO_INK", "AELO_BLUE")
     missing = [name for name in needed if name not in found]
     if missing:
         raise SystemExit(f"{MASCOT.relative_to(ROOT)} lacks {', '.join(missing)}")
@@ -154,12 +154,12 @@ def tile(big: int) -> tuple[Image.Image, Image.Image]:
     return out, mask
 
 
-def draw(size: int, kiro: dict[str, str]) -> Image.Image:
+def draw(size: int, aelo: dict[str, str]) -> Image.Image:
     sample = 8 if size <= 64 else 4
     big = size * sample
     image, mask = tile(big)
 
-    # Kiro spans about x 9..58 and y 4..61 of its grid; fit that box into the tile.
+    # Aelo spans about x 9..58 and y 4..61 of its grid; fit that box into the tile.
     left, top, right, bottom = 9.0, 4.0, 58.0, 61.0
     unit = big * 0.74 / max(right - left, bottom - top)
     ox = (big - (right - left) * unit) / 2 - left * unit
@@ -168,15 +168,15 @@ def draw(size: int, kiro: dict[str, str]) -> Image.Image:
     def points(shape):
         return [(ox + px * unit, oy + py * unit) for px, py in shape]
 
-    white = hex_rgb(kiro["KIRO_WHITE"])
-    ink = hex_rgb(kiro["KIRO_INK"])
-    blue = hex_rgb(kiro["KIRO_BLUE"])
+    white = hex_rgb(aelo["AELO_WHITE"])
+    ink = hex_rgb(aelo["AELO_INK"])
+    blue = hex_rgb(aelo["AELO_BLUE"])
 
-    # A soft light behind Kiro so the white reads against the blue.
+    # A soft light behind Aelo so the white reads against the blue.
     glow = Image.new("L", (big, big), 0)
     glow_paint = ImageDraw.Draw(glow)
-    for key in ("KIRO_FOOT_LEFT", "KIRO_FOOT_RIGHT", "KIRO_BODY"):
-        for shape in flatten(kiro[key]):
+    for key in ("AELO_FOOT_LEFT", "AELO_FOOT_RIGHT", "AELO_BODY"):
+        for shape in flatten(aelo[key]):
             glow_paint.polygon(points(shape), fill=150)
     glow = glow.filter(ImageFilter.GaussianBlur(big * 0.035))
     glow = ImageChops.multiply(glow, mask)
@@ -184,25 +184,25 @@ def draw(size: int, kiro: dict[str, str]) -> Image.Image:
 
     paint = ImageDraw.Draw(image)
     outline = max(1, round(unit * 0.9)) if size >= 32 else 0
-    for key in ("KIRO_FOOT_LEFT", "KIRO_FOOT_RIGHT", "KIRO_BODY"):
-        for shape in flatten(kiro[key]):
+    for key in ("AELO_FOOT_LEFT", "AELO_FOOT_RIGHT", "AELO_BODY"):
+        for shape in flatten(aelo[key]):
             pts = points(shape)
             paint.polygon(pts, fill=white)
             if outline:
                 paint.line(pts + [pts[0]], fill=ink, width=outline, joint="curve")
-    for shape in flatten(kiro["KIRO_COLLAR"]):
+    for shape in flatten(aelo["AeloOLLAR"]):
         paint.polygon(points(shape), fill=blue)
-    for shape in flatten(kiro["KIRO_EYES_CONTENT"]):
+    for shape in flatten(aelo["AELO_EYES_CONTENT"]):
         paint.polygon(points(shape), fill=ink)
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def main() -> int:
-    kiro = read_mascot()
+    aelo = read_mascot()
     TAURI_ICONS.mkdir(parents=True, exist_ok=True)
     for size in SIZES:
-        draw(size, kiro).save(TAURI_ICONS / f"{size}x{size}.png", optimize=True)
-    draw(512, kiro).save(TAURI_ICONS / "icon.png", optimize=True)
+        draw(size, aelo).save(TAURI_ICONS / f"{size}x{size}.png", optimize=True)
+    draw(512, aelo).save(TAURI_ICONS / "icon.png", optimize=True)
     print(f"wrote {len(SIZES) + 1} icons to {TAURI_ICONS.relative_to(ROOT)}")
     return 0
 

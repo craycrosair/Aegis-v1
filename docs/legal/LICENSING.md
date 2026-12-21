@@ -12,15 +12,15 @@ tests, specifications, ADRs, design tokens and packaging, and the plugin SDK whe
 
 ## What is not: brand assets
 
-The name "Aegis" and the Kiro mascot artwork are brand assets under
+The name "Aegis" and the Aelo mascot artwork are brand assets under
 [BRAND.md](../../BRAND.md), identified as `LicenseRef-Aegis-Brand`:
 
-- `apps/desktop/src/kiro/mascot.ts`, the artwork's one source (its SPDX line says
+- `apps/desktop/src/aelo/mascot.ts`, the artwork's one source (its SPDX line says
   `LicenseRef-Aegis-Brand`);
 - `apps/desktop/src-tauri/icons/`, drawn from it (marked by `BRAND-ASSETS.md` there and by
   its own stanza in `packaging/debian/copyright`).
 
-The code that draws, animates and themes Kiro is Apache-2.0.
+The code that draws, animates and themes Aelo is Apache-2.0.
 
 ## Holder and notices
 

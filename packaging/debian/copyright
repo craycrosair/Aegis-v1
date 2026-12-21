@@ -7,11 +7,11 @@ Files: *
 Copyright: 2026 The Aegis Authors
 License: Apache-2.0
 
-Files: apps/desktop/src/kiro/mascot.ts
+Files: apps/desktop/src/aelo/mascot.ts
        apps/desktop/src-tauri/icons/*
 Copyright: 2026 The Aegis Authors
 License: LicenseRef-Aegis-Brand
- The Kiro mascot artwork and the Aegis application icons are brand assets of
+ The Aelo mascot artwork and the Aegis application icons are brand assets of
  the Aegis project. They may be used, unchanged, to refer to Aegis and in
  unmodified builds of Aegis. Builds that change the software must replace them
  and must not be called Aegis. The full policy is BRAND.md in the source

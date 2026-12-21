@@ -2,7 +2,7 @@
 
 Status: written by Claude on 15 December 2026 for the work branch; brand, layout and
 accessibility sections updated for 0.12.0 on 21 December 2026. It extends
-[`docs/ui/DESIGN_SYSTEM.md`](../ui/DESIGN_SYSTEM.md) and replaces nothing in it. The Kiro
+[`docs/ui/DESIGN_SYSTEM.md`](../ui/DESIGN_SYSTEM.md) and replaces nothing in it. The Aelo
 identity, the app icon, the component list there, the interaction contracts and the
 accessibility contracts (WP-UI-7) all still hold. This document adds the second theme,
 density, the new tokens and the shared components built for the shell.
@@ -19,7 +19,7 @@ Kali runs until the app is useful to pentesters, so those checks stay open (see
 - Graphite surfaces (0.12.0). One interaction colour, cyan, for actions, selection, links and
   focus. Cyan fills carry dark text in Night and white text in Day.
 - Amber means caution: restricted or risky settings, and anything waiting for the operator's
-  approval (Kiro's pending cards and the count on the Kiro button).
+  approval (Aelo's pending cards and the count on the Aelo button).
 - Green and red carry meaning only (success, failure, severity), never decoration.
 - No gradients on content, no glass, no glows, no decorative shadows, no shields. Motion only
   explains a change of state; nothing pulses or loops.
@@ -68,8 +68,7 @@ The groups in `docs/ui/DESIGN_SYSTEM.md` stay as they are. These were added to b
 | Page width | `--page-width` (0.12.0) | The 1000 px reading width written twice in `styles.css` |
 | Window units | `--vh`, `--vw` (0.12.0) | `vh` and `vw` in stylesheets; written from the measured window (see Layout grammar) |
 
-0.12.0 removed `--kiro-glow`, `--kiro-sheen`, `--kiro-edge`, `--kiro-halo-sm` and
-`--kiro-halo-lg` with the glows they drew.
+0.12.0 removed the mascot's glow, sheen, edge and halo tokens with the glows they drew.
 
 The 17 reads of undefined `--ws-*` properties and one of `--text-muted` were mapped to
 existing tokens (`--border-strong`, `--bg-selected`, `--text-tertiary`).
@@ -121,7 +120,7 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 
 | Component | File | Contract |
 |---|---|---|
-| Preferences store | `ui/preferences.ts` | One versioned key (`aegis.ui.v1`) in local storage holding theme, density, guidance, Kiro width and per-project navigation. Every field is validated on load. Storage that is corrupt, from another version or cleared falls back to defaults and never throws. No captured data is stored there. |
+| Preferences store | `ui/preferences.ts` | One versioned key (`aegis.ui.v1`) in local storage holding theme, density, guidance, Aelo width and per-project navigation. Every field is validated on load. Storage that is corrupt, from another version or cleared falls back to defaults and never throws. No captured data is stored there. |
 | Toasts | `ui/toast.tsx` | `notify(tone, message)`. Errors go to an `aria-live="assertive"` region and stay until dismissed. Other tones go to a polite region and leave after 5 s. At most four are shown. Each has a dismiss button. |
 | Context menu | `ui/Menu.tsx` | The same menu list opened at a point. Tables that pass `rowMenu` (HTTP history and Logger today) open it with Shift+F10, the Menu key or a right-click. Keys used by the menu stay in it, and closing it returns focus to the table. |
 | Menu button | `ui/Menu.tsx` | WAI-ARIA menu button. Enter, Space or Down open it on the first item, and Up opens it on the last. Arrows, Home, End and type-ahead move between items, skipping disabled ones. Esc closes it and returns focus. A disabled item says why in `aria-description`. |
@@ -141,11 +140,11 @@ The test checks about 130 pairs per theme. This table is a summary of them.
 | Table columns | `tools/columnLayout.ts`, `tools/ColumnChooser.tsx`, `tools/VirtualTable.tsx` | Columns carry a priority; when room runs out the least important go first and Path never does. The column chooser (keyboard and mouse) shows, hides, orders and sizes them; header edges drag. Kept per table in `columns`. Rows are virtualised (fewer than 150 mounted at 100,000 rows). |
 | Message editor | `ui/MessageEditor.tsx` | One editor for requests and responses: Raw, Pretty (JSON bodies) and Hex views, Find (Ctrl+F, Enter and Shift+Enter), Wrap, an Edited mark, at least 10 lines (8 when it fills a pane), Ctrl+Enter runs the tool. Pretty and Hex are bounded (256 KB and 64 KB). Used by Repeater, Intercept, Intruder and Sequencer. |
 | Text size | `ui/preferences.ts`, `windowTheme.ts`, `window_zoom` | 90 to 200 percent in Settings, General, and Ctrl +, Ctrl -, Ctrl 0 anywhere. It is the WebView's page zoom, so everything scales together. |
-| Kiro panel edge | `ui/KiroResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
+| Aelo panel edge | `ui/AeloResize.tsx` | `role="separator"`. Drag it, or use the arrow keys, Home and End. The width is kept between 320 and 720 px and remembered. |
 
 | Scope gate notice | `ui/ScopeGateNotice.tsx` | Above the nine tools that send or record traffic, while the scope has no include rule. It says what that means for the tool (refused, or passed through unrecorded) and offers Add targets. |
 | Engagement chips | `App.tsx`, `ui/components.css` | In the top bar while a project is open: the scope (number of include rules, or "no targets yet" in the caution colours) and the proxy (off, or on with its address and a still green dot; it no longer pulses). Each opens the screen that changes it. |
-| Empty state with Kiro | `ui/primitives.tsx` (`EmptyState` `kiro` prop) | Kiro replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
+| Empty state with Aelo | `ui/primitives.tsx` (`EmptyState` `aelo` prop) | Aelo replaces the icon only where the screen waits on the world rather than on a form: no traffic (Dashboard, History), nothing seen (site map), no findings (Scanner), no callbacks while the Collaborator client is on. |
 | Segmented toggles | `styles.css` (`.segmented`) | A labelled `role="group"` of `aria-pressed` buttons for on and off choices that belong together: Intercept's Hold (Requests, Responses, WebSocket) and an Organizer entry's state. The label says what the group does, so each button is one word. |
 
 All of them have forced-colours rules in `ui/components.css`.
@@ -153,7 +152,7 @@ All of them have forced-colours rules in `ui/components.css`.
 `test/keyboardAudit.ts` checks a rendered screen: every control named, every enabled control
 reachable by Tab or by its group's arrow keys, no positive tabindex, and nothing that reacts
 only to a mouse click. `Projects.test.tsx` runs it on the start screen, every tool, every
-sub-tab and the open Kiro panel.
+sub-tab and the open Aelo panel.
 
 ## Shell rules
 
@@ -178,7 +177,7 @@ sub-tab and the open Kiro panel.
 - Settings opens without a project and shows only the app-wide sections. The project
   sections appear once a project is open.
 - The status bar names the scope (counts of include and exclude rules, or "no targets yet")
-  and how many Kiro actions wait for approval.
+  and how many Aelo actions wait for approval.
 
 ## Layout grammar
 
@@ -192,7 +191,7 @@ editors).
   compact, standard, wide, xl) and `data-short` (under 720 px tall). The rail and top bar read
   it.
 - **The work class** (`useWorkWidth`) is written on the main pane as `data-work`, from its own
-  width, so a tool reflows when Kiro's panel opens. The tools read it.
+  width, so a tool reflows when Aelo's panel opens. The tools read it.
 - **No size rules in CSS.** On WebKitGTK 2.52 a window resize could leave `@media` rules
   evaluated for the old width, and at a text size above 100% `@container` rules and `vh`/`vw`
   counted device pixels. So sizes are measured in script, and `design/layout.test.ts` fails on
@@ -208,8 +207,8 @@ Aegis earns trust by showing, at every moment, what it may touch and what it is 
   promises nothing the app does not do.
 - **While working**, the engagement chips keep scope and proxy state in view, and the scope gate
   notice turns a silent refusal into a sentence with a fix.
-- **Kiro's mood follows the work.** Kiro is idle with nothing running, focused while the proxy
-  listens, curious when an action waits for approval and content with the panel open. Kiro
+- **Aelo's mood follows the work.** Aelo is idle with nothing running, focused while the proxy
+  listens, curious when an action waits for approval and content with the panel open. Aelo
   appears in empty states only where the screen waits on the world. It is never decoration on
   a form.
 
@@ -229,5 +228,5 @@ and action is still there. Guidance never changes scope, approval or what can be
 - Screenshots of the main tools at the six review sizes are in
   `docs/releases/0.12.0/ui-review/` (Night, Xvfb). Day theme screenshots and an Orca pass are
   still to do.
-- The mascot drawing keeps its own blue collar and rim (`kiro/mascot.ts`, brand asset); it was
+- The mascot drawing keeps its own blue collar and rim (`aelo/mascot.ts`, brand asset); it was
   left as drawn.

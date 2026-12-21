@@ -62,7 +62,7 @@ body {
 
 /* ---------- Application shell ----------
    The workbench: a compact top bar, the tool rail on the left (every tool its
-   own top-level entry, D19), the open tool across the rest, Kiro's panel on
+   own top-level entry, D19), the open tool across the rest, Aelo's panel on
    the right when it is open, and a status bar. The window never scrolls; each
    tool owns its own scrolling. */
 
@@ -74,7 +74,7 @@ body {
   grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--statusbar-height);
   grid-template-areas:
     "topbar topbar topbar"
-    "rail main kiro"
+    "rail main aelo"
     "statusbar statusbar statusbar";
   height: calc(100 * var(--vh));
   min-height: 0;
@@ -142,7 +142,7 @@ body {
   gap: var(--space-2);
 }
 
-.kiro-toggle {
+.aelo-toggle {
   align-items: center;
   background: var(--bg-raised);
   border: 1px solid var(--border-strong);
@@ -158,11 +158,11 @@ body {
   transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
 }
 
-.kiro-toggle:hover {
+.aelo-toggle:hover {
   background: var(--bg-hover);
 }
 
-.kiro-toggle[aria-pressed="true"] {
+.aelo-toggle[aria-pressed="true"] {
   background: var(--bg-selected);
   border-color: var(--accent-text);
 }
@@ -1023,7 +1023,7 @@ input[type="radio"] {
   text-align: center;
 }
 
-.empty .empty-kiro {
+.empty .empty-aelo {
   display: flex;
   justify-content: center;
 }
@@ -1654,7 +1654,7 @@ input[type="radio"] {
    system colours. Nothing here changes the normal appearance. */
 @media (forced-colors: active) {
   .tool-tab[aria-current="page"],
-  .kiro-toggle[aria-pressed="true"],
+  .aelo-toggle[aria-pressed="true"],
   .settings-nav-item[aria-current="page"],
   .segmented button[aria-pressed="true"],
   .data-table tbody tr[aria-selected="true"],
@@ -1673,7 +1673,7 @@ input[type="radio"] {
   }
 
   .tool-tab[aria-current="page"] *,
-  .kiro-toggle[aria-pressed="true"] *,
+  .aelo-toggle[aria-pressed="true"] *,
   .settings-nav-item[aria-current="page"] *,
   .segmented button[aria-pressed="true"] *,
   .data-table tbody tr[aria-selected="true"] *,
@@ -1754,11 +1754,11 @@ input[type="radio"] {
   padding: var(--space-5) var(--space-6);
 }
 
-.kiro-toggle .kbd {
+.aelo-toggle .kbd {
   margin-left: var(--space-1);
 }
 
-.kiro-toggle-count {
+.aelo-toggle-count {
   /* Actions waiting for approval: amber, like every approval mark. */
   background: var(--caution);
   border-radius: 999px;
@@ -1801,7 +1801,7 @@ input[type="radio"] {
   gap: var(--space-4);
 }
 
-.start-hero .kiro-mascot {
+.start-hero .aelo-mascot {
   flex-shrink: 0;
 }
 
