@@ -78,6 +78,12 @@ says so.
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names
   holding `;` are read whole; XML namespace declarations are not insertion points. (Scanner and
   Collaborator)
+- Reports and the issue detail hide secret query values (passwords, tokens, keys) as `[hidden]`;
+  the recorded exchange keeps them. Password in the URL is Medium and skips words such as reset;
+  anti-forgery cookies no longer count as a login; version strings and listed address ranges are
+  not private-address disclosures; a scan that ends with an error no longer leaves its progress
+  showing. Each finding kind now has a background, usual remediation and CWE where clear, in the
+  reports and the Burp export. (Scanner and Collaborator)
 - Project schema 14 adds the issue and occurrence tables; existing findings are imported once.
   The 0.11.0 table is still written, so the down migration returns a project to schema 13 with
   nothing lost. (`da262c0`)

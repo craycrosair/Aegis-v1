@@ -401,13 +401,29 @@ pub(crate) fn render_html(data: &ReportData) -> String {
             "<p class=\"sub\">Remediation</p>\n<p>{}</p>",
             escape_html(&shown(&f.remediation))
         );
+        if let Some(about) = aegis_proxy::issue_type(&f.kind) {
+            let _ = writeln!(
+                out,
+                "<p class=\"sub\">About {}</p>\n<p>{}</p>\n<p>{}</p>",
+                escape_html(about.name),
+                escape_html(about.background),
+                escape_html(about.remediation)
+            );
+            if let Some(cwe) = about.cwe {
+                let _ = writeln!(
+                    out,
+                    "<p class=\"sub\">Reference: <a href=\"{}\">CWE-{cwe}</a></p>",
+                    escape_html(&aegis_proxy::cwe_url(cwe))
+                );
+            }
+        }
         if !item.occurrences.is_empty() {
             out.push_str("<p class=\"sub\">Occurrences</p>\n<table><thead><tr><th>Request</th><th>Exchange</th><th>Severity</th><th>Evidence</th></tr></thead><tbody>\n");
             for o in item.occurrences.iter().take(REPORT_OCCURRENCES) {
                 let _ = writeln!(
                     out,
                     "<tr><td class=\"where\">{}</td><td>{}</td><td>{} · {}</td><td>{}</td></tr>",
-                    escape_html(&shown(&o.target)),
+                    escape_html(&shown(&crate::scan::mask_target(&o.target))),
                     o.exchange_id
                         .map_or_else(|| "deleted".to_owned(), |e| format!("#{e}")),
                     severity_word(o.severity),
@@ -512,6 +528,28 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
             "      <remediation>{}</remediation>",
             x(&f.remediation)
         );
+        if let Some(about) = aegis_proxy::issue_type(&f.kind) {
+            let _ = writeln!(
+                out,
+                "      <about name=\"{}\"{}>",
+                escape_xml(about.name),
+                about
+                    .cwe
+                    .map(|c| format!(" cwe=\"{c}\" cwe_url=\"{}\"", aegis_proxy::cwe_url(c)))
+                    .unwrap_or_default()
+            );
+            let _ = writeln!(
+                out,
+                "        <background>{}</background>",
+                escape_xml(about.background)
+            );
+            let _ = writeln!(
+                out,
+                "        <usual_remediation>{}</usual_remediation>",
+                escape_xml(about.remediation)
+            );
+            out.push_str("      </about>\n");
+        }
         out.push_str("      <occurrences>\n");
         for o in &item.occurrences {
             let exchange = o
@@ -523,7 +561,11 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 severity_word(o.severity),
                 confidence_word(o.confidence)
             );
-            let _ = writeln!(out, "          <request>{}</request>", x(&o.target));
+            let _ = writeln!(
+                out,
+                "          <request>{}</request>",
+                x(&crate::scan::mask_target(&o.target))
+            );
             if let Some(ev) = &o.evidence {
                 let _ = writeln!(out, "          <evidence>{}</evidence>", x(ev));
             }
@@ -634,6 +676,25 @@ mod tests {
         assert_eq!(xml.matches("<issue ").count(), 1);
         assert_eq!(xml.matches("<occurrence ").count(), 2);
         assert!(xml.contains("<point kind=\"param\">q</point>"));
+    }
+
+    #[test]
+    fn a_report_describes_the_kind_of_issue_with_its_cwe() {
+        let html = render_html(&data());
+        assert!(html.contains("<p class=\"sub\">About Reflected cross-site scripting</p>"));
+        assert!(
+            html.contains("<a href=\"https://cwe.mitre.org/data/definitions/79.html\">CWE-79</a>")
+        );
+        let xml = render_xml(&data());
+        assert!(xml.contains(
+            "<about name=\"Reflected cross-site scripting\" cwe=\"79\" cwe_url=\"https://cwe.mitre.org/data/definitions/79.html\">"
+        ));
+        // A kind with no clear CWE gets none.
+        let mut d = data();
+        d.findings[0].issue.kind = "referrer-policy-missing".into();
+        let html = render_html(&d);
+        assert!(html.contains("About Referrer-Policy not set"));
+        assert!(!html.contains("cwe.mitre.org"));
     }
 
     #[test]

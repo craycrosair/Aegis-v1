@@ -85,6 +85,20 @@ const SQL_ERRORS: &[&str] = &[
     "npgsql.",
 ];
 
+/// Every active check, for listing what the scanner can raise.
+#[cfg(test)]
+pub(crate) const ALL_CHECKS: &[Check] = &[
+    Check::ReflectedHtml,
+    Check::SqlError,
+    Check::OpenRedirect,
+    Check::Ssti,
+    Check::PathTraversal,
+    Check::CommandInjection,
+    Check::HeaderInjection,
+    Check::OobSsrf,
+    Check::OobCommand,
+];
+
 /// The kind of active check a probe belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Check {
