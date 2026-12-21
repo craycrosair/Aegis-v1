@@ -50,6 +50,7 @@ import type { ImportPreview } from "./bindings/ImportPreview";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
+import type { AiFilledSecret } from "./bindings/AiFilledSecret";
 import type { BridgeStatus } from "./bindings/BridgeStatus";
 import type { Project } from "./bindings/Project";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
@@ -714,6 +715,11 @@ export function aiChatSend(id: ProjectId, text: string, context: ChatContext | n
 
 export function aiChatClear(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_clear", { id });
+}
+
+/** The hidden values a Repeater send of `tab` would fill in, never the values. */
+export function aiReferencesDescribe(id: ProjectId, tab: RepeaterTabView): Promise<AiFilledSecret[]> {
+  return invoke<AiFilledSecret[]>("ai_references_describe", { id, tab });
 }
 
 /** Resolves when the chat changes after `revision`, or after about 25 seconds. */

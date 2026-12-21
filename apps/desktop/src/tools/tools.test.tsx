@@ -30,6 +30,7 @@ import {
   repeaterSave,
   repeaterSend,
   repeaterTabs,
+  aiReferencesDescribe,
   siteMap,
   matchRules,
   matchRulesSet,
@@ -57,6 +58,7 @@ import { MatchReplaceView, blankRule, moveRule, ruleProblem } from "./MatchRepla
 import { keyboardProblems } from "../test/keyboardAudit";
 vi.mock("../api", () => ({
   DEFAULT_PROXY_PORT: 8080,
+  aiReferencesDescribe: vi.fn(),
   siteMap: vi.fn(),
   matchRules: vi.fn(),
   matchRulesSet: vi.fn(),
@@ -157,6 +159,9 @@ describe("text helpers", () => {
       "\\u{0000}\\u{001B}[31m\\u{007F}\\u{0085}\\u{200B}\\u{2066}\\u{FEFF}",
     );
     expect(visibleText("héllo ✓")).toBe("héllo ✓");
+    expect(visibleText("a\u00adb\u3164c\ufe0fd\u115fe\u034ff")).toBe(
+      "a\\u{00AD}b\\u{3164}c\\u{FE0F}d\\u{115F}e\\u{034F}f",
+    );
     expect(visibleText("a\u2028b\u180e\ufff9\u{e0041}")).toBe("a\\u{2028}b\\u{180E}\\u{FFF9}\\u{E0041}");
   });
 
@@ -643,6 +648,30 @@ describe("Repeater environments", () => {
     fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "4" } });
     await waitFor(() => expect(envSetActive).toHaveBeenCalledWith("p1", 4));
     expect(await within(panel).findByRole("button", { name: "Lab (active)" })).toBeTruthy();
+  });
+
+  it("lists the hidden values a tab's Send will fill in, by reference only", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([
+      {
+        id: 3,
+        position: 0,
+        title: "Aelo: GET /search",
+        scheme: "http",
+        host: "app.test",
+        port: 80,
+        version: "http1",
+        request: "GET /search?q={{secret:abcdefghjk}} HTTP/1.1\r\nHost: app.test\r\n\r\n",
+        update_length: true,
+        last_exchange: null,
+      },
+    ]);
+    vi.mocked(aiReferencesDescribe).mockResolvedValue([
+      { reference: "{{secret:abcdefghjk}}", field: "form field pass", origin: "http://app.test:80" },
+    ]);
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    expect(await screen.findByText(/Send fills in these hidden values/)).toBeTruthy();
+    expect(screen.getByText(/the form field pass captured from/)).toBeTruthy();
+    expect(aiReferencesDescribe).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 3 }));
   });
 
   it("refuses a bad variable name without saving", async () => {

@@ -45,8 +45,10 @@ design; this ADR records how it is built.
 4. **References.** `{{secret:` + 10 characters + `}}`. Handles come from a randomly
    keyed hash, so they are neither sequential nor predictable. The same value from the
    same origin keeps its reference, so an agent can see that two exchanges share a
-   session. Values live in a per-project vault in memory (at most 4,096, oldest first
-   out), kept across a chat clear, lost on restart.
+   session. Values live in a per-project vault in memory, kept across a chat clear, lost
+   on restart. A vault never forgets a value: it holds at most 16,384, and once a value
+   arrives beyond that, every redaction for that project withholds its whole text and
+   the chat tells the operator to restart Aegis (re-review N-2). Nothing is evicted.
 5. **Putting values back** (`resolve_request`) happens when a proposal is made, before
    the card is shown, so the approval covers the bytes that will be sent. A reference
    resolves only for the origin (scheme, host, port) it was captured from, and only in a
@@ -67,13 +69,21 @@ design; this ADR records how it is built.
    place alone let a value hidden in a cookie be read back once a proposal put its
    reference in an ordinarily named place, or once a response echoed it. So after the
    passes by name and shape, every value the vault holds is hidden wherever it appears
-   in agent-facing text, as written and in its percent-, form-, HTML-, JSON- and
-   base64-encoded forms (base64 at each alignment inside a longer run). An encoded copy
-   gets a reference of its own that fills in the encoded bytes. Values of fewer than 4
-   characters, and a few common words (`true`, `null`, …), are not looked for; values
-   of 4 to 7 characters only as written and as a whole word. Before any answer leaves,
-   the vault learns the secrets of the project's newest 500 exchanges, then of each new
-   one, so a value is hidden even in an exchange read before the one it came from.
+   in agent-facing text, as written and in these forms: percent-encoded (upper- and
+   lower-case hex, once and twice), form-encoded, HTML-escaped (named entities with
+   `&#39;`, `&#x27;` or `&apos;`; decimal and hex numeric entities), JSON-escaped (with
+   and without `\/`, and with `\u` escapes for `<`, `>` and `&` or for every
+   non-ASCII character, as Go and Python write them), and base64 (standard and URL
+   alphabets, on its own and at each alignment inside a longer run). A value written
+   percent-encoded (a form field, a query value, a cookie) is also looked for decoded,
+   with `+` as a space or not, and in all of the forms above of its decoded text,
+   because the server sees and echoes it decoded (re-review N-1). An encoded or decoded
+   copy gets a reference of its own that fills in the bytes as they were found. Values
+   of fewer than 4 characters, and a few common words (`true`, `null`, …), are not
+   looked for; values of 4 to 7 characters only as written (or decoded) and only as a
+   whole word. Before any answer leaves, the vault learns the secrets of the project's
+   newest 500 exchanges, then of each newer one, so a value is hidden even in an
+   exchange read before the one it came from.
    **Repeater keeps references.** `open_in_repeater` saves the tab as the model wrote
    it; references are filled in only when the operator sends the tab, for the tab's own
    origin, under the same rules as item 5.
@@ -98,12 +108,20 @@ design; this ADR records how it is built.
   shape (`{"value": "hunter2"}`) that the vault has never seen elsewhere, a pair
   inside an opaque encoding (a base64 blob) whose value has never been seen, a form name
   encoded twice (`pass%2577ord`), and secrets in a body cut short before the name that
-  marks them. Once a value has been seen in a recognised place, it is hidden everywhere.
-- Hiding by value skips values of fewer than 4 characters, and finds 4 to 7 character
-  values only as whole words and only as written. It covers the newest 500 exchanges
-  plus each new one and every exchange an agent reads; an older value seen nowhere since
-  is found by place and shape only. A value that happens to equal ordinary text is
-  hidden there too.
+  marks them.
+- Hiding by value finds a value seen in a recognised place in the forms listed in item
+  8 only. A target can still return it transformed in another way (changed case, hex,
+  reversed, every character percent-encoded, split up, inside a longer base64 or
+  compressed run): those are not found, and the approval gate is the control there.
+  Values of fewer than 4 characters are hidden by place and shape only; 4 to 7
+  character values are found only as written or decoded and only as whole words (not
+  next to a letter, digit or `_`). The vault learns the newest 500 exchanges plus each
+  newer one and every exchange an agent reads; an older value seen nowhere since is
+  found by place and shape only. A value that happens to equal ordinary text is hidden
+  there too.
+- A project whose traffic holds more than 16,384 different hidden values in one
+  session stops showing anything to models and agents until Aegis restarts. A hostile
+  target can cause this on purpose; it withholds, it does not leak.
 - A search reads up to 1,000 rows to fill a page of visible matches; how long it takes
   still depends on how many rows it had to drop.
 - Short ordinary-looking names that are often secret but often not (`code`, `state`,

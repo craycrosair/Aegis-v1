@@ -9,7 +9,7 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiModelInput,
+    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret, AiModelInput,
     AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport,
     EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
     HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery,
@@ -17,9 +17,7 @@ use aegis_model::{
     MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput,
     OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
     ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
-    SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage,
-    WsReplayView,
+    ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -559,6 +557,17 @@ pub(crate) async fn ai_chat_clear(
     id: ProjectId,
 ) -> Result<ChatView, AegisError> {
     run(aegis, move |a| a.ai_chat_clear(&id)).await
+}
+
+/// The hidden values a Repeater send of `tab` would fill in, by reference,
+/// field and origin, never by value.
+#[tauri::command]
+pub(crate) async fn ai_references_describe(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<Vec<AiFilledSecret>, AegisError> {
+    run(aegis, move |a| a.ai_references_describe(&id, &tab)).await
 }
 
 /// Waits for the chat to change after `revision` (about 25 seconds at most)

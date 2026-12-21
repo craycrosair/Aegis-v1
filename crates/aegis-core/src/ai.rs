@@ -151,6 +151,8 @@ struct Chat {
     vault: Vault,
     /// The newest exchange whose secrets are in the vault.
     learned: i64,
+    /// The operator was told that the vault is full.
+    told_full: bool,
     /// Told to Aelo with the operator's next message.
     notes: Vec<String>,
 }
@@ -518,8 +520,11 @@ impl Tools {
     /// case a tool let one through. Fails closed.
     fn shown(&self, text: &str) -> String {
         self.aegis.ai_learn(&self.project);
-        self.vault(|v| redact_text(text, None, v))
-            .unwrap_or_else(|_| aegis_redact::WITHHELD_UNAVAILABLE.to_owned())
+        let shown = self
+            .vault(|v| redact_text(text, None, v))
+            .unwrap_or_else(|_| aegis_redact::WITHHELD_UNAVAILABLE.to_owned());
+        let _ = self.aegis.ai_vault_full(&self.project);
+        shown
     }
 
     /// An error for a model or agent, through the same last pass: a send
@@ -1459,6 +1464,72 @@ impl Aegis {
         state.read_chat_mut(project, |chat| chat.learned = chat.learned.max(newest));
     }
 
+    /// When the project's vault is full, nothing more goes to a model or agent
+    /// (re-review N-2): says so once in the chat and returns the view to show.
+    pub(crate) fn ai_vault_full(&self, project: &ProjectId) -> Option<ChatView> {
+        let state = self.ai().ok()?;
+        if !state.with_vault(project, |v| v.is_full()) {
+            return None;
+        }
+        let id = state.id();
+        state.with_chat(project, |chat| {
+            if !chat.told_full {
+                chat.told_full = true;
+                chat.entries.push(ChatEntry {
+                    id,
+                    role: ChatRole::Notice,
+                    author: None,
+                    text: format!(
+                        "Aegis has hidden {} different values from this project's traffic in this session, \
+                         the most it keeps. So that none of them can come back into view, nothing more is sent \
+                         to models or agents. Restart Aegis to start a new session.",
+                        aegis_redact::MAX_SECRETS
+                    ),
+                    at: now_ms(),
+                    action: None,
+                });
+            }
+        });
+        Some(state.view(project))
+    }
+
+    /// What a Repeater send of `tab` would fill in, without the values: the
+    /// window lists it under the editor before the operator sends (re-review
+    /// N-5). Empty when the request holds no reference. An error says why the
+    /// send would be refused.
+    pub fn ai_references_describe(
+        &self,
+        project: &ProjectId,
+        tab: &RepeaterTabView,
+    ) -> Result<Vec<AiFilledSecret>> {
+        if !tab.request.contains(REFERENCE_START) {
+            return Ok(Vec::new());
+        }
+        let origin = origin_of(tab.scheme, tab.host.trim(), tab.port).ok_or_else(|| {
+            error(
+                ErrorCode::InvalidInput,
+                "the request holds a hidden value, and its host is not one Aegis can match it to",
+            )
+        })?;
+        let (_, filled) = self
+            .ai()?
+            .with_vault(project, |v| resolve_request(&tab.request, &origin, v))
+            .map_err(|e| {
+                error(
+                    ErrorCode::InvalidInput,
+                    format!("Aegis cannot fill in a hidden value in this request: {e}"),
+                )
+            })?;
+        Ok(filled
+            .iter()
+            .map(|f| AiFilledSecret {
+                reference: f.reference.clone(),
+                field: f.field.to_string(),
+                origin: f.origin.to_string(),
+            })
+            .collect())
+    }
+
     /// Fills the references in a request the operator sends from Repeater,
     /// for the tab's own origin only. An agent can put references in a tab
     /// but never read the values back: they are filled in only here, on the
@@ -1772,6 +1843,9 @@ impl Aegis {
             Err(e) => return Ok(notice(e.message)),
         };
         self.ai_learn(project);
+        if let Some(view) = self.ai_vault_full(project) {
+            return Ok(view);
+        }
         let (turns, generation) = {
             let result = state.with_chat(project, |chat| {
                 if chat.busy {

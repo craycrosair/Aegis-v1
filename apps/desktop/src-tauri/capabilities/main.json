@@ -109,6 +109,7 @@
     "allow-ai-chat-get",
     "allow-ai-chat-send",
     "allow-ai-chat-clear",
+    "allow-ai-references-describe",
     "allow-ai-chat-watch",
     "allow-ai-preview-exchange",
     "allow-ai-action-decide",

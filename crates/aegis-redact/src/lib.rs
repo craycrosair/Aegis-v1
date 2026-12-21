@@ -42,11 +42,7 @@ mod message;
 mod patterns;
 mod resolve;
 
-use std::{
-    collections::{HashMap, VecDeque},
-    fmt,
-    hash::BuildHasher,
-};
+use std::{collections::HashMap, fmt, hash::BuildHasher};
 
 pub use keys::{is_secret_header, is_secret_name};
 pub use known::{MIN_ENCODED_LEN, MIN_KNOWN_LEN};
@@ -57,12 +53,16 @@ pub use resolve::{Filled, ResolveError, resolve_request};
 pub const REFERENCE_START: &str = "{{secret:";
 /// Characters in a handle.
 pub const HANDLE_LEN: usize = 10;
-/// Most secrets one vault holds; the oldest are forgotten first.
-pub const MAX_SECRETS: usize = 4096;
+/// Most secrets one vault holds. A vault never forgets a value: once it is
+/// full, every redaction withholds its whole text ([`WITHHELD_FULL`]) rather
+/// than let a forgotten value through (re-review N-2).
+pub const MAX_SECRETS: usize = 16_384;
 /// What replaces a body that is not text.
 pub const WITHHELD_BINARY: &str = "[body withheld by Aegis: it is not text]";
 /// What replaces text when redaction itself cannot run. Fails closed.
 pub const WITHHELD_UNAVAILABLE: &str = "[withheld by Aegis: redaction is unavailable]";
+/// What replaces text once the vault is full. Fails closed.
+pub const WITHHELD_FULL: &str = "[withheld by Aegis: this project has more hidden values than Aegis keeps in one session; restart Aegis to start a new one]";
 
 /// Handle characters: lower-case letters and digits without look-alikes.
 const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
@@ -201,7 +201,8 @@ struct Secret {
 pub struct Vault {
     by_handle: HashMap<String, Secret>,
     by_value: HashMap<(Option<Origin>, String), String>,
-    order: VecDeque<String>,
+    /// A value arrived after [`MAX_SECRETS`]: every redaction now withholds.
+    full: bool,
     keys: std::collections::hash_map::RandomState,
     counter: u64,
     known: known::Known,
@@ -228,7 +229,7 @@ impl Vault {
         Self {
             by_handle: HashMap::new(),
             by_value: HashMap::new(),
-            order: VecDeque::new(),
+            full: false,
             keys: std::collections::hash_map::RandomState::new(),
             counter: 0,
             known: known::Known::default(),
@@ -243,6 +244,13 @@ impl Vault {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.by_handle.is_empty()
+    }
+
+    /// Whether a value arrived after the vault was full. From then on every
+    /// redaction returns [`WITHHELD_FULL`].
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.full
     }
 
     /// Where a reference's value came from, without the value.
@@ -278,14 +286,11 @@ impl Vault {
         if let Some(handle) = self.by_value.get(&key) {
             return reference(handle);
         }
-        let handle = self.handle();
-        if self.order.len() >= MAX_SECRETS
-            && let Some(old) = self.order.pop_front()
-            && let Some(secret) = self.by_handle.remove(&old)
-        {
-            self.by_value.remove(&(secret.origin, secret.value));
-            self.known.remove(&old);
+        if self.by_handle.len() >= MAX_SECRETS {
+            self.full = true;
+            return WITHHELD_FULL.to_owned();
         }
+        let handle = self.handle();
         self.by_handle.insert(
             handle.clone(),
             Secret {
@@ -295,7 +300,6 @@ impl Vault {
             },
         );
         self.by_value.insert(key, handle.clone());
-        self.order.push_back(handle.clone());
         self.known.add(&handle, value);
         reference(&handle)
     }
@@ -305,6 +309,9 @@ impl Vault {
     /// reference for `origin` when it has one. An encoded copy gets a
     /// reference of its own, which fills in the encoded bytes. Fails closed.
     pub(crate) fn mask(&mut self, text: &str, origin: Option<&Origin>) -> String {
+        if self.full {
+            return WITHHELD_FULL.to_owned();
+        }
         if self.known.is_empty() || text.is_empty() {
             return text.to_owned();
         }
@@ -338,6 +345,9 @@ impl Vault {
                 ));
             }
             last = hit.end;
+        }
+        if self.full {
+            return WITHHELD_FULL.to_owned();
         }
         out.push_str(&text[last..]);
         out
@@ -414,15 +424,36 @@ mod tests {
     }
 
     #[test]
-    fn the_vault_is_bounded() {
+    fn a_full_vault_forgets_nothing_and_withholds_everything() {
         let mut v = Vault::new();
-        let first = v.hide("first", None, Field::UrlPassword);
-        for i in 0..MAX_SECRETS + 10 {
-            v.hide(&format!("value {i}"), None, Field::UrlPassword);
+        let first = v.hide("first-session-cookie", None, Field::Cookie("sid".into()));
+        for i in 0..MAX_SECRETS - 1 {
+            v.hide(&format!("value-{i:06}"), None, Field::UrlPassword);
         }
         assert_eq!(v.len(), MAX_SECRETS);
+        assert!(!v.is_full());
+        // The first value is still known, and still hidden where it turns up.
         let handle = &first[REFERENCE_START.len()..first.len() - 2];
-        assert!(v.describe(handle).is_none());
+        assert!(v.describe(handle).is_some());
+        assert_eq!(
+            v.mask("echo first-session-cookie", None),
+            format!("echo {first}")
+        );
+        // One more value: nothing is shown any more.
+        assert_eq!(
+            v.hide("one-too-many", None, Field::UrlPassword),
+            WITHHELD_FULL
+        );
+        assert!(v.is_full());
+        assert_eq!(v.mask("plain text", None), WITHHELD_FULL);
+        assert_eq!(
+            crate::redact_text("plain text", None, &mut v),
+            WITHHELD_FULL
+        );
+        assert_eq!(
+            crate::redact_message("GET / HTTP/1.1\r\n\r\n", None, &mut v),
+            WITHHELD_FULL
+        );
     }
 
     #[test]
