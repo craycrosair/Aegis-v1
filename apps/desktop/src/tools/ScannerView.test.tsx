@@ -706,12 +706,24 @@ describe("ScannerView scan this host", () => {
     exchange_ids: [51, 52],
     ...over,
   });
-  const host = { scheme: "http" as const, host: "lab.test", port: 8080 };
+  const host = { scheme: "http" as const, host: "lab.test", port: 8080, start: "/" };
 
-  it("starts the crawl at the host's root", () => {
+  it("starts the crawl at the host's start path", () => {
     expect(hostRoot(host)).toBe("http://lab.test:8080/");
-    expect(hostRoot({ scheme: "https", host: "a.test", port: 443 })).toBe("https://a.test/");
-    expect(hostRoot({ scheme: "http", host: "::1", port: 80 })).toBe("http://[::1]/");
+    expect(hostRoot({ scheme: "https", host: "a.test", port: 443, start: "/" })).toBe("https://a.test/");
+    expect(hostRoot({ scheme: "http", host: "::1", port: 80, start: "/" })).toBe("http://[::1]/");
+    expect(hostRoot({ scheme: "https", host: "a.test", port: 443, start: "/app/home" })).toBe(
+      "https://a.test/app/home",
+    );
+  });
+
+  it("starts a host whose scope admits only a folder at the in-scope page nearest the root", async () => {
+    vi.mocked(crawlRun).mockResolvedValue(crawled({ exchange_ids: [] }));
+    render(<ScannerView projectId="p1" seed={{ host: { ...host, start: "/app/" }, nonce: 1 }} />);
+    const panel = await screen.findByRole("region", { name: "Host to scan" });
+    expect(panel.textContent).toContain("the in-scope page nearest the root");
+    fireEvent.click(within(panel).getByRole("button", { name: "Crawl and scan" }));
+    await waitFor(() => expect(crawlRun).toHaveBeenCalledWith("p1", ["http://lab.test:8080/app/"], 100, 3));
   });
 
   it("says what the crawl did and whether the active scan follows", () => {
