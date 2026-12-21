@@ -7,7 +7,7 @@ use rustls::{ClientConfig, RootCertStore, client::Resumption, pki_types::ServerN
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
-use crate::NetError;
+use crate::{NetError, error::TlsFailure};
 
 /// Standard certificate verification against `roots`. There is deliberately no
 /// way to configure a different verifier.
@@ -23,7 +23,10 @@ pub(crate) fn config_with_alpn(
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| NetError::Tls(e.to_string()))?
+        .map_err(|e| {
+            tracing::warn!(detail = %e, "TLS configuration refused");
+            NetError::Tls(TlsFailure::Setup)
+        })?
         .with_root_certificates(roots)
         .with_no_client_auth();
     config.alpn_protocols = alpn;
@@ -48,7 +51,7 @@ pub(crate) async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<TlsStream<S>, NetError> {
     let name = match host {
         Host::Domain(name) => ServerName::try_from(name.clone())
-            .map_err(|_| NetError::Tls("the host name cannot be used with TLS".to_owned()))?,
+            .map_err(|_| NetError::Tls(TlsFailure::InvalidHostName))?,
         Host::Ip(ip) => ServerName::IpAddress((*ip).into()),
     };
     TlsConnector::from(config)
@@ -57,9 +60,17 @@ pub(crate) async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|e| NetError::Tls(describe(&e)))
 }
 
-fn describe(error: &io::Error) -> String {
-    error
+/// The kind of failure for people; the library's text for the log only.
+fn describe(error: &io::Error) -> TlsFailure {
+    let tls = error
         .get_ref()
-        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-        .map_or_else(|| "the handshake failed".to_owned(), ToString::to_string)
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>());
+    let failure = tls.map_or(TlsFailure::HandshakeFailed, TlsFailure::from_rustls);
+    match tls {
+        Some(detail) => tracing::debug!(code = failure.code(), %detail, "TLS handshake failed"),
+        None => {
+            tracing::debug!(code = failure.code(), kind = ?error.kind(), "TLS handshake failed")
+        }
+    }
+    failure
 }
