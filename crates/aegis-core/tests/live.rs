@@ -1834,6 +1834,62 @@ async fn rescans_keep_each_issue_and_never_merge_a_changed_input_into_it() {
     );
 }
 
+/// The Burp issues export leaves dismissed issues out unless asked, and keeps
+/// a "not found in last scan" issue with its state as the first line of its
+/// detail, since Burp's format has no field for either.
+#[tokio::test]
+async fn the_burp_export_leaves_dismissed_issues_out_and_states_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let which = Arc::new(Mutex::new("q"));
+    let port = switchable_reflect_origin(which.clone()).await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    through(proxy, get(port, "/find?q=one&r=two")).await;
+    completed(&aegis, &id, 1).await;
+    aegis.scan_active(&id, None, None, None).await.unwrap();
+    *which.lock().unwrap() = "r";
+    let found = aegis.scan_active(&id, None, None, None).await.unwrap();
+    let id_of = |name: &str| {
+        found
+            .findings
+            .iter()
+            .find(|f| f.kind == "reflected-input" && f.point.as_ref().unwrap().name == name)
+            .unwrap()
+            .id
+    };
+    let (q, r) = (id_of("q"), id_of("r"));
+    aegis.scan_issue_dismiss(&id, r, true).await.unwrap();
+    let serial = |xml: &str, n: i64| xml.contains(&format!("<serialNumber>{n}</serialNumber>"));
+
+    let default = aegis
+        .scan_report(&id, "lab".into(), "burp-issues".into(), false)
+        .await
+        .unwrap();
+    assert!(serial(&default, q), "{default}");
+    assert!(!serial(&default, r), "a dismissed issue is left out");
+    assert!(
+        default.contains("<issueDetail><![CDATA[Not found in last scan ("),
+        "the state is the first line of the detail: {default}"
+    );
+
+    let all = aegis
+        .scan_report(&id, "lab".into(), "burp-issues".into(), true)
+        .await
+        .unwrap();
+    assert!(serial(&all, q) && serial(&all, r), "{all}");
+    assert!(all.contains("<issueDetail><![CDATA[Dismissed by the tester "));
+    // The HTML and XML reports list a dismissed issue, marked as such.
+    let html = aegis
+        .scan_report(&id, "lab".into(), "html".into(), false)
+        .await
+        .unwrap();
+    assert!(html.contains("Dismissed by the tester"));
+}
+
 /// "Not found in last scan" needs every probe of the check at that place
 /// answered: a re-test whose reflection probe got no answer leaves the issue
 /// unmarked, while the checks that were fully answered still count.

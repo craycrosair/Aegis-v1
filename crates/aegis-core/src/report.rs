@@ -150,7 +150,7 @@ fn escape_xml(s: &str) -> String {
 }
 
 /// Formats a unix-millisecond instant as `YYYY-MM-DD HH:MM:SS UTC`.
-fn format_utc(ms: i64) -> String {
+pub(crate) fn format_utc(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);
     let tod = secs.rem_euclid(86_400);
@@ -187,11 +187,15 @@ impl Aegis {
     /// Builds a scan report for the project as HTML or XML. `project` is the
     /// name to print; `format` is `"html"`, `"xml"` or `"burp-issues"`
     /// (Burp's issues XML, which defect trackers such as DefectDojo import).
+    /// The Burp issues export leaves dismissed issues out unless
+    /// `include_dismissed`, since that format cannot say an issue was
+    /// dismissed; the HTML and XML reports list them, marked as dismissed.
     pub async fn scan_report(
         &self,
         id: &ProjectId,
         project: String,
         format: String,
+        include_dismissed: bool,
     ) -> Result<String> {
         let this = self.clone();
         let owned = id.clone();
@@ -238,7 +242,14 @@ impl Aegis {
             match format.as_str() {
                 "html" => Ok(render_html(&data)),
                 "xml" => Ok(render_xml(&data)),
-                "burp-issues" => crate::interop::burp_issues_xml(&db, data.findings),
+                "burp-issues" => {
+                    let findings = data
+                        .findings
+                        .into_iter()
+                        .filter(|f| include_dismissed || f.issue.dismissed_at.is_none())
+                        .collect();
+                    crate::interop::burp_issues_xml(&db, findings)
+                }
                 other => Err(error(
                     ErrorCode::InvalidInput,
                     format!("unknown report format: {other}"),
