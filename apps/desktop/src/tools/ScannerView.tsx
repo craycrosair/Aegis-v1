@@ -8,6 +8,7 @@ import {
   scanCancel,
   scanClear,
   scanFindings,
+  scanOccurrences,
   scanPassive,
   scanReportSave,
 } from "../api";
@@ -16,6 +17,7 @@ import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanIssue } from "../bindings/ScanIssue";
+import type { ScanOccurrence } from "../bindings/ScanOccurrence";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
@@ -29,6 +31,94 @@ const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
   firm: "Firm",
   tentative: "Tentative",
 };
+
+const POINT_WORDS: Record<NonNullable<ScanIssue["point"]>["kind"], string> = {
+  param: "parameter",
+  header: "header",
+  cookie: "cookie",
+  json: "JSON value",
+  path_segment: "path segment",
+};
+
+/** The origin of an issue as a URL prefix, or just the host when it is not known. */
+export function issueOrigin(f: ScanIssue): string {
+  if (f.scheme === null || f.port === null) return f.host;
+  const standard = (f.scheme === "https" && f.port === 443) || (f.scheme === "http" && f.port === 80);
+  return standard ? `${f.scheme}://${f.host}` : `${f.scheme}://${f.host}:${f.port}`;
+}
+
+/** Where an issue is: its path, or every page for an origin-wide issue, and its input. */
+export function issuePlace(f: ScanIssue): string {
+  const path = f.path === "" ? "every page" : f.path;
+  return f.point === null ? path : `${path} · ${POINT_WORDS[f.point.kind]} ${f.point.name}`;
+}
+
+/** How many times an issue was seen, with sightings past the cap counted too. */
+export function seenText(f: ScanIssue): string {
+  const total = f.occurrences + f.occurrences_dropped;
+  const times = total === 1 ? "once" : `${total} times`;
+  return f.occurrences_dropped > 0 ? `${times} (${f.occurrences} kept)` : times;
+}
+
+/** Every sighting of the open issue; picking one shows its exchange. */
+function Occurrences(props: {
+  projectId: ProjectId;
+  issue: ScanIssue;
+  chosen: number | null;
+  onChoose: (exchangeId: number | null) => void;
+}) {
+  const { projectId, issue, onChoose } = props;
+  const [state, setState] = useState<
+    { key: string; rows: ScanOccurrence[] } | { key: string; error: string } | null
+  >(null);
+  // Reload when the issue gains a sighting or a stronger one.
+  const key = `${issue.id}:${issue.occurrences}:${issue.last_seen_at}`;
+  useEffect(() => {
+    let cancelled = false;
+    scanOccurrences(projectId, issue.id).then(
+      (rows) => {
+        if (!cancelled) setState({ key, rows });
+      },
+      (e: unknown) => {
+        if (!cancelled) setState({ key, error: formatError(e) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, issue.id, key]);
+  const current = state !== null && state.key === key ? state : null;
+  if (current === null) return <p className="muted">Loading occurrences…</p>;
+  if ("error" in current) {
+    return (
+      <div className="notice notice-error" role="status">
+        The occurrences could not be loaded: {current.error}
+      </div>
+    );
+  }
+  return (
+    <ul className="scanner-occurrences" aria-label={`Occurrences of ${issue.title}`}>
+      {current.rows.map((o) => (
+        <li key={o.id}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-pressed={props.chosen === o.exchange_id && o.exchange_id !== null}
+            disabled={o.exchange_id === null}
+            onClick={() => onChoose(o.exchange_id)}
+          >
+            {o.exchange_id === null ? "Exchange deleted" : `#${o.exchange_id}`}
+          </button>{" "}
+          <SeverityChip severity={o.severity} /> {CONFIDENCE_WORDS[o.confidence]}{" "}
+          <span className="mono wrap">{visibleText(o.target)}</span>
+          {o.evidence !== null && (
+            <span className="mono wrap muted"> {visibleText(o.evidence)}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** A request sent here from history, waiting for the user to pick a scan. */
 export interface ScannerSeed {
@@ -107,6 +197,8 @@ export function ScannerView(props: {
 }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
+  // The occurrence whose exchange the detail shows; the issue's strongest by default.
+  const [chosen, setChosen] = useState<{ issue: number; exchange: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +297,8 @@ export function ScannerView(props: {
     (s) => [s, findings.filter((f) => f.severity === s).length] as const,
   );
   const open = findings.find((f) => f.id === selected) ?? null;
+  const shownExchange =
+    open === null ? null : chosen !== null && chosen.issue === open.id ? chosen.exchange : open.exchange_id;
   // Highest severity first; the engine's order is kept within a level.
   const sorted = [...findings].sort(
     (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
@@ -212,8 +306,9 @@ export function ScannerView(props: {
   const columns: Column<ScanIssue>[] = [
     { key: "sev", header: "Severity", width: "120px", render: (f) => <SeverityChip severity={f.severity} /> },
     { key: "issue", header: "Issue", clip: true, render: (f) => f.title },
-    { key: "host", header: "Host", width: "22%", mono: true, clip: true, render: (f) => f.host },
-    { key: "path", header: "Path", width: "24%", mono: true, clip: true, render: (f) => f.path },
+    { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => issueOrigin(f) },
+    { key: "path", header: "Where", width: "22%", mono: true, clip: true, render: (f) => visibleText(issuePlace(f)) },
+    { key: "seen", header: "Seen", width: "90px", render: (f) => seenText(f) },
     { key: "conf", header: "Confidence", width: "100px", render: (f) => CONFIDENCE_WORDS[f.confidence] },
   ];
 
@@ -299,8 +394,8 @@ export function ScannerView(props: {
             {confirmClear ? (
               <span className="scanner-confirm" role="group" aria-label="Confirm clearing findings">
                 <span>
-                  Clear all {findings.length} finding{findings.length === 1 ? "" : "s"}? They come
-                  back only by scanning again.
+                  Clear all {findings.length} issue{findings.length === 1 ? "" : "s"} and every
+                  occurrence? They come back only by scanning again.
                 </span>
                 <button type="button" className="btn btn-danger" onClick={clear} disabled={busy}>
                   Clear {findings.length}
@@ -380,19 +475,18 @@ export function ScannerView(props: {
 
           {open !== null && (
             <aside className="scanner-detail" aria-labelledby="finding-title">
-              <h2 id="finding-title">{open.title}</h2>
+              <h2 id="finding-title">{visibleText(open.title)}</h2>
               <p className="scanner-sev-line">
                 <SeverityChip severity={open.severity} /> {CONFIDENCE_WORDS[open.confidence]}{" "}
-                confidence
+                confidence · seen {seenText(open)}
               </p>
               <dl>
                 <dt>Where</dt>
                 <dd className="mono wrap">
-                  {open.host}
-                  {open.path}
+                  {visibleText(issueOrigin(open))} {visibleText(issuePlace(open))}
                 </dd>
                 <dt>What it means</dt>
-                <dd>{open.detail}</dd>
+                <dd>{visibleText(open.detail)}</dd>
                 {open.evidence !== null && (
                   <>
                     <dt>Evidence</dt>
@@ -400,13 +494,22 @@ export function ScannerView(props: {
                   </>
                 )}
                 <dt>What to do</dt>
-                <dd>{open.remediation}</dd>
+                <dd>{visibleText(open.remediation)}</dd>
+                <dt>Occurrences</dt>
+                <dd>
+                  <Occurrences
+                    projectId={props.projectId}
+                    issue={open}
+                    chosen={shownExchange}
+                    onChoose={(exchange) => setChosen({ issue: open.id, exchange })}
+                  />
+                </dd>
                 <dt>Exchange</dt>
                 <dd>
-                  {open.exchange_id === null ? (
+                  {shownExchange === null ? (
                     <span className="muted">This finding is not tied to one exchange.</span>
                   ) : (
-                    <FindingEvidence projectId={props.projectId} exchangeId={open.exchange_id} />
+                    <FindingEvidence projectId={props.projectId} exchangeId={shownExchange} />
                   )}
                 </dd>
               </dl>

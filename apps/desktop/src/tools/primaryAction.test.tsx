@@ -57,6 +57,23 @@ describe("Ctrl+Enter runs the main action", () => {
     expect((await screen.findByRole("status")).textContent).not.toBe("");
   });
 
+  it("keeps Enter in the payload list and gives the editors room", () => {
+    render(<IntruderView projectId="p1" seed={null} />);
+    const list = screen.getAllByLabelText("Items (one per line)")[0] as HTMLTextAreaElement;
+    fireEvent.change(list, { target: { value: "admin\n" } });
+    // The new line stays, ready for the next item.
+    expect(list.value).toBe("admin\n");
+    fireEvent.change(list, { target: { value: "admin\nroot" } });
+    expect(list.value).toBe("admin\nroot");
+    expect(list.rows).toBeGreaterThanOrEqual(8);
+    expect((screen.getByLabelText("Request template") as HTMLTextAreaElement).rows).toBeGreaterThanOrEqual(10);
+  });
+
+  it("gives Sequencer's base request ten lines", () => {
+    render(<SequencerView projectId="p1" />);
+    expect((screen.getByLabelText("Base request") as HTMLTextAreaElement).rows).toBeGreaterThanOrEqual(10);
+  });
+
   it("lists the key in the shortcut registry", async () => {
     const { SHORTCUTS } = await import("../ui/shortcuts");
     expect(SHORTCUTS.find((s) => s.id === "run")?.keys).toEqual(["Ctrl Enter"]);

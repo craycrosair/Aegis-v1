@@ -302,7 +302,7 @@
   .engagement-chip.is-live .engagement-dot { animation: none; }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1279px) {
   .engagement-chip span:last-child { display: none; }
   .engagement-chip.is-warn span:last-child { display: inline; }
 }
@@ -647,7 +647,7 @@
   padding-top: var(--space-4);
 }
 
-@media (max-width: 900px) {
+@container work (max-width: 959px) {
   .setup-body { grid-template-columns: 1fr; }
 }
 
@@ -666,4 +666,85 @@
 
 .agents-snippet-head p {
   margin: 0;
+}
+
+/* ---------- Message editor (ui/MessageEditor.tsx) ----------
+   One editor for every HTTP message: at least ten lines, pulled taller by
+   its corner, or filling its panel in Repeater and Intercept. */
+.msg-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.msg-editor-fill {
+  flex: 1;
+  min-height: 0;
+}
+
+.msg-editor-bar,
+.msg-editor-find {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.msg-editor-bar .grow {
+  flex: 1;
+}
+
+.msg-editor-find .text-input {
+  max-width: 18rem;
+}
+
+.msg-editor-status,
+.msg-editor-count {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.msg-editor-dirty {
+  color: var(--caution-text);
+}
+
+.msg-editor-text,
+.msg-editor-view {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  min-height: calc(10 * 1.5em + 2 * var(--space-2));
+  tab-size: 4;
+  white-space: pre;
+}
+
+.msg-editor[data-wrap="true"] .msg-editor-text,
+.msg-editor[data-wrap="true"] .msg-editor-view {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.msg-editor-view {
+  background-color: var(--bg-code);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.msg-editor-fill .msg-editor-text,
+.msg-editor-fill .msg-editor-view {
+  flex: 1;
+  min-height: calc(8 * 1.5em + 2 * var(--space-2));
+  resize: none;
+}
+
+/* A panel whose body is a filling message editor. */
+.msg-editor-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }

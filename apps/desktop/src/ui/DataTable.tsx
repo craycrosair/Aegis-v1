@@ -10,6 +10,17 @@ export interface Column<T> {
   clip?: boolean;
   mono?: boolean;
   render: (row: T) => ReactNode;
+  /**
+   * In a table with a column layout: 1 is shown whatever the width; higher
+   * numbers give way first when the table is too narrow for every column.
+   */
+  priority?: number;
+  /** Takes the room the others leave, never below `minWidth`. One per table. */
+  flex?: boolean;
+  /** The narrowest the column may be, in pixels. */
+  minWidth?: number;
+  /** Cannot be hidden by the operator either. */
+  essential?: boolean;
 }
 
 /**

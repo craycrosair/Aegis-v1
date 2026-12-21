@@ -8,7 +8,7 @@
 //! The checks are deliberately low on false positives: a check fires only when
 //! the evidence is in the exchange itself.
 
-use aegis_model::{ScanConfidence, ScanSeverity};
+use aegis_model::{ScanConfidence, ScanPoint, ScanPointKind, ScanSeverity};
 
 /// Longest response body a passive check will read, so a huge download does
 /// not stall a scan. HTML findings past this are missed, not guessed.
@@ -38,6 +38,19 @@ pub struct Finding {
     pub detail: String,
     pub remediation: String,
     pub evidence: Option<String>,
+    /// The cookie, header or parameter the issue is about, when it is about
+    /// one: two cookies with the same weakness are two issues.
+    pub point: Option<ScanPoint>,
+}
+
+impl Finding {
+    fn at(mut self, kind: ScanPointKind, name: &str) -> Self {
+        self.point = Some(ScanPoint {
+            kind,
+            name: name.to_owned(),
+        });
+        self
+    }
 }
 
 /// Every header value for a name, in order, read case-insensitively. The head
@@ -174,6 +187,7 @@ fn finding(
         detail: detail.to_string(),
         remediation: remediation.to_string(),
         evidence,
+        point: None,
     }
 }
 
@@ -329,7 +343,8 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                  HTTP where it can be read in transit.",
                 "Add the Secure attribute to cookies.",
                 Some(name.to_string()),
-            ));
+            )
+            .at(ScanPointKind::Cookie, name));
         }
         if !attr("httponly") {
             out.push(finding(
@@ -341,19 +356,23 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                  session token, a cross-site scripting flaw could steal it.",
                 "Add the HttpOnly attribute to cookies that scripts do not need to read.",
                 Some(name.to_string()),
-            ));
+            )
+            .at(ScanPointKind::Cookie, name));
         }
         if !attr("samesite") {
-            out.push(finding(
-                "cookie-no-samesite",
-                ScanSeverity::Info,
-                ScanConfidence::Firm,
-                "Cookie set without SameSite",
-                "A cookie set no SameSite attribute, so its default behaviour across sites \
+            out.push(
+                finding(
+                    "cookie-no-samesite",
+                    ScanSeverity::Info,
+                    ScanConfidence::Firm,
+                    "Cookie set without SameSite",
+                    "A cookie set no SameSite attribute, so its default behaviour across sites \
                  depends on the browser.",
-                "Set SameSite (Lax or Strict) on cookies.",
-                Some(name.to_string()),
-            ));
+                    "Set SameSite (Lax or Strict) on cookies.",
+                    Some(name.to_string()),
+                )
+                .at(ScanPointKind::Cookie, name),
+            );
         }
         let samesite_none = lower.split(';').any(|p| {
             p.trim()
@@ -361,17 +380,20 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
         });
         if samesite_none && !attr("secure") {
-            out.push(finding(
-                "cookie-samesite-none-insecure",
-                ScanSeverity::Medium,
-                ScanConfidence::Firm,
-                "Cookie set with SameSite=None but no Secure",
-                "A cookie declared SameSite=None without the Secure flag. Browsers require \
+            out.push(
+                finding(
+                    "cookie-samesite-none-insecure",
+                    ScanSeverity::Medium,
+                    ScanConfidence::Firm,
+                    "Cookie set with SameSite=None but no Secure",
+                    "A cookie declared SameSite=None without the Secure flag. Browsers require \
                  Secure for SameSite=None, so the cookie is rejected, and without it the cookie \
                  could also travel over plain HTTP.",
-                "Add the Secure attribute to every cookie that sets SameSite=None.",
-                Some(name.to_string()),
-            ));
+                    "Add the Secure attribute to every cookie that sets SameSite=None.",
+                    Some(name.to_string()),
+                )
+                .at(ScanPointKind::Cookie, name),
+            );
         }
     }
 
@@ -404,16 +426,19 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         if let Some(value) = header(ob.response_head, name)
             && value.chars().any(|c| c.is_ascii_digit())
         {
-            out.push(finding(
-                "version-disclosure",
-                ScanSeverity::Info,
-                ScanConfidence::Firm,
-                "Software version disclosed",
-                "A response header named the server software and its version, which helps an \
+            out.push(
+                finding(
+                    "version-disclosure",
+                    ScanSeverity::Info,
+                    ScanConfidence::Firm,
+                    "Software version disclosed",
+                    "A response header named the server software and its version, which helps an \
                  attacker look up known weaknesses.",
-                "Remove or shorten the version in server banners where the platform allows it.",
-                Some(format!("{name}: {value}")),
-            ));
+                    "Remove or shorten the version in server banners where the platform allows it.",
+                    Some(format!("{name}: {value}")),
+                )
+                .at(ScanPointKind::Header, name),
+            );
             break;
         }
     }
@@ -572,17 +597,20 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
             (URL_TOKEN_NAMES.contains(&key.as_str()) && value.trim().len() >= 8).then_some(key)
         })
     {
-        out.push(finding(
-            "session-token-in-url",
-            ScanSeverity::Medium,
-            ScanConfidence::Firm,
-            "Session token in the URL",
-            "A query parameter named like a session token or key carried a value in the URL, \
+        out.push(
+            finding(
+                "session-token-in-url",
+                ScanSeverity::Medium,
+                ScanConfidence::Firm,
+                "Session token in the URL",
+                "A query parameter named like a session token or key carried a value in the URL, \
              where it can leak through browser history, server and proxy logs, and the Referer \
              header sent to other sites.",
-            "Carry session tokens and keys in cookies or headers, never in the URL.",
-            Some(format!("query parameter `{name}`")),
-        ));
+                "Carry session tokens and keys in cookies or headers, never in the URL.",
+                Some(format!("query parameter `{name}`")),
+            )
+            .at(ScanPointKind::Param, &name),
+        );
     }
 
     out
@@ -806,8 +834,11 @@ mod tests {
     fn a_leaked_credential_in_the_body_is_high_and_redacted() {
         let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
             Strict-Transport-Security: max-age=31536000\r\n\r\n";
-        let body = br#"{"key":"AKIAIOSFODNN7EXAMPLE","ok":true}"#;
-        let found = scan(&ob(true, head, body));
+        // Test values are put together at run time so the source holds no
+        // string a secret scanner would match.
+        let key = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let body = format!(r#"{{"key":"{key}","ok":true}}"#);
+        let found = scan(&ob(true, head, body.as_bytes()));
         let hit = found
             .iter()
             .find(|f| f.kind == "secret-in-response")
@@ -816,7 +847,7 @@ mod tests {
         // The evidence names the kind but never echoes the secret value.
         let evidence = hit.evidence.as_deref().unwrap();
         assert!(evidence.contains("AWS"));
-        assert!(!evidence.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!evidence.contains(key.as_str()));
         // An ordinary JSON response is quiet.
         assert!(
             !kinds(&scan(&ob(true, head, br#"{"user":"ada","role":"admin"}"#)))
@@ -829,16 +860,14 @@ mod tests {
         // Built from two pieces so the test source holds no complete key header.
         let pem = format!("{}{}", "-----BEGIN", " OPENSSH PRIVATE KEY-----\nabc");
         assert_eq!(leaked_secret(pem.as_bytes()), Some("a private key"));
+        // The token shapes are joined at run time too.
+        let github = format!("token={}_{}", "ghp", "0123456789abcdefghijklmnopqrstuvwxyz");
+        assert_eq!(leaked_secret(github.as_bytes()), Some("a GitHub token"));
+        let slack = format!("slack {}-{}", "xoxb", "123-456-abc");
+        assert_eq!(leaked_secret(slack.as_bytes()), Some("a Slack token"));
+        let stripe = format!("stripe {}_{}", "sk_live", "abcd1234");
         assert_eq!(
-            leaked_secret(b"token=ghp_0123456789abcdefghijklmnopqrstuvwxyz"),
-            Some("a GitHub token")
-        );
-        assert_eq!(
-            leaked_secret(b"slack xoxb-123-456-abc"),
-            Some("a Slack token")
-        );
-        assert_eq!(
-            leaked_secret(b"stripe sk_live_abcd1234"),
+            leaked_secret(stripe.as_bytes()),
             Some("a Stripe secret key")
         );
         // AKIA without a long enough uppercase tail is not a match.

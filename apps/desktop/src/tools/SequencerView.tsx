@@ -10,6 +10,7 @@ import type { SequencerReport } from "../bindings/SequencerReport";
 import type { TokenSource } from "../bindings/TokenSource";
 import { EmptyState } from "../ui/primitives";
 import "./workbench.css";
+import { MessageEditor } from "../ui/MessageEditor";
 
 /** The largest run the engine accepts, mirrored so the form can say so. */
 export const MAX_SEQUENCER_REQUESTS = 2000;
@@ -148,16 +149,12 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
             </label>
           </div>
 
-          <label className="form-field">
-            <span className="form-label">Base request</span>
-            <textarea
-              className="text-input mono"
-              rows={8}
-              spellCheck={false}
-              value={request}
-              onChange={(e) => setRequest(e.target.value)}
-            />
-          </label>
+          <div className="form-field">
+            <span className="form-label" aria-hidden="true">
+              Base request
+            </span>
+            <MessageEditor label="Base request" value={request} onChange={setRequest} minLines={10} />
+          </div>
 
           <div className="form-row">
             <label className="form-field">

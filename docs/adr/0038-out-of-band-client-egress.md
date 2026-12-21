@@ -228,6 +228,44 @@ cleared the client and the scanner's payloads for release. Its follow-ups:
   project's first payload.
 - The relay case (C-3) is recorded in KNOWN_GAPS.
 
+## Fourth amendment, 21 December 2026: port-aware poll address (0.12.0, F-05)
+
+The owner's 0.11.0 test on Kali had a lab on `127.0.0.1:8000` in scope and `aegis-oob`'s poll
+API on another port of `127.0.0.1`. The first amendment's rule 3 refused it: a host named by
+**any** include rule, whatever port that rule is limited to, could not be polled, so only
+`[::1]` worked. The window also took only `http://…` while `aegis-oob` takes `host:port`, and said
+so only after a failed save.
+
+Rule 3 now reads: **no include rule may cover the poll's host on the poll's port.** A rule with
+no port covers every port; a rule's scheme and path limits still do not matter. The same holds
+on every address the poll name resolves to (`Scope::names_host_on_port`,
+`Scope::included_addresses_on_port`, checked by `ServiceCall::refuse` on the dialled addresses,
+IPv4-mapped and carried IPv4 included). A rule for another port of the same host no longer
+blocks the poll.
+
+Why this keeps the guarantee the reviews asked for: since the second amendment the secret
+never crosses the connection. What can reach another port of an in-scope host is one
+`/challenge` request with a fresh client nonce; nothing more is sent unless the answer proves
+the secret, and every page is signed. That is the case the second amendment already accepted
+for "a program on the poll port that is not the callback server". The first amendment's other
+parts stay: loopback only (literal checked when saved, names on the dialled addresses),
+excludes do not make a host safe, rule 4 (the payload domain) stays port-blind.
+
+The poll address is taken as `host:port`, `[::1]:port` (a bare address means plain HTTP, which
+the poll API speaks), or an `http://` or `https://` URL, and kept as one canonical URL. The
+window checks it as it is typed, by the same rules as the engine (`checkPollAddress`), and
+`aegis-oob --poll-addr` takes the same forms and prints the address to paste on start.
+
+Tests: `aegis-scope` `poll_checks_are_port_aware_and_agree_across_address_forms` and the
+property `prop_poll_check_covers_everything_the_scope_admits` (anything the scope admits on a
+host and port is named by the poll check); `aegis-core` live
+`a_poll_host_covered_on_its_port_is_refused_whatever_scheme_or_path` (review R1, amended) and
+`a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together`; the unchanged review
+regressions R2, R3 and RR-2 to RR-6 pass.
+
+**The client is not for release until an independent re-check of this amendment is recorded
+in `docs/evidence/reviews/`.**
+
 ## History
 
 On 14 December 2026 the overnight build left this ADR Proposed, because a change to the

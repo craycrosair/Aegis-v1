@@ -143,6 +143,37 @@ describe("App", () => {
     }
   });
 
+  it("puts the tools in a rail that moves by arrow keys and folds to icons, remembered", async () => {
+    try {
+      render(<App />);
+      await enterWorkspace();
+      const rail = screen.getByRole("navigation", { name: "Tools" });
+      expect(rail.getAttribute("aria-orientation")).toBe("vertical");
+      const dashboard = rail.querySelector<HTMLButtonElement>('[data-tool="dashboard"]') as HTMLButtonElement;
+      dashboard.focus();
+      fireEvent.keyDown(dashboard, { key: "End" });
+      expect(document.activeElement?.getAttribute("data-tool")).toBe("settings");
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" });
+      expect(document.activeElement?.getAttribute("data-tool")).toBe("dashboard");
+
+      const shell = document.querySelector(".app-shell") as HTMLElement;
+      expect(shell.getAttribute("data-rail")).toBe("labels");
+      fireEvent.click(screen.getByRole("button", { name: "Icons only" }));
+      expect(shell.getAttribute("data-rail")).toBe("icons");
+      expect(JSON.parse(window.localStorage.getItem("aegis.ui.v1") ?? "{}").railCollapsed).toBe(true);
+      // The names stay for screen readers and the tooltip.
+      expect(dashboard.textContent).toContain("Dashboard");
+      fireEvent.click(screen.getByRole("button", { name: "Show tool names" }));
+      expect(shell.getAttribute("data-rail")).toBe("labels");
+      // Tools are workspaces; the reading screens are pages.
+      expect(document.querySelector("main")?.getAttribute("data-layout")).toBe("page");
+      fireEvent.click(rail.querySelector('[data-tool="decoder"]') as HTMLElement);
+      expect(document.querySelector("main")?.getAttribute("data-layout")).toBe("workspace");
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
   it("starts on the start screen with no tool tabs", async () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Start your first engagement" })).toBeTruthy();

@@ -134,6 +134,31 @@ impl Scope {
             .any(|r| r.host_matches(host))
     }
 
+    /// Whether any include rule names `host` on `port`: a rule for that host
+    /// with no port, or with that port, whatever scheme or path it is limited
+    /// to. For a callback server's poll address (ADR-0038, amended 21 December
+    /// 2026): the poll never sends the secret, so another port of a target
+    /// host is not a target, but a port the scope covers is. Excludes do not
+    /// make a host safe here.
+    #[must_use]
+    pub fn names_host_on_port(&self, host: &Host, port: u16) -> bool {
+        self.rules_with(RuleAction::Include)
+            .any(|r| r.port_matches(port) && r.host_matches(host))
+    }
+
+    /// The addresses and ranges of the include rules that cover `port` (no
+    /// port, or that port), detached like [`Scope::included_addresses`], for
+    /// checking what a poll name actually resolved to.
+    #[must_use]
+    pub fn included_addresses_on_port(&self, port: u16) -> IncludedAddresses {
+        IncludedAddresses(
+            self.rules_with(RuleAction::Include)
+                .filter(|r| r.port_matches(port))
+                .filter_map(Rule::address_range)
+                .collect(),
+        )
+    }
+
     /// Whether any include rule names `domain` or a name below it, whatever
     /// scheme, port or path it is limited to.
     #[must_use]

@@ -22,17 +22,17 @@ use aegis_model::{
     OobPayloadView, OobPollReport, OobProtocol, OobSettingsInput, OobSettingsView, OrganizerItem,
     OrganizerState, PayloadRule, PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId,
     ProjectSettings, ProxyStatus, RepeaterResponse, RepeaterResult, RepeaterTabView,
-    RepeaterVersion, RuleAction, ScanConfidence, ScanError, ScanIssue, ScanSeverity, Scheme,
-    ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
-    SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry,
-    TagCount, TokenAnalysis, TokenSource, WsMessageKind, WsMessagePage, WsMessageView,
-    WsReplayMessage, WsReplayView,
+    RepeaterVersion, RuleAction, ScanConfidence, ScanError, ScanIssue, ScanOccurrence, ScanPoint,
+    ScanPointKind, ScanSeverity, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SessionCookie, SessionMacro, SessionMacroStep, SessionRule,
+    SessionValidityCheck, SiteMap, SiteMapEntry, TagCount, TokenAnalysis, TokenSource,
+    WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage, WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 110], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 113], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -54,6 +54,9 @@ fn generate_bindings() -> Result<[(&'static str, String); 110], ts_rs::ExportErr
         ("ScanSeverity.ts", ScanSeverity::export_to_string(&cfg)?),
         ("ScanConfidence.ts", ScanConfidence::export_to_string(&cfg)?),
         ("ScanIssue.ts", ScanIssue::export_to_string(&cfg)?),
+        ("ScanPoint.ts", ScanPoint::export_to_string(&cfg)?),
+        ("ScanPointKind.ts", ScanPointKind::export_to_string(&cfg)?),
+        ("ScanOccurrence.ts", ScanOccurrence::export_to_string(&cfg)?),
         ("CrawlReport.ts", CrawlReport::export_to_string(&cfg)?),
         (
             "ActiveScanReport.ts",

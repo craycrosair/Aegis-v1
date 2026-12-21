@@ -68,6 +68,7 @@
     "allow-scan-active",
     "allow-scan-clear",
     "allow-scan-findings",
+    "allow-scan-occurrences",
     "allow-scan-passive",
     "allow-intruder-cancel",
     "allow-intruder-run",

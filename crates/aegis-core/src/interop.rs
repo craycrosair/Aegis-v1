@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::capture::header;
 use crate::live::blocking;
+use crate::oob::visible;
 use crate::{Aegis, Result, error, from_store};
 
 /// Largest import accepted, in bytes of text.
@@ -1058,21 +1059,39 @@ const BURP_EXTERNAL_ISSUE_TYPE: u32 = 134_217_728;
 #[derive(Debug, Clone)]
 pub(crate) struct IssueEvidence {
     pub(crate) issue: ScanIssue,
+    /// Every kept sighting; Burp's format has no occurrences, so they are
+    /// listed in the issue detail.
+    pub(crate) occurrences: Vec<aegis_model::ScanOccurrence>,
     pub(crate) scheme: Option<Scheme>,
     pub(crate) port: Option<u16>,
     pub(crate) request: Option<Vec<u8>>,
     pub(crate) response: Option<Vec<u8>>,
 }
 
-/// Writes findings in Burp's issues XML schema.
+/// Most sightings an issue lists in Burp's issue detail.
+const BURP_OCCURRENCES: usize = 100;
+
+fn point_word(k: aegis_model::ScanPointKind) -> &'static str {
+    use aegis_model::ScanPointKind;
+    match k {
+        ScanPointKind::Param => "parameter",
+        ScanPointKind::Header => "header",
+        ScanPointKind::Cookie => "cookie",
+        ScanPointKind::Json => "JSON value",
+        ScanPointKind::PathSegment => "path segment",
+    }
+}
+
+/// Writes findings in Burp's issues XML schema, one issue for each logical
+/// issue, its sightings listed in the issue detail.
 pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> String {
     use aegis_model::{ScanConfidence, ScanSeverity};
     let mut out = String::from("<?xml version=\"1.0\"?>\n");
     let _ = writeln!(out, "<issues exportTime=\"{}\">", xml_escape(export_time));
     for it in items {
         let f = &it.issue;
-        let scheme = it.scheme.unwrap_or(Scheme::Https);
-        let port = it.port.unwrap_or(match scheme {
+        let scheme = it.scheme.or(f.scheme).unwrap_or(Scheme::Https);
+        let port = it.port.or(f.port).unwrap_or(match scheme {
             Scheme::Http => 80,
             Scheme::Https => 443,
         });
@@ -1091,27 +1110,65 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         out.push_str("  <issue>\n");
         let _ = writeln!(out, "    <serialNumber>{}</serialNumber>", f.id);
         let _ = writeln!(out, "    <type>{BURP_EXTERNAL_ISSUE_TYPE}</type>");
-        let _ = writeln!(out, "    <name>{}</name>", xml_escape(&f.title));
+        let _ = writeln!(out, "    <name>{}</name>", xml_escape(&visible(&f.title)));
         let _ = writeln!(out, "    <host ip=\"\">{}</host>", xml_escape(&origin));
-        let _ = writeln!(out, "    <path>{}</path>", cdata(&f.path));
-        let _ = writeln!(out, "    <location>{}</location>", cdata(&f.path));
+        // Burp keys an issue on a path. An origin-wide issue (empty path) is
+        // placed at its strongest sighting's path, or the root.
+        let path = if f.path.is_empty() {
+            it.occurrences.first().map_or_else(
+                || "/".to_owned(),
+                |o| aegis_store::normalise_path(&o.target),
+            )
+        } else {
+            f.path.clone()
+        };
+        let location = match &f.point {
+            Some(p) => format!("{path} [{} {}]", point_word(p.kind), p.name),
+            None => path.clone(),
+        };
+        let _ = writeln!(out, "    <path>{}</path>", cdata(&visible(&path)));
+        let _ = writeln!(
+            out,
+            "    <location>{}</location>",
+            cdata(&visible(&location))
+        );
         let _ = writeln!(out, "    <severity>{severity}</severity>");
         let _ = writeln!(out, "    <confidence>{confidence}</confidence>");
         let _ = writeln!(
             out,
             "    <issueBackground>{}</issueBackground>",
-            cdata(&f.detail)
+            cdata(&visible(&f.detail))
         );
         let _ = writeln!(
             out,
             "    <remediationBackground>{}</remediationBackground>",
-            cdata(&f.remediation)
+            cdata(&visible(&f.remediation))
         );
-        let detail = match &f.evidence {
+        let mut detail = match &f.evidence {
             Some(ev) => format!("Aegis check: {}. Evidence: {ev}", f.kind),
             None => format!("Aegis check: {}.", f.kind),
         };
-        let _ = writeln!(out, "    <issueDetail>{}</issueDetail>", cdata(&detail));
+        let total = u64::from(f.occurrences) + u64::from(f.occurrences_dropped);
+        let _ = write!(
+            detail,
+            "\nSeen {total} time{}:",
+            if total == 1 { "" } else { "s" }
+        );
+        for o in it.occurrences.iter().take(BURP_OCCURRENCES) {
+            let _ = write!(detail, "\n- {}", o.target);
+            if let Some(ex) = o.exchange_id {
+                let _ = write!(detail, " (exchange {ex})");
+            }
+        }
+        let listed = it.occurrences.len().min(BURP_OCCURRENCES) as u64;
+        if total > listed {
+            let _ = write!(detail, "\n- and {} more", total - listed);
+        }
+        let _ = writeln!(
+            out,
+            "    <issueDetail>{}</issueDetail>",
+            cdata(&visible(&detail))
+        );
         if let Some(req) = &it.request {
             out.push_str("    <requestresponse>\n");
             let _ = writeln!(
@@ -1405,9 +1462,12 @@ impl Aegis {
 
 /// Every finding, with the request and response that show it, in Burp's
 /// issues XML schema.
-pub(crate) fn burp_issues_xml(db: &ProjectDb, findings: Vec<ScanIssue>) -> Result<String> {
+pub(crate) fn burp_issues_xml(
+    db: &ProjectDb,
+    findings: Vec<crate::report::ReportIssue>,
+) -> Result<String> {
     let mut items = Vec::with_capacity(findings.len());
-    for issue in findings {
+    for crate::report::ReportIssue { issue, occurrences } in findings {
         let detail = match issue.exchange_id {
             Some(ex) => match db.exchange_detail(ex) {
                 Ok(d) => Some(d),
@@ -1435,6 +1495,7 @@ pub(crate) fn burp_issues_xml(db: &ProjectDb, findings: Vec<ScanIssue>) -> Resul
         };
         items.push(IssueEvidence {
             issue,
+            occurrences,
             scheme,
             port,
             request,
@@ -1688,15 +1749,37 @@ mod tests {
             title: "Input reflected <unencoded>".into(),
             detail: "d".into(),
             remediation: "r".into(),
+            scheme: Some(Scheme::Http),
             host: "lab.test".into(),
-            path: "/s?q=1".into(),
+            port: Some(8080),
+            path: "/s".into(),
+            point: Some(aegis_model::ScanPoint {
+                kind: aegis_model::ScanPointKind::Param,
+                name: "q".into(),
+            }),
             exchange_id: Some(1),
-            evidence: Some("aegz1\"'<>".into()),
+            evidence: Some("aegz1\"'<>\u{202e}".into()),
+            occurrences: 2,
+            occurrences_dropped: 0,
             created_at: 0,
+            last_seen_at: 0,
+        };
+        let seen = |target: &str| aegis_model::ScanOccurrence {
+            id: 1,
+            issue_id: 7,
+            exchange_id: Some(1),
+            target: target.into(),
+            severity: ScanSeverity::High,
+            confidence: ScanConfidence::Firm,
+            detail: "d".into(),
+            evidence: None,
+            first_seen_at: 0,
+            last_seen_at: 0,
         };
         let xml = write_burp_issues(
             &[IssueEvidence {
                 issue,
+                occurrences: vec![seen("/s?q=1"), seen("/s?q=2")],
                 scheme: Some(Scheme::Http),
                 port: Some(8080),
                 request: Some(b"GET /s?q=1 HTTP/1.1\r\n\r\n".to_vec()),
@@ -1712,6 +1795,12 @@ mod tests {
         assert!(xml.contains("<confidence>Firm</confidence>"));
         assert!(xml.contains("<name>Input reflected &lt;unencoded&gt;</name>"));
         assert!(xml.contains("<request method=\"GET\" base64=\"true\">"));
+        // One issue, its two sightings listed, hidden characters shown.
+        assert_eq!(xml.matches("<issue>").count(), 1);
+        assert!(xml.contains("<location><![CDATA[/s [parameter q]]]></location>"));
+        assert!(xml.contains("Seen 2 times:\n- /s?q=1 (exchange 1)\n- /s?q=2 (exchange 1)"));
+        assert!(!xml.contains('\u{202e}'));
+        assert!(xml.contains("\\u{202E}"));
         // Well-formed: it parses as XML end to end.
         let mut r = Reader::from_str(&xml);
         loop {

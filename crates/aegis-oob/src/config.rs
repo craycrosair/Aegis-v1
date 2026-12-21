@@ -37,6 +37,10 @@ pub enum ConfigError {
     MissingValue(&'static str),
     #[error("unknown argument {0}")]
     Unknown(String),
+    #[error(
+        "--poll-addr {0} is not an address; give host:port, such as 127.0.0.1:8666 or [::1]:8666"
+    )]
+    BadPollAddr(String),
     #[error("the secret must be at least {0} characters; leave it out and aegis-oob makes one")]
     ShortSecret(usize),
 }
@@ -76,9 +80,7 @@ impl Config {
                 "--https-port" => https_port = parse_port(value("--https-port")?, "--https-port")?,
                 "--poll-addr" => {
                     let v = value("--poll-addr")?;
-                    poll_addr = v
-                        .parse()
-                        .map_err(|_| ConfigError::BadValue(v, "--poll-addr"))?;
+                    poll_addr = parse_poll_addr(&v).ok_or(ConfigError::BadPollAddr(v))?;
                 }
                 "--max-interactions" => {
                     let v = value("--max-interactions")?;
@@ -105,6 +107,39 @@ impl Config {
             max_interactions: max_interactions.max(1),
         })
     }
+}
+
+/// The poll API's address as Aegis accepts it too: `host:port`,
+/// `[::1]:port`, `localhost:port`, or the same after `http://`. The poll API
+/// speaks plain HTTP, so `https://` is not taken here (Aegis takes it, for a
+/// tunnel that adds TLS). Port 0 picks a free port, for tests.
+pub fn parse_poll_addr(raw: &str) -> Option<SocketAddr> {
+    let text = raw.trim();
+    let rest = if text.len() >= 7 && text[..7].eq_ignore_ascii_case("http://") {
+        &text[7..]
+    } else {
+        text
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if let Ok(addr) = rest.parse::<SocketAddr>() {
+        return Some(addr);
+    }
+    let (host, port) = rest.rsplit_once(':')?;
+    if !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    Some(SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        port.parse::<u16>().ok()?,
+    )))
+}
+
+/// The poll address as Aegis's Collaborator screen takes it, for the
+/// operator to copy.
+#[must_use]
+pub fn poll_address_for_aegis(addr: SocketAddr) -> String {
+    // SocketAddr writes IPv6 in brackets, as a URL needs.
+    format!("http://{addr}")
 }
 
 fn parse_port(value: String, name: &'static str) -> Result<u16, ConfigError> {
@@ -220,5 +255,54 @@ mod tests {
     fn an_unknown_argument_is_reported() {
         let e = Config::from_args(args(&["--nope"]), None).unwrap_err();
         assert_eq!(e, ConfigError::Unknown("--nope".into()));
+    }
+
+    /// F-05: the same forms Aegis's Collaborator screen takes.
+    #[test]
+    fn the_poll_address_takes_the_forms_aegis_takes() {
+        for (raw, want) in [
+            ("127.0.0.1:8666", "127.0.0.1:8666"),
+            ("http://127.0.0.1:8899/", "127.0.0.1:8899"),
+            ("[::1]:8666", "[::1]:8666"),
+            ("HTTP://[::1]:8666", "[::1]:8666"),
+            ("localhost:8666", "127.0.0.1:8666"),
+            ("127.0.0.1:0", "127.0.0.1:0"),
+        ] {
+            assert_eq!(
+                parse_poll_addr(raw).map(|a| a.to_string()).as_deref(),
+                Some(want),
+                "{raw}"
+            );
+        }
+        for raw in [
+            "127.0.0.1",
+            "::1:8666",
+            "https://127.0.0.1:8666",
+            "host.test:80",
+            "127.0.0.1:x",
+        ] {
+            assert_eq!(parse_poll_addr(raw), None, "{raw}");
+        }
+        let e = Config::from_args(
+            args(&[
+                "--domain",
+                "d",
+                "--answer-ip",
+                "1.2.3.4",
+                "--poll-addr",
+                "nope",
+            ]),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e, ConfigError::BadPollAddr("nope".into()));
+        assert_eq!(
+            poll_address_for_aegis("[::1]:8666".parse().unwrap()),
+            "http://[::1]:8666"
+        );
+        assert_eq!(
+            poll_address_for_aegis("127.0.0.1:8666".parse().unwrap()),
+            "http://127.0.0.1:8666"
+        );
     }
 }

@@ -50,7 +50,10 @@ TCP HTTP port (default 80).
 TCP HTTPS port (default 443); the certificate is self\-signed.
 .TP
 .BI \-\-poll\-addr " ADDR"
-Address of the polling API (default 127.0.0.1:8666).
+Address of the polling API (default 127.0.0.1:8666), written as
+host:port, [::1]:port or http://host:port. Aegis's Collaborator screen
+takes the same forms; the address to paste there is printed when the
+server starts.
 .TP
 .BI \-\-max\-interactions " N"
 Callbacks kept in memory (default 10000); the oldest go first.

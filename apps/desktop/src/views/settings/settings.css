@@ -124,7 +124,7 @@
   margin: var(--space-1) 0 0;
 }
 
-@media (max-width: 900px) {
+@container work (max-width: 959px) {
   .view-container .settings-layout {
     gap: var(--space-4);
     grid-template-columns: minmax(0, 1fr);
