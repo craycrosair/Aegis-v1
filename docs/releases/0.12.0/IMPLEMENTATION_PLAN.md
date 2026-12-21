@@ -153,7 +153,7 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 | F-02 | File dialogs work on Kali (and fail with a clear message where they cannot) | Proxy and traffic | Open | |
 | F-03 | Chromium proxies loopback targets | Proxy and traffic | Open | |
 | F-04 | Resize leaves no dead region | Design | Open | |
-| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Fixed in the cloud, re-check pending | `crates/aegis-scope/tests/adversarial.rs`, `crates/aegis-core/tests/live.rs`, `CollaboratorView.test.tsx` (`96b9d35`). Collaborator is not for release until the independent re-check passes; Kali check pending |
+| F-05 | Collaborator accepts the ports and schemes the owner used | Scanner and Collaborator | Fixed in the cloud, independent re-check passed (`docs/evidence/reviews/ADR-0038-collaborator-port-check.md`); two Low residuals with the agent | `crates/aegis-scope/tests/adversarial.rs`, `crates/aegis-core/tests/live.rs`, `CollaboratorView.test.tsx` (`96b9d35`). Not for release until the agent fixes the two Low residuals; Kali check pending |
 | F-06 | Scope wording matches behaviour | Trust and Kiro | Fixed in the cloud | Start screen, Proxy listener, Scope and Agents copy name what is passed through, captured, decrypted and actively sent; `Scope.test.tsx` (`bc1543b`) |
 | F-07 | Path visible in History | Design | Fixed in the cloud | `apps/desktop/src/tools/columnLayout.test.tsx` (`c563530`); Kali check pending |
 | F-08 | Multi-line payload editors | Design | Fixed in the cloud | `apps/desktop/src/ui/MessageEditor.test.tsx`, `primaryAction.test.tsx` (`8b508c7`); Kali check pending |
