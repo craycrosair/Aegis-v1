@@ -114,6 +114,39 @@ fn body_lower(body: &[u8]) -> String {
 /// Query-parameter names that carry a password.
 const URL_PASSWORD_NAMES: &[&str] = &["password", "passwd", "passphrase"];
 
+/// Values of a password-named parameter that are words or flags, not a
+/// password (`/forgot?password=reset`).
+const NOT_A_PASSWORD: &[&str] = &[
+    "reset",
+    "forgot",
+    "forgotten",
+    "change",
+    "new",
+    "update",
+    "recover",
+    "recovery",
+    "true",
+    "false",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "1",
+    "0",
+    "null",
+    "none",
+    "undefined",
+    "show",
+    "hide",
+];
+
+/// True when a password-named query value could be a password: not empty,
+/// not a word or flag from [`NOT_A_PASSWORD`].
+fn could_be_password(value: &str) -> bool {
+    let v = value.trim();
+    !v.is_empty() && !NOT_A_PASSWORD.iter().any(|w| v.eq_ignore_ascii_case(w))
+}
+
 /// Cookie names, or parts of names, that mark a session or login cookie, so a
 /// request carrying one looks authenticated. Analytics and preference cookies
 /// do not match.
@@ -134,7 +167,11 @@ fn looks_authenticated(request_head: &[u8]) -> bool {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
+            // Anti-forgery cookies (csrftoken, XSRF-TOKEN, _csrf) are set
+            // for anonymous visitors too: they say nothing of a login.
+            let anti_forgery = name.contains("csrf") || name.contains("xsrf");
             !name.is_empty()
+                && !anti_forgery
                 && (SESSION_COOKIE_NAMES.contains(&name.as_str())
                     || SESSION_COOKIE_PARTS.iter().any(|part| name.contains(part)))
         })
@@ -147,8 +184,13 @@ fn private_ipv4(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        // Not inside a longer dotted number, and not after a letter, as in
+        // a version string (v10.2.3.4).
         if !bytes[i].is_ascii_digit()
-            || (i > 0 && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.'))
+            || (i > 0
+                && (bytes[i - 1].is_ascii_digit()
+                    || bytes[i - 1] == b'.'
+                    || bytes[i - 1].is_ascii_alphabetic()))
         {
             i += 1;
             continue;
@@ -161,6 +203,13 @@ fn private_ipv4(text: &str) -> Option<String> {
         // A letter, digit or hyphen right after means it is part of a name.
         let next = bytes.get(i + candidate.len()).copied();
         let joined = next.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+        // A range written as address/prefix (10.0.0.0/8) describes networks,
+        // as code that lists private ranges does; it names no host.
+        let range = next == Some(b'/')
+            && bytes
+                .get(i + candidate.len() + 1)
+                .is_some_and(u8::is_ascii_digit);
+        let joined = joined || range;
         let octets: Vec<&str> = candidate.split('.').collect();
         if !joined
             && octets.len() == 4
@@ -753,13 +802,13 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         && let Some(name) = query.split('&').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
             let key = key.trim().to_ascii_lowercase();
-            (URL_PASSWORD_NAMES.contains(&key.as_str()) && !value.trim().is_empty()).then_some(key)
+            (URL_PASSWORD_NAMES.contains(&key.as_str()) && could_be_password(value)).then_some(key)
         })
     {
         out.push(
             finding(
                 "password-in-url",
-                ScanSeverity::High,
+                ScanSeverity::Medium,
                 ScanConfidence::Firm,
                 "Password in the URL",
                 "A query parameter named like a password carried a value in the URL, where it is \
@@ -1186,21 +1235,27 @@ mod tests {
     }
 
     #[test]
-    fn a_password_in_the_url_is_high_and_names_the_parameter() {
+    fn a_password_in_the_url_is_medium_and_names_the_parameter() {
         let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
         let req = b"GET /login?user=amy&Password=hunter2 HTTP/1.1\r\nHost: lab.test\r\n\r\n";
         let found = scan(&with_request(true, "lab.test", req, head, b"{}"));
         let hit = found.iter().find(|f| f.kind == "password-in-url").unwrap();
-        assert_eq!(hit.severity, ScanSeverity::High);
+        // Review P-3: Medium, as other scanners rate it.
+        assert_eq!(hit.severity, ScanSeverity::Medium);
         assert_eq!(hit.point.as_ref().unwrap().name, "password");
         // The value is never copied into the evidence.
         assert!(!hit.evidence.as_ref().unwrap().contains("hunter2"));
         // An empty value, or a name that only looks similar, is not flagged.
+        // Review P-3: words and flags are not passwords.
         for target in [
             "/login?password=",
             "/x?pwd=/home",
             "/x?pass=1",
             "/x?passwordless=1",
+            "/forgot?password=reset",
+            "/x?password=true",
+            "/x?password=1",
+            "/x?Password=RESET",
         ] {
             let req = format!("GET {target} HTTP/1.1\r\nHost: lab.test\r\n\r\n");
             assert!(
@@ -1250,6 +1305,9 @@ mod tests {
             b"<p>Version 10.0.0.12.4 and 1.10.0.1</p>",
             b"<p>host-10.0.0.5-a and 192.168.1.300</p>",
             b"<p>8.8.8.8 and 172.32.0.1 and 11.0.0.1</p>",
+            // Review P-4: a version after a letter, and ranges listed in code.
+            b"<p>Release v10.2.3.4</p>",
+            b"<script>var ranges=[\"10.0.0.0/8\",\"192.168.0.0/16\"];</script>",
         ] {
             let found = scan(&with_request(true, "shop.example", req, html, body));
             assert!(
@@ -1306,6 +1364,28 @@ mod tests {
                 )))
                 .contains(&"cacheable-authenticated-response"),
                 "{cc}"
+            );
+        }
+        // Review P-2: anti-forgery cookies are set for anonymous visitors.
+        for cookie in [
+            "csrftoken=abc",
+            "XSRF-TOKEN=abc",
+            "_csrf=abc",
+            "csrf_token=abc",
+        ] {
+            let req = format!(
+                "GET /me HTTP/1.1\r\nHost: shop.example\r\nCookie: _ga=1; {cookie}\r\n\r\n"
+            );
+            assert!(
+                !kinds(&scan(&with_request(
+                    true,
+                    "shop.example",
+                    req.as_bytes(),
+                    json,
+                    b"{}"
+                )))
+                .contains(&"cacheable-authenticated-response"),
+                "{cookie}"
             );
         }
         // Analytics cookies alone, an image, or an error do not count.

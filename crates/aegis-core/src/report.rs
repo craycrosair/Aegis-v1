@@ -423,7 +423,7 @@ pub(crate) fn render_html(data: &ReportData) -> String {
                 let _ = writeln!(
                     out,
                     "<tr><td class=\"where\">{}</td><td>{}</td><td>{} · {}</td><td>{}</td></tr>",
-                    escape_html(&shown(&o.target)),
+                    escape_html(&shown(&crate::scan::mask_target(&o.target))),
                     o.exchange_id
                         .map_or_else(|| "deleted".to_owned(), |e| format!("#{e}")),
                     severity_word(o.severity),
@@ -561,7 +561,11 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 severity_word(o.severity),
                 confidence_word(o.confidence)
             );
-            let _ = writeln!(out, "          <request>{}</request>", x(&o.target));
+            let _ = writeln!(
+                out,
+                "          <request>{}</request>",
+                x(&crate::scan::mask_target(&o.target))
+            );
             if let Some(ev) = &o.evidence {
                 let _ = writeln!(out, "          <evidence>{}</evidence>", x(ev));
             }

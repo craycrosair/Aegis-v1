@@ -1195,7 +1195,7 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
             if total == 1 { "" } else { "s" }
         );
         for o in it.occurrences.iter().take(BURP_OCCURRENCES) {
-            let _ = write!(detail, "\n- {}", o.target);
+            let _ = write!(detail, "\n- {}", crate::scan::mask_target(&o.target));
             if let Some(ex) = o.exchange_id {
                 let _ = write!(detail, " (exchange {ex})");
             }
@@ -1217,6 +1217,7 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
             );
         }
         if let Some(req) = &it.request {
+            let req = &crate::scan::mask_request_line(req);
             out.push_str("    <requestresponse>\n");
             let _ = writeln!(
                 out,
