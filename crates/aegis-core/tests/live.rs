@@ -1667,7 +1667,9 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
 /// A lab origin that reflects only the parameter `which` names, unencoded:
 /// switching it between scans stands for the owner fixing one input and
 /// another one breaking. With `which` set to "drop" it reflects nothing and
-/// closes the connection, unanswered, on a request carrying an encoded `<`.
+/// closes the connection, unanswered, on a request carrying an encoded `<`;
+/// set to a status code such as "403", it answers every request with that
+/// status and a "Request blocked" page, as a WAF, rate limit or outage would.
 async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1690,6 +1692,16 @@ async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
                     .unwrap_or("");
                 let mode = *which.lock().unwrap();
                 if mode == "drop" && target.contains("%3C") {
+                    return;
+                }
+                if let Ok(code) = mode.parse::<u16>() {
+                    let body = "<html><body>Request blocked</body></html>";
+                    let resp = format!(
+                        "HTTP/1.1 {code} Blocked\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
                     return;
                 }
                 let name = format!("{mode}=");
@@ -1832,6 +1844,51 @@ async fn rescans_keep_each_issue_and_never_merge_a_changed_input_into_it() {
             .dismissed_at
             .is_none()
     );
+}
+
+/// Review S-1: a WAF block, a rate limit or an outage answering every probe
+/// is not a clean re-test. The issue stays unmarked and the scan log says why.
+#[tokio::test]
+async fn a_block_rate_limit_or_outage_is_not_a_clean_retest() {
+    for status in ["403", "429", "503"] {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = engine(dir.path());
+        let which = Arc::new(Mutex::new("q"));
+        let port = switchable_reflect_origin(which.clone()).await;
+        let project = aegis.create_project("lab").unwrap();
+        let id = project.id.clone();
+        aegis.add_rule(&id, &lab("lab.test")).unwrap();
+        let proxy_status = aegis.proxy_start(&id, 0).await.unwrap();
+        let proxy: SocketAddr = proxy_status.address.unwrap().parse().unwrap();
+        through(proxy, get(port, "/find?q=one")).await;
+        completed(&aegis, &id, 1).await;
+        let first = aegis.scan_active(&id, None, None, None).await.unwrap();
+        let issue = first
+            .findings
+            .iter()
+            .find(|f| f.kind == "reflected-input")
+            .unwrap()
+            .id;
+
+        *which.lock().unwrap() = status;
+        let again = aegis.scan_active(&id, None, None, None).await.unwrap();
+        assert_eq!(again.failed, 0, "{status}: {again:?}");
+        assert!(again.answered >= 6, "{status}: {again:?}");
+        let now = again.findings.iter().find(|f| f.id == issue).unwrap();
+        assert!(
+            now.retest_clean_at.is_none(),
+            "{status}: a blocked answer is not a clean re-test"
+        );
+        assert!(
+            again.errors.iter().any(|e| e.reason
+                == format!(
+                    "not counted as a re-test: answered {status} where the recorded request got 200"
+                )),
+            "{status}: {:?}",
+            again.errors
+        );
+        aegis.proxy_stop(&id).await.unwrap();
+    }
 }
 
 /// The Burp issues export leaves dismissed issues out unless asked, and keeps

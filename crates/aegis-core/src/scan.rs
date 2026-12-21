@@ -47,9 +47,36 @@ struct Base {
     port: u16,
     path: String,
     request: Vec<u8>,
+    /// The recorded response's status, so a probe's answer can be compared
+    /// with it before it counts as a re-test.
+    status: Option<u16>,
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
+}
+
+/// Statuses that say a probe was stopped before the code it tests, unless the
+/// recorded request got the same one.
+const BLOCK_STATUSES: &[u16] = &[401, 403, 407, 429];
+
+/// Why a probe's answer does not count as a re-test of its place, or `None`
+/// when it does: it must be in the same status class as the recorded answer,
+/// and not a block, rate limit or server error the recorded answer did not
+/// have. With no recorded status nothing counts.
+fn retest_refusal(recorded: Option<u16>, got: u16) -> Option<String> {
+    let Some(recorded) = recorded else {
+        return Some(
+            "not counted as a re-test: the recorded request has no response to compare with"
+                .to_owned(),
+        );
+    };
+    let blocked = (BLOCK_STATUSES.contains(&got) || got >= 500) && got != recorded;
+    if blocked || got / 100 != recorded / 100 {
+        return Some(format!(
+            "not counted as a re-test: answered {got} where the recorded request got {recorded}"
+        ));
+    }
+    None
 }
 
 /// The first word of a request: its method.
@@ -362,6 +389,7 @@ impl Aegis {
                         host: entry.host,
                         port: entry.port,
                         path: entry.path,
+                        status: entry.status,
                         request,
                         baseline,
                     });
@@ -595,7 +623,13 @@ impl Aegis {
                 };
                 tally.answered += 1;
                 if let Some(r) = retests.get_mut(&retest_key(base.exchange_id, &probe)) {
-                    r.answered += 1;
+                    // Only an answer like the recorded one shows the check
+                    // reached the code it tests; a block, a rate limit or an
+                    // outage does not.
+                    match retest_refusal(base.status, response.status) {
+                        None => r.answered += 1,
+                        Some(why) => tally.note(why),
+                    }
                 }
                 let (head, raw_body) = split_message(&response.text);
                 let coding = header(head, "content-encoding");
@@ -747,6 +781,12 @@ struct Tally {
 }
 
 impl Tally {
+    /// Lists a reason in the scan log without counting a failure: a probe
+    /// that was answered, but not in a way that re-tests its place.
+    fn note(&mut self, reason: String) {
+        self.error(reason);
+    }
+
     /// Counts one failure under its reason; past the cap, new reasons are
     /// still counted in `failed` or `refused` but not listed.
     fn error(&mut self, reason: String) {
@@ -796,5 +836,24 @@ mod tally_tests {
             t.error(format!("reason {i}"));
         }
         assert_eq!(t.errors.len(), MAX_SCAN_ERRORS);
+    }
+
+    #[test]
+    fn only_an_answer_like_the_recorded_one_is_a_retest() {
+        // Like the recorded answer: counts.
+        assert_eq!(retest_refusal(Some(200), 200), None);
+        assert_eq!(retest_refusal(Some(200), 204), None);
+        assert_eq!(retest_refusal(Some(302), 301), None);
+        assert_eq!(retest_refusal(Some(404), 404), None);
+        // A block the recorded request got too is the page's normal answer.
+        assert_eq!(retest_refusal(Some(403), 403), None);
+        // A block, rate limit, outage or other class the original did not have: not.
+        for got in [401, 403, 407, 429, 500, 502, 503, 404, 302] {
+            assert!(retest_refusal(Some(200), got).is_some(), "{got}");
+        }
+        assert!(retest_refusal(Some(500), 503).is_some());
+        assert!(retest_refusal(Some(404), 429).is_some());
+        // Nothing recorded to compare with: never a re-test.
+        assert!(retest_refusal(None, 200).is_some());
     }
 }
