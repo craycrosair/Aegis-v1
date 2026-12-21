@@ -12,6 +12,11 @@ import type { OobInteractionView } from "./bindings/OobInteractionView";
 import type { OobPayloadView } from "./bindings/OobPayloadView";
 import type { OobPollReport } from "./bindings/OobPollReport";
 import type { OobSettingsInput } from "./bindings/OobSettingsInput";
+import type { UpstreamCredentialChange } from "./bindings/UpstreamCredentialChange";
+import type { UpstreamProxy } from "./bindings/UpstreamProxy";
+import type { UpstreamProxyInput } from "./bindings/UpstreamProxyInput";
+import type { UpstreamRuleInput } from "./bindings/UpstreamRuleInput";
+import type { UpstreamSettings } from "./bindings/UpstreamSettings";
 import type { OobSettingsView } from "./bindings/OobSettingsView";
 import type { ScanInsertionPoints } from "./bindings/ScanInsertionPoints";
 import type { ScanTier } from "./bindings/ScanTier";
@@ -50,6 +55,7 @@ import type { ImportPreview } from "./bindings/ImportPreview";
 import type { ProxyStatus } from "./bindings/ProxyStatus";
 import type { RepeaterResult } from "./bindings/RepeaterResult";
 import type { RepeaterTabView } from "./bindings/RepeaterTabView";
+import type { AiFilledSecret } from "./bindings/AiFilledSecret";
 import type { BridgeStatus } from "./bindings/BridgeStatus";
 import type { Project } from "./bindings/Project";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
@@ -454,6 +460,36 @@ export function oobSettingsSet(id: ProjectId, settings: OobSettingsInput): Promi
   return invoke<OobSettingsView>("oob_settings_set", { id, settings });
 }
 
+/** A project's upstream proxies and rules (ADR-0044). No password is returned. */
+export function upstreamSettings(id: ProjectId): Promise<UpstreamSettings> {
+  return invoke<UpstreamSettings>("upstream_settings", { id });
+}
+
+/** Adds (`proxyId` null) or changes an upstream proxy; a password goes to the OS keyring only. */
+export function upstreamProxySave(
+  id: ProjectId,
+  proxyId: number | null,
+  proxy: UpstreamProxyInput,
+  credentials: UpstreamCredentialChange,
+): Promise<UpstreamProxy> {
+  return invoke<UpstreamProxy>("upstream_proxy_save", {
+    id,
+    proxy_id: proxyId,
+    proxy,
+    credentials,
+  });
+}
+
+/** Deletes an upstream proxy and its keyring entry; refused while a rule uses it. */
+export function upstreamProxyDelete(id: ProjectId, proxyId: number): Promise<void> {
+  return invoke<void>("upstream_proxy_delete", { id, proxy_id: proxyId });
+}
+
+/** Replaces the upstream rules, in the order they are tried. */
+export function upstreamRulesSet(id: ProjectId, rules: UpstreamRuleInput[]): Promise<UpstreamRuleInput[]> {
+  return invoke<UpstreamRuleInput[]>("upstream_rules_set", { id, rules });
+}
+
 /** Hands out a new payload host. */
 export function oobPayloadNew(id: ProjectId, note: string | null): Promise<OobPayloadView> {
   return invoke<OobPayloadView>("oob_payload_new", { id, note });
@@ -714,6 +750,11 @@ export function aiChatSend(id: ProjectId, text: string, context: ChatContext | n
 
 export function aiChatClear(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_clear", { id });
+}
+
+/** The hidden values a Repeater send of `tab` would fill in, never the values. */
+export function aiReferencesDescribe(id: ProjectId, tab: RepeaterTabView): Promise<AiFilledSecret[]> {
+  return invoke<AiFilledSecret[]>("ai_references_describe", { id, tab });
 }
 
 /** Resolves when the chat changes after `revision`, or after about 25 seconds. */

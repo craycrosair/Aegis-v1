@@ -23,6 +23,7 @@ mod report;
 mod scan;
 mod sequencer;
 mod session;
+mod upstream;
 mod ws;
 
 use std::{
@@ -34,6 +35,7 @@ use std::{
 use aegis_browser::Browsers;
 use aegis_ca::{
     CaStore, CallbackKeyring, CertificateAuthority, Keyring, ProviderKeyring, SecretServiceKeyring,
+    UpstreamKeyring,
 };
 use aegis_net::Egress;
 
@@ -133,6 +135,8 @@ struct Inner {
     ws_replays: ws::WsReplays,
     /// The poll secrets of out-of-band callback servers (ADR-0038 rule 7).
     oob_keyring: oob::Secrets,
+    /// Upstream proxy passwords and each project's routes (ADR-0044).
+    upstream: upstream::UpstreamState,
 }
 
 impl Inner {
@@ -212,6 +216,7 @@ impl Aegis {
             Arc::new(SecretServiceKeyring),
             Arc::new(ProviderKeyring),
             Arc::new(CallbackKeyring),
+            Arc::new(UpstreamKeyring),
             egress,
         )
     }
@@ -226,15 +231,22 @@ impl Aegis {
         Self::open_with_keyrings(data_dir, keyring.clone(), keyring, egress)
     }
 
-    /// The engine with one keyring for the CA key and one for model API keys
-    /// and callback server secrets.
+    /// The engine with one keyring for the CA key and one for model API keys,
+    /// callback server secrets and upstream proxy passwords.
     pub fn open_with_keyrings(
         data_dir: &Path,
         keyring: Arc<dyn Keyring>,
         ai_keyring: Arc<dyn Keyring>,
         egress: std::result::Result<Arc<Egress>, String>,
     ) -> Self {
-        Self::open_all(data_dir, keyring, ai_keyring.clone(), ai_keyring, egress)
+        Self::open_all(
+            data_dir,
+            keyring,
+            ai_keyring.clone(),
+            ai_keyring.clone(),
+            ai_keyring,
+            egress,
+        )
     }
 
     fn open_all(
@@ -242,6 +254,7 @@ impl Aegis {
         keyring: Arc<dyn Keyring>,
         ai_keyring: Arc<dyn Keyring>,
         oob_keyring: Arc<dyn Keyring>,
+        upstream_keyring: Arc<dyn Keyring>,
         egress: std::result::Result<Arc<Egress>, String>,
     ) -> Self {
         let inner = Store::open(data_dir)
@@ -270,6 +283,7 @@ impl Aegis {
                     rule_sessions: Mutex::default(),
                     ws_replays: ws::WsReplays::default(),
                     oob_keyring: oob::Secrets(oob_keyring),
+                    upstream: upstream::UpstreamState::new(upstream_keyring),
                 })
             })
             .map_err(from_store);
@@ -400,6 +414,15 @@ impl Aegis {
     /// Permanent. Needs an archived project and its exact name.
     pub fn delete_project(&self, id: &ProjectId, confirm_name: &str) -> Result<()> {
         let inner = self.inner()?;
+        // Which upstream passwords to take out of the keyring afterwards. Only
+        // an archived project can be deleted, so it is read from storage
+        // directly.
+        let upstreams: Vec<i64> = inner
+            .store
+            .open_project(id)
+            .and_then(|db| db.upstream_settings())
+            .map(|s| s.proxies.iter().map(|p| p.id).collect())
+            .unwrap_or_default();
         let result = inner.changing(id, || {
             inner.drop_proxy_of(id);
             inner.forget(id);
@@ -411,6 +434,7 @@ impl Aegis {
         if result.is_ok() {
             // The callback server secret goes with the project (review F-7).
             oob::forget_secret(inner.oob_keyring.0.clone(), id);
+            upstream::forget_secrets(inner, id, &upstreams);
         }
         self.audited("project_delete", Some(id), result)
     }

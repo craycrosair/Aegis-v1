@@ -9,7 +9,11 @@
 //!   host never goes to another, however both are in scope;
 //! - in a header value, the query of the request target, or the body. Never in
 //!   the method, the path, the version, a header name, `Host`, `:authority`,
-//!   `Content-Length` or `Transfer-Encoding`;
+//!   `Content-Length` or `Transfer-Encoding`; nor in a header that tells a
+//!   server or proxy where to forward the request (`Forwarded`, `Via`,
+//!   `X-Forwarded-*`, `X-Original-URL` and the like), nor anywhere in a
+//!   request line whose target is an absolute URL (proxy form), since a server
+//!   that acts as a proxy could pass the value on to another host;
 //! - when the value has no CR, LF or NUL, and none of the delimiters of the
 //!   place it fills (`&` and `#` in a query, `;` and `,` in a cookie).
 //!
@@ -111,6 +115,25 @@ impl Place {
     }
 }
 
+/// Headers that tell a server or a proxy in front of it where a request goes
+/// or came from. A value filled in there could be passed to another host.
+fn forwarding(name: &str) -> bool {
+    matches!(
+        name,
+        "forwarded"
+            | "via"
+            | "x-original-url"
+            | "x-rewrite-url"
+            | "x-override-url"
+            | "x-http-destinationurl"
+            | "x-proxy-url"
+            | "destination"
+            | "x-host"
+            | "x-forwarded-server"
+    ) || name.starts_with("x-forwarded-")
+        || name.starts_with("x-original-")
+}
+
 /// Where the byte at `at` falls in a request written as text.
 fn place(text: &str, at: usize) -> Result<Place, &'static str> {
     let head_end = text
@@ -132,7 +155,11 @@ fn place(text: &str, at: usize) -> Result<Place, &'static str> {
         let second = line[first + 1..]
             .find(' ')
             .map_or(line.len(), |i| first + 1 + i);
-        let query = line[first + 1..second].find('?').map(|i| first + 1 + i);
+        let target = &line[first + 1..second];
+        if !target.starts_with('/') && target.contains("://") {
+            return Err("a request line whose target is an absolute URL");
+        }
+        let query = target.find('?').map(|i| first + 1 + i);
         return match query {
             Some(q) if offset > q && offset < second => Ok(Place::Query),
             _ => Err("the method, path or version"),
@@ -146,6 +173,7 @@ fn place(text: &str, at: usize) -> Result<Place, &'static str> {
     match name.as_str() {
         "host" => Err("the Host header"),
         "content-length" | "transfer-encoding" => Err("a framing header"),
+        n if forwarding(n) => Err("a header that says where to forward the request"),
         "cookie" => Ok(Place::Cookie),
         _ => Ok(Place::Header),
     }
@@ -250,6 +278,11 @@ mod tests {
             format!("GET / HTTP/1.1\r\nX-{p}: 1\r\n\r\n"),
             format!("GET / HTTP/1.1\r\nContent-Length: {p}\r\n\r\n"),
             format!("GET /?a=1 HTTP/{p}\r\n\r\n"),
+            format!("GET http://elsewhere.test/?q={p} HTTP/1.1\r\nHost: app.test\r\n\r\n"),
+            format!("GET / HTTP/1.1\r\nX-Forwarded-Host: {p}\r\n\r\n"),
+            format!("GET / HTTP/1.1\r\nforwarded: for=1;host={p}\r\n\r\n"),
+            format!("GET / HTTP/1.1\r\nVia: 1.1 {p}\r\n\r\n"),
+            format!("GET / HTTP/1.1\r\nX-Original-URL: /?q={p}\r\n\r\n"),
         ] {
             assert!(
                 matches!(

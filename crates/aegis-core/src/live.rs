@@ -879,6 +879,13 @@ impl Aegis {
                     "the host is empty once the environment's variables are written in",
                 ));
             }
+            // References an agent put in the tab are filled in here, on the
+            // operator's send, for the tab's own origin only (ADR-0042).
+            let text = if variables {
+                self.ai_fill_references(id, saved.scheme, &host, saved.port, &text)?
+            } else {
+                text
+            };
             let request = RepeaterRequest {
                 scheme: saved.scheme,
                 host,

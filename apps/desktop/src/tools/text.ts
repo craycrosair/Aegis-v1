@@ -83,13 +83,14 @@ export function parsePort(text: string): number | null {
 /**
  * Characters that change how text reads without being seen: C0 and C1
  * controls (apart from tab and line breaks), bidirectional overrides and
- * isolates, and zero-width characters. Attacker-written text, such as a
+ * isolates, zero-width characters, and characters most fonts draw as nothing
+ * (soft hyphen, Hangul fillers, variation selectors). Attacker-written text, such as a
  * callback's detail or a WebSocket message, could use them to make one value
  * look like another (review F-8).
  */
 const HIDDEN =
-  // eslint-disable-next-line no-control-regex -- matching control characters is the point
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+  // eslint-disable-next-line no-control-regex, no-misleading-character-class -- matching control and combining characters one by one is the point
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
 
 /** Shows hidden characters as visible `\u{…}` escapes, keeping the rest. */
 export function visibleText(text: string): string {

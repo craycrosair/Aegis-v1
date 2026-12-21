@@ -481,6 +481,14 @@ body {
   border-color: var(--accent-hover);
 }
 
+.btn-primary:focus-visible {
+  /* The shared ring is the accent colour, which vanishes on an accent fill:
+     draw it in the fill's own text colour instead (contrast-tested pair), set
+     in from the edge so a band of fill frames it against any background. */
+  outline-color: var(--text-on-accent);
+  outline-offset: -4px;
+}
+
 .btn-primary:disabled {
   background-color: var(--bg-raised);
   border-color: var(--border-strong);
@@ -596,6 +604,13 @@ textarea.text-area {
 input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--accent);
+}
+
+/* The shared ring sits inside the control; on a ticked box that is accent on
+   accent. Draw it outside small native controls instead. */
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline-offset: 2px;
 }
 
 .badge {

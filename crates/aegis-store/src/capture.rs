@@ -82,6 +82,8 @@ pub struct CapturedResponse {
     /// Time spent waiting in Intercept for the operator; `None` when never held.
     pub hold_ms: Option<i64>,
     pub remote_ip: Option<String>,
+    /// The upstream proxy that carried it, by name (ADR-0044).
+    pub upstream: Option<String>,
     pub http_version: Option<String>,
     pub status: Option<u16>,
     pub mime: Option<String>,
@@ -342,7 +344,8 @@ impl ProjectDb {
             "UPDATE exchange SET duration_ms = ?1, remote_ip = ?2,
                 http_version = COALESCE(?3, http_version), status = ?4, mime = ?5,
                 response_head = ?6, response_body = ?7, response_size = ?8,
-                original_response = ?9, note = ?10, error = ?11, hold_ms = ?13
+                original_response = ?9, note = ?10, error = ?11, hold_ms = ?13,
+                upstream = COALESCE(?14, upstream)
              WHERE id = ?12",
             rusqlite::params![
                 response.duration_ms,
@@ -358,6 +361,7 @@ impl ProjectDb {
                 response.error,
                 id,
                 response.hold_ms.filter(|ms| *ms >= 0),
+                response.upstream,
             ],
         )
         .map_err(map_sqlite_err)?;

@@ -18,6 +18,7 @@ mod scan;
 mod session;
 mod sitemap;
 mod store;
+mod upstream;
 mod ws;
 
 pub use access::{

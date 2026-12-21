@@ -45,10 +45,10 @@ afterEach(() => {
 });
 
 describe("Settings structure", () => {
-  it("lists eleven sections, marks the current one and shows its heading", () => {
+  it("lists twelve sections, marks the current one and shows its heading", () => {
     setup();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(nav.querySelectorAll("li").length).toBe(11);
+    expect(nav.querySelectorAll("li").length).toBe(12);
     expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("page");
     open("Scope");
     expect(screen.getByRole("heading", { level: 2, name: "Scope" })).toBeTruthy();
@@ -64,7 +64,7 @@ describe("Settings structure", () => {
     fireEvent.change(search, { target: { value: "zzzz" } });
     expect(screen.getByText("No settings match")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(11);
+    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("li").length).toBe(12);
   });
 
   it("moves between sections with arrow keys", () => {

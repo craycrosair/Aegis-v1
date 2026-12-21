@@ -567,7 +567,8 @@ impl Egress {
                 }
                 // Another of the target's addresses may still be reachable.
                 Ok(Err(NetError::Upstream {
-                    failure: UpstreamFailure::TargetUnreachable,
+                    failure:
+                        UpstreamFailure::TargetUnreachable | UpstreamFailure::TargetRefusedConnection,
                     ..
                 })) => {}
                 Ok(Err(e)) => return Err(e),

@@ -63,7 +63,9 @@ says so.
   an issue; its sightings are kept either way. Reports state both. Project schema 16 (additive;
   `migrations/down/project_0016.sql` goes back to 15, checked byte for byte against schema 15). The Burp issues export leaves dismissed
   issues out unless "Include dismissed issues" is ticked, and starts a not-found issue's detail
-  with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator)
+  with its state and time. (`772e91f`, `23d7e6e`, Scanner and Collaborator) **Not releasable yet:** the
+  independent reviewer found that a firewall block page, 429 or 503 could count as clean (S-1);
+  fixed in `7baf58b` with S-2 to S-4, awaiting the reviewer's re-check.
 - A running active scan shows its progress: which request of how many, probes sent, answered,
   refused and failed, and findings so far, all counted by the engine; no time estimate. The window
   asks twice a second while a scan runs. (Scanner and Collaborator)
@@ -118,6 +120,11 @@ says so.
   failed and when a scan or poll is still running. Tests now pin an issue's identity across
   rescans. (`13be750`, `84cea91`)
 
+- New passive checks, reading recorded traffic only: a password in a URL query (named, never
+  echoed), private IP addresses in response headers or page text, and cacheable answers to
+  authenticated requests; mixed content now covers stylesheets; a directory listing is reported
+  once. (`eb5b259`)
+
 ### Collaborator
 
 - The poll address is taken in the form `aegis-oob` prints it, and the scope check on it now
@@ -136,7 +143,13 @@ says so.
   passwords and known token shapes are masked before anything reaches Aelo or an MCP agent;
   binary bodies are withheld. Secrets come back only as references tied to their origin and are
   filled in for that origin when a card is shown. Operator evidence is unchanged. Fixes F-01.
-  **Not for release until the independent security review passes.** (`bc1543b`, Trust and Aelo)
+  (`bc1543b`, Trust and Aelo)
+- The independent review's findings are fixed: a hidden value is hidden wherever it appears,
+  also decoded and in other encodings; more credential shapes; approval cards show hidden and
+  direction-changing characters; the search limit applies after hiding; when the vault is full
+  every answer is withheld instead of forgetting values; Repeater lists the hidden values a send
+  will fill. The re-check passed: **releasable**. One Low remains (a full vault stays full after a
+  restart, KNOWN_GAPS SEC-8). (`69d5428`, `5b0cfd1`, `92eeebf`)
 - Approval cards are bound to the exact bytes, target, project and scope; they expire after
   15 minutes or on a scope change, are single use, at most 10 wait per project, and every step
   is audited. (`bc1543b`)
@@ -155,10 +168,9 @@ says so.
 
 ### Developer notes
 
-- ADR-0044 (upstream proxy, work package B4) is accepted. `aegis-net` has the upstream
-  handshakes with typed errors and tests (`fb988b5`, `1914f8f`), but nothing uses them yet: the
-  project policy always routes direct and no screen or command sets an upstream. Migration
-  `project_0017` is reserved for it. Migration `project_0016` is reserved for the Scanner and Collaborator agent.
+- ADR-0044 (upstream proxy, work package B4) is accepted and built: handshakes in `aegis-net`
+  (`fb988b5`, `1914f8f`), settings with passwords in the keyring, history and wiring
+  (`c896725`, `74fea1f`). **Under independent review, not releasable yet.** Migration `project_0016` is reserved for the Scanner and Collaborator agent.
   (`a0a2e31`, `18a0985`)
 
 - Migration `project_0014` was edited in place in `e617959` so that `point_kind` accepts `xml`.

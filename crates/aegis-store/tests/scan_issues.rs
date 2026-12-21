@@ -10,9 +10,10 @@ use aegis_store::{MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, Store};
 use rusqlite::Connection;
 
 const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
-/// Schemas 15 and 16 sit on top of 14; going down to 13 passes through them.
+/// Schemas 15 to 17 sit on top of 14; going down to 13 passes through them.
 const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
 const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
+const DOWN_17: &str = include_str!("../migrations/down/project_0017.sql");
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -283,6 +284,7 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
         raw.execute_batch(DOWN_14).unwrap();
@@ -340,6 +342,7 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
+        raw.execute_batch(DOWN_17).unwrap();
         raw.execute_batch(DOWN_16).unwrap();
         raw.execute_batch(DOWN_15).unwrap();
         raw.execute_batch(DOWN_14).unwrap();
@@ -549,6 +552,7 @@ fn down_migration_to_15_keeps_every_issue() {
         db.scan_issue_set_dismissed(id, true).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(DOWN_17).unwrap();
     raw.execute_batch(DOWN_16).unwrap();
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))

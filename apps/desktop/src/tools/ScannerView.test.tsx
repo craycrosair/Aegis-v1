@@ -53,6 +53,7 @@ const row: HistoryRow = {
   host: "lab.test",
   port: 443,
   remote_ip: null,
+  upstream: null,
   http_version: "HTTP/1.1",
   method: "POST",
   path: "/login",

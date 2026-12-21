@@ -225,6 +225,7 @@ dependencies = [
 name = "aegis-redact"
 version = "0.11.0"
 dependencies = [
+ "aho-corasick",
  "proptest",
  "regex",
 ]

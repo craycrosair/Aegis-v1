@@ -53,7 +53,7 @@ EXTERNAL = {
     " tracing-subscriber uuid",
     "aegis-ai": "serde_json thiserror tokio",
     # regex: linear-time token patterns; proptest: adversarial tests only.
-    "aegis-redact": "proptest regex",
+    "aegis-redact": "aho-corasick proptest regex",
     # base64, quick-xml: HAR and Burp XML import/export (pure codecs and a
     # pull parser that never expands DTD entities; no I/O of their own).
     "aegis-core": "base64 hmac quick-xml serde serde_json sha2 tempfile tokio tracing",
@@ -154,6 +154,15 @@ PASSTHROUGH = re.compile(r"\bpassthrough\s*\(")
 PASSTHROUGH_HOMES = {
     "crates/aegis-proxy/src/tunnel.rs",
     "crates/aegis-scope/src/lib.rs",
+}
+
+# Building upstream proxy routes belongs to aegis-net and to the engine module
+# that reads them from the project's stored settings (ADR-0044): no other code
+# may choose where target traffic is relayed.
+ROUTE_BUILDING = re.compile(r"\bfrom_settings\s*\(")
+ROUTE_HOMES = {
+    "crates/aegis-core/src/upstream.rs",
+    "crates/aegis-net/src/upstream.rs",
 }
 
 # Mentioning any of these in workspace code is how the bans get switched off, so
@@ -268,6 +277,8 @@ def main() -> int:
                     problems.append(f"{relative}: may not create or name permission to send")
                 if relative not in PASSTHROUGH_HOMES and PASSTHROUGH.search(code):
                     problems.append(f"{relative}: may not open an unscoped tunnel")
+                if relative not in ROUTE_HOMES and ROUTE_BUILDING.search(code):
+                    problems.append(f"{relative}: may not build upstream proxy routes")
             if HIDDEN_SOURCE.search(text):
                 problems.append(f"{relative}: compiles source from elsewhere")
             if TLS_WEAKENING.search(text):

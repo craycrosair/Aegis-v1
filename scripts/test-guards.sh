@@ -205,6 +205,11 @@ expect_failure "aegis-scope naming an authority" \
   'may not create or name permission' boundaries
 
 fresh
+printf '\nfn violation() {\n    let _ = aegis_net::Routes::from_settings(Default::default(), |_| aegis_net::UpstreamSecret::None);\n}\n' >>crates/aegis-proxy/src/lib.rs
+expect_failure "building upstream routes outside the engine (ADR-0044)" \
+  'may not build upstream proxy routes' boundaries
+
+fresh
 sed -i 's/^    pub version: String,$/    pub version: String,\n    pub drifted: bool,/' \
   crates/aegis-model/src/lib.rs
 grep -q 'pub drifted' crates/aegis-model/src/lib.rs

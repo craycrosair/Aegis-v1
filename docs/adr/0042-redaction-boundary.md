@@ -22,7 +22,9 @@ design; this ADR records how it is built.
 1. **A crate of its own, `aegis-redact`.** Pure text in, text out: no I/O, no internal
    dependencies, `forbid(unsafe_code)`. External dependency: `regex` (already in the
    workspace for match-and-replace; linear time, no backtracking). The boundary checker
-   lists it with no internal dependencies; only `aegis-core` uses it.
+   lists it with no internal dependencies; only `aegis-core` uses it. Since the review
+   fix, also `aho-corasick` (already in the tree as a dependency of `regex`) for hiding
+   by value (item 8).
 2. **Every agent- and model-facing string passes it**, in `aegis-core/src/ai.rs`, for
    every model, local or cloud: exchange reads, history search rows, Repeater tab
    titles and first lines, the request in the operator's editor, the selected exchange
@@ -43,8 +45,10 @@ design; this ADR records how it is built.
 4. **References.** `{{secret:` + 10 characters + `}}`. Handles come from a randomly
    keyed hash, so they are neither sequential nor predictable. The same value from the
    same origin keeps its reference, so an agent can see that two exchanges share a
-   session. Values live in a per-project vault in memory (at most 4,096, oldest first
-   out), kept across a chat clear, lost on restart.
+   session. Values live in a per-project vault in memory, kept across a chat clear, lost
+   on restart. A vault never forgets a value: it holds at most 16,384, and once a value
+   arrives beyond that, every redaction for that project withholds its whole text and
+   the chat tells the operator to restart Aegis (re-review N-2). Nothing is evicted.
 5. **Putting values back** (`resolve_request`) happens when a proposal is made, before
    the card is shown, so the approval covers the bytes that will be sent. A reference
    resolves only for the origin (scheme, host, port) it was captured from, and only in a
@@ -55,18 +59,71 @@ design; this ADR records how it is built.
    resolves. Any refusal refuses the whole proposal, with a reason the agent can act on.
 6. **Search judges what the agent may read.** Results of a full-text or URL search are
    kept only when every search word appears in the redacted exchange. Dropped rows are
-   not counted or mentioned, so a search cannot confirm a hidden value.
+   not counted or mentioned, and the limit counts only rows the agent may see, so a
+   search cannot confirm a hidden value.
 7. **The operator's evidence is never changed.** Storage, History, exports and the
    operator's own views keep raw bytes. Kiro's panel can show any exchange exactly as
    Kiro and agents read it (`ai_preview_exchange`), and an approval card lists each
    hidden value it will fill in, by reference, field and origin, never by value.
+8. **Hiding by value** (added after the independent review, finding R-1). Hiding by
+   place alone let a value hidden in a cookie be read back once a proposal put its
+   reference in an ordinarily named place, or once a response echoed it. So after the
+   passes by name and shape, every value the vault holds is hidden wherever it appears
+   in agent-facing text, as written and in these forms: percent-encoded (upper- and
+   lower-case hex, once and twice), form-encoded, HTML-escaped (named entities with
+   `&#39;`, `&#x27;` or `&apos;`; decimal and hex numeric entities), JSON-escaped (with
+   and without `\/`, and with `\u` escapes for `<`, `>` and `&` or for every
+   non-ASCII character, as Go and Python write them), and base64 (standard and URL
+   alphabets, on its own and at each alignment inside a longer run). A value written
+   percent-encoded (a form field, a query value, a cookie) is also looked for decoded,
+   with `+` as a space or not, and in all of the forms above of its decoded text,
+   because the server sees and echoes it decoded (re-review N-1). An encoded or decoded
+   copy gets a reference of its own that fills in the bytes as they were found. Values
+   of fewer than 4 characters, and a few common words (`true`, `null`, …), are not
+   looked for; values of 4 to 7 characters only as written (or decoded) and only as a
+   whole word. Before any answer leaves, the vault learns the secrets of the project's
+   newest 500 exchanges, then of each newer one, so a value is hidden even in an
+   exchange read before the one it came from.
+   **Repeater keeps references.** `open_in_repeater` saves the tab as the model wrote
+   it; references are filled in only when the operator sends the tab, for the tab's own
+   origin, under the same rules as item 5.
+9. **Names, formats and nesting** (review R-2). Names are judged after trailing digits
+   are dropped (`pass1`, `pin2`), with `pw`, `passcode` and `passw…`/`passc…`/`pwd…`
+   prefixes added; any header whose name ends in `key` or `signature` is secret
+   (`X-Key`, `X-Functions-Key`, `X-Hub-Signature-256`). Markup: `<meta>` `content` under
+   a secret `name`, and CDATA in a secret element. JSON: a `{"name":"password",
+   "value":…}` list hides the named value; a string value that holds a document (JSON,
+   a form, markup, `name: value` text) is redacted one level deep, as is a
+   percent-encoded form or query value. The pair scan keeps looking inside a value whose
+   name is not secret, takes escaped-quote values (`password:\"…\"` in a GraphQL
+   string) and never pairs a key with the line below it (YAML). A multipart body is
+   split on the boundary it actually uses when its header names another.
+10. **Forwarding.** A reference is also refused in a header that says where to forward
+    the request (`Forwarded`, `Via`, `X-Forwarded-*`, `X-Original-*` and the like) and
+    anywhere in a request line whose target is an absolute URL (review R-7).
 
 ## Known limits (documented, not hidden)
 
 - Pattern matching **will miss** a secret with an ordinary name and no recognisable
-  shape (`{"value": "hunter2"}`, `{"name": "password", "value": "x"}`), secrets inside
-  base64 or other encodings, and secrets in a body cut short before the name that marks
-  them.
+  shape (`{"value": "hunter2"}`) that the vault has never seen elsewhere, a pair
+  inside an opaque encoding (a base64 blob) whose value has never been seen, a form name
+  encoded twice (`pass%2577ord`), and secrets in a body cut short before the name that
+  marks them.
+- Hiding by value finds a value seen in a recognised place in the forms listed in item
+  8 only. A target can still return it transformed in another way (changed case, hex,
+  reversed, every character percent-encoded, split up, inside a longer base64 or
+  compressed run): those are not found, and the approval gate is the control there.
+  Values of fewer than 4 characters are hidden by place and shape only; 4 to 7
+  character values are found only as written or decoded and only as whole words (not
+  next to a letter, digit or `_`). The vault learns the newest 500 exchanges plus each
+  newer one and every exchange an agent reads; an older value seen nowhere since is
+  found by place and shape only. A value that happens to equal ordinary text is hidden
+  there too.
+- A project whose traffic holds more than 16,384 different hidden values in one
+  session stops showing anything to models and agents until Aegis restarts. A hostile
+  target can cause this on purpose; it withholds, it does not leak.
+- A search reads up to 1,000 rows to fill a page of visible matches; how long it takes
+  still depends on how many rows it had to drop.
 - Short ordinary-looking names that are often secret but often not (`code`, `state`,
   `hash`, `nonce`) are not treated as secret, to keep exchanges useful.
 - Equal values from one origin share a reference, which reveals equality.
@@ -78,7 +135,9 @@ design; this ADR records how it is built.
 - Kiro with a local model no longer sees raw secrets either. It can still use them in
   proposals through references. Token internals (a JWT's claims) are not visible to
   models.
-- The `{{secret:…}}` form cannot collide with Repeater environment markers in practice:
-  approved sends never expand variables, and resolved requests hold no references.
+- The `{{secret:…}}` form cannot collide with Repeater environment markers: a name with
+  a colon is not a variable name, approved sends never expand variables, and an
+  operator's Repeater send fills references after the environment's variables, for the
+  tab's origin, or refuses the send with the reason.
 - `aegis-redact` is a natural fuzz target; its property tests run 256 cases by default
   and were run at 4,000.
