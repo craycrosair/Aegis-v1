@@ -162,7 +162,7 @@ describe("activeSummary", () => {
   });
   it("says Collaborator payloads were planted and where their findings come from", () => {
     expect(activeSummary(report({ answered: 4, oob_planted: 2 }))).toBe(
-      "Active scan of 1 request: 4 probes answered. 2 Collaborator payloads planted. Callbacks to them become findings while the Collaborator tab is open and polling.",
+      "Active scan of 1 request: 4 probes answered. 2 Collaborator payloads planted. Callbacks to them become findings when Collaborator polls, every 10 seconds while the project is open.",
     );
   });
 });
@@ -672,5 +672,20 @@ describe("ScannerView out-of-band checks", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ScannerView Collaborator refresh", () => {
+  it("reads the findings again when a Collaborator poll brings callbacks", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([]);
+    const { rerender } = render(<ScannerView projectId="p1" oobFindingsSeq={0} />);
+    await waitFor(() => expect(scanFindings).toHaveBeenCalledTimes(1));
+    vi.mocked(scanFindings).mockResolvedValue([issue({ kind: "ssrf-oob", title: "Blind SSRF" })]);
+    rerender(<ScannerView projectId="p1" oobFindingsSeq={1} />);
+    await waitFor(() => expect(scanFindings).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Blind SSRF")).toBeTruthy();
+    // The same count again reads nothing more.
+    rerender(<ScannerView projectId="p1" oobFindingsSeq={1} />);
+    expect(scanFindings).toHaveBeenCalledTimes(2);
   });
 });

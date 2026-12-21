@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
-import { oobClear, oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
+import { oobClear, oobInteractions, oobPayloadNew, oobSettings, oobSettingsSet } from "../api";
 import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobPayloadView } from "../bindings/OobPayloadView";
 import type { OobProtocol } from "../bindings/OobProtocol";
@@ -13,11 +13,11 @@ import { EmptyState } from "../ui/primitives";
 import { copyToClipboard } from "../ui/clipboard";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
+import type { CollaboratorPoller } from "./collaboratorPoller";
 import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
 /** How often the open screen asks the server for new callbacks. */
-const POLL_MS = 10_000;
 /** Callbacks shown. */
 const SHOWN = 200;
 
@@ -127,10 +127,13 @@ const COLUMNS: Column<OobInteractionView>[] = [
  * Collaborator: the out-of-band client (ADR-0038). The operator points the
  * project at their own aegis-oob server, hands out payload hosts to plant,
  * and sees the DNS and HTTP callbacks those hosts receive. The poll secret
- * goes to the OS keyring; the screen polls only while it is open.
+ * goes to the OS keyring. The project's poller asks the server while the
+ * project is open and the client is on (ADR-0038 rule 5); this screen shows
+ * what it brings and tells it when the settings change.
  */
-export function CollaboratorView(props: { projectId: ProjectId }) {
-  const { projectId } = props;
+export function CollaboratorView(props: { projectId: ProjectId; poller: CollaboratorPoller }) {
+  const { projectId, poller } = props;
+  const { polling, lastGood: lastPoll, problem: pollProblem } = poller.state;
   const [settings, setSettings] = useState<OobSettingsView | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [pollUrl, setPollUrl] = useState("");
@@ -147,18 +150,11 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   const [payloads, setPayloads] = useState<OobPayloadView[]>([]);
   const [callbacks, setCallbacks] = useState<OobInteractionView[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  const [polling, setPolling] = useState(false);
-  const [lastPoll, setLastPoll] = useState<{ at: number; added: number; ignored: number } | null>(
-    null,
-  );
-  const [pollProblem, setPollProblem] = useState<string | null>(null);
+  const [clearProblem, setClearProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
   const [payloadProblem, setPayloadProblem] = useState<string | null>(null);
-  // A poll still waiting for its answer: the timer skips its turn rather than
-  // stack a second request behind a slow one.
-  const inFlight = useRef(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   // The confirmation takes focus when it opens and gives it back when it closes.
@@ -211,36 +207,24 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
     loadCallbacks();
   }, [loadSettings, loadCallbacks]);
 
-  const poll = useCallback(() => {
-    if (inFlight.current) return Promise.resolve();
-    inFlight.current = true;
-    setPolling(true);
-    return oobPoll(projectId).then(
-      (report) => {
-        inFlight.current = false;
-        if (!mounted.current) return;
-        setCallbacks((list) => [...report.added, ...list].slice(0, SHOWN));
-        setLastPoll({ at: Date.now(), added: report.added.length, ignored: report.ignored });
-        if (report.warnings.length > 0) setWarnings((old) => [...report.warnings, ...old].slice(0, 5));
-        setPollProblem(null);
-        setPolling(false);
-      },
-      (err: unknown) => {
-        inFlight.current = false;
-        if (!mounted.current) return;
-        setPollProblem(formatError(err));
-        setPolling(false);
-      },
-    );
-  }, [projectId]);
+  // What each poll brought, added to the list once. The poller counts its
+  // polls; a count this screen has not shown yet means a new report.
+  const [shownSeq, setShownSeq] = useState(poller.state.seq);
+  if (poller.state.seq !== shownSeq) {
+    setShownSeq(poller.state.seq);
+    const report = poller.state.report;
+    if (report !== null) {
+      if (report.added.length > 0) {
+        setCallbacks((list) => {
+          const fresh = report.added.filter((c) => !list.some((o) => o.id === c.id));
+          return [...fresh, ...list].slice(0, SHOWN);
+        });
+      }
+      if (report.warnings.length > 0) setWarnings((old) => [...report.warnings, ...old].slice(0, 5));
+    }
+  }
 
-  // While this screen is open and the client is on, ask now and then.
   const on = settings?.enabled === true;
-  useEffect(() => {
-    if (!on) return;
-    const timer = window.setInterval(() => void poll(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [on, poll]);
 
   const store = (on: boolean, newSecret: string | null, done: (s: OobSettingsView) => string) => {
     setSaving(true);
@@ -257,6 +241,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
         apply(s);
         setSaved(done(s));
         setSaving(false);
+        poller.settingsChanged();
       },
       (err: unknown) => {
         if (!mounted.current) return;
@@ -310,6 +295,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
   // full; payloads and findings stay.
   const clear = () => {
     setClearing(true);
+    setClearProblem(null);
     oobClear(projectId).then(
       (removed) => {
         if (!mounted.current) return;
@@ -323,7 +309,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
       },
       (err: unknown) => {
         if (!mounted.current) return;
-        setPollProblem(`Callbacks were not cleared: ${formatError(err)}`);
+        setClearProblem(`Callbacks were not cleared: ${formatError(err)}`);
         setConfirmClear(false);
         setClearing(false);
         focusNext("[data-collab-clear]");
@@ -541,7 +527,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
             <span className="muted" role="status">
               {lastPoll === null
                 ? on
-                  ? "Polls every 10 seconds while this screen is open."
+                  ? "Polls every 10 seconds while the project is open."
                   : "Not polling: the client is off."
                 : `${pollProblem !== null ? "Last good poll at" : "Polled at"} ${formatTime(lastPoll.at).slice(11, 19)}: ${lastPoll.added} new.${
                     lastPoll.ignored > 0
@@ -554,7 +540,7 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
               className="btn btn-sm"
               data-collab-poll=""
               disabled={!on || polling}
-              onClick={() => void poll()}
+              onClick={poller.pollNow}
             >
               {polling ? "Polling…" : "Poll now"}
             </button>
@@ -601,6 +587,13 @@ export function CollaboratorView(props: { projectId: ProjectId }) {
           {pollProblem !== null && (
             <div className="notice notice-error" role="alert">
               {pollProblem}
+              {poller.state.retryAt !== null &&
+                ` Trying again at ${formatTime(poller.state.retryAt).slice(11, 19)}.`}
+            </div>
+          )}
+          {clearProblem !== null && (
+            <div className="notice notice-error" role="alert">
+              {clearProblem}
             </div>
           )}
           {warnings.length > 0 && (

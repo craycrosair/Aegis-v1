@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
 import {
   historyExchange,
@@ -196,7 +196,7 @@ export function activeSummary(r: ActiveScanReport): string {
   else if (r.truncated) line += " Stopped at the probe limit.";
   if (r.oob_planted > 0) {
     const n = r.oob_planted === 1 ? "1 Collaborator payload" : `${r.oob_planted} Collaborator payloads`;
-    line += ` ${n} planted. Callbacks to them become findings while the Collaborator tab is open and polling.`;
+    line += ` ${n} planted. Callbacks to them become findings when Collaborator polls, every 10 seconds while the project is open.`;
   }
   if (r.exchanges === 0) line = "Active scan found no recorded request to probe.";
   return line;
@@ -437,6 +437,11 @@ export function ScannerView(props: {
   projectId: ProjectId;
   projectName?: string;
   seed?: ScannerSeed | null;
+  /**
+   * Counts Collaborator polls that brought callbacks. A callback to a
+   * scanner payload becomes a finding, so the list is read again.
+   */
+  oobFindingsSeq?: number;
 }) {
   const [findings, setFindings] = useState<ScanIssue[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -480,6 +485,16 @@ export function ScannerView(props: {
   }, [props.projectId]);
 
   useEffect(load, [load]);
+
+  // A Collaborator poll brought callbacks, which may have raised findings
+  // after the scan ended: read the list again.
+  const oobSeq = props.oobFindingsSeq ?? 0;
+  const seenOobSeq = useRef(oobSeq);
+  useEffect(() => {
+    if (seenOobSeq.current === oobSeq) return;
+    seenOobSeq.current = oobSeq;
+    load();
+  }, [oobSeq, load]);
 
   const runScan = useCallback(
     async (ids?: number[]) => {

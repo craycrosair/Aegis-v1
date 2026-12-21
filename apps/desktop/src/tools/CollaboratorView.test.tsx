@@ -1,13 +1,21 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { oobClear, oobInteractions, oobPayloadNew, oobPoll, oobSettings, oobSettingsSet } from "../api";
 import type { OobInteractionView } from "../bindings/OobInteractionView";
 import type { OobSettingsView } from "../bindings/OobSettingsView";
 import { keyboardProblems } from "../test/keyboardAudit";
 import { ToastRegion, clearToasts } from "../ui/toast";
+import type { ProjectId } from "../bindings/ProjectId";
 import { CollaboratorView, callbackSummary, checkPollAddress, secretProblem } from "./CollaboratorView";
+import { useCollaboratorPoller } from "./collaboratorPoller";
+
+/** The view with the project's poller, as the app mounts them. */
+function Polled({ projectId }: { projectId: ProjectId }) {
+  const poller = useCollaboratorPoller(projectId);
+  return <CollaboratorView projectId={projectId} poller={poller} />;
+}
 
 vi.mock("../api", () => ({
   oobSettings: vi.fn(),
@@ -46,6 +54,11 @@ function callback(over: Partial<OobInteractionView>): OobInteractionView {
   };
 }
 
+beforeEach(() => {
+  // The project's poller asks as soon as the client is on.
+  vi.mocked(oobPoll).mockResolvedValue({ added: [], ignored: 0, warnings: [] });
+});
+
 afterEach(() => {
   cleanup();
   clearToasts();
@@ -67,7 +80,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(OFF);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobSettingsSet).mockResolvedValue(ON);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await waitFor(() => expect(oobSettings).toHaveBeenCalledWith("p1"));
     expect(keyboardProblems(document.body)).toEqual([]);
     // Off: nothing is handed out or polled.
@@ -99,7 +112,7 @@ describe("CollaboratorView", () => {
       code: "out_of_scope",
       message: "the poll address is in this project's scope",
     });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await waitFor(() => expect(oobSettings).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toContain("in this project's scope");
@@ -115,7 +128,7 @@ describe("CollaboratorView", () => {
       created_at: 0,
       note: "SSRF in /fetch",
     });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const make = await screen.findByRole("button", { name: "New payload" });
     await waitFor(() => expect((make as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(/What it is for/), { target: { value: "SSRF in /fetch" } });
@@ -148,7 +161,7 @@ describe("CollaboratorView", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(
       <>
-        <CollaboratorView projectId="p1" />
+        <Polled projectId="p1" />
         <ToastRegion />
       </>,
     );
@@ -167,12 +180,12 @@ describe("CollaboratorView", () => {
   it("explains an empty list by whether the client is on", async () => {
     vi.mocked(oobSettings).mockResolvedValue(OFF);
     vi.mocked(oobInteractions).mockResolvedValue([]);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     expect(await screen.findByRole("heading", { name: "The client is off" })).toBeTruthy();
     expect(screen.getByText("Client off")).toBeTruthy();
     cleanup();
     vi.mocked(oobSettings).mockResolvedValue(ON);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     expect(await screen.findByRole("heading", { name: "No callbacks yet" })).toBeTruthy();
     expect(screen.getByText("Client on")).toBeTruthy();
   });
@@ -181,7 +194,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobPoll).mockRejectedValue({ code: "permission_denied", message: "the callback server refused the secret" });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const pollNow = await screen.findByRole("button", { name: "Poll now" });
     await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(pollNow);
@@ -196,7 +209,7 @@ describe("CollaboratorView", () => {
       ignored: 3,
       warnings: ["The callback server started again since the last poll; callbacks it held before then are gone."],
     });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const pollNow = await screen.findByRole("button", { name: "Poll now" });
     await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(pollNow);
@@ -208,7 +221,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobSettingsSet).mockResolvedValue({ ...ON, enabled: false, secret_set: false });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Forget secret" }));
     await waitFor(() =>
       expect(oobSettingsSet).toHaveBeenCalledWith("p1", {
@@ -225,7 +238,7 @@ describe("CollaboratorView", () => {
   it("says when the keyring or the kept callbacks cannot be read", async () => {
     vi.mocked(oobSettings).mockResolvedValue({ ...ON, secret_problem: "the keyring is locked" });
     vi.mocked(oobInteractions).mockRejectedValue({ code: "internal", message: "database is locked" });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     expect(await screen.findByText(/The keyring could not be read: the keyring is locked/)).toBeTruthy();
     expect(await screen.findByText(/Kept callbacks could not be loaded/)).toBeTruthy();
   });
@@ -236,7 +249,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobInteractions).mockResolvedValue([
       callback({ id: 7, source: "198.51.100.7\u202e", detail: "GET /\u200bok\u0007 HTTP/1.1", payload }),
     ]);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const table = await screen.findByRole("region", { name: "Callbacks received" });
     fireEvent.keyDown(table, { key: "ArrowDown" });
     expect(screen.getByLabelText("What the callback carried").textContent).toBe(
@@ -250,7 +263,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([callback({ id: 5 })]);
     vi.mocked(oobClear).mockResolvedValue(1);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await screen.findByRole("region", { name: "Callbacks received" });
     fireEvent.click(screen.getByRole("button", { name: "Clear callbacks" }));
     const confirm = screen.getByRole("group", { name: "Confirm clearing callbacks" });
@@ -267,7 +280,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobInteractions).mockResolvedValue([callback({ id: 5 })]);
     vi.mocked(oobClear).mockResolvedValue(1);
     vi.mocked(oobPoll).mockResolvedValue({ added: [], ignored: 0, warnings: [] });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await screen.findByRole("region", { name: "Callbacks received" });
     // Focus goes to Poll now after clearing only when it can take focus: it is
     // disabled until the settings have loaded (the callbacks can arrive first,
@@ -295,10 +308,8 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobPoll).mockResolvedValue({ added: [], ignored: 0, warnings: ["The callback server started again."] });
-    render(<CollaboratorView projectId="p1" />);
-    const pollNow = await screen.findByRole("button", { name: "Poll now" });
-    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(pollNow);
+    render(<Polled projectId="p1" />);
+    // The poller's first poll, made when the project opens, brings the warning.
     const list = await screen.findByRole("list", { name: "Warnings from the callback server" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss warnings" }));
@@ -309,7 +320,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(OFF);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobSettingsSet).mockResolvedValue(ON);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await waitFor(() => expect(oobSettings).toHaveBeenCalled());
     const field = screen.getByLabelText("Poll secret") as HTMLInputElement;
     expect(field.value).toBe("");
@@ -379,7 +390,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(OFF);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobSettingsSet).mockResolvedValue(ON);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     await waitFor(() => expect(oobSettings).toHaveBeenCalled());
     const field = screen.getByLabelText("Poll address of your aegis-oob server") as HTMLInputElement;
     expect(screen.getByText(/As aegis-oob prints it when it starts/)).toBeTruthy();
@@ -403,9 +414,9 @@ describe("CollaboratorView", () => {
   it("says the settings were not read, keeps Save off and reads them again", async () => {
     vi.mocked(oobSettings)
       .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
-      .mockResolvedValueOnce(ON);
+      .mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([]);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     expect(await screen.findByText("Settings not read")).toBeTruthy();
     expect(screen.queryByText("Reading settings…")).toBeNull();
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
@@ -420,7 +431,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobInteractions)
       .mockRejectedValueOnce({ code: "internal", message: "database is locked" })
       .mockResolvedValueOnce([callback({ id: 7 })]);
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     expect(await screen.findByText(/Kept callbacks could not be loaded/)).toBeTruthy();
     expect(screen.queryByText("No callbacks yet")).toBeNull();
     const problem = screen.getByText(/Kept callbacks could not be loaded/).closest("[role=alert]") as HTMLElement;
@@ -432,7 +443,7 @@ describe("CollaboratorView", () => {
     vi.mocked(oobSettings).mockResolvedValue(ON);
     vi.mocked(oobInteractions).mockResolvedValue([]);
     vi.mocked(oobPayloadNew).mockRejectedValue({ code: "internal", message: "no room" });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const button = await screen.findByRole("button", { name: "New payload" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
@@ -447,10 +458,9 @@ describe("CollaboratorView", () => {
     vi.mocked(oobPoll)
       .mockResolvedValueOnce({ added: [], ignored: 0, warnings: [] })
       .mockRejectedValueOnce({ code: "unavailable", message: "connection refused" });
-    render(<CollaboratorView projectId="p1" />);
+    render(<Polled projectId="p1" />);
     const pollNow = await screen.findByRole("button", { name: "Poll now" });
-    await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(pollNow);
+    // The first poll is made when the project opens.
     expect(await screen.findByText(/^Polled at /)).toBeTruthy();
     await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(pollNow);
@@ -464,7 +474,7 @@ describe("CollaboratorView", () => {
       vi.mocked(oobSettings).mockResolvedValue(ON);
       vi.mocked(oobInteractions).mockResolvedValue([]);
       vi.mocked(oobPoll).mockReturnValue(new Promise(() => {}));
-      render(<CollaboratorView projectId="p1" />);
+      render(<Polled projectId="p1" />);
       const pollNow = await screen.findByRole("button", { name: "Poll now" });
       await waitFor(() => expect((pollNow as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(pollNow);
