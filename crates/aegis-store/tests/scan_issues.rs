@@ -9,12 +9,24 @@ use aegis_model::{ScanConfidence, ScanPoint, ScanPointKind, ScanSeverity, Scheme
 use aegis_store::{MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, Store};
 use rusqlite::Connection;
 
-const DOWN_14: &str = include_str!("../migrations/down/project_0014.sql");
-/// Schemas 15 to 17 sit on top of 14; going down to 13 passes through them.
-const DOWN_15: &str = include_str!("../migrations/down/project_0015.sql");
-const DOWN_16: &str = include_str!("../migrations/down/project_0016.sql");
-const DOWN_17: &str = include_str!("../migrations/down/project_0017.sql");
-const DOWN_18: &str = include_str!("../migrations/down/project_0018.sql");
+/// A migration file of this crate, read when the test runs, so the tests
+/// follow every schema added on top of the ones they are about.
+fn migration(kind: &str, version: i32) -> String {
+    let path = format!(
+        "{}/migrations/{kind}project_{version:04}.sql",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// Takes a project database from the current schema down to `target`,
+/// running each down migration in turn, the newest first.
+fn down_to(raw: &Connection, target: i32) {
+    for version in (target + 1..=aegis_store::PROJECT_SCHEMA_VERSION).rev() {
+        raw.execute_batch(&migration("down/", version))
+            .unwrap_or_else(|e| panic!("down migration {version}: {e}"));
+    }
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -287,11 +299,7 @@ fn findings_from_0_11_are_imported_once_and_grouped() {
     let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
     {
         let raw = Connection::open(&fx.path).unwrap();
-        raw.execute_batch(DOWN_18).unwrap();
-        raw.execute_batch(DOWN_17).unwrap();
-        raw.execute_batch(DOWN_16).unwrap();
-        raw.execute_batch(DOWN_15).unwrap();
-        raw.execute_batch(DOWN_14).unwrap();
+        down_to(&raw, 13);
         raw.execute_batch(&format!(
             "INSERT INTO scan_finding (kind, severity, confidence, title, detail, remediation,
                 host, path, exchange_id, evidence, created_at) VALUES
@@ -346,11 +354,7 @@ fn down_migration_to_13_loses_no_finding() {
     drop(db);
     {
         let raw = Connection::open(&fx.path).unwrap();
-        raw.execute_batch(DOWN_18).unwrap();
-        raw.execute_batch(DOWN_17).unwrap();
-        raw.execute_batch(DOWN_16).unwrap();
-        raw.execute_batch(DOWN_15).unwrap();
-        raw.execute_batch(DOWN_14).unwrap();
+        down_to(&raw, 13);
         let version: i32 = raw
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
@@ -557,9 +561,7 @@ fn down_migration_to_15_keeps_every_issue() {
         db.scan_issue_set_dismissed(id, true).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
-    raw.execute_batch(DOWN_18).unwrap();
-    raw.execute_batch(DOWN_17).unwrap();
-    raw.execute_batch(DOWN_16).unwrap();
+    down_to(&raw, 15);
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
@@ -630,7 +632,7 @@ fn down_migration_to_17_keeps_every_issue() {
         db.scan_upsert(std::slice::from_ref(&f)).unwrap();
     }
     let raw = Connection::open(&fx.path).unwrap();
-    raw.execute_batch(DOWN_18).unwrap();
+    down_to(&raw, 17);
     let version: i32 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
@@ -661,36 +663,15 @@ fn down_migration_18_leaves_exactly_schema_17() {
     let dir = tempfile::tempdir().unwrap();
     // Schema 17 as the migrations build it, without 18.
     let fresh = Connection::open(dir.path().join("fresh.sqlite")).unwrap();
-    for (n, sql) in [
-        include_str!("../migrations/project_0001.sql"),
-        include_str!("../migrations/project_0002.sql"),
-        include_str!("../migrations/project_0003.sql"),
-        include_str!("../migrations/project_0004.sql"),
-        include_str!("../migrations/project_0005.sql"),
-        include_str!("../migrations/project_0006.sql"),
-        include_str!("../migrations/project_0007.sql"),
-        include_str!("../migrations/project_0008.sql"),
-        include_str!("../migrations/project_0009.sql"),
-        include_str!("../migrations/project_0010.sql"),
-        include_str!("../migrations/project_0011.sql"),
-        include_str!("../migrations/project_0012.sql"),
-        include_str!("../migrations/project_0013.sql"),
-        include_str!("../migrations/project_0014.sql"),
-        include_str!("../migrations/project_0015.sql"),
-        include_str!("../migrations/project_0016.sql"),
-        include_str!("../migrations/project_0017.sql"),
-    ]
-    .iter()
-    .enumerate()
-    {
+    for version in 1..=17 {
         fresh
-            .execute_batch(sql)
-            .unwrap_or_else(|e| panic!("migration {}: {e}", n + 1));
+            .execute_batch(&migration("", version))
+            .unwrap_or_else(|e| panic!("migration {version}: {e}"));
     }
     // A project at 18, taken back down.
     let fx = fixture();
     drop(fx.db());
     let raw = Connection::open(&fx.path).unwrap();
-    raw.execute_batch(DOWN_18).unwrap();
+    down_to(&raw, 17);
     assert_eq!(schema_of(&raw), schema_of(&fresh));
 }
