@@ -4619,3 +4619,219 @@ async fn history_counts_proxied_traffic_and_logger_counts_every_tool() {
     assert_eq!(second.total, None);
     assert_eq!(second.rows.len(), 1);
 }
+
+/// A SOCKS5 proxy on loopback that requires `user` and `password` and relays
+/// to the address it is asked for. Returns its port and the targets it saw.
+async fn socks5_upstream(
+    user: &'static str,
+    password: &'static str,
+) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut client, _)) = listener.accept().await else {
+                return;
+            };
+            let record = record.clone();
+            tokio::spawn(async move {
+                let mut head = [0_u8; 2];
+                client.read_exact(&mut head).await.unwrap();
+                let mut methods = vec![0_u8; usize::from(head[1])];
+                client.read_exact(&mut methods).await.unwrap();
+                if !methods.contains(&2) {
+                    client.write_all(&[5, 0xFF]).await.unwrap();
+                    return;
+                }
+                client.write_all(&[5, 2]).await.unwrap();
+                let mut ver_len = [0_u8; 2];
+                client.read_exact(&mut ver_len).await.unwrap();
+                let mut u = vec![0_u8; usize::from(ver_len[1])];
+                client.read_exact(&mut u).await.unwrap();
+                let mut plen = [0_u8; 1];
+                client.read_exact(&mut plen).await.unwrap();
+                let mut p = vec![0_u8; usize::from(plen[0])];
+                client.read_exact(&mut p).await.unwrap();
+                let good = u == user.as_bytes() && p == password.as_bytes();
+                client.write_all(&[1, u8::from(!good)]).await.unwrap();
+                if !good {
+                    return;
+                }
+                let mut request = [0_u8; 10];
+                client.read_exact(&mut request).await.unwrap();
+                let target = SocketAddr::from((
+                    [request[4], request[5], request[6], request[7]],
+                    u16::from_be_bytes([request[8], request[9]]),
+                ));
+                record.lock().unwrap().push(target.to_string());
+                let mut upstream = TcpStream::connect(target).await.unwrap();
+                client
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+    (port, seen)
+}
+
+/// ADR-0044 through the engine: settings saved with the password in the
+/// keyring only, rules applied to Repeater, the upstream recorded in
+/// history, and a change taking effect for the next send.
+#[tokio::test]
+async fn repeater_goes_through_the_projects_upstream_proxy() {
+    use aegis_model::{
+        UpstreamCredentialChange, UpstreamHostMatch, UpstreamKind, UpstreamProxyInput,
+        UpstreamRuleInput,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(MemoryKeyring::default());
+    let egress = Egress::new(Arc::new(Loopback), RootCertStore::empty(), Vec::new()).unwrap();
+    let aegis = Aegis::open_with(dir.path(), keyring.clone(), Ok(Arc::new(egress)));
+    let server = origin().await;
+    let (proxy_port, seen) = socks5_upstream("alice", "s3cret").await;
+    let id = aegis.create_project("upstream").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let proxy = UpstreamProxyInput {
+        name: "jump host".to_owned(),
+        kind: UpstreamKind::Socks5,
+        host: "127.0.0.1".to_owned(),
+        port: proxy_port,
+        allow_cleartext_credentials: false,
+    };
+    let saved = aegis
+        .save_upstream_proxy(
+            &id,
+            None,
+            proxy.clone(),
+            UpstreamCredentialChange::Set {
+                user: "alice".to_owned(),
+                password: "s3cret".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(saved.has_credentials);
+    let every_host = vec![UpstreamRuleInput {
+        host_match: UpstreamHostMatch::Any,
+        host: String::new(),
+        port: None,
+        upstream: Some(saved.id),
+    }];
+    aegis.set_upstream_rules(&id, every_host).unwrap();
+
+    // Nothing of the password is in the project database.
+    let database = std::fs::read(
+        dir.path()
+            .join("projects")
+            .join(id.as_str())
+            .join("project.db"),
+    )
+    .unwrap();
+    assert!(!database.windows(6).any(|w| w == b"s3cret"));
+
+    let tab = RepeaterTabView {
+        id: 0,
+        position: 0,
+        title: "via".to_owned(),
+        scheme: Scheme::Http,
+        host: "lab.test".to_owned(),
+        port: server.port,
+        version: RepeaterVersion::Http1,
+        request: format!(
+            "GET /via HTTP/1.1\r\nHost: lab.test:{}\r\n\r\n",
+            server.port
+        ),
+        update_length: true,
+        last_exchange: None,
+    };
+    let result = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    assert_eq!(result.response.unwrap().status, 200);
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        vec![format!("127.0.0.1:{}", server.port)]
+    );
+    let row = aegis.exchange(&id, result.exchange_id).unwrap().row;
+    assert_eq!(row.upstream.as_deref(), Some("jump host"));
+
+    // A proxy a rule uses cannot be deleted.
+    let refused = aegis
+        .delete_upstream_proxy(&id, saved.id)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+
+    // A direct rule first: the next send goes direct, at once.
+    let mut rules = vec![UpstreamRuleInput {
+        host_match: UpstreamHostMatch::Exact,
+        host: "lab.test".to_owned(),
+        port: None,
+        upstream: None,
+    }];
+    rules.extend(aegis.upstream_settings(&id).unwrap().rules);
+    aegis.set_upstream_rules(&id, rules).unwrap();
+    let direct = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    assert_eq!(
+        aegis
+            .exchange(&id, direct.exchange_id)
+            .unwrap()
+            .row
+            .upstream,
+        None
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+
+    // A wrong password is refused by the upstream and said plainly.
+    aegis
+        .set_upstream_rules(
+            &id,
+            aegis.upstream_settings(&id).unwrap().rules[1..].to_vec(),
+        )
+        .unwrap();
+    aegis
+        .save_upstream_proxy(
+            &id,
+            Some(saved.id),
+            proxy.clone(),
+            UpstreamCredentialChange::Set {
+                user: "alice".to_owned(),
+                password: "wrong".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let wrong = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    let error = aegis
+        .exchange(&id, wrong.exchange_id)
+        .unwrap()
+        .row
+        .error
+        .unwrap();
+    assert!(
+        error.contains("refused the user name and password"),
+        "{error}"
+    );
+
+    // Clearing the password leaves an upstream that asks for one.
+    aegis
+        .save_upstream_proxy(&id, Some(saved.id), proxy, UpstreamCredentialChange::Clear)
+        .await
+        .unwrap();
+    assert!(!aegis.upstream_settings(&id).unwrap().proxies[0].has_credentials);
+    let none = aegis.repeater_send(&id, tab).await.unwrap();
+    let error = aegis
+        .exchange(&id, none.exchange_id)
+        .unwrap()
+        .row
+        .error
+        .unwrap();
+    assert!(
+        error.contains("asks for a user name and password"),
+        "{error}"
+    );
+}

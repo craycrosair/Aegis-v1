@@ -24,6 +24,7 @@ pub use archive::{
 pub use authority::{CertificateAuthority, Leaf, LeafName};
 pub use keyring::{
     CallbackKeyring, Keyring, KeyringError, MemoryKeyring, ProviderKeyring, SecretServiceKeyring,
+    UpstreamKeyring,
 };
 pub use store::{CaInfo, CaStore, MIN_PASSPHRASE_CHARS, Protection};
 /// Secrets passed to this crate's functions are held in this wrapper.

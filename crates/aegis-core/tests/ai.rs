@@ -565,21 +565,32 @@ fn reference(text: &str) -> String {
 async fn shared_with_one_exchange(
     request: &str,
 ) -> (tempfile::TempDir, Aegis, ProjectId, Scripted, String, i64) {
+    shared_with_target(
+        request,
+        vec![
+            (
+                200,
+                "{\"token\":\"resp-tok-777\",\"ok\":true}".to_owned(),
+                "application/json",
+            ),
+            (200, "again".to_owned(), "text/plain"),
+            (200, "third".to_owned(), "text/plain"),
+        ],
+    )
+    .await
+}
+
+/// As [`shared_with_one_exchange`], with the target's answers given.
+async fn shared_with_target(
+    request: &str,
+    answers: Vec<(u16, String, &'static str)>,
+) -> (tempfile::TempDir, Aegis, ProjectId, Scripted, String, i64) {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
     let id = project(&aegis);
     aegis.add_rule(&id, &lab("app.test")).unwrap();
     aegis.add_rule(&id, &lab("other.test")).unwrap();
-    let target = scripted(vec![
-        (
-            200,
-            "{\"token\":\"resp-tok-777\",\"ok\":true}".to_owned(),
-            "application/json",
-        ),
-        (200, "again".to_owned(), "text/plain"),
-        (200, "third".to_owned(), "text/plain"),
-    ])
-    .await;
+    let target = scripted(answers).await;
     let target_url = format!("http://app.test:{}", target.port);
     aegis.agent_share(Some(id.clone())).unwrap();
     let reply = aegis
@@ -700,6 +711,355 @@ async fn references_are_filled_in_only_for_their_own_origin() {
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidInput);
     assert_eq!(target.requests().len(), 2);
+}
+
+/// Review R-1, reproduction B1: Aelo puts a hidden cookie's reference in an
+/// ordinarily named place in a Repeater tab, then lists the tabs. The value
+/// never reaches the model. It is filled in only when the operator sends the
+/// tab, for its own origin, and stays hidden in the exchange that send makes.
+#[tokio::test]
+async fn a_hidden_value_moved_into_repeater_cannot_be_read_back() {
+    let (_dir, aegis, id, target, target_url, exchange) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=real-session-1\n",
+        vec![
+            (200, "ok".to_owned(), "text/plain"),
+            (200, "results".to_owned(), "text/plain"),
+        ],
+    )
+    .await;
+    let cookie = reference(&aegis.agent_exchange(exchange).await.unwrap());
+    let model_server = scripted(vec![
+        tool(
+            "c1",
+            "open_in_repeater",
+            &json!({"target": target_url,
+                "request": format!("GET /search?q={cookie} HTTP/1.1\nHost: app.test\n")}),
+        ),
+        tool("c2", "list_repeater_tabs", &json!({})),
+        text("done"),
+    ])
+    .await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    aegis
+        .ai_chat_send(&id, "Look at the session".into(), None)
+        .await
+        .unwrap();
+    let seen: String = model_server.bodies().iter().map(Value::to_string).collect();
+    assert!(!seen.contains("real-session-1"), "{seen}");
+    assert!(seen.contains(&cookie), "{seen}");
+    assert_eq!(target.requests().len(), 1, "nothing was sent");
+
+    // The tab holds the reference; the operator's send fills it in.
+    let tabs = aegis.repeater_tabs(&id).unwrap();
+    let tab = tabs
+        .iter()
+        .find(|t| t.request.contains(&cookie))
+        .unwrap()
+        .clone();
+    assert!(!tab.request.contains("real-session-1"));
+    let result = aegis.repeater_send(&id, tab.clone()).await.unwrap();
+    assert!(
+        target.requests()[1].starts_with("GET /search?q=real-session-1 HTTP/1.1"),
+        "{}",
+        target.requests()[1]
+    );
+    // Read back from where it now sits, the value is still hidden.
+    let shown = aegis.agent_exchange(result.exchange_id).await.unwrap();
+    assert!(!shown.contains("real-session-1"), "{shown}");
+    assert!(
+        shown.contains(&format!("GET /search?q={cookie}")),
+        "{shown}"
+    );
+    let found = aegis
+        .agent_history(Some("search".into()), None, None, None, None)
+        .await
+        .unwrap();
+    assert!(!found.contains("real-session-1"), "{found}");
+
+    // Sent to another origin, the reference is refused and nothing goes out.
+    let elsewhere = aegis_model::RepeaterTabView {
+        id: 0,
+        host: "other.test".into(),
+        ..tab
+    };
+    let refused = aegis.repeater_send(&id, elsewhere).await.unwrap_err();
+    assert!(
+        refused.message.contains("can only be sent there"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(target.requests().len(), 2);
+}
+
+/// Re-review N-1, the reviewer's reproduction: a password first seen
+/// percent-encoded in a form is echoed decoded by the target after Aelo moved
+/// its reference into a reflected parameter. The decoded echo stays hidden.
+#[tokio::test]
+async fn a_secret_first_seen_encoded_stays_hidden_when_echoed_decoded() {
+    let (_dir, aegis, id, _target, target_url, exchange) = shared_with_target(
+        "POST /login HTTP/1.1\nHost: app.test\nContent-Type: application/x-www-form-urlencoded\n\nuser=bob&pass=p%40ss%26W0rd%3C9%3E",
+        vec![
+            (200, "ok".to_owned(), "text/plain"),
+            (200, "<h1>Results for p@ss&W0rd<9></h1>".to_owned(), "text/html"),
+        ],
+    )
+    .await;
+    let pass = reference(&aegis.agent_exchange(exchange).await.unwrap());
+    let model_server = scripted(vec![
+        tool(
+            "c1",
+            "open_in_repeater",
+            &json!({"target": target_url,
+                "request": format!("GET /search?q={pass} HTTP/1.1\nHost: app.test\n")}),
+        ),
+        text("done"),
+    ])
+    .await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    aegis
+        .ai_chat_send(&id, "Search for it".into(), None)
+        .await
+        .unwrap();
+    let tab = aegis
+        .repeater_tabs(&id)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.request.contains(&pass))
+        .unwrap();
+    // The window lists what Send will fill in, by reference only.
+    let listed = aegis.ai_references_describe(&id, &tab).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].field, "form field pass");
+    let result = aegis.repeater_send(&id, tab).await.unwrap();
+    let read = aegis.agent_exchange(result.exchange_id).await.unwrap();
+    for leak in ["p@ss&W0rd<9>", "p%40ss%26W0rd%3C9%3E", "W0rd"] {
+        assert!(!read.contains(leak), "{leak}: {read}");
+    }
+    assert!(read.contains("Results for {{secret:"), "{read}");
+}
+
+/// Re-review N-2, the reviewer's reproduction: one response with more than
+/// 4,096 token fields no longer pushes an earlier session cookie out of the
+/// value pass.
+#[tokio::test]
+async fn many_new_values_do_not_bring_an_old_one_back() {
+    let mut body = String::from("[");
+    for i in 0..4200 {
+        body.push_str(&format!("{{\"token\":\"tok-{i:06}-abcdef\"}},"));
+    }
+    body.push_str("{}]");
+    let (_dir, aegis, id, _target, target_url, first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=real-session-1\n",
+        vec![
+            (200, body, "application/json"),
+            (
+                200,
+                "welcome back, session real-session-1".to_owned(),
+                "text/plain",
+            ),
+        ],
+    )
+    .await;
+    let _ = aegis.agent_exchange(first).await.unwrap();
+    let reply = aegis
+        .agent_propose(
+            target_url,
+            "GET /hello HTTP/1.1\nHost: app.test\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let second = card(&aegis, &id, action.id).exchange_id.unwrap();
+    let read = aegis.agent_exchange(second).await.unwrap();
+    assert!(!read.contains("real-session-1"), "{read}");
+}
+
+/// Re-review N-2, the decision: a vault never forgets. Once it is full,
+/// nothing more is shown to models or agents, and the operator is told.
+#[tokio::test]
+async fn a_full_vault_withholds_everything_and_says_so() {
+    let mut body = String::from("[");
+    for i in 0..aegis_redact::MAX_SECRETS + 10 {
+        body.push_str(&format!("{{\"token\":\"t{i:06}x\"}},"));
+    }
+    body.push_str("{}]");
+    let (_dir, aegis, id, _target, _url, first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\n",
+        vec![(200, body, "application/json")],
+    )
+    .await;
+    let read = aegis.agent_exchange(first).await.unwrap();
+    assert_eq!(read, aegis_redact::WITHHELD_FULL);
+    let project = aegis.agent_project().await.unwrap();
+    assert_eq!(project, aegis_redact::WITHHELD_FULL);
+    let chat = aegis.ai_chat(&id).unwrap();
+    assert!(
+        chat.entries
+            .iter()
+            .any(|e| e.role == ChatRole::Notice && e.text.contains("Restart Aegis")),
+        "{:?}",
+        chat.entries
+    );
+}
+
+/// Review R-1: a response that echoes a value hidden elsewhere, in a place
+/// with an ordinary name, does not show it. The value is known from an
+/// exchange the agent never read.
+#[tokio::test]
+async fn an_echoed_secret_is_hidden_even_from_an_exchange_never_read() {
+    let (_dir, aegis, id, _target, target_url, _first) = shared_with_target(
+        "GET /me HTTP/1.1\nHost: app.test\nAuthorization: Bearer live-bearer-4242\n",
+        vec![
+            (200, "ok".to_owned(), "text/plain"),
+            (
+                200,
+                "<p>Debug: your header was live-bearer-4242, encoded bGl2ZS1iZWFyZXItNDI0Mg==</p>"
+                    .to_owned(),
+                "text/html",
+            ),
+        ],
+    )
+    .await;
+    let reply = aegis
+        .agent_propose(
+            target_url,
+            "GET /debug HTTP/1.1\nHost: app.test\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let second = card(&aegis, &id, action.id).exchange_id.unwrap();
+    let shown = aegis.agent_exchange(second).await.unwrap();
+    for leak in ["live-bearer-4242", "bGl2ZS1iZWFyZXItNDI0Mg"] {
+        assert!(!shown.contains(leak), "{leak}: {shown}");
+    }
+    assert!(
+        shown.contains("Debug: your header was {{secret:"),
+        "{shown}"
+    );
+}
+
+/// Review R-4, reproduction B2: the search limit counts visible rows, so a
+/// small page does not reveal that a newer exchange hides the word. (A value
+/// of four characters or more is hidden wherever it appears, so the word here
+/// is shorter than that, as in the reviewer's case before values were
+/// hidden by value.)
+#[tokio::test]
+async fn a_search_limit_does_not_confirm_a_hidden_value() {
+    let (_dir, aegis, id, _t, url, _) =
+        shared_with_one_exchange("GET /hello?animal=yak HTTP/1.1\nHost: app.test\n").await;
+    let reply = aegis
+        .agent_propose(
+            url,
+            "POST /login HTTP/1.1\nHost: app.test\nContent-Type: application/x-www-form-urlencoded\n\nuser=bob&pass=yak"
+                .into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let one = aegis
+        .agent_history(Some("yak".into()), None, None, None, Some(1))
+        .await
+        .unwrap();
+    let many = aegis
+        .agent_history(Some("yak".into()), None, None, None, Some(50))
+        .await
+        .unwrap();
+    assert!(one.contains("/hello?animal=yak"), "{one}");
+    assert!(!many.contains("/login"), "{many}");
+    assert_eq!(one, many);
+}
+
+/// Review R-5: an error an agent receives passes the last pass too.
+#[tokio::test]
+async fn errors_for_agents_hide_known_values() {
+    let (_dir, aegis, _id, _t, _url, exchange) = shared_with_one_exchange(
+        "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=hostlike-secret-91\n",
+    )
+    .await;
+    let _ = aegis.agent_exchange(exchange).await.unwrap();
+    let refused = aegis
+        .agent_propose(
+            "http://hostlike-secret-91.example".into(),
+            "GET / HTTP/1.1\nHost: hostlike-secret-91.example\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    assert!(
+        !refused.message.contains("hostlike-secret-91"),
+        "{}",
+        refused.message
+    );
+}
+
+/// Review R-6: agents proposing at the same moment cannot queue more than
+/// the limit between them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_card_limit_holds_under_concurrent_proposals() {
+    let (_dir, aegis, id, _target, target_url, _) =
+        shared_with_one_exchange("GET / HTTP/1.1\nHost: app.test\n").await;
+    let mut tasks = Vec::new();
+    for i in 0..40 {
+        let aegis = aegis.clone();
+        let url = target_url.clone();
+        tasks.push(tokio::spawn(async move {
+            aegis
+                .agent_propose(
+                    url,
+                    format!("GET /{i} HTTP/1.1\nHost: app.test\n"),
+                    None,
+                    false,
+                )
+                .await
+                .is_ok()
+        }));
+    }
+    let mut queued = 0;
+    for task in tasks {
+        queued += usize::from(task.await.unwrap());
+    }
+    assert_eq!(queued, aegis_core::MAX_PENDING_ACTIONS);
+    assert_eq!(
+        aegis.ai_chat(&id).unwrap().pending as usize,
+        aegis_core::MAX_PENDING_ACTIONS
+    );
 }
 
 #[tokio::test]

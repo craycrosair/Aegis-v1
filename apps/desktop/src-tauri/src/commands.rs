@@ -9,17 +9,18 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiModelInput,
-    AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView, CrawlReport,
-    EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView, HeldDecision,
-    HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage, HistoryQuery,
-    HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule,
-    MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput,
-    OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId,
-    ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints, ScanIssue,
-    ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
-    SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage, WsReplayMessage,
-    WsReplayView,
+    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret,
+    AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView,
+    CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
+    HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage,
+    HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport,
+    MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
+    OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
+    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, ScanInsertionPoints,
+    ScanIssue, ScanOccurrence, ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig,
+    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
+    UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -561,6 +562,17 @@ pub(crate) async fn ai_chat_clear(
     run(aegis, move |a| a.ai_chat_clear(&id)).await
 }
 
+/// The hidden values a Repeater send of `tab` would fill in, by reference,
+/// field and origin, never by value.
+#[tauri::command]
+pub(crate) async fn ai_references_describe(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    tab: RepeaterTabView,
+) -> Result<Vec<AiFilledSecret>, AegisError> {
+    run(aegis, move |a| a.ai_references_describe(&id, &tab)).await
+}
+
 /// Waits for the chat to change after `revision` (about 25 seconds at most)
 /// and returns it. The window keeps one open, so approval cards appear as
 /// they are proposed, with no polling.
@@ -878,6 +890,49 @@ pub(crate) async fn oob_settings_set(
     settings: OobSettingsInput,
 ) -> Result<OobSettingsView, AegisError> {
     aegis.oob_settings_set(&id, settings).await
+}
+
+/// A project's upstream proxies and rules (ADR-0044). No password is returned.
+#[tauri::command]
+pub(crate) async fn upstream_settings(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<UpstreamSettings, AegisError> {
+    run(aegis, move |a| a.upstream_settings(&id)).await
+}
+
+/// Adds or changes an upstream proxy; a password goes to the keyring only.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn upstream_proxy_save(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    proxy_id: Option<i64>,
+    proxy: UpstreamProxyInput,
+    credentials: UpstreamCredentialChange,
+) -> Result<UpstreamProxy, AegisError> {
+    aegis
+        .save_upstream_proxy(&id, proxy_id, proxy, credentials)
+        .await
+}
+
+/// Deletes an upstream proxy and its keyring entry.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn upstream_proxy_delete(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    proxy_id: i64,
+) -> Result<(), AegisError> {
+    aegis.delete_upstream_proxy(&id, proxy_id).await
+}
+
+/// Replaces a project's upstream rules, in the order they are tried.
+#[tauri::command]
+pub(crate) async fn upstream_rules_set(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    rules: Vec<UpstreamRuleInput>,
+) -> Result<Vec<UpstreamRuleInput>, AegisError> {
+    run(aegis, move |a| a.set_upstream_rules(&id, rules)).await
 }
 
 /// Hands out a new payload host.

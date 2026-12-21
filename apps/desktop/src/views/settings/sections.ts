@@ -8,6 +8,7 @@ export type SettingsSectionId =
   | "aelo"
   | "project"
   | "limits"
+  | "upstream"
   | "scope"
   | "security"
   | "integrations"
@@ -52,6 +53,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     title: "Request limits",
     icon: "history",
     keywords: "rate per second host redirects timeout network limits",
+  },
+  {
+    id: "upstream",
+    title: "Upstream proxies",
+    icon: "globe",
+    keywords: "upstream proxy proxies socks socks5 http https chain jump host corporate network route rules password",
   },
   {
     id: "scope",

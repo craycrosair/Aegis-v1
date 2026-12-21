@@ -17,7 +17,12 @@ duration_ms: number | null,
  * response together); absent when it was never held. The server's own
  * time is `duration_ms - hold_ms` (F-09).
  */
-hold_ms: number | null, scheme: Scheme, host: string, port: number, remote_ip: string | null, http_version: string, method: string, path: string, status: number | null, mime: string | null, request_size: number, response_size: number | null, in_scope: boolean, error: string | null, note: string | null, edited: boolean, 
+hold_ms: number | null, scheme: Scheme, host: string, port: number, remote_ip: string | null, 
+/**
+ * The upstream proxy that carried it, by name; absent for a direct
+ * connection (ADR-0044).
+ */
+upstream: string | null, http_version: string, method: string, path: string, status: number | null, mime: string | null, request_size: number, response_size: number | null, in_scope: boolean, error: string | null, note: string | null, edited: boolean, 
 /**
  * The operator's own comment.
  */

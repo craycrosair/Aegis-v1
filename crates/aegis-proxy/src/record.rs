@@ -98,6 +98,8 @@ pub struct RecordedResponse {
     /// together; `None` when nothing was held (F-09).
     pub hold_ms: Option<i64>,
     pub remote_ip: Option<String>,
+    /// The upstream proxy that carried it, by name (ADR-0044).
+    pub upstream: Option<String>,
     pub http_version: Option<String>,
     pub status: Option<u16>,
     pub mime: Option<String>,

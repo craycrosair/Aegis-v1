@@ -63,6 +63,7 @@ fn exchange(i: usize) -> (CapturedRequest, CapturedResponse) {
         duration_ms: Some(12),
         hold_ms: None,
         remote_ip: Some("127.0.0.1".to_owned()),
+        upstream: None,
         http_version: None,
         status: Some(200),
         mime: Some("text/html".to_owned()),
