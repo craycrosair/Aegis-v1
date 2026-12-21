@@ -3,7 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Column } from "../ui/DataTable";
 import { ContextMenu, type MenuItem, type MenuPoint } from "../ui/Menu";
-import { rowHeightFor, usePreferences } from "../ui/preferences";
+import { rememberColumns, rowHeightFor, usePreferences } from "../ui/preferences";
+import { ColumnChooser } from "./ColumnChooser";
+import { fitColumns } from "./columnLayout";
 
 const OVERSCAN = 12;
 /** Ask for the next page when this many rows are left below the window. */
@@ -28,13 +30,22 @@ export function VirtualTable<T>(props: {
   empty?: ReactNode;
   /** Actions for one row, shown in its context menu. */
   rowMenu?: (row: T) => MenuItem[];
+  /**
+   * Keeps the operator's column order, hidden columns and widths under this
+   * id, fits the columns to the table's width by priority, and offers a
+   * column chooser.
+   */
+  layoutId?: string;
 }) {
-  const { rows, onNearEnd } = props;
+  const { rows, onNearEnd, layoutId } = props;
+  const prefs = usePreferences();
   // Row height follows the density setting, the same value as --row-height.
-  const rowHeight = rowHeightFor(usePreferences().density);
+  const rowHeight = rowHeightFor(prefs.density);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(600);
+  const [width, setWidth] = useState<number | null>(null);
+  const [drag, setDrag] = useState<{ key: string; startX: number; startW: number; w: number } | null>(null);
   const [menu, setMenu] = useState<{ items: MenuItem[]; at: MenuPoint } | null>(null);
 
   useLayoutEffect(() => {
@@ -42,6 +53,7 @@ export function VirtualTable<T>(props: {
     if (el === null) return;
     const measure = () => {
       if (el.clientHeight > 0) setHeight(el.clientHeight);
+      if (el.clientWidth > 0) setWidth(el.clientWidth);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -112,10 +124,35 @@ export function VirtualTable<T>(props: {
     event.preventDefault();
   };
 
+  const layoutPrefs = layoutId === undefined ? undefined : prefs.columns[layoutId];
+  const fitted = layoutId === undefined ? null : fitColumns(props.columns, layoutPrefs, width);
+  type Shown = Column<T> & { px?: number | null };
+  const columns: Shown[] = fitted === null ? props.columns : fitted.shown;
+  const widthOf = (c: Shown): string | undefined => {
+    if (drag !== null && drag.key === c.key) return `${drag.w}px`;
+    if (c.px !== undefined) return c.px === null ? undefined : `${c.px}px`;
+    return c.width;
+  };
+
+  const finishDrag = () => {
+    if (drag === null || layoutId === undefined) return;
+    const current = layoutPrefs ?? { order: [], hidden: [], widths: {} };
+    rememberColumns(layoutId, { ...current, widths: { ...current.widths, [drag.key]: drag.w } });
+    setDrag(null);
+  };
+
   if (rows.length === 0 && props.empty !== undefined) return <>{props.empty}</>;
 
   return (
-    <>
+    <div className="vtable">
+      {fitted !== null && layoutId !== undefined && (
+        <ColumnChooser
+          layoutId={layoutId}
+          tableLabel={props.label}
+          columns={props.columns}
+          squeezed={fitted.squeezed.map((c) => c.key)}
+        />
+      )}
       <div
         ref={wrapRef}
         className="panel-body"
@@ -128,9 +165,30 @@ export function VirtualTable<T>(props: {
         <table className="data-table data-table-fixed" aria-rowcount={rows.length + 1}>
           <thead>
             <tr>
-              {props.columns.map((c) => (
-                <th key={c.key} className={c.numeric ? "num" : undefined} style={{ width: c.width }}>
+              {columns.map((c) => (
+                <th key={c.key} className={c.numeric ? "num" : undefined} style={{ width: widthOf(c) }}>
                   {c.header}
+                  {fitted !== null && c.flex !== true && (
+                    // Mouse only; the column chooser sets the same width from the keyboard.
+                    <span
+                      className="col-resize"
+                      aria-hidden="true"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const th = e.currentTarget.parentElement as HTMLElement;
+                        const w = th.getBoundingClientRect().width;
+                        setDrag({ key: c.key, startX: e.clientX, startW: w, w: Math.round(w) });
+                      }}
+                      onPointerMove={(e) => {
+                        if (drag === null || drag.key !== c.key) return;
+                        const w = Math.round(Math.max(c.minWidth ?? 40, Math.min(1200, drag.startW + e.clientX - drag.startX)));
+                        setDrag({ ...drag, w });
+                      }}
+                      onPointerUp={finishDrag}
+                      onPointerCancel={() => setDrag(null)}
+                    />
+                  )}
                 </th>
               ))}
             </tr>
@@ -160,7 +218,7 @@ export function VirtualTable<T>(props: {
                         }
                   }
                 >
-                  {props.columns.map((c) => (
+                  {columns.map((c) => (
                     <td
                       key={c.key}
                       className={[c.numeric ? "num" : "", c.clip ? "cell-clip" : "", c.mono ? "mono" : ""]
@@ -194,6 +252,6 @@ export function VirtualTable<T>(props: {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
