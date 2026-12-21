@@ -147,6 +147,37 @@ Seen and left as they are:
 - Opening History's filters keeps focus on Filters; the fields follow the rest of the tool bar,
   which is also where they sit on screen.
 
+## Empty, loading and error states
+
+Every top-level tab was opened in a new project with nothing in scope, no traffic and the proxy
+off (1280x720, Night), and the loading and error texts were read in the code. Each empty screen
+says what is missing, why, and the next step, and none shows an example value: the few
+placeholders are formats ("404 or 4xx", "https://") or say what a blank field does.
+
+Fixed:
+
+| Screen | What it said | Now |
+|---|---|---|
+| HTTP history, empty | "Exchanges appear here as the proxy and Repeater send them", though History lists the proxy's traffic only | "In-scope traffic appears here as it passes through the proxy." |
+| Logger, empty | The same line, though Logger lists every tool | Names every source Logger lists, each with the tool that made it |
+| Scope, empty | The heading "Nothing is in scope" repeated as the first sentence | The text says what follows from it and where to add a rule |
+| Dashboard | Said "nothing in scope" twice, in the Scope card and under Current project | Once, in the Scope card |
+| Agents | Long tool names (`aegis_search_history`) ran into their descriptions | Every label list sizes its label column to its longest label (140 px to 40%) |
+| Site map, empty | The Refresh button sat inside the sentence | It is the empty state's action |
+| Crawl, Sequencer, Intruder | Empty-state headings ended in a full stop | No full stop, like the others |
+| Intruder payload rules | The rule fields were named only by their placeholder | Each has a label ("Rule 1 match") |
+| Projects | Every other project's Open was a filled button, competing with Create | A plain button on each row |
+
+Loading and error states were read in the code rather than forced in the window: each loading
+text says what it is reading ("Loading the site map…"), and failures show the engine's own message
+(`formatError`) in a notice or a toast; the few that swallow an error say why in a comment (a
+project switch whose failure shows in the opened tool, window colour and zoom calls). The
+Collaborator panel's keyring error seen in this workspace is true here: no Secret Service runs
+under Xvfb.
+
+Found and passed to the Proxy owner: History lists the proxy's traffic only, so a file brought in
+with History's own Import traffic does not show in History afterwards; it shows in Logger.
+
 ## WebKitGTK behaviour found
 
 Both seen on WebKitGTK 2.52.6 with software rendering under Xvfb:

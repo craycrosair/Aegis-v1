@@ -1146,7 +1146,9 @@ export function HistoryView(props: {
                     >
                       {filtered
                         ? "No exchange matches these filters."
-                        : "Exchanges appear here as the proxy and Repeater send them."}
+                        : logger
+                          ? "Every request Aegis sends or records appears here: the proxy, Repeater, Intruder, Scanner, Sequencer, Crawl, Aelo and imports, each with the tool that made it."
+                          : "In-scope traffic appears here as it passes through the proxy."}
                     </EmptyState>
                   )
                 }

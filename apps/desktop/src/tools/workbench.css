@@ -448,7 +448,6 @@ del.diff-removed {
 }
 .sitemap-count { font-size: var(--text-xs); padding-right: var(--space-1); }
 .sitemap-hint { padding: var(--space-3); }
-.sitemap-refresh { margin-left: var(--space-2); }
 /* One tab stop for the tree: the ring goes on the row, not round the whole branch. */
 .sitemap-tree [role="treeitem"]:focus-visible { outline: none; }
 .sitemap-tree [role="treeitem"]:focus-visible > .sitemap-row {
