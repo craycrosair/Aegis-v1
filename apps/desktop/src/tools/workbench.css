@@ -575,10 +575,83 @@ del.diff-removed {
   flex-wrap: wrap;
 }
 .scanner-issue-state {
+  align-items: flex-start;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   display: flex;
-  align-items: center;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+}
+.scanner-issue-state p { margin: 0; }
+.scanner-issue-actions { display: inline-flex; flex: 0 0 auto; gap: var(--space-2); }
+
+/* What became of an issue: quiet tags, never a severity colour. */
+.issue-state-tag {
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  display: inline-block;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+.issue-state-tag.is-clean { border-color: var(--status-ok); color: var(--status-ok); }
+.issue-state-tag.is-open { border-color: var(--accent-text); color: var(--accent-text); }
+/* A dismissed issue stays readable, one step back from the open ones. */
+.data-table tbody tr.row-dismissed td { color: var(--text-tertiary); }
+
+/* A running active scan: state, where it is in its list, and the counts. */
+.scan-progress {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+.scan-progress-head { align-items: center; display: flex; gap: var(--space-2); }
+.scan-progress-state { flex: 1; margin: 0; min-width: 0; }
+.scan-progress-where { color: var(--text-secondary); font-size: var(--text-sm); white-space: nowrap; }
+.scan-progress-dot {
+  background: var(--status-ok);
+  border-radius: 50%;
+  flex: 0 0 8px;
+  height: 8px;
+}
+.scan-progress-dot.is-held { background: var(--caution); }
+.scan-progress-bar {
+  background: var(--bg-raised);
+  border-radius: 999px;
+  height: 4px;
+  overflow: hidden;
+}
+.scan-progress-fill {
+  background: var(--accent);
+  display: block;
+  height: 100%;
+  transition: width var(--motion-fast) var(--ease);
+}
+.scan-progress-stats {
+  display: flex;
   flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin: 0;
+}
+.scan-progress-stats > div { display: flex; flex-direction: column; }
+.scan-progress-stats dt { color: var(--text-secondary); font-size: var(--text-xs); }
+.scan-progress-stats dd { font-size: var(--text-md); margin: 0; }
+.scan-progress-stats .is-caution dd { color: var(--caution); }
+.scan-progress-target {
+  font-size: var(--text-sm);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .scanner-tier {
   display: flex;
@@ -638,10 +711,11 @@ del.diff-removed {
 .scanner-detail {
   flex: 1 1 40%;
   overflow: auto;
-  padding: var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
+.scanner-detail > h2 { margin: 0; }
 .scanner-detail dt {
   font-weight: 600;
   margin-top: var(--space-3);
@@ -1244,4 +1318,11 @@ del.diff-removed {
 
 .scanner-tier .select-input {
   width: auto;
+}
+
+@media (forced-colors: active) {
+  .scan-progress-bar { border: 1px solid CanvasText; }
+  .scan-progress-fill { background: Highlight; }
+  .scan-progress-dot { background: CanvasText; }
+  .issue-state-tag { border-color: CanvasText; color: CanvasText; }
 }
