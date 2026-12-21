@@ -258,7 +258,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (min-width: 1280px) {
+@container work (min-width: 1280px) {
   .scope-forms-grid {
     align-items: start;
     gap: var(--space-3);
@@ -266,7 +266,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@container work (max-width: 959px) {
   .scope-add-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -2,16 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scanActive, scanFindings, scanPassive, scanReportSave } from "../api";
+import {
+  historyExchange,
+  scanActive,
+  scanFindings,
+  scanOccurrences,
+  scanPassive,
+  scanReportSave,
+} from "../api";
 import type { ActiveScanReport } from "../bindings/ActiveScanReport";
 import type { HistoryRow } from "../bindings/HistoryRow";
-import { ScannerView, activeSummary } from "./ScannerView";
+import type { ScanIssue } from "../bindings/ScanIssue";
+import type { ScanOccurrence } from "../bindings/ScanOccurrence";
+import { ScannerView, activeSummary, issueOrigin, issuePlace, seenText } from "./ScannerView";
 
 vi.mock("../api", () => ({
+  historyExchange: vi.fn(() => new Promise(() => {})),
   scanActive: vi.fn(),
   scanCancel: vi.fn(() => Promise.resolve()),
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
+  scanOccurrences: vi.fn(() => Promise.resolve([])),
   scanPassive: vi.fn(() => Promise.resolve([])),
   scanReportSave: vi.fn(),
 }));
@@ -41,6 +52,46 @@ const row: HistoryRow = {
   highlight: null,
   tags: [],
 };
+
+function issue(over: Partial<ScanIssue>): ScanIssue {
+  return {
+    id: 1,
+    kind: "reflected-input",
+    severity: "high",
+    confidence: "firm",
+    title: "Input reflected",
+    detail: "d",
+    remediation: "r",
+    scheme: "http",
+    host: "127.0.0.1",
+    port: 8080,
+    path: "/s",
+    point: { kind: "param", name: "q" },
+    exchange_id: 42,
+    evidence: null,
+    occurrences: 1,
+    occurrences_dropped: 0,
+    created_at: 0,
+    last_seen_at: 0,
+    ...over,
+  };
+}
+
+function occurrence(over: Partial<ScanOccurrence>): ScanOccurrence {
+  return {
+    id: 1,
+    issue_id: 1,
+    exchange_id: 42,
+    target: "/s?q=1",
+    severity: "high",
+    confidence: "firm",
+    detail: "d",
+    evidence: null,
+    first_seen_at: 0,
+    last_seen_at: 0,
+    ...over,
+  };
+}
 
 function report(over: Partial<ActiveScanReport>): ActiveScanReport {
   return {
@@ -117,22 +168,7 @@ describe("ScannerView", () => {
   });
 
   it("saves a report where the operator chooses and says where it went", async () => {
-    vi.mocked(scanFindings).mockResolvedValue([
-      {
-        id: 1,
-        kind: "reflected-input",
-        severity: "high",
-        confidence: "firm",
-        title: "Input reflected",
-        detail: "d",
-        remediation: "r",
-        host: "lab.test",
-        path: "/s",
-        exchange_id: 42,
-        evidence: null,
-        created_at: 0,
-      },
-    ]);
+    vi.mocked(scanFindings).mockResolvedValue([issue({})]);
     vi.mocked(scanReportSave).mockResolvedValue("/home/tester/aegis-report-lab.html");
     render(<ScannerView projectId="p1" projectName="Lab" />);
     fireEvent.click(await screen.findByRole("button", { name: "Export HTML" }));
@@ -144,24 +180,59 @@ describe("ScannerView", () => {
 
   it("shows hidden characters in a finding's evidence as escapes", async () => {
     vi.mocked(scanFindings).mockResolvedValue([
-      {
+      issue({
         id: 3,
         kind: "ssrf-oob",
-        severity: "high",
         confidence: "certain",
         title: "Out-of-band interaction",
-        detail: "d",
-        remediation: "r",
-        host: "lab.test",
         path: "/fetch",
         exchange_id: null,
         evidence: "GET /\u202egnp.exe HTTP/1.1",
-        created_at: 0,
-      },
+      }),
     ]);
     render(<ScannerView projectId="p1" />);
     const table = await screen.findByRole("region", { name: "Findings" });
     fireEvent.keyDown(table, { key: "ArrowDown" });
     expect(await screen.findByText("GET /\\u{202E}gnp.exe HTTP/1.1")).toBeTruthy();
+  });
+
+  it("shows one issue with every occurrence and opens the exchange of the one picked", async () => {
+    vi.mocked(scanFindings).mockResolvedValue([issue({ occurrences: 2 })]);
+    vi.mocked(scanOccurrences).mockResolvedValue([
+      occurrence({ id: 1, exchange_id: 42, target: "/s?q=1", evidence: "a\u202eb" }),
+      occurrence({ id: 2, exchange_id: 43, target: "/s?q=2" }),
+    ]);
+    render(<ScannerView projectId="p1" />);
+    const table = await screen.findByRole("region", { name: "Findings" });
+    expect(table.textContent).toContain("http://127.0.0.1:8080");
+    expect(table.textContent).toContain("/s · parameter q");
+    expect(table.textContent).toContain("2 times");
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    const list = await screen.findByRole("list", { name: "Occurrences of Input reflected" });
+    await waitFor(() => expect(scanOccurrences).toHaveBeenCalledWith("p1", 1));
+    expect(list.textContent).toContain("/s?q=1");
+    expect(list.textContent).toContain("/s?q=2");
+    // Hidden characters in an occurrence's evidence are shown as escapes.
+    expect(list.textContent).toContain("a\\u{202E}b");
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 42));
+    fireEvent.click(screen.getByRole("button", { name: "#43" }));
+    await waitFor(() => expect(historyExchange).toHaveBeenCalledWith("p1", 43));
+  });
+});
+
+describe("issue wording", () => {
+  it("names an origin-wide issue as every page and leaves out a default port", () => {
+    const f = issue({ scheme: "https", port: 443, host: "lab.test", path: "", point: null });
+    expect(issueOrigin(f)).toBe("https://lab.test");
+    expect(issuePlace(f)).toBe("every page");
+  });
+  it("shows only the host when the origin is not known", () => {
+    expect(issueOrigin(issue({ scheme: null, port: null }))).toBe("127.0.0.1");
+  });
+  it("counts sightings past the cap", () => {
+    expect(seenText(issue({ occurrences: 1 }))).toBe("once");
+    expect(seenText(issue({ occurrences: 1000, occurrences_dropped: 5 }))).toBe(
+      "1005 times (1000 kept)",
+    );
   });
 });

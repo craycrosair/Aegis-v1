@@ -761,29 +761,103 @@ pub enum ScanConfidence {
     Certain,
 }
 
-/// One issue the scanner reported against a request and its response.
+/// What kind of input or response part an issue is tied to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanPointKind {
+    /// A name/value parameter in the query string or a form body. Both are
+    /// one kind: most frameworks read them through the same lookup.
+    Param,
+    /// A request or response header, by name.
+    Header,
+    /// A cookie, by name.
+    Cookie,
+    /// A value inside a JSON body, by path.
+    Json,
+    /// A segment of the URL path, by position.
+    PathSegment,
+}
+
+/// The input or response part an issue is tied to, such as parameter `q` or
+/// cookie `sid`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanPoint {
+    pub kind: ScanPointKind,
+    pub name: String,
+}
+
+/// One logical issue: one root cause at one place, however many times the
+/// scanner saw it. Every sighting is kept as a [`ScanOccurrence`].
+///
+/// Which place counts depends on the check: a response-header weakness such as
+/// missing framing protection is one issue per origin (`path` is empty), a
+/// page-content issue is one per path (without its query string), and an
+/// injection is one per path and parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub struct ScanIssue {
     #[ts(type = "number")]
     pub id: i64,
-    /// Stable key for the kind of issue, so the UI can group and the store can
-    /// keep one finding per kind, host and path.
+    /// Stable key for the kind of issue (the check that raised it).
     pub kind: String,
+    /// The strongest severity among the occurrences.
     pub severity: ScanSeverity,
+    /// The strongest confidence among the occurrences.
     pub confidence: ScanConfidence,
     pub title: String,
     pub detail: String,
     pub remediation: String,
+    /// The origin's scheme, when known (findings kept from before 0.12.0 that
+    /// lost their exchange do not know it).
+    pub scheme: Option<Scheme>,
     pub host: String,
+    pub port: Option<u16>,
+    /// The path without its query string, or empty when the issue is about the
+    /// whole origin.
     pub path: String,
-    /// The exchange the issue was found in, when it came from one.
+    /// The parameter, cookie or header the issue is tied to, if any.
+    pub point: Option<ScanPoint>,
+    /// The exchange of the strongest occurrence.
     #[ts(type = "number | null")]
     pub exchange_id: Option<i64>,
-    /// What in the exchange shows the issue, as display text.
+    /// What shows the issue in the strongest occurrence, as display text.
     pub evidence: Option<String>,
+    /// How many occurrences are kept.
+    pub occurrences: u32,
+    /// Occurrences seen after the per-issue cap was reached, counted but not
+    /// kept.
+    pub occurrences_dropped: u32,
+    /// When the issue was first seen.
     #[ts(type = "number")]
     pub created_at: i64,
+    /// When the issue was last seen.
+    #[ts(type = "number")]
+    pub last_seen_at: i64,
+}
+
+/// One sighting of an issue: the exchange it was seen in, the exact request
+/// target and the evidence from that response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanOccurrence {
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub issue_id: i64,
+    /// The exchange it was seen in; empty if that exchange was deleted.
+    #[ts(type = "number | null")]
+    pub exchange_id: Option<i64>,
+    /// The request target as sent, query string included.
+    pub target: String,
+    pub severity: ScanSeverity,
+    pub confidence: ScanConfidence,
+    pub detail: String,
+    pub evidence: Option<String>,
+    #[ts(type = "number")]
+    pub first_seen_at: i64,
+    #[ts(type = "number")]
+    pub last_seen_at: i64,
 }
 
 /// Where in a response the Sequencer pulls the token to analyse.

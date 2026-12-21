@@ -1278,6 +1278,139 @@ async fn active_scan_finds_reflected_input_through_the_scope_gate() {
     assert!(aegis.scan_findings(&id).await.unwrap().is_empty());
 }
 
+/// The owner's 0.11.0 run found one vulnerable parameter five times and one
+/// missing header eleven times. Scanning the same parameter under several
+/// query strings, twice, gives one issue per root cause with every sighting.
+#[tokio::test]
+async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = reflect_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    for i in 0..5 {
+        let answer = through(proxy, get(port, &format!("/search?q=hello{i}"))).await;
+        assert!(
+            answer.contains(&format!("You searched for hello{i}")),
+            "{answer}"
+        );
+    }
+    completed(&aegis, &id, 5).await;
+
+    let first = aegis.scan_active(&id, None).await.unwrap().findings;
+    let xss: Vec<_> = first
+        .iter()
+        .filter(|f| f.kind == "reflected-input")
+        .collect();
+    assert_eq!(xss.len(), 1, "{first:#?}");
+    let xss = xss[0];
+    assert_eq!(xss.path, "/search");
+    assert_eq!(xss.port, Some(port));
+    assert_eq!(xss.point.as_ref().unwrap().name, "q");
+    assert_eq!(xss.occurrences, 5);
+    let occurrences = aegis.scan_occurrences(&id, xss.id).await.unwrap();
+    assert_eq!(occurrences.len(), 5);
+    assert!(occurrences.iter().all(|o| o.exchange_id.is_some()));
+
+    let passive = aegis.scan_passive(&id, None).await.unwrap();
+    let framing: Vec<_> = passive
+        .iter()
+        .filter(|f| f.kind == "clickjacking")
+        .collect();
+    assert_eq!(framing.len(), 1, "{passive:#?}");
+    assert_eq!(
+        framing[0].path, "",
+        "missing framing protection is origin-wide"
+    );
+
+    // A rescan keeps the same issue and the same occurrences.
+    let again = aegis.scan_active(&id, None).await.unwrap().findings;
+    let xss_again: Vec<_> = again
+        .iter()
+        .filter(|f| f.kind == "reflected-input")
+        .collect();
+    assert_eq!(xss_again.len(), 1);
+    assert_eq!(xss_again[0].id, xss.id);
+    assert_eq!(xss_again[0].occurrences, 5);
+}
+
+/// An origin that answers slowly, so a scan is still running when it is
+/// stopped.
+async fn slow_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let body = "<html><body>ok</body></html>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn stopping_an_active_scan_sends_nothing_more_and_says_it_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = slow_origin().await;
+    let project = aegis.create_project("lab").unwrap();
+    let id = project.id.clone();
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    // Four parameters: about two dozen probes at 150 ms each.
+    through(proxy, get(port, "/p?a=1&b=2&c=3&d=4")).await;
+    completed(&aegis, &id, 1).await;
+
+    let scanner = aegis.clone();
+    let scan_id = id.clone();
+    let run = tokio::spawn(async move { scanner.scan_active(&scan_id, None).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    aegis.scan_cancel(&id);
+    let report = tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .expect("the scan stops promptly")
+        .unwrap()
+        .unwrap();
+    assert!(report.cancelled, "{report:?}");
+    assert!(!report.truncated);
+    assert!(report.answered < 20, "{report:?}");
+    let sent = report.answered + report.failed;
+
+    // Nothing more reaches the target after the scan said it stopped.
+    let before = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = rows_len(&aegis, &id, HistoryQuery::default()).await;
+    assert_eq!(before, after);
+    assert!(
+        before <= 1 + sent as usize + 1,
+        "{before} rows for {sent} probes"
+    );
+
+    // Cancelling with no scan running is harmless, and a new scan runs to the end.
+    aegis.scan_cancel(&id);
+    let full = aegis.scan_active(&id, None).await.unwrap();
+    assert!(!full.cancelled);
+}
+
 #[tokio::test]
 async fn passive_scan_reports_the_issues_a_response_reveals() {
     let dir = tempfile::tempdir().unwrap();
@@ -3023,30 +3156,35 @@ async fn a_wrong_server_proof_or_a_wrongly_signed_page_is_refused() {
     );
 }
 
-/// Review R1: a rule limited to another port, scheme or path still makes the
-/// poll host a target, so it is refused when set and before each poll.
+/// Review R1 as amended on 21 December 2026 (F-05): a poll address is
+/// refused when an include rule covers its host on its port, whatever scheme
+/// or path that rule is limited to; a rule with no port covers every port. A
+/// rule for another port of the same host does not make the poll a target.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_scheme_or_path() {
+async fn a_poll_host_covered_on_its_port_is_refused_whatever_scheme_or_path() {
     let dir = tempfile::tempdir().unwrap();
     let aegis = engine(dir.path());
     let oob = Arc::new(FakeOob::default());
     let port = poll_api(SECRET, oob.clone()).await;
     let poll_url = format!("http://callback.test:{port}");
-    let variants = [
+    let refused = [
+        lab("callback.test"),
         ScopeRuleInput {
-            port: Some(9999),
+            port: Some(port),
             ..lab("callback.test")
         },
         ScopeRuleInput {
+            port: Some(port),
             scheme: Some(Scheme::Https),
             ..lab("callback.test")
         },
         ScopeRuleInput {
+            port: Some(port),
             path_prefix: Some("/app/".to_owned()),
             ..lab("callback.test")
         },
     ];
-    for (n, rule) in variants.iter().enumerate() {
+    for (n, rule) in refused.iter().enumerate() {
         let id = aegis.create_project(&format!("r1-{n}")).unwrap().id;
         aegis.add_rule(&id, rule).unwrap();
         assert_eq!(
@@ -3062,7 +3200,31 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
             "variant {n}"
         );
     }
-    // Added after the settings were saved: refused before anything is sent.
+    // Another port of the same host is not the poll's: saved and polled.
+    let other = if port == 9999 { 9998 } else { 9999 };
+    let id = aegis.create_project("r1-other-port").unwrap().id;
+    aegis
+        .add_rule(
+            &id,
+            &ScopeRuleInput {
+                port: Some(other),
+                ..lab("callback.test")
+            },
+        )
+        .unwrap();
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(true, &poll_url, "cb.example.org", Some(SECRET)),
+        )
+        .await
+        .unwrap();
+    aegis.oob_poll(&id).await.unwrap();
+    assert!(oob.connections() > 0);
+
+    // Added on the poll's port after the settings were saved: refused before
+    // anything is sent.
+    let before = oob.connections();
     let id = aegis.create_project("r1-late").unwrap().id;
     aegis
         .oob_settings_set(
@@ -3072,13 +3234,88 @@ async fn a_poll_host_named_by_any_include_rule_is_refused_whatever_its_port_sche
         .await
         .unwrap();
     let mut rule = lab("callback.test");
-    rule.port = Some(9999);
+    rule.port = Some(port);
     aegis.add_rule(&id, &rule).unwrap();
     assert_eq!(
         aegis.oob_poll(&id).await.unwrap_err().code,
         ErrorCode::OutOfScope
     );
-    assert_eq!(oob.connections(), 0);
+    assert_eq!(oob.connections(), before);
+}
+
+/// F-05, the owner's 0.11.0 setup: a lab on 127.0.0.1:8000 in scope and
+/// aegis-oob's poll API on another port of 127.0.0.1. The address is taken
+/// as aegis-oob prints it (host:port) or as a URL, and polling works; the lab's
+/// own port, written either way or reached through a name, is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lab_on_loopback_and_aegis_oob_on_another_loopback_port_work_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let oob = Arc::new(FakeOob::default());
+    let port = poll_api(SECRET, oob.clone()).await;
+    let lab_port = if port == 8000 { 8001 } else { 8000 };
+    let id = aegis.create_project("owner-lab").unwrap().id;
+    let mut lab_rule = lab("127.0.0.1");
+    lab_rule.port = Some(lab_port);
+    aegis.add_rule(&id, &lab_rule).unwrap();
+
+    for written in [
+        format!("127.0.0.1:{port}"),
+        format!("http://127.0.0.1:{port}/"),
+    ] {
+        let saved = aegis
+            .oob_settings_set(
+                &id,
+                oob_input(true, &written, "cb.example.org", Some(SECRET)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.poll_url,
+            format!("http://127.0.0.1:{port}"),
+            "{written}"
+        );
+        aegis.oob_poll(&id).await.unwrap();
+    }
+    assert!(oob.connections() > 0);
+
+    // The lab's own port is a target in every form.
+    for written in [
+        format!("127.0.0.1:{lab_port}"),
+        format!("http://127.0.0.1:{lab_port}"),
+        format!("https://127.0.0.1:{lab_port}"),
+    ] {
+        assert_eq!(
+            aegis
+                .oob_settings_set(
+                    &id,
+                    oob_input(true, &written, "cb.example.org", Some(SECRET)),
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::OutOfScope,
+            "{written}"
+        );
+    }
+    // A name that resolves to the lab's address on the lab's port is refused
+    // on the address it dials (the test resolver answers 127.0.0.1).
+    let before = oob.connections();
+    aegis
+        .oob_settings_set(
+            &id,
+            oob_input(
+                true,
+                &format!("callback.test:{lab_port}"),
+                "cb.example.org",
+                Some(SECRET),
+            ),
+        )
+        .await
+        .unwrap();
+    let refused = aegis.oob_poll(&id).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope, "{}", refused.message);
+    assert_eq!(oob.connections(), before);
 }
 
 /// Review R2: a poll name that resolves into an in-scope range is refused on

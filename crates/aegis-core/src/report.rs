@@ -7,7 +7,10 @@
 
 use std::fmt::Write as _;
 
-use aegis_model::{ErrorCode, ProjectId, ScanConfidence, ScanIssue, ScanSeverity, Scheme};
+use aegis_model::{
+    ErrorCode, ProjectId, ScanConfidence, ScanIssue, ScanOccurrence, ScanPointKind, ScanSeverity,
+    Scheme,
+};
 
 use crate::live::blocking;
 use crate::{Aegis, Result, error, from_store};
@@ -24,7 +27,64 @@ pub(crate) struct ReportData {
     pub project: String,
     pub generated_ms: i64,
     pub hosts: Vec<ReportHost>,
-    pub findings: Vec<ScanIssue>,
+    pub findings: Vec<ReportIssue>,
+}
+
+/// One logical issue with every kept sighting of it.
+pub(crate) struct ReportIssue {
+    pub issue: ScanIssue,
+    pub occurrences: Vec<ScanOccurrence>,
+}
+
+/// Most occurrence rows a report lists under one issue; the rest are counted.
+const REPORT_OCCURRENCES: usize = 100;
+
+/// Text from a target or the store as it is printed: control, bidi and
+/// zero-width characters become visible `\u{…}` escapes before the format's
+/// own escaping, so a report cannot be made to read differently from what
+/// was recorded.
+fn shown(s: &str) -> String {
+    crate::oob::visible(s)
+}
+
+/// Where an issue is, as printed: the origin, and the path or, for an
+/// origin-wide issue, a note that it covers every page.
+fn issue_origin(f: &ScanIssue) -> String {
+    match (f.scheme, f.port) {
+        (Some(scheme), Some(port)) => host_label(scheme, &f.host, port),
+        _ => f.host.clone(),
+    }
+}
+
+fn point_text(f: &ScanIssue) -> Option<String> {
+    f.point.as_ref().map(|p| {
+        let what = match p.kind {
+            ScanPointKind::Param => "parameter",
+            ScanPointKind::Header => "header",
+            ScanPointKind::Cookie => "cookie",
+            ScanPointKind::Json => "JSON value",
+            ScanPointKind::PathSegment => "path segment",
+        };
+        format!("{what} {}", p.name)
+    })
+}
+
+/// "3 occurrences", with the ones past the store's cap counted too.
+fn occurrence_count(f: &ScanIssue) -> String {
+    let total = u64::from(f.occurrences) + u64::from(f.occurrences_dropped);
+    let noun = if total == 1 {
+        "occurrence"
+    } else {
+        "occurrences"
+    };
+    if f.occurrences_dropped > 0 {
+        format!(
+            "{total} {noun} ({} kept, {} counted after the limit)",
+            f.occurrences, f.occurrences_dropped
+        )
+    } else {
+        format!("{total} {noun}")
+    }
 }
 
 fn severity_word(s: ScanSeverity) -> &'static str {
@@ -45,14 +105,14 @@ fn confidence_word(c: ScanConfidence) -> &'static str {
 }
 
 /// Counts of each severity, worst first.
-fn severity_counts(findings: &[ScanIssue]) -> [(ScanSeverity, usize); 4] {
+fn severity_counts(findings: &[ReportIssue]) -> [(ScanSeverity, usize); 4] {
     let order = [
         ScanSeverity::High,
         ScanSeverity::Medium,
         ScanSeverity::Low,
         ScanSeverity::Info,
     ];
-    order.map(|s| (s, findings.iter().filter(|f| f.severity == s).count()))
+    order.map(|s| (s, findings.iter().filter(|f| f.issue.severity == s).count()))
 }
 
 fn escape_html(s: &str) -> String {
@@ -136,7 +196,12 @@ impl Aegis {
         let owned = id.clone();
         let result = blocking(move || {
             let db = this.db(&owned)?;
-            let findings = db.scan_findings().map_err(from_store)?;
+            let issues = db.scan_findings().map_err(from_store)?;
+            let mut findings = Vec::with_capacity(issues.len());
+            for issue in issues {
+                let occurrences = db.scan_occurrences(issue.id).map_err(from_store)?;
+                findings.push(ReportIssue { issue, occurrences });
+            }
             let (entries, _truncated) = db.site_map().map_err(from_store)?;
 
             // One host row per distinct scheme/host/port, in first-seen order.
@@ -155,7 +220,7 @@ impl Aegis {
             for h in &mut hosts {
                 h.findings = findings
                     .iter()
-                    .filter(|f| host_label_matches(&h.label, &f.host))
+                    .filter(|f| issue_on_host(&h.label, &f.issue))
                     .count();
             }
 
@@ -184,11 +249,18 @@ impl Aegis {
     }
 }
 
-/// Whether a host label like `https://lab.test:8080` is for the given host.
-fn host_label_matches(label: &str, host: &str) -> bool {
-    let after = label.split("://").nth(1).unwrap_or(label);
-    let bare = after.split(':').next().unwrap_or(after);
-    bare == host
+/// Whether an issue is on the origin a host label like
+/// `https://lab.test:8080` names. An issue whose origin is not known (kept
+/// from before 0.12.0 without its exchange) is matched by host name.
+fn issue_on_host(label: &str, f: &ScanIssue) -> bool {
+    match (f.scheme, f.port) {
+        (Some(scheme), Some(port)) => host_label(scheme, &f.host, port) == label,
+        _ => {
+            let after = label.split("://").nth(1).unwrap_or(label);
+            let bare = after.split(':').next().unwrap_or(after);
+            bare.eq_ignore_ascii_case(&f.host)
+        }
+    }
 }
 
 /// Renders the report as a self-contained HTML page.
@@ -233,10 +305,16 @@ pub(crate) fn render_html(data: &ReportData) -> String {
             n
         );
     }
+    let total: u64 = data
+        .findings
+        .iter()
+        .map(|f| u64::from(f.issue.occurrences) + u64::from(f.issue.occurrences_dropped))
+        .sum();
     let _ = writeln!(
         out,
-        "</p>\n<p class=\"sub\">{} findings total.</p>",
-        data.findings.len()
+        "</p>\n<p class=\"sub\">{} issues, seen {} times in all.</p>",
+        data.findings.len(),
+        total
     );
 
     if !data.hosts.is_empty() {
@@ -257,35 +335,68 @@ pub(crate) fn render_html(data: &ReportData) -> String {
     if data.findings.is_empty() {
         out.push_str("<p class=\"sub\">No findings recorded.</p>\n");
     }
-    for f in &data.findings {
+    for item in &data.findings {
+        let f = &item.issue;
         out.push_str("<div class=\"issue\">\n");
-        let _ = writeln!(out, "<h3>{}</h3>", escape_html(&f.title));
+        let _ = writeln!(out, "<h3>{}</h3>", escape_html(&shown(&f.title)));
         let _ = writeln!(
             out,
-            "<p><span class=\"pill {}\">{}</span> <span class=\"sub\">{} confidence</span></p>",
+            "<p><span class=\"pill {}\">{}</span> <span class=\"sub\">{} confidence · {}</span></p>",
             severity_word(f.severity).to_ascii_lowercase(),
             severity_word(f.severity),
-            confidence_word(f.confidence)
+            confidence_word(f.confidence),
+            escape_html(&occurrence_count(f))
         );
+        let place = if f.path.is_empty() {
+            format!("{} (every page)", issue_origin(f))
+        } else {
+            format!("{}{}", issue_origin(f), f.path)
+        };
+        let place = match point_text(f) {
+            Some(point) => format!("{place} · {point}"),
+            None => place,
+        };
         let _ = writeln!(
             out,
-            "<p class=\"where\">{}{}</p>",
-            escape_html(&f.host),
-            escape_html(&f.path)
+            "<p class=\"where\">{}</p>",
+            escape_html(&shown(&place))
         );
-        let _ = writeln!(out, "<p>{}</p>", escape_html(&f.detail));
+        let _ = writeln!(out, "<p>{}</p>", escape_html(&shown(&f.detail)));
         if let Some(ev) = &f.evidence {
             let _ = writeln!(
                 out,
                 "<p class=\"sub\">Evidence</p>\n<pre>{}</pre>",
-                escape_html(ev)
+                escape_html(&shown(ev))
             );
         }
         let _ = writeln!(
             out,
             "<p class=\"sub\">Remediation</p>\n<p>{}</p>",
-            escape_html(&f.remediation)
+            escape_html(&shown(&f.remediation))
         );
+        if !item.occurrences.is_empty() {
+            out.push_str("<p class=\"sub\">Occurrences</p>\n<table><thead><tr><th>Request</th><th>Exchange</th><th>Severity</th><th>Evidence</th></tr></thead><tbody>\n");
+            for o in item.occurrences.iter().take(REPORT_OCCURRENCES) {
+                let _ = writeln!(
+                    out,
+                    "<tr><td class=\"where\">{}</td><td>{}</td><td>{} · {}</td><td>{}</td></tr>",
+                    escape_html(&shown(&o.target)),
+                    o.exchange_id
+                        .map_or_else(|| "deleted".to_owned(), |e| format!("#{e}")),
+                    severity_word(o.severity),
+                    confidence_word(o.confidence),
+                    escape_html(&shown(o.evidence.as_deref().unwrap_or("")))
+                );
+            }
+            out.push_str("</tbody></table>\n");
+            if item.occurrences.len() > REPORT_OCCURRENCES {
+                let _ = writeln!(
+                    out,
+                    "<p class=\"sub\">{} more occurrences are kept in the project.</p>",
+                    item.occurrences.len() - REPORT_OCCURRENCES
+                );
+            }
+        }
         out.push_str("</div>\n");
     }
 
@@ -317,10 +428,16 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
     out.push_str("  </hosts>\n");
 
     out.push_str("  <issues>\n");
-    for f in &data.findings {
-        out.push_str("    <issue>\n");
-        let _ = writeln!(out, "      <name>{}</name>", escape_xml(&f.title));
-        let _ = writeln!(out, "      <kind>{}</kind>", escape_xml(&f.kind));
+    for item in &data.findings {
+        let f = &item.issue;
+        let x = |s: &str| escape_xml(&shown(s));
+        let _ = writeln!(
+            out,
+            "    <issue occurrences=\"{}\" dropped=\"{}\">",
+            f.occurrences, f.occurrences_dropped
+        );
+        let _ = writeln!(out, "      <name>{}</name>", x(&f.title));
+        let _ = writeln!(out, "      <kind>{}</kind>", x(&f.kind));
         let _ = writeln!(
             out,
             "      <severity>{}</severity>",
@@ -331,17 +448,46 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
             "      <confidence>{}</confidence>",
             confidence_word(f.confidence)
         );
-        let _ = writeln!(out, "      <host>{}</host>", escape_xml(&f.host));
-        let _ = writeln!(out, "      <path>{}</path>", escape_xml(&f.path));
-        let _ = writeln!(out, "      <detail>{}</detail>", escape_xml(&f.detail));
+        let _ = writeln!(out, "      <origin>{}</origin>", x(&issue_origin(f)));
+        let _ = writeln!(out, "      <host>{}</host>", x(&f.host));
+        let _ = writeln!(out, "      <path>{}</path>", x(&f.path));
+        if let Some(p) = &f.point {
+            let kind = match p.kind {
+                ScanPointKind::Param => "param",
+                ScanPointKind::Header => "header",
+                ScanPointKind::Cookie => "cookie",
+                ScanPointKind::Json => "json",
+                ScanPointKind::PathSegment => "path_segment",
+            };
+            let _ = writeln!(out, "      <point kind=\"{kind}\">{}</point>", x(&p.name));
+        }
+        let _ = writeln!(out, "      <detail>{}</detail>", x(&f.detail));
         if let Some(ev) = &f.evidence {
-            let _ = writeln!(out, "      <evidence>{}</evidence>", escape_xml(ev));
+            let _ = writeln!(out, "      <evidence>{}</evidence>", x(ev));
         }
         let _ = writeln!(
             out,
             "      <remediation>{}</remediation>",
-            escape_xml(&f.remediation)
+            x(&f.remediation)
         );
+        out.push_str("      <occurrences>\n");
+        for o in &item.occurrences {
+            let exchange = o
+                .exchange_id
+                .map_or(String::new(), |e| format!(" exchange=\"{e}\""));
+            let _ = writeln!(
+                out,
+                "        <occurrence{exchange} severity=\"{}\" confidence=\"{}\">",
+                severity_word(o.severity),
+                confidence_word(o.confidence)
+            );
+            let _ = writeln!(out, "          <request>{}</request>", x(&o.target));
+            if let Some(ev) = &o.evidence {
+                let _ = writeln!(out, "          <evidence>{}</evidence>", x(ev));
+            }
+            out.push_str("        </occurrence>\n");
+        }
+        out.push_str("      </occurrences>\n");
         out.push_str("    </issue>\n");
     }
     out.push_str("  </issues>\n");
@@ -362,11 +508,35 @@ mod tests {
             title: "Input reflected <into> HTML".to_string(),
             detail: "A value of `q` came back & unencoded".to_string(),
             remediation: "Encode output".to_string(),
+            scheme: Some(Scheme::Https),
             host: "lab.test".to_string(),
-            path: "/search?q=<x>".to_string(),
+            port: Some(443),
+            path: "/search<x>".to_string(),
+            point: Some(aegis_model::ScanPoint {
+                kind: ScanPointKind::Param,
+                name: "q".to_string(),
+            }),
             exchange_id: Some(7),
             evidence: Some("you said \"'<>".to_string()),
+            occurrences: 2,
+            occurrences_dropped: 0,
             created_at: 0,
+            last_seen_at: 0,
+        }
+    }
+
+    fn occurrence(target: &str, evidence: &str) -> ScanOccurrence {
+        ScanOccurrence {
+            id: 1,
+            issue_id: 1,
+            exchange_id: Some(7),
+            target: target.to_string(),
+            severity: ScanSeverity::High,
+            confidence: ScanConfidence::Firm,
+            detail: "d".to_string(),
+            evidence: Some(evidence.to_string()),
+            first_seen_at: 0,
+            last_seen_at: 0,
         }
     }
 
@@ -379,7 +549,13 @@ mod tests {
                 endpoints: 3,
                 findings: 1,
             }],
-            findings: vec![issue()],
+            findings: vec![ReportIssue {
+                issue: issue(),
+                occurrences: vec![
+                    occurrence("/search<x>?q=1", "a"),
+                    occurrence("/search<x>?q=2", "b\u{202e}gnp.exe\u{0}"),
+                ],
+            }],
         }
     }
 
@@ -399,7 +575,43 @@ mod tests {
         assert!(html.contains("you said &quot;&#39;&lt;&gt;"));
         // No unescaped injected tag survives.
         assert!(!html.contains("<into>"));
-        assert!(!html.contains("q=<x>"));
+        assert!(!html.contains("search<x>"));
+    }
+
+    #[test]
+    fn an_issue_prints_once_with_every_occurrence() {
+        let html = render_html(&data());
+        assert_eq!(html.matches("<div class=\"issue\">").count(), 1);
+        assert!(html.contains("2 occurrences"));
+        assert!(html.contains("/search&lt;x&gt;?q=1"));
+        assert!(html.contains("/search&lt;x&gt;?q=2"));
+        assert!(html.contains("parameter q"));
+        let xml = render_xml(&data());
+        assert_eq!(xml.matches("<issue ").count(), 1);
+        assert_eq!(xml.matches("<occurrence ").count(), 2);
+        assert!(xml.contains("<point kind=\"param\">q</point>"));
+    }
+
+    #[test]
+    fn hidden_characters_in_evidence_are_shown_not_obeyed() {
+        // A right-to-left override or a NUL from a target's response must not
+        // reorder or cut what the reader of a report sees.
+        let html = render_html(&data());
+        assert!(!html.contains('\u{202e}'));
+        assert!(html.contains("b\\u{202E}gnp.exe\\u{0000}"));
+        let xml = render_xml(&data());
+        assert!(!xml.contains('\u{202e}'));
+        assert!(xml.contains("b\\u{202E}gnp.exe\\u{0000}"));
+    }
+
+    #[test]
+    fn issues_count_against_their_own_origin_only() {
+        let mut f = issue();
+        assert!(issue_on_host("https://lab.test", &f));
+        assert!(!issue_on_host("https://lab.test:8443", &f));
+        f.scheme = None;
+        f.port = None;
+        assert!(issue_on_host("https://lab.test:8443", &f));
     }
 
     #[test]

@@ -12,6 +12,7 @@ import type { SiteMapEntry } from "../bindings/SiteMapEntry";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { ExchangeDetail, type ComparerItem } from "./HistoryView";
 import "./workbench.css";
+import { SIDE_BY_SIDE } from "../ui/layout";
 
 /** Rows the endpoint table shows for one branch; the filter narrows the rest. */
 export const MAX_TABLE_ROWS = 500;
@@ -450,10 +451,23 @@ export function SiteMapView(props: {
   return (
     <SplitPane
       direction="row"
+      id="sitemap.tree"
       initial={30}
+      min={12}
+      max={60}
       label="Resize the site map tree"
       a={branch}
-      b={<SplitPane direction="column" initial={45} label="Resize the endpoint table" a={table} b={message} />}
+      b={
+        <SplitPane
+          direction="auto"
+          rowFrom={SIDE_BY_SIDE.masterDetail}
+          id="sitemap.detail"
+          initial={45}
+          label="Resize the endpoint table"
+          a={table}
+          b={message}
+        />
+      }
     />
   );
 }

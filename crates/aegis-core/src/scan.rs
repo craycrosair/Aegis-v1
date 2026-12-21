@@ -7,7 +7,10 @@
 use std::sync::PoisonError;
 
 use aegis_http::decode_content;
-use aegis_model::{ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, Scheme};
+use aegis_model::{
+    ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanIssue, ScanOccurrence, ScanPoint,
+    ScanPointKind, Scheme,
+};
 use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
@@ -18,6 +21,7 @@ use aegis_store::{HistoryFilter, NewFinding};
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::blocking;
+use crate::oob::visible;
 use crate::session::SessionTool;
 use crate::{Aegis, Result, error, from_store};
 
@@ -138,10 +142,13 @@ impl Aegis {
                         title: f.title,
                         detail: f.detail,
                         remediation: f.remediation,
+                        scheme: Some(entry.scheme),
                         host: entry.host.clone(),
+                        port: Some(entry.port),
                         path: entry.path.clone(),
+                        point: f.point,
                         exchange_id: Some(ex),
-                        evidence: f.evidence,
+                        evidence: f.evidence.as_deref().map(visible),
                     });
                 }
             }
@@ -396,10 +403,16 @@ impl Aegis {
                         title: hit.title,
                         detail: hit.detail,
                         remediation: hit.remediation,
+                        scheme: Some(base.scheme),
                         host: base.host.clone(),
+                        port: Some(base.port),
                         path: base.path.clone(),
+                        point: Some(ScanPoint {
+                            kind: ScanPointKind::Param,
+                            name: probe.point.clone(),
+                        }),
                         exchange_id: Some(base.exchange_id),
-                        evidence: hit.evidence,
+                        evidence: hit.evidence.as_deref().map(visible),
                     });
                 }
             }
@@ -427,6 +440,22 @@ impl Aegis {
         let this = self.clone();
         let owned = id.clone();
         blocking(move || this.db(&owned)?.scan_findings().map_err(from_store)).await
+    }
+
+    /// Every sighting of one issue, strongest first.
+    pub async fn scan_occurrences(
+        &self,
+        id: &ProjectId,
+        issue_id: i64,
+    ) -> Result<Vec<ScanOccurrence>> {
+        let this = self.clone();
+        let owned = id.clone();
+        blocking(move || {
+            this.db(&owned)?
+                .scan_occurrences(issue_id)
+                .map_err(from_store)
+        })
+        .await
     }
 
     /// Removes every finding.

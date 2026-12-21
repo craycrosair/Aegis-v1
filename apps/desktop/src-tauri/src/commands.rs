@@ -16,9 +16,9 @@ use aegis_model::{
     ImportPreview, IntruderConfig, IntruderReport, MacroRunReport, MatchRule, MatchTestResult,
     OobInteractionView, OobPayloadView, OobPollReport, OobSettingsInput, OobSettingsView,
     OrganizerItem, OrganizerState, Project, ProjectDetail, ProjectId, ProjectSettings, ProxyStatus,
-    RepeaterResult, RepeaterTabView, ScanIssue, ScopeRuleInput, ScopeVerdict, SequencerConfig,
-    SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount, WsMessagePage,
-    WsReplayMessage, WsReplayView,
+    RepeaterResult, RepeaterTabView, ScanIssue, ScanOccurrence, ScopeRuleInput, ScopeVerdict,
+    SequencerConfig, SequencerReport, SessionCookie, SessionMacro, SessionRule, SiteMap, TagCount,
+    WsMessagePage, WsReplayMessage, WsReplayView,
 };
 use tauri::State;
 
@@ -640,6 +640,16 @@ pub(crate) async fn scan_findings(
     id: ProjectId,
 ) -> Result<Vec<ScanIssue>, AegisError> {
     aegis.scan_findings(&id).await
+}
+
+/// Every kept sighting of one scan issue, strongest first.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_occurrences(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    issue_id: i64,
+) -> Result<Vec<ScanOccurrence>, AegisError> {
+    aegis.scan_occurrences(&id, issue_id).await
 }
 
 /// Removes every scan finding.

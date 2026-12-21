@@ -1562,3 +1562,105 @@ fn naming_checks_ignore_scheme_port_and_path_limits() {
     let detached = limited.included_addresses();
     assert!(detached.names(in_range) && !detached.names(public_ip()));
 }
+
+/// ADR-0038 as amended on 21 December 2026: a callback server's poll address
+/// is refused only on a port the scope covers. The owner's lab was
+/// 127.0.0.1:8000 with aegis-oob polled on 127.0.0.1:8899.
+#[test]
+fn poll_checks_are_port_aware_and_agree_across_address_forms() {
+    let host = |s: &str| parse(&format!("http://{s}/")).host().clone();
+    let scope = build_scope(vec![
+        with_port(include_exact("127.0.0.1"), 8000),
+        with_port(include_exact("::1"), 8000),
+        with_port(include_exact("lab.test"), 443),
+        include_exact("all.test"),
+        with_port(include_cidr("10.9.0.0/16"), 8000),
+        include_cidr("10.8.0.0/16"),
+    ]);
+    // Same host, covered port: refused. Same host, another port: allowed.
+    assert!(scope.names_host_on_port(&host("127.0.0.1"), 8000));
+    assert!(!scope.names_host_on_port(&host("127.0.0.1"), 8899));
+    assert!(scope.names_host_on_port(&host("[::1]"), 8000));
+    assert!(!scope.names_host_on_port(&host("[::1]"), 8899));
+    assert!(scope.names_host_on_port(&host("lab.test"), 443));
+    assert!(!scope.names_host_on_port(&host("lab.test"), 8899));
+    // A rule with no port covers every port.
+    assert!(scope.names_host_on_port(&host("all.test"), 1));
+    assert!(scope.names_host_on_port(&host("all.test"), 8899));
+    assert!(!scope.names_host_on_port(&host("other.test"), 8000));
+
+    // What a name resolves to is judged the same way as the literal: the
+    // IPv4 form, the IPv4-mapped IPv6 form and a range all agree.
+    let on = |port: u16, ip: &str| {
+        scope
+            .included_addresses_on_port(port)
+            .names(ip.parse().unwrap())
+    };
+    for ip in ["127.0.0.1", "::ffff:127.0.0.1", "::1"] {
+        assert!(on(8000, ip), "{ip} on 8000");
+        assert!(!on(8899, ip), "{ip} on 8899");
+    }
+    assert!(on(8000, "10.9.1.1") && !on(8001, "10.9.1.1"));
+    assert!(on(8001, "10.8.1.1") && on(8001, "::ffff:10.8.1.1"));
+    // The port-blind checks are unchanged for every other use.
+    assert!(scope.names_host(&host("127.0.0.1")));
+    assert!(
+        scope
+            .included_addresses()
+            .names("127.0.0.1".parse().unwrap())
+    );
+}
+
+fn arb_poll_rule() -> impl Strategy<Value = ScopeRuleInput> {
+    (
+        prop_oneof![
+            Just(("127.0.0.1", HostKind::Exact)),
+            Just(("::1", HostKind::Exact)),
+            Just(("127.0.0.0/8", HostKind::Cidr)),
+            Just(("lab.test", HostKind::Exact)),
+            Just(("lab.test", HostKind::Subdomains)),
+        ],
+        proptest::option::of(prop_oneof![Just(8000u16), Just(8666u16), Just(443u16)]),
+        proptest::option::of(prop_oneof![Just(Scheme::Http), Just(Scheme::Https)]),
+        proptest::option::of(Just("/app/".to_owned())),
+    )
+        .prop_map(|((host, kind), port, scheme, path)| ScopeRuleInput {
+            port,
+            scheme,
+            path_prefix: path,
+            allow_private: true,
+            ..rule_input(RuleAction::Include, kind, host)
+        })
+}
+
+proptest! {
+    /// Whatever the scope could send to on a host and port, the poll check
+    /// names: a poll address is never somewhere the scope admits traffic to,
+    /// on any scheme or path. And the port-aware check is never looser than
+    /// asking whether the host is named at all.
+    #[test]
+    fn prop_poll_check_covers_everything_the_scope_admits(
+        rules in prop::collection::vec(arb_poll_rule(), 1..4),
+        host in prop_oneof![
+            Just("127.0.0.1"), Just("[::1]"), Just("127.0.0.9"), Just("lab.test"), Just("a.lab.test"), Just("b.test")
+        ],
+        port in prop_oneof![Just(8000u16), Just(8666u16), Just(443u16), Just(9000u16)],
+        https in any::<bool>(),
+        app in any::<bool>(),
+    ) {
+        let scope = build_scope(rules);
+        let scheme = if https { "https" } else { "http" };
+        let path = if app { "/app/x" } else { "/" };
+        let to = parse(&format!("{scheme}://{host}:{port}{path}"));
+        let on_port = scope.names_host_on_port(to.host(), port)
+            || matches!(to.host(), aegis_scope::Host::Ip(ip)
+                if scope.included_addresses_on_port(port).names(*ip));
+        let admitted = scope.admit(&to).is_ok();
+        if admitted {
+            prop_assert!(on_port, "admitted but not named: {to:?}");
+        }
+        if scope.names_host_on_port(to.host(), port) {
+            prop_assert!(scope.names_host(to.host()));
+        }
+    }
+}

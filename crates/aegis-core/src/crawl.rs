@@ -244,10 +244,13 @@ impl Aegis {
                     title: f.title,
                     detail: f.detail,
                     remediation: f.remediation,
+                    scheme: Some(link.scheme),
                     host: link.host.clone(),
+                    port: Some(link.port),
                     path: link.path.clone(),
+                    point: f.point,
                     exchange_id: Some(got.exchange_id),
-                    evidence: f.evidence,
+                    evidence: f.evidence.as_deref().map(crate::oob::visible),
                 });
             }
 

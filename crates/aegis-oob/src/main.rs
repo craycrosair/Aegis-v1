@@ -34,8 +34,11 @@ OPTIONS:
     --dns-port <PORT>       UDP DNS port (default 53).
     --http-port <PORT>      TCP HTTP port (default 80).
     --https-port <PORT>     TCP HTTPS port (default 443).
-    --poll-addr <ADDR>      Address for the loopback polling API
-                            (default 127.0.0.1:8666).
+    --poll-addr <ADDR>      Address for the loopback polling API, as
+                            host:port, [::1]:port or http://host:port
+                            (default 127.0.0.1:8666). Aegis's Collaborator
+                            screen takes the same forms; the address to
+                            paste there is printed when the server starts.
     --max-interactions <N>  Callbacks kept in memory (default 10000).
     -h, --help              Show this help.
 
@@ -105,6 +108,18 @@ async fn main() -> ExitCode {
         poll = %bound.addrs.poll,
         "aegis-oob listening",
     );
+
+    // The one line the operator copies into Aegis (Collaborator, Poll
+    // address). Not secret, so it is printed every start.
+    println!(
+        "aegis-oob: poll address for Aegis: {}",
+        aegis_oob::config::poll_address_for_aegis(bound.addrs.poll)
+    );
+    if !bound.addrs.poll.ip().is_loopback() {
+        println!(
+            "aegis-oob: the poll API is not on loopback; Aegis polls only an address on its own machine, so reach it through an SSH tunnel to a loopback port"
+        );
+    }
 
     let interactions = Arc::new(Interactions::new(config.max_interactions));
     match server::run(bound, config, interactions, tls).await {

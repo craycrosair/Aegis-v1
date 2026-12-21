@@ -346,6 +346,7 @@ fn main() -> ExitCode {
             commands::scan_active,
             commands::scan_clear,
             commands::scan_findings,
+            commands::scan_occurrences,
             commands::scan_passive,
             commands::intruder_cancel,
             commands::intruder_run,

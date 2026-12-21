@@ -10,13 +10,14 @@
 //! The rules of ADR-0038, each kept here:
 //! 1. The settings come from the operator only (these calls); off by default.
 //! 2. A poll is one `GET` through `Egress::service_call`, 5 s, 256 KiB.
-//! 3. The poll address must not be a target, so the secret never goes to
-//!    one: its host may not be named by any include rule (whatever port,
-//!    scheme or path the rule names), and every address the poll connects to
-//!    must be on this machine and outside every in-scope address range,
-//!    checked on the addresses actually dialled. A remote aegis-oob is
-//!    reached through an SSH tunnel to its loopback poll port, so the secret
-//!    never crosses a network in clear (independent review F-1, F-7).
+//! 3. The poll address must not be a target: no include rule may cover its
+//!    host on its port (a rule with no port covers every port; scheme and
+//!    path limits do not matter), and every address the poll connects to must
+//!    be on this machine and outside every in-scope address range for that
+//!    port, checked on the addresses actually dialled. A remote aegis-oob is
+//!    reached through an SSH tunnel to its loopback poll port (independent
+//!    review F-1, F-7; made port-aware on 21 December 2026 for F-05, since
+//!    the secret never crosses the connection).
 //! 4. The payload domain is a DNS name that is not a public suffix and not in
 //!    scope, so a planted host is never itself a target.
 //! 5. Polling happens only on request while the project is open and the
@@ -144,66 +145,109 @@ fn keyring_problem(e: &KeyringError) -> aegis_model::AegisError {
     }
 }
 
-/// The poll address as an absolute `http` or `https` URL with no query,
-/// fragment or user part, without a trailing slash. An address written as an
-/// IP must be on this machine; a name is checked when it is resolved.
-fn checked_poll_url(raw: &str) -> Result<String> {
-    let url = raw.trim().trim_end_matches('/');
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .ok_or_else(|| {
-            error(
-                ErrorCode::InvalidInput,
-                "the poll address must start with http:// or https://",
-            )
-        })?;
-    if rest.is_empty() || rest.contains(['?', '#', '@', ' ']) {
-        return Err(error(
-            ErrorCode::InvalidInput,
-            "the poll address must be a plain address, such as http://127.0.0.1:8899",
-        ));
+/// The poll address in the canonical form it is kept in: `http://` or
+/// `https://`, a host, a port and no trailing slash.
+///
+/// Accepted as written by people and by `aegis-oob`: `host:port`,
+/// `[::1]:port` (a bare address means plain HTTP, which is what aegis-oob's
+/// poll API speaks on loopback), or an `http://` or `https://` URL, with or
+/// without a port and a path. No user part, query or fragment. An address
+/// written as an IP must be on this machine; a name is checked on the
+/// addresses it resolves to when it is dialled.
+pub(crate) fn checked_poll_url(raw: &str) -> Result<String> {
+    let text = raw.trim();
+    let lower = text.to_ascii_lowercase();
+    let (scheme, rest) = if lower.starts_with("http://") {
+        ("http", &text[7..])
+    } else if lower.starts_with("https://") {
+        ("https", &text[8..])
+    } else if text.contains("://") {
+        return Err(error(ErrorCode::InvalidInput, POLL_SCHEME));
+    } else {
+        ("", text)
+    };
+    let rest = rest.trim_end_matches('/');
+    if rest.is_empty() || rest.contains(['?', '#', '@', ' ', '\\']) {
+        return Err(error(ErrorCode::InvalidInput, POLL_PLAIN));
     }
-    let destination = Destination::parse(&format!("{url}/")).map_err(|e| {
-        error(
-            ErrorCode::InvalidInput,
-            format!("the poll address is not valid ({e})"),
-        )
-    })?;
+    let scheme = if scheme.is_empty() {
+        // A bare address: exactly a host and a port, as aegis-oob prints it.
+        if rest.contains('/') {
+            return Err(error(ErrorCode::InvalidInput, POLL_PLAIN));
+        }
+        let port = if let Some(v6) = rest.strip_prefix('[') {
+            v6.split_once("]:").map(|(_, port)| port)
+        } else if rest.matches(':').count() > 1 {
+            return Err(error(ErrorCode::InvalidInput, POLL_V6));
+        } else {
+            rest.split_once(':').map(|(_, port)| port)
+        };
+        match port {
+            Some(p) if p.parse::<u16>().is_ok_and(|p| p != 0) => {}
+            Some(_) => return Err(error(ErrorCode::InvalidInput, POLL_PORT)),
+            None => return Err(error(ErrorCode::InvalidInput, POLL_NO_PORT)),
+        }
+        "http"
+    } else {
+        scheme
+    };
+    let url = format!("{scheme}://{rest}");
+    let destination = poll_destination(&url)?;
     if let Host::Ip(ip) = destination.host()
         && !ip.to_canonical().is_loopback()
     {
         return Err(error(ErrorCode::InvalidInput, NOT_LOCAL));
     }
-    Ok(url.to_owned())
+    Ok(url)
 }
 
-const NOT_LOCAL: &str = "the poll address must be on this machine (127.0.0.1, ::1 or localhost), so the secret never crosses a network in clear; reach a remote aegis-oob through an SSH tunnel to its loopback poll port";
-
-/// ADR-0038 rule 3 on the written address: its host must not be named by any
-/// include rule, whatever port, scheme or path the rule is limited to.
-fn poll_url_outside(scope: &Scope, url: &str) -> Result<()> {
-    let destination = Destination::parse(&format!("{url}/")).map_err(|e| {
+fn poll_destination(url: &str) -> Result<Destination> {
+    Destination::parse(&format!("{url}/")).map_err(|e| {
         error(
             ErrorCode::InvalidInput,
             format!("the poll address is not valid ({e})"),
         )
-    })?;
-    let named = scope.names_host(destination.host())
-        || matches!(destination.host(), Host::Ip(ip) if scope.names_address(*ip));
+    })
+}
+
+const POLL_SCHEME: &str =
+    "the poll address is http:// or https://, or just host:port such as 127.0.0.1:8666";
+const POLL_PLAIN: &str = "the poll address is a plain address such as 127.0.0.1:8666 or http://127.0.0.1:8666, with no user name, query or spaces";
+const POLL_V6: &str = "write an IPv6 poll address in brackets with its port, such as [::1]:8666";
+const POLL_PORT: &str = "the poll port is a number from 1 to 65535";
+const POLL_NO_PORT: &str =
+    "add the poll port that aegis-oob prints when it starts, such as 127.0.0.1:8666";
+
+const NOT_LOCAL: &str = "the poll address must be on this machine (127.0.0.1, ::1 or localhost); reach a remote aegis-oob through an SSH tunnel to its loopback poll port";
+
+/// ADR-0038 rule 3 on the written address (as amended 21 December 2026): no
+/// include rule may cover the poll's host on the poll's port, whatever scheme
+/// or path the rule is limited to. A rule for that host with no port covers
+/// every port. Another port of an in-scope host is allowed: the poll never
+/// sends the secret, and a program there that is not aegis-oob receives one
+/// nonce request and nothing else (ADR-0038, second amendment).
+fn poll_url_outside(scope: &Scope, url: &str) -> Result<()> {
+    let destination = poll_destination(url)?;
+    let port = destination.port();
+    let named = scope.names_host_on_port(destination.host(), port)
+        || matches!(destination.host(), Host::Ip(ip)
+            if scope.included_addresses_on_port(port).names(*ip));
     if named {
         return Err(error(
             ErrorCode::OutOfScope,
-            "the poll address names a host this project's scope includes, so polling would send the server's secret to a target; use the callback server's own address",
+            format!(
+                "this project's scope includes {} on port {port}, so the poll would go to a target; run aegis-oob's poll API on a port the scope does not cover, or limit the scope rule to the lab's own port",
+                destination.host()
+            ),
         ));
     }
     Ok(())
 }
 
 /// ADR-0038 rule 3 on what the poll actually connects to: only this machine,
-/// and nothing an include rule's address or range names.
-fn refuse_for(scope: &Scope) -> RefuseAddress {
-    let named = scope.included_addresses();
+/// and no address an include rule covers on the poll's port.
+fn refuse_for(scope: &Scope, port: u16) -> RefuseAddress {
+    let named = scope.included_addresses_on_port(port);
     std::sync::Arc::new(move |ip: std::net::IpAddr| {
         let ip = ip.to_canonical();
         if !ip.is_loopback() {
@@ -211,7 +255,7 @@ fn refuse_for(scope: &Scope) -> RefuseAddress {
         }
         named
             .names(ip)
-            .then(|| format!("{ip}, which this project's scope includes"))
+            .then(|| format!("{ip} port {port}, which this project's scope includes"))
     })
 }
 
@@ -265,6 +309,14 @@ async fn poll_get(
     headers: Vec<(String, String)>,
     scope: &Scope,
 ) -> Result<aegis_net::ServiceReply> {
+    let port = Destination::parse(&url)
+        .map_err(|e| {
+            error(
+                ErrorCode::InvalidInput,
+                format!("the poll address is not valid ({e})"),
+            )
+        })?
+        .port();
     egress
         .service_call(ServiceCall {
             method: ServiceMethod::Get,
@@ -273,7 +325,7 @@ async fn poll_get(
             body: Vec::new(),
             timeout: POLL_TIMEOUT,
             max_response: POLL_MAX_RESPONSE,
-            refuse: Some(refuse_for(scope)),
+            refuse: Some(refuse_for(scope, port)),
         })
         .await
         .map_err(|e| match e {
@@ -586,8 +638,14 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
         title: title.to_owned(),
         detail,
         remediation: remediation.to_owned(),
+        scheme: Some(entry.scheme),
         host: entry.host,
+        port: Some(entry.port),
         path: entry.path,
+        point: payload.point.clone().map(|name| aegis_model::ScanPoint {
+            kind: aegis_model::ScanPointKind::Param,
+            name,
+        }),
         exchange_id: Some(exchange_id),
         evidence: Some(visible(
             &callback.detail.chars().take(500).collect::<String>(),
@@ -1087,5 +1145,39 @@ mod tests {
         assert!(checked_poll_url("http://user@host").is_err());
         assert!(checked_poll_url("http://host/?secret=1").is_err());
         assert!(checked_poll_url("http://").is_err());
+    }
+
+    /// F-05: the GUI took only a URL while aegis-oob prints host:port. Both
+    /// forms are accepted and kept as one canonical URL; the same table is
+    /// checked in the window (`pollAddressProblem`) and in aegis-oob.
+    #[test]
+    fn poll_addresses_are_accepted_as_aegis_oob_prints_them() {
+        for (raw, kept) in [
+            ("127.0.0.1:8666", "http://127.0.0.1:8666"),
+            (" 127.0.0.1:8899/ ", "http://127.0.0.1:8899"),
+            ("[::1]:8666", "http://[::1]:8666"),
+            ("localhost:8666", "http://localhost:8666"),
+            ("HTTP://127.0.0.1:8666", "http://127.0.0.1:8666"),
+            ("https://127.0.0.1:8666", "https://127.0.0.1:8666"),
+            ("http://[::1]:8666/", "http://[::1]:8666"),
+            ("http://127.0.0.1:8666/oob", "http://127.0.0.1:8666/oob"),
+        ] {
+            assert_eq!(checked_poll_url(raw).unwrap(), kept, "{raw}");
+        }
+        for (raw, why) in [
+            ("127.0.0.1", POLL_NO_PORT),
+            ("localhost", POLL_NO_PORT),
+            ("::1:8666", POLL_V6),
+            ("127.0.0.1:0", POLL_PORT),
+            ("127.0.0.1:70000", POLL_PORT),
+            ("127.0.0.1:8666/x", POLL_PLAIN),
+            ("tcp://127.0.0.1:8666", POLL_SCHEME),
+            ("192.0.2.1:8666", NOT_LOCAL),
+            ("http://10.0.0.1:8666", NOT_LOCAL),
+            ("[2001:db8::1]:8666", NOT_LOCAL),
+        ] {
+            let e = checked_poll_url(raw).unwrap_err();
+            assert_eq!(e.message, why, "{raw}");
+        }
     }
 }

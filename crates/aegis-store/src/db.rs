@@ -36,6 +36,7 @@ pub(crate) const PROJECT_MIGRATIONS: &[(i32, &str)] = &[
     (11, include_str!("../migrations/project_0011.sql")),
     (12, include_str!("../migrations/project_0012.sql")),
     (13, include_str!("../migrations/project_0013.sql")),
+    (14, include_str!("../migrations/project_0014.sql")),
     (15, include_str!("../migrations/project_0015.sql")),
 ];
 

@@ -15,6 +15,7 @@ import type { Scheme } from "../bindings/Scheme";
 import { EmptyState } from "../ui/primitives";
 import { formatBytes } from "./text";
 import "./workbench.css";
+import { MessageEditor } from "../ui/MessageEditor";
 
 /** Engine limits, mirrored so the form can say so before it asks. */
 export const MARKER = "§";
@@ -132,7 +133,10 @@ export function IntruderView(props: {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const templateRef = useRef<HTMLTextAreaElement>(null);
+  const templateRef = useRef<HTMLTextAreaElement | null>(null);
+  const setTemplateEl = useCallback((el: HTMLTextAreaElement | null) => {
+    templateRef.current = el;
+  }, []);
 
   const positions = useMemo(() => countPositions(template), [template]);
   const needed = setsNeeded(attack, positions);
@@ -275,14 +279,12 @@ export function IntruderView(props: {
             {positions} {positions === 1 ? "position" : "positions"} marked
           </span>
         </div>
-        <textarea
-          ref={templateRef}
-          className="text-input intruder-template mono"
-          aria-label="Request template"
+        <MessageEditor
+          label="Request template"
+          textareaRef={setTemplateEl}
           value={template}
-          onChange={(e) => setTemplate(e.target.value)}
-          spellCheck={false}
-          rows={12}
+          onChange={setTemplate}
+          minLines={12}
         />
         <p className="field-hint">
           Select the text to replace and press Mark selection, or wrap it in {MARKER} by hand. Send a request
@@ -374,6 +376,12 @@ function SetEditor(props: {
 }) {
   const { set } = props;
   const setSource = (source: PayloadSource) => props.onChange({ ...set, source });
+  // The list as typed: a trailing new line has no item yet, so the text is
+  // kept apart from the items, or Enter at the end would be thrown away.
+  const [listDraft, setListDraft] = useState("");
+  const items = set.source.kind === "list" ? set.source.items : null;
+  const listShown =
+    items !== null && parseList(listDraft).join("\n") === items.join("\n") ? listDraft : listText(set.source);
   const num = set.source.kind === "numbers" ? set.source : null;
   return (
     <div className="intruder-set">
@@ -400,9 +408,13 @@ function SetEditor(props: {
           <span className="form-label">Items (one per line)</span>
           <textarea
             className="text-input mono"
-            rows={4}
-            value={listText(set.source)}
-            onChange={(e) => setSource({ kind: "list", items: parseList(e.target.value).slice(0, MAX_LIST_ITEMS) })}
+            rows={8}
+            spellCheck={false}
+            value={listShown}
+            onChange={(e) => {
+              setListDraft(e.target.value);
+              setSource({ kind: "list", items: parseList(e.target.value).slice(0, MAX_LIST_ITEMS) });
+            }}
           />
         </label>
       )}

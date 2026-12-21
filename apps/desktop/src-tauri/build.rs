@@ -68,6 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "scan_active",
         "scan_clear",
         "scan_findings",
+        "scan_occurrences",
         "scan_passive",
         "intruder_cancel",
         "intruder_run",

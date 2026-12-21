@@ -5,6 +5,7 @@ import { formatError, formatTimestamp, type ViewId } from "../../App";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectId } from "../../bindings/ProjectId";
 import {
+  resetLayout,
   resetPreferences,
   setPreference,
   usePreferences,
@@ -100,9 +101,23 @@ export function GeneralSection() {
         </dl>
       </div>
       <div>
-        <button type="button" className="btn btn-sm" onClick={resetPreferences}>
-          Reset appearance and guidance
-        </button>
+        <div className="form-actions form-actions-start">
+          <button type="button" className="btn btn-sm" onClick={resetPreferences}>
+            Reset appearance and guidance
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={Object.keys(prefs.splits).length === 0 && Object.keys(prefs.columns).length === 0}
+            onClick={resetLayout}
+          >
+            Reset layout
+          </button>
+        </div>
+        <p className="field-hint">
+          Reset layout puts every panel size and table column back to its default. Each splitter
+          also goes back to its default on Enter or a double-click.
+        </p>
       </div>
     </div>
   );
