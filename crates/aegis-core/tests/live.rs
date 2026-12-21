@@ -4835,3 +4835,148 @@ async fn repeater_goes_through_the_projects_upstream_proxy() {
         "{error}"
     );
 }
+
+/// An HTTP/1.1 server that answers every request at once with a page that
+/// echoes the query, and records when each request arrived.
+async fn timed_origin() -> (u16, Arc<Mutex<Vec<std::time::Instant>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let times = Arc::new(Mutex::new(Vec::new()));
+    let record = times.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let record = record.clone();
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                record.lock().unwrap().push(std::time::Instant::now());
+                let line = String::from_utf8_lossy(&data);
+                let target = line.split(' ').nth(1).unwrap_or("/").to_owned();
+                let body = format!("<html><body>{target}</body></html>");
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    (port, times)
+}
+
+/// The smallest gap between consecutive arrivals.
+fn smallest_gap(times: &[std::time::Instant]) -> Duration {
+    let mut sorted = times.to_vec();
+    sorted.sort();
+    sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .min()
+        .unwrap_or(Duration::MAX)
+}
+
+/// The project's per-host rate holds for every request Aegis sends itself
+/// (Intruder, the active scanner), and not for the operator's browser
+/// through the proxy.
+#[tokio::test]
+async fn intruder_and_the_active_scanner_keep_to_the_projects_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let (port, times) = timed_origin().await;
+    let id = aegis.create_project("paced").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let rate = 10.0;
+    aegis
+        .set_settings(
+            &id,
+            aegis_model::ProjectSettings {
+                rate_per_sec: rate,
+                max_redirects: 5,
+                timeout_secs: 120,
+            },
+        )
+        .unwrap();
+    // Arrival times jitter by the connection set-up; the limiter spaces
+    // starts by exactly 100 ms.
+    let floor = Duration::from_millis(80);
+
+    // Browser traffic through the proxy is not throttled.
+    let status = aegis.proxy_start(&id, 0).await.unwrap();
+    let proxy: SocketAddr = status.address.unwrap().parse().unwrap();
+    let started = std::time::Instant::now();
+    for i in 0..5 {
+        let answer = through(proxy, get(port, &format!("/page?q=v{i}"))).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    assert!(
+        started.elapsed() < Duration::from_millis(400),
+        "browser traffic was throttled: {:?}",
+        started.elapsed()
+    );
+    let history = completed(&aegis, &id, 5).await;
+    aegis.proxy_stop(&id).await.unwrap();
+
+    // Intruder: eight payloads, spaced at the rate.
+    times.lock().unwrap().clear();
+    let cfg = IntruderConfig {
+        scheme: Scheme::Http,
+        host: "lab.test".to_string(),
+        port,
+        http2: false,
+        template: "GET /find?q=\u{a7}term\u{a7} HTTP/1.1\r\nHost: lab.test\r\n\r\n".to_string(),
+        attack: IntruderAttack::Sniper,
+        sets: vec![aegis_model::PayloadSet {
+            source: aegis_model::PayloadSource::List {
+                items: (0..8).map(|i| format!("p{i}")).collect(),
+            },
+            rules: Vec::new(),
+            url_encode: false,
+        }],
+        grep: IntruderGrep {
+            matches: Vec::new(),
+            match_case: false,
+            extracts: Vec::new(),
+            reflected: false,
+        },
+        update_length: true,
+    };
+    let report = aegis.intruder_run(&id, cfg).await.unwrap();
+    assert_eq!(report.rows.len(), 8);
+    assert!(
+        report.rows.iter().all(|r| r.status == Some(200)),
+        "{report:?}"
+    );
+    let intruder = times.lock().unwrap().clone();
+    assert_eq!(intruder.len(), 8);
+    assert!(
+        smallest_gap(&intruder) >= floor,
+        "{:?}",
+        smallest_gap(&intruder)
+    );
+
+    // The active scanner on one recorded request: every probe spaced too.
+    times.lock().unwrap().clear();
+    let scanned = aegis
+        .scan_active(&id, Some(vec![history[0].id]), None, None)
+        .await
+        .unwrap();
+    assert!(scanned.answered >= 3, "{scanned:?}");
+    let probes = times.lock().unwrap().clone();
+    assert!(probes.len() >= 3, "{}", probes.len());
+    assert!(
+        smallest_gap(&probes) >= floor,
+        "{:?}",
+        smallest_gap(&probes)
+    );
+}

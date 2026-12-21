@@ -95,7 +95,11 @@ dedicated security review.
    can read them. `secure_delete` overwrites freed pages, but cannot reach WAL
    copies, filesystem journals, snapshots or SSD spare blocks.
 5. Prompt injection cannot be prevented, only contained by the approval gate.
-6. With an upstream proxy, Aegis cannot pin DNS resolution.
+6. With an upstream proxy (ADR-0044), Aegis still resolves and checks every
+   target and asks the upstream for that exact address, so resolution stays
+   pinned; the upstream sees target addresses, ports and timing, and can read
+   and change plain-HTTP content. Target names are looked up from this machine,
+   so its resolver and network see them even through a SOCKS jump host.
 7. Subdomain include rules are checked against the Public Suffix List compiled
    into the `psl` crate (SEC-2). A suffix added to the list after that build is
    not known until the dependency is updated.

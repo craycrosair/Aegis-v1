@@ -17,7 +17,7 @@ use aegis_http::{
     response_framing,
 };
 use aegis_model::Scheme;
-use aegis_net::{Alpn, CancellationToken, Egress, NetError, Policy, Protocol};
+use aegis_net::{Alpn, CancellationToken, Egress, NetError, Pacing, Policy, Protocol};
 use aegis_scope::Destination;
 use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
@@ -370,7 +370,7 @@ pub async fn send_as(
             RepeaterProtocol::Http2 => Alpn::H2OrHttp1,
         };
         let opened = egress
-            .open(policy, &prepared.destination, alpn, cancel)
+            .open_paced(policy, &prepared.destination, alpn, Pacing::Tool, cancel)
             .await
             .map_err(|e| describe(&e))?;
         let remote = (opened.connected.ip().to_string(), opened.upstream.clone());

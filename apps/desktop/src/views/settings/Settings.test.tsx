@@ -125,7 +125,6 @@ describe("Request limits", () => {
     const props = setup();
     open("Request limits");
     fireEvent.change(screen.getByLabelText(/Requests per second/), { target: { value: "500" } });
-    fireEvent.change(screen.getByLabelText(/Maximum redirects/), { target: { value: "21" } });
     fireEvent.change(screen.getByLabelText(/Timeout seconds/), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(props.onSaveSettings).not.toHaveBeenCalled();
@@ -148,6 +147,20 @@ describe("Request limits", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText("refused (invalid)");
     expect(screen.queryByText("Settings saved.")).toBeNull();
+  });
+});
+
+describe("Request limits wording", () => {
+  it("says which traffic each limit applies to, and offers no redirect limit nothing uses", () => {
+    setup();
+    open("Request limits");
+    expect(screen.queryByText(/no feature sends requests/)).toBeNull();
+    expect(screen.queryByLabelText(/Maximum redirects/)).toBeNull();
+    expect(screen.getByText(/No tool follows redirects/)).toBeTruthy();
+    const rate = screen.getByLabelText(/Requests per second/);
+    const help = document.getElementById(rate.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    expect(help).toContain("Intruder, the active scanner");
+    expect(help).toContain("browser's traffic through the proxy is not slowed");
   });
 });
 

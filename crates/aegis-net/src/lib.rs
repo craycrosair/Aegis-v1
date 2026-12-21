@@ -197,6 +197,19 @@ pub enum Alpn {
     H2OrHttp1,
 }
 
+/// Who a stream to a target is for, which decides whether the project's
+/// per-host rate applies to opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pacing {
+    /// The operator's own browser through the proxy: not throttled; the
+    /// number of open streams is bounded instead.
+    Browser,
+    /// A request Aegis sends: Repeater, Intruder, the scanner, Sequencer,
+    /// session macros, WebSocket replay. Each open waits for the project's
+    /// per-host rate, shared with [`Egress::send`].
+    Tool,
+}
+
 /// The application protocol a stream speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -312,21 +325,36 @@ impl Egress {
             .clone()
     }
 
-    /// Opens a connection to an in-scope destination for the proxy or
-    /// Repeater, which write exact bytes and read the response themselves.
-    ///
-    /// The same decision as [`Egress::send`]: read the scope, admit, resolve
-    /// once under the lease, decide again on the answer, connect to a checked
-    /// address, verify TLS against the destination's host. It sends nothing,
-    /// follows nothing and applies no method policy: the caller is the
-    /// operator's own browser or an explicit send. The project's rate limit is
-    /// for tool traffic and does not apply; the number of open streams is
-    /// bounded instead.
+    /// Opens a connection to an in-scope destination for the operator's
+    /// browser through the proxy: [`Egress::open_paced`] with
+    /// [`Pacing::Browser`], so the project's rate does not apply.
     pub async fn open(
         &self,
         policy: &dyn Policy,
         destination: &Destination,
         alpn: Alpn,
+        cancel: &CancellationToken,
+    ) -> Result<Opened, NetError> {
+        self.open_paced(policy, destination, alpn, Pacing::Browser, cancel)
+            .await
+    }
+
+    /// Opens a connection to an in-scope destination for the proxy or a
+    /// tool, which write exact bytes and read the response themselves.
+    ///
+    /// The same decision as [`Egress::send`]: read the scope, admit, resolve
+    /// once under the lease, decide again on the answer, connect to a checked
+    /// address, verify TLS against the destination's host. It sends nothing,
+    /// follows nothing and applies no method policy. For [`Pacing::Tool`] the
+    /// open first waits for the project's per-host rate, the same limiter
+    /// `send` uses, and the wait counts towards the project's timeout. The
+    /// number of open streams is bounded either way.
+    pub async fn open_paced(
+        &self,
+        policy: &dyn Policy,
+        destination: &Destination,
+        alpn: Alpn,
+        pacing: Pacing,
         cancel: &CancellationToken,
     ) -> Result<Opened, NetError> {
         let (_, settings, _) = tokio::select! {
@@ -338,7 +366,7 @@ impl Egress {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(NetError::Cancelled),
-            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn)) => {
+            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn, pacing)) => {
                 result.unwrap_or(Err(NetError::Timeout))
             }
         }
@@ -349,9 +377,28 @@ impl Egress {
         policy: &dyn Policy,
         destination: &Destination,
         alpn: Alpn,
+        pacing: Pacing,
     ) -> Result<Opened, NetError> {
-        let (scope, _, early) = current(policy).await?;
-        scope.admit(destination)?;
+        // Refuse at once, before waiting or looking the name up.
+        let early = loop {
+            let (scope, settings, early) = current(policy).await?;
+            scope.admit(destination)?;
+            if pacing == Pacing::Browser {
+                break early;
+            }
+            let project = scope.project().clone();
+            let host = destination.host().to_string();
+            // A change ends the wait and the open is decided again, as in
+            // `run`; nothing is reserved while waiting.
+            tokio::select! {
+                biased;
+                () = early.revoked() => {
+                    tokio::time::sleep(CHANGE_PAUSE).await;
+                }
+                () = self.rate.wait(&project, &host, settings.rate_per_sec) => break early,
+            }
+        };
+        // Taken after the rate wait, so a slow host holds no slot.
         let slot = self
             .open_streams
             .clone()
