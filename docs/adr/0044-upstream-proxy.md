@@ -95,7 +95,7 @@ cannot pin DNS resolution."
    answered with something that is not a proxy reply. The raw reply goes to the
    debug log only.
 
-9. **Storage.** Migration `project_0016` (reserved) adds `upstream_proxy`
+9. **Storage.** Migration `project_0017` (0016 is the scanner's) adds `upstream_proxy`
    (name, kind, host, port, the clear-text acknowledgement, at most 10) and
    `upstream_rule` (ordered, at most 100), additive with a down migration.
    Archives (ADR-0041) carry the settings and not the credentials; the importer
