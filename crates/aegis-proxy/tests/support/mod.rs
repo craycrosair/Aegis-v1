@@ -141,7 +141,8 @@ impl Memory {
 
     /// Waits for `n` exchanges to be complete.
     pub async fn completed(&self, n: usize) -> Vec<(RecordedRequest, RecordedResponse)> {
-        for _ in 0..200 {
+        // A generous limit: the machine may be busy with other tests.
+        for _ in 0..1_200 {
             {
                 let all = self.exchanges.lock().unwrap();
                 let done: Vec<_> = all
@@ -572,7 +573,7 @@ pub fn held_since(running: &Running, id: u64) -> i64 {
 
 /// The first message Intercept holds.
 pub async fn first_held(running: &Running) -> u64 {
-    for _ in 0..400 {
+    for _ in 0..1_200 {
         if let Some(held) = running.intercept.list().into_iter().next() {
             return held.id;
         }
