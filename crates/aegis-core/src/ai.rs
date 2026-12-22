@@ -29,10 +29,10 @@ use std::{
 use aegis_ai::{BoxFuture, HttpCall, Provider, ToolSpec, Toolbox, Transport, Turn};
 use aegis_ca::{Keyring, KeyringError};
 use aegis_model::{
-    AiAction, AiActionKind, AiActionState, AiAuthor, AiFilledSecret, AiModel, AiModelInput,
-    AiProviderKind, AiSettings, BodyView, ChatContext, ChatEntry, ChatRole, ChatView, ErrorCode,
-    HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, Scheme,
-    ScopeRuleInput,
+    AgentStatus, AiAction, AiActionKind, AiActionState, AiAuthor, AiFilledSecret, AiModel,
+    AiModelInput, AiProviderKind, AiSettings, BodyView, ChatContext, ChatEntry, ChatRole, ChatView,
+    ErrorCode, HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction,
+    Scheme, ScopeRuleInput,
 };
 use aegis_net::{Egress, ServiceCall, ServiceMethod};
 use aegis_redact::{
@@ -202,6 +202,12 @@ struct Chat {
     /// Learning of the exchanges older than the first priming has started
     /// in the background (re-check N-6 follow-up).
     learning_older: bool,
+    /// Exchanges still to learn in the background, each range by the ids
+    /// around it: those older than the first priming, and those skipped when
+    /// more than [`LEARN_EXCHANGES`] arrived between two reads.
+    to_learn: Vec<(i64, i64)>,
+    /// A background task is working through `to_learn`.
+    learner: bool,
     /// While that learning runs: (older exchanges read, to read). Nothing
     /// goes to a model or agent until it has finished (re-check W-2).
     preparing: Option<(u32, u32)>,
@@ -326,6 +332,15 @@ impl AiState {
         };
         self.changed.notify_waiters();
         result
+    }
+
+    /// Drops a deleted project's chat, with the values its vault held.
+    fn forget_chat(&self, project: &ProjectId) {
+        self.chats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(project);
+        self.changed.notify_waiters();
     }
 
     /// Reads a chat without counting a change.
@@ -1564,8 +1579,9 @@ impl Aegis {
     /// Puts the secrets of the project's newest exchanges into its vault, so
     /// that their values are hidden wherever they turn up in what a model or
     /// agent reads, even in an exchange read before the one they came from
-    /// (review R-1). Reads up to [`LEARN_EXCHANGES`] exchanges the first
-    /// time, then only those captured since. Best effort: a failure leaves the
+    /// (review R-1). Reads up to [`LEARN_EXCHANGES`] exchanges, only those
+    /// captured since the last time; any more than that are learned in the
+    /// background while reads wait. Best effort: a failure leaves the
     /// redaction by place and shape, which runs anyway.
     pub(crate) fn ai_learn(&self, project: &ProjectId) {
         let Ok(state) = self.ai() else { return };
@@ -1582,35 +1598,38 @@ impl Aegis {
             if let Some(p) = &primed {
                 chat.learned = chat.learned.max(p.newest);
             }
-            if !first {
-                return None;
+            // What this priming skipped: everything older than it on the
+            // first one, otherwise what arrived between it and the last.
+            let skipped = primed.as_ref().filter(|p| p.more && runtime.is_some());
+            if let Some(p) = skipped {
+                let (done, total) = chat.preparing.unwrap_or_default();
+                chat.preparing = Some((done, total.saturating_add(p.older)));
+                chat.to_learn.push((since, p.oldest));
+            } else if first {
+                // Another read may have skipped some meanwhile.
+                if chat.to_learn.is_empty() && !chat.learner {
+                    chat.preparing = None;
+                }
+                // Nothing captured yet: the next read is a first one.
+                if primed.is_none() {
+                    chat.learning_older = false;
+                }
+            } else {
+                return false;
             }
             chat.revision = chat.revision.wrapping_add(1);
-            match (&primed, &runtime) {
-                (Some(p), Some(_)) if p.more => {
-                    chat.preparing = Some((0, p.older));
-                    Some(p.oldest)
-                }
-                _ => {
-                    chat.preparing = None;
-                    // Nothing captured yet: the next read is a first one.
-                    if primed.is_none() {
-                        chat.learning_older = false;
-                    }
-                    None
-                }
-            }
+            skipped.is_some() && !std::mem::replace(&mut chat.learner, true)
         });
-        if first {
+        if first || background {
             state.changed.notify_waiters();
         }
-        // The rest of the history is learned in the background, newest
-        // first, off the path of any answer, until it is all read or the
-        // learning limit is reached (re-check N-6 follow-up).
-        if let (Some(oldest), Some(runtime)) = (background, runtime) {
+        // The rest is learned in the background, newest first, off the path
+        // of any answer, until it is all read or the learning limit is
+        // reached (re-check N-6 follow-up).
+        if let (true, Some(runtime)) = (background, runtime) {
             let aegis = self.clone();
             let project = project.clone();
-            runtime.spawn_blocking(move || aegis.ai_learn_older(&project, oldest));
+            runtime.spawn_blocking(move || aegis.ai_learn_skipped(&project));
         }
     }
 
@@ -1654,33 +1673,69 @@ impl Aegis {
             self.learn_exchange(state, project, row);
         }
         let read = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        let oldest = rows.iter().map(|r| r.id).min().unwrap_or(newest);
         let older = total.map_or(0, |t| t.saturating_sub(read));
+        // Ids rise by one, so no more than this many lie in between.
+        let older = older.min(oldest.saturating_sub(since).saturating_sub(1));
         Some(Primed {
             newest,
-            oldest: rows.iter().map(|r| r.id).min().unwrap_or(newest),
+            oldest,
             more,
             older: u32::try_from(older).unwrap_or(u32::MAX),
         })
     }
 
-    /// Learns every exchange older than `below`, newest first, until the
-    /// history ends or the vault reaches its learning limit.
-    fn ai_learn_older(&self, project: &ProjectId, below: i64) {
+    /// Learns what the primings skipped, range by range, then lets models
+    /// and agents read again.
+    fn ai_learn_skipped(&self, project: &ProjectId) {
         let Ok(state) = self.ai() else { return };
-        let mut cursor = None;
         let mut learned = 0_u32;
+        loop {
+            // One lock: a range added while this one ends is either taken
+            // here or starts a task of its own.
+            let next = state.with_chat(project, |chat| {
+                let next = chat.to_learn.pop();
+                if next.is_none() {
+                    chat.learner = false;
+                    chat.preparing = None;
+                }
+                next
+            });
+            let Some((above, below)) = next else { break };
+            self.ai_learn_range(state, project, above, below, &mut learned);
+        }
+        tracing::debug!(learned, "background learning finished");
+    }
+
+    /// Learns every exchange between `above` and `below`, newest first, until
+    /// there are none or the vault reaches its learning limit.
+    fn ai_learn_range(
+        &self,
+        state: &AiState,
+        project: &ProjectId,
+        above: i64,
+        below: i64,
+        learned: &mut u32,
+    ) {
+        let mut cursor = None;
         'pages: while let Ok(page) = self.history(project, HistoryQuery::default(), cursor, 100) {
             for row in page.rows.iter().filter(|r| r.id < below) {
+                if row.id <= above {
+                    break 'pages;
+                }
                 if !state.with_vault(project, |v| v.may_learn()) {
-                    tracing::debug!(learned, "background learning stopped at the limit");
+                    tracing::debug!(
+                        learned = *learned,
+                        "background learning stopped at the limit"
+                    );
                     break 'pages;
                 }
                 self.learn_exchange(state, project, row);
-                learned = learned.saturating_add(1);
+                *learned = learned.saturating_add(1);
                 if learned.is_multiple_of(50) {
                     state.with_chat(project, |chat| {
                         if let Some(p) = &mut chat.preparing {
-                            p.0 = learned.min(p.1.max(learned));
+                            p.0 = (*learned).min(p.1);
                         }
                     });
                 }
@@ -1690,9 +1745,6 @@ impl Aegis {
                 None => break,
             }
         }
-        // Finished, whichever way: models and agents may read again.
-        state.with_chat(project, |chat| chat.preparing = None);
-        tracing::debug!(learned, "background learning finished");
     }
 
     /// Waits, briefly, until the project's older traffic has been learned for
@@ -2569,38 +2621,92 @@ impl Aegis {
         })
     }
 
-    /// The shared project's name, for the agent's status.
-    pub(crate) fn agent_shared_name(&self) -> Option<String> {
-        let id = self.agent_shared()?;
-        self.inner().ok()?.store.project(&id).ok().map(|p| p.name)
+    /// What one agent may do. `grant` is what its requests carried: the token
+    /// of a session Aegis hosts, or nothing for an agent started elsewhere.
+    #[must_use]
+    pub fn agent(&self, grant: Option<String>) -> AgentAccess {
+        AgentAccess {
+            aegis: self.clone(),
+            grant,
+        }
+    }
+}
+
+/// The agent channel for one agent. A hosted agent sees the project its
+/// session belongs to and never another; an outside agent sees the project
+/// the operator shared.
+#[derive(Clone)]
+pub struct AgentAccess {
+    aegis: Aegis,
+    grant: Option<String>,
+}
+
+impl std::fmt::Debug for AgentAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentAccess")
+            .field("hosted", &self.grant.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AgentAccess {
+    fn granted(&self) -> Option<ProjectId> {
+        match &self.grant {
+            Some(grant) => self.aegis.ai().ok()?.hosted_project(grant),
+            None => self.aegis.agent_shared(),
+        }
     }
 
-    fn agent_tools(&self, action: &str) -> Result<Tools> {
-        let shared = self.agent_shared();
-        let outcome = if shared.is_some() {
+    /// The versions and the name of the project this agent sees.
+    pub fn status(&self) -> AgentStatus {
+        self.aegis.audit(
+            crate::AuditActor::Agent,
+            "aegis_status",
+            None,
+            crate::AuditOutcome::Ok,
+        );
+        let name = |id: &ProjectId| {
+            let store = &self.aegis.inner().ok()?.store;
+            store.project(id).ok().map(|p| p.name)
+        };
+        AgentStatus {
+            shared_project: self.granted().as_ref().and_then(name),
+            ..crate::agent_status()
+        }
+    }
+
+    fn tools(&self, action: &str) -> Result<Tools> {
+        let granted = self.granted();
+        let outcome = if granted.is_some() {
             crate::AuditOutcome::Ok
         } else {
             crate::AuditOutcome::Failed
         };
-        self.audit(crate::AuditActor::Agent, action, shared.as_ref(), outcome);
-        let project = shared.ok_or_else(|| {
+        self.aegis
+            .audit(crate::AuditActor::Agent, action, granted.as_ref(), outcome);
+        let project = granted.ok_or_else(|| {
             error(
                 ErrorCode::NoSharedProject,
-                "no project is shared with agents. In Aegis, open the project and choose \
-                 Share with agents in the Aelo panel.",
+                if self.grant.is_some() {
+                    "this agent's session in Aegis has ended"
+                } else {
+                    "no project is shared with agents. In Aegis, open the project and choose \
+                     Share with agents in the Aelo panel."
+                },
             )
         })?;
-        self.db(&project)?;
+        self.aegis.db(&project)?;
         Ok(Tools {
-            aegis: self.clone(),
+            aegis: self.aegis.clone(),
             project,
             author: AiAuthor::Agent,
         })
     }
 
-    async fn agent_tool(&self, action: &str, tool: &str, arguments: Value) -> Result<String> {
-        let tools = self.agent_tools(action)?;
-        self.ai_prepared(&tools.project)
+    async fn tool(&self, action: &str, tool: &str, arguments: Value) -> Result<String> {
+        let tools = self.tools(action)?;
+        self.aegis
+            .ai_prepared(&tools.project)
             .await
             .map_err(|m| error(ErrorCode::LimitExceeded, m))?;
         let text = tools
@@ -2610,12 +2716,11 @@ impl Aegis {
         Ok(clip(&tools.shown(&text), MAX_AGENT_CHARS))
     }
 
-    pub async fn agent_project(&self) -> Result<String> {
-        self.agent_tool("agent_project", "get_project", json!({}))
-            .await
+    pub async fn project(&self) -> Result<String> {
+        self.tool("agent_project", "get_project", json!({})).await
     }
 
-    pub async fn agent_history(
+    pub async fn history(
         &self,
         text: Option<String>,
         host: Option<String>,
@@ -2627,31 +2732,32 @@ impl Aegis {
             "text": text, "host": host, "method": method, "status": status,
             "limit": limit.map(|l| l.min(50)),
         });
-        self.agent_tool("agent_history", "search_history", arguments)
+        self.tool("agent_history", "search_history", arguments)
             .await
     }
 
-    pub async fn agent_exchange(&self, id: i64) -> Result<String> {
-        self.agent_tool("agent_exchange", "get_exchange", json!({ "id": id }))
+    pub async fn exchange(&self, id: i64) -> Result<String> {
+        self.tool("agent_exchange", "get_exchange", json!({ "id": id }))
             .await
     }
 
-    pub async fn agent_check_scope(&self, url: String) -> Result<String> {
-        self.agent_tool("agent_check_scope", "check_scope", json!({ "url": url }))
+    pub async fn check_scope(&self, url: String) -> Result<String> {
+        self.tool("agent_check_scope", "check_scope", json!({ "url": url }))
             .await
     }
 
     /// Queues a request for the operator to approve. Returns the action's
-    /// number for [`Aegis::agent_action_status`].
-    pub async fn agent_propose(
+    /// number for [`AgentAccess::action_status`].
+    pub async fn propose(
         &self,
         target: String,
         request: String,
         why: Option<String>,
         http2: bool,
     ) -> Result<String> {
-        let tools = self.agent_tools("agent_propose_request")?;
-        self.ai_prepared(&tools.project)
+        let tools = self.tools("agent_propose_request")?;
+        self.aegis
+            .ai_prepared(&tools.project)
             .await
             .map_err(|m| error(ErrorCode::LimitExceeded, m))?;
         let arguments = json!({ "target": target, "request": request, "http2": http2 });
@@ -2660,7 +2766,7 @@ impl Aegis {
             .map_err(|e| tools.shown_error(e))?;
         let tab = &proposed.tab;
         let url = format!("{}://{}:{}", scheme_name(tab.scheme), tab.host, tab.port);
-        let verdict = self.check_scope(&tools.project, &url)?;
+        let verdict = self.aegis.check_scope(&tools.project, &url)?;
         if !verdict.allowed {
             return Err(tools.shown_error(error(
                 ErrorCode::OutOfScope,
@@ -2694,10 +2800,11 @@ impl Aegis {
         ))
     }
 
-    pub fn agent_action_status(&self, action_id: u32) -> Result<String> {
-        let tools = self.agent_tools("agent_action_status")?;
-        self.ai_sweep(&tools.project)?;
+    pub fn action_status(&self, action_id: u32) -> Result<String> {
+        let tools = self.tools("agent_action_status")?;
+        self.aegis.ai_sweep(&tools.project)?;
         let action = self
+            .aegis
             .ai()?
             .read_chat(&tools.project, |chat| {
                 chat.entries
@@ -2726,6 +2833,16 @@ impl Aegis {
         }
         Ok(tools.shown(&out))
     }
+}
+
+/// An unguessable token, 128 bits as hex.
+fn random_token() -> std::io::Result<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom_fill(&mut bytes)?;
+    Ok(bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
 }
 
 /// A random id for a model, from the system's random source.

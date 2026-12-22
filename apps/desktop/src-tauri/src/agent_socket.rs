@@ -182,19 +182,23 @@ async fn handle(mut stream: UnixStream, aegis: Aegis) {
     }
 }
 
-/// Every request reads the shared project or queues a proposal for the
-/// operator; none can approve or send. The engine records each call.
+/// Every request reads the project this agent may see or queues a proposal
+/// for the operator; none can approve or send. The engine records each call.
 async fn answer(request: Request, aegis: Aegis) -> Response {
+    let (request, agent) = match request {
+        Request::Granted { grant, request, .. } => (*request, aegis.agent(Some(grant.0))),
+        request => (request, aegis.agent(None)),
+    };
     let text = match request {
         Request::Status { .. } => {
             tracing::info!("agent requested status");
             // Recording the call writes to disk.
-            return match tokio::task::spawn_blocking(move || aegis.agent_status()).await {
+            return match tokio::task::spawn_blocking(move || agent.status()).await {
                 Ok(status) => Response::Status { status },
                 Err(_) => invalid("internal error"),
             };
         }
-        Request::Project { .. } => aegis.agent_project().await,
+        Request::Project { .. } => agent.project().await,
         Request::History {
             text,
             host,
@@ -202,22 +206,24 @@ async fn answer(request: Request, aegis: Aegis) -> Response {
             status,
             limit,
             ..
-        } => aegis.agent_history(text, host, method, status, limit).await,
-        Request::Exchange { id, .. } => aegis.agent_exchange(id).await,
-        Request::CheckScope { url, .. } => aegis.agent_check_scope(url).await,
+        } => agent.history(text, host, method, status, limit).await,
+        Request::Exchange { id, .. } => agent.exchange(id).await,
+        Request::CheckScope { url, .. } => agent.check_scope(url).await,
         Request::ProposeRequest {
             target,
             request,
             why,
             http2,
             ..
-        } => aegis.agent_propose(target, request, why, http2).await,
+        } => agent.propose(target, request, why, http2).await,
         Request::ActionStatus { action_id, .. } => {
-            match tokio::task::spawn_blocking(move || aegis.agent_action_status(action_id)).await {
+            match tokio::task::spawn_blocking(move || agent.action_status(action_id)).await {
                 Ok(result) => result,
                 Err(_) => return invalid("internal error"),
             }
         }
+        // A grant names one request, not another grant.
+        Request::Granted { .. } => return invalid("unsupported request"),
     };
     match text {
         Ok(text) => Response::Text { text },
@@ -314,6 +320,45 @@ mod tests {
             panic!("expected an error, got {reply:?}");
         };
         assert_eq!(error.code, ErrorCode::NoSharedProject);
+    }
+
+    /// T-1: a made-up token reaches no project, even while one is shared with
+    /// other agents, and a grant cannot wrap another.
+    #[tokio::test]
+    async fn a_grant_reaches_only_its_own_session() {
+        let rt = runtime();
+        let (listener, _guard) = bind(Some(rt.path().as_os_str())).unwrap();
+        let data = runtime();
+        let aegis = Aegis::open(data.path());
+        let shared = aegis.create_project("Shared").unwrap().id;
+        aegis.agent_share(Some(shared)).unwrap();
+        tokio::spawn(serve(
+            UnixListener::from_std(listener).unwrap(),
+            current_uid(),
+            aegis,
+        ));
+        let path = rt.path().join("aegis").join(SOCKET_NAME);
+        let contract_version = AGENT_CONTRACT_VERSION;
+        let project = Request::Project { contract_version };
+        let granted = |request: Request| Request::Granted {
+            contract_version,
+            grant: aegis_ipc::Grant("made-up".to_owned()),
+            request: Box::new(request),
+        };
+        for (request, code) in [
+            (project.clone(), None),
+            (granted(project.clone()), Some(ErrorCode::NoSharedProject)),
+            (granted(granted(project)), Some(ErrorCode::InvalidInput)),
+        ] {
+            let mut stream = UnixStream::connect(&path).await.unwrap();
+            write_frame(&mut stream, &request).await.unwrap();
+            let reply: Response = read_frame(&mut stream).await.unwrap();
+            match (reply, code) {
+                (Response::Text { text }, None) => assert!(text.contains("Shared"), "{text}"),
+                (Response::Error { error }, Some(code)) => assert_eq!(error.code, code),
+                (reply, code) => panic!("{reply:?}, expected {code:?}"),
+            }
+        }
     }
 
     /// AC-07: a real connection is refused when the peer UID does not match.

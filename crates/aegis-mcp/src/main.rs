@@ -22,7 +22,13 @@ async fn main() -> ExitCode {
         .with_ansi(false)
         .init();
 
-    let handler = server::AegisMcp::new(std::env::var_os("XDG_RUNTIME_DIR"));
+    let handler = server::AegisMcp::new(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var(aegis_model::AGENT_GRANT_VARIABLE)
+            .ok()
+            .filter(|g| !g.is_empty())
+            .map(aegis_ipc::Grant),
+    );
     match handler.serve(stdio()).await {
         Ok(service) => match service.waiting().await {
             Ok(_) => ExitCode::SUCCESS,

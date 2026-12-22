@@ -22,6 +22,18 @@ pub const SOCKET_NAME: &str = "agent.sock";
 /// Lock filename used to coordinate exclusive binding of the agent socket.
 pub const LOCK_NAME: &str = "agent.lock";
 
+/// Names one agent session Aegis hosts, so its requests reach that session's
+/// project and no other. Made by Aegis, valid while the session runs.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Grant(pub String);
+
+impl std::fmt::Debug for Grant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Grant(..)")
+    }
+}
+
 /// Requests sent from `aegis-mcp` to the desktop app.
 ///
 /// Reads of the project the operator shared, and proposals. No message can
@@ -74,6 +86,13 @@ pub enum Request {
         contract_version: u32,
         action_id: u32,
     },
+    /// Any of the above, from an agent Aegis hosts: about the project its
+    /// session belongs to, whatever is shared with other agents. Not nested.
+    Granted {
+        contract_version: u32,
+        grant: Grant,
+        request: Box<Request>,
+    },
 }
 
 impl Request {
@@ -96,6 +115,9 @@ impl Request {
                 contract_version, ..
             }
             | Self::ActionStatus {
+                contract_version, ..
+            }
+            | Self::Granted {
                 contract_version, ..
             } => *contract_version,
         }
@@ -369,6 +391,24 @@ mod tests {
             .await
             .expect_err("unknown field in Request must fail");
         assert!(matches!(err, FrameError::Json(_)));
+    }
+
+    #[test]
+    fn a_grant_is_not_printed() {
+        let request = Request::Granted {
+            contract_version: AGENT_CONTRACT_VERSION,
+            grant: Grant("t0ken".to_owned()),
+            request: Box::new(Request::Project {
+                contract_version: AGENT_CONTRACT_VERSION,
+            }),
+        };
+        assert!(!format!("{request:?}").contains("t0ken"));
+        let wire = serde_json::to_string(&request).expect("encode");
+        assert!(wire.contains("t0ken"));
+        assert_eq!(
+            serde_json::from_str::<Request>(&wire).expect("decode"),
+            request
+        );
     }
 
     #[test]

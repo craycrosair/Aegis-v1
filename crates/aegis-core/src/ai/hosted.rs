@@ -6,8 +6,9 @@
 //! and talks the Agent Client Protocol. It reaches Aegis only through
 //! `aegis-mcp`, so it reads through the redaction boundary and can only
 //! propose; its own tool use (shell, edits) waits for a card the operator
-//! approves once. Starting one shares the project with agents while it runs;
-//! stopping it puts the earlier sharing back.
+//! approves once. It reads the project it was started in and no other, by a
+//! token its `aegis-mcp` sends with every request; the token ends with the
+//! session. What the operator shares with other agents is not touched.
 
 use std::{
     collections::HashMap,
@@ -45,8 +46,8 @@ pub(crate) struct Bridge {
 pub(crate) struct Hosted {
     known: &'static Known,
     session: Arc<Session>,
-    /// What was shared with agents before this agent started.
-    previous_share: Option<ProjectId>,
+    /// What its `aegis-mcp` sends so its requests reach this project.
+    grant: String,
     /// The chat entry the current reply streams into.
     streaming: Arc<Mutex<Option<u32>>>,
 }
@@ -151,6 +152,16 @@ impl AiState {
             .unwrap_or_else(PoisonError::into_inner)
             .get(project)
             .map(|h| h.known.name.to_owned())
+    }
+
+    /// The project whose hosted agent holds this token.
+    pub(crate) fn hosted_project(&self, grant: &str) -> Option<ProjectId> {
+        self.hosted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(_, h)| h.grant == grant)
+            .map(|(project, _)| project.clone())
     }
 
     /// Ends the waits of a project's permission cards (the agent hears
@@ -273,15 +284,20 @@ impl Aegis {
             env_set: private.env,
             search_path: env.search(),
         };
+        let grant = super::random_token()
+            .map_err(|e| format!("no random source for the agent's token: {e}"))?;
         let options = Options {
             cwd: workdir,
             mcp: bridge.as_ref().map(|b| McpServer {
                 name: "aegis".to_owned(),
                 command: b.mcp.clone(),
-                env: vec![(
-                    "XDG_RUNTIME_DIR".to_owned(),
-                    b.runtime_dir.to_string_lossy().into_owned(),
-                )],
+                env: vec![
+                    (
+                        "XDG_RUNTIME_DIR".to_owned(),
+                        b.runtime_dir.to_string_lossy().into_owned(),
+                    ),
+                    (aegis_model::AGENT_GRANT_VARIABLE.to_owned(), grant.clone()),
+                ],
             }),
             client_version: crate::agent_status().app_version,
         };
@@ -309,16 +325,12 @@ impl Aegis {
                     known.name
                 ),
             );
-        }
-        let previous_share = self.agent_shared();
-        if previous_share.as_ref() != Some(project) {
-            self.agent_share(Some(project.clone()))
-                .map_err(|e| e.message)?;
+        } else {
             notice(
                 state,
                 project,
                 format!(
-                    "This project is shared with agents while {} runs here.",
+                    "{} can read this project, and no other, until you stop it.",
                     known.name
                 ),
             );
@@ -351,10 +363,16 @@ impl Aegis {
                 Hosted {
                     known,
                     session: session.clone(),
-                    previous_share,
+                    grant,
                     streaming: streaming.clone(),
                 },
             );
+        // Archived or deleted while the agent was starting: nothing else
+        // would end it.
+        if let Err(e) = self.db(project) {
+            let _ = self.ai_agent_stop(project);
+            return Err(e.message);
+        }
         Ok((session, streaming))
     }
 
@@ -488,7 +506,8 @@ impl Aegis {
             .collect())
     }
 
-    /// Ends the project's agent and its sandbox, and puts sharing back.
+    /// Ends the project's agent and its sandbox, and with them its access to
+    /// the project.
     pub fn ai_agent_stop(&self, project: &ProjectId) -> Result<ChatView> {
         self.end_hosted(project, None, Ending::Stopped)
     }
@@ -497,6 +516,31 @@ impl Aegis {
     /// is still the project's agent (review I-1).
     pub(crate) fn ai_agent_ended(&self, project: &ProjectId, session: &Arc<Session>) {
         let _ = self.end_hosted(project, Some(session), Ending::OnItsOwn);
+    }
+
+    /// The project was archived: its agent ends, and it is no longer shared
+    /// with other agents.
+    pub(crate) fn ai_project_closed(&self, project: &ProjectId) {
+        let _ = self.ai_agent_stop(project);
+        if self.agent_shared().as_ref() == Some(project) {
+            let _ = self.agent_share(None);
+        }
+    }
+
+    /// The project was deleted: as [`Aegis::ai_project_closed`], and what its
+    /// agents left on disk and its chat go too.
+    pub(crate) fn ai_project_deleted(&self, project: &ProjectId) {
+        self.ai_project_closed(project);
+        let Ok(state) = self.ai() else { return };
+        if let Some(data) = state.path.parent() {
+            for folder in ["agent-work", "agent-state"] {
+                let folder = data.join(folder).join(project.as_str());
+                if let Err(e) = aegis_agenthost::sandbox::wipe(&folder) {
+                    tracing::warn!(error = %e, "a deleted project's agent folder is still on disk");
+                }
+            }
+        }
+        state.forget_chat(project);
     }
 
     fn end_hosted(
@@ -516,11 +560,6 @@ impl Aegis {
         if let Some(hosted) = hosted {
             let told = hosted.session.stop();
             state.drop_permissions(project, None);
-            if self.agent_shared().as_ref() == Some(project)
-                && hosted.previous_share.as_ref() != Some(project)
-            {
-                self.agent_share(hosted.previous_share.clone())?;
-            }
             self.audit(
                 crate::AuditActor::Operator,
                 "agent_host_stop",
@@ -533,9 +572,7 @@ impl Aegis {
                 Ending::OnItsOwn => notice(
                     state,
                     project,
-                    format!(
-                        "{name} ended on its own. Sharing is back to how it was before it started."
-                    ),
+                    format!("{name} ended on its own. It can no longer read this project."),
                 ),
                 // The reason is already in the chat.
                 Ending::ByAegis => {}

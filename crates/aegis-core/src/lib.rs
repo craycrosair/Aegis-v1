@@ -51,7 +51,7 @@ use aegis_scope::{Destination, Host, Scope, validate_rule};
 use aegis_store::{AuditActor, AuditEvent, AuditOutcome, ProjectDb, Store, StoreError};
 
 pub use aegis_ca::Zeroizing;
-pub use ai::{ACTION_LIFETIME, MAX_PENDING_ACTIONS};
+pub use ai::{ACTION_LIFETIME, AgentAccess, MAX_PENDING_ACTIONS};
 pub use archive::ARCHIVE_EXTENSION;
 pub use policy::ProjectPolicy;
 
@@ -70,7 +70,7 @@ pub fn agent_status() -> AgentStatus {
     AgentStatus {
         app_version: VERSION.to_owned(),
         contract_version: AGENT_CONTRACT_VERSION,
-        // Filled in by `Aegis::agent_status` when a project is shared.
+        // Filled in by `AgentAccess::status` when a project is shared.
         shared_project: None,
     }
 }
@@ -362,15 +362,6 @@ impl Aegis {
         result
     }
 
-    /// The status call made through the agent channel, recorded.
-    pub fn agent_status(&self) -> AgentStatus {
-        self.audit(AuditActor::Agent, "aegis_status", None, AuditOutcome::Ok);
-        AgentStatus {
-            shared_project: self.agent_shared_name(),
-            ..agent_status()
-        }
-    }
-
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.inner()?.store.list_projects().map_err(from_store)
     }
@@ -404,6 +395,9 @@ impl Aegis {
             inner.forget(id);
             result
         });
+        if archived && result.is_ok() {
+            self.ai_project_closed(id);
+        }
         let action = if archived {
             "project_archive"
         } else {
@@ -436,6 +430,7 @@ impl Aegis {
             // The callback server secret goes with the project (review F-7).
             oob::forget_secret(inner.oob_keyring.0.clone(), id);
             upstream::forget_secrets(inner, id, &upstreams);
+            self.ai_project_deleted(id);
         }
         self.audited("project_delete", Some(id), result)
     }

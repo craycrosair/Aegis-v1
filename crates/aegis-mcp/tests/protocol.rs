@@ -13,7 +13,7 @@ use std::{
 };
 
 use aegis_ipc::{Request, Response, SOCKET_NAME, read_frame, write_frame};
-use aegis_model::AgentStatus;
+use aegis_model::{AGENT_GRANT_VARIABLE, AgentStatus};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -36,9 +36,16 @@ impl Client {
     // Runs the bridge under test, the only program a test may start.
     #[allow(clippy::disallowed_methods)]
     async fn start(runtime_dir: &Path, version: &'static str) -> Self {
+        Self::start_as(runtime_dir, version, None).await
+    }
+
+    /// As [`Client::start`], with the token of an agent Aegis hosts.
+    #[allow(clippy::disallowed_methods)]
+    async fn start_as(runtime_dir: &Path, version: &'static str, grant: Option<&str>) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_aegis-mcp"))
             .env_clear()
             .env("XDG_RUNTIME_DIR", runtime_dir)
+            .envs(grant.map(|g| (AGENT_GRANT_VARIABLE, g)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -276,6 +283,31 @@ async fn app_open_returns_exactly_the_status_fields() {
         );
         client.stop().await;
     }
+    app.abort();
+}
+
+/// An agent Aegis hosts sends its token with every request, the status
+/// included (T-1); one started elsewhere has none.
+#[tokio::test]
+async fn a_hosted_agents_requests_carry_its_grant() {
+    let runtime = tempfile::tempdir().unwrap();
+    let app = fake_app(runtime.path());
+    for name in ["aegis_status", "aegis_project"] {
+        let mut hosted = Client::start_as(runtime.path(), STABLE, Some("t0ken")).await;
+        let reply = hosted.call(name, json!({})).await.to_string();
+        // The stand-in app answers text to a grant; the token is not printed.
+        assert!(
+            (reply.contains("Granted") && reply.contains("Grant(..)")) || name == "aegis_status",
+            "{reply}"
+        );
+        assert!(!reply.contains("t0ken"), "{reply}");
+        assert!(!reply.contains("9.9.9-test"), "status without its grant");
+        hosted.stop().await;
+    }
+    let mut outside = Client::start(runtime.path(), STABLE).await;
+    let reply = outside.call("aegis_project", json!({})).await.to_string();
+    assert!(!reply.contains("Granted"), "{reply}");
+    outside.stop().await;
     app.abort();
 }
 

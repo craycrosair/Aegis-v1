@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A hosted agent through the engine (ADR-0043): a stand-in agent program,
 //! found by its catalogue name, runs in the real bubblewrap sandbox. Its own
-//! tool use waits for a card the operator approves once; Stop ends it and
-//! puts agent sharing back. Skipped, with a note, where bubblewrap cannot run.
+//! tool use waits for a card the operator approves once; Stop ends it and its
+//! access to the project. Skipped, with a note, where bubblewrap cannot run.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -69,6 +69,13 @@ async fn setup() -> Option<Setup> {
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The bridge program and the socket folder, as the window gives them.
+    let mcp = dir.path().join("tools/aegis-mcp");
+    std::fs::create_dir_all(mcp.parent().unwrap()).unwrap();
+    std::fs::write(&mcp, "").unwrap();
+    let runtime = dir.path().join("run");
+    std::fs::create_dir_all(runtime.join("aegis")).unwrap();
+    aegis.set_agent_bridge(mcp, runtime.clone().into_os_string(), runtime.join("aegis"));
     aegis.set_agent_environment(bin.into_os_string(), home);
     aegis.ai_set_active("agent:claude-code").unwrap();
     Some(Setup {
@@ -131,7 +138,7 @@ fn send(
 }
 
 #[tokio::test]
-async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
+async fn a_hosted_agent_asks_before_its_own_tools_and_stop_ends_its_access() {
     let Some(s) = setup().await else { return };
     let (aegis, id) = (&s.aegis, &s.id);
     let settings = aegis.ai_settings().unwrap();
@@ -155,8 +162,10 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
     let card = wait_for("a card", || pending_card(aegis, id)).await;
     assert!(card.detail.contains("Run ls"), "{}", card.detail);
     assert!(!sending.is_finished(), "the agent waits for the operator");
-    // While it runs, the project is shared with agents.
-    assert_eq!(aegis.agent_shared(), Some(id.clone()));
+    // It reads this project; what is shared with other agents stays as set.
+    let grant = grant_of(&s, id);
+    assert_eq!(reads(aegis, &grant).await.as_deref(), Ok("Hosted"));
+    assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
     // The stand-in has no modes, and the panel says what that means (M-3).
     assert!(said(aegis, id, "has no modes Aegis can set"));
 
@@ -198,7 +207,7 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
             .is_err()
     );
 
-    // Stop ends the agent and gives the sharing back to the other project.
+    // Stop ends the agent and its access.
     let stopped = aegis.ai_agent_stop(id).unwrap();
     assert!(
         stopped
@@ -208,6 +217,7 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         "{:?}",
         stopped.entries
     );
+    assert!(reads(aegis, &grant).await.is_err());
     assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
     // Its sign-in changed inside; no sign-in changed inside Aegis is kept,
     // and the operator is told (reviews V-1, W-1).
@@ -221,6 +231,114 @@ async fn a_hosted_agent_asks_before_its_own_tools_and_stop_puts_sharing_back() {
         std::fs::read_to_string(home.join(".claude/.credentials.json")).unwrap(),
         "{}"
     );
+}
+
+/// The project the token reads, by its name.
+async fn reads(aegis: &Aegis, grant: &str) -> Result<String, String> {
+    let agent = aegis.agent(Some(grant.to_owned()));
+    let text = agent.project().await.map_err(|e| e.message)?;
+    let name = agent.status().shared_project.unwrap();
+    assert!(text.contains(&name), "{text}");
+    Ok(name)
+}
+
+/// The token the running agent's `aegis-mcp` was given.
+fn grant_of(s: &Setup, project: &ProjectId) -> String {
+    let file = s
+        .data()
+        .join("agent-work")
+        .join(project.as_str())
+        .join("mcp.json");
+    let servers: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    servers[0]["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == aegis_model::AGENT_GRANT_VARIABLE)
+        .and_then(|v| v["value"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
+impl Setup {
+    fn data(&self) -> std::path::PathBuf {
+        std::fs::canonicalize(self._dir.path())
+            .unwrap()
+            .join("home/.local/share/aegis")
+    }
+
+    /// One whole turn in `project`, its permission card approved.
+    async fn turn(&self, project: &ProjectId) {
+        let (aegis, id) = (self.aegis.clone(), project.clone());
+        let sending = tokio::spawn(async move { aegis.ai_chat_send(&id, "hi".into(), None).await });
+        let card = wait_for("a card", || pending_card(&self.aegis, project)).await;
+        self.aegis
+            .ai_action_decide(project, card.id, &card.digest, true)
+            .await
+            .unwrap();
+        sending.await.unwrap().unwrap();
+    }
+
+    /// Sandboxes of this test that still run.
+    fn sandboxes(&self) -> usize {
+        let marker = self.data().to_string_lossy().into_owned();
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                std::fs::read(e.path().join("cmdline"))
+                    .is_ok_and(|c| String::from_utf8_lossy(&c).contains(&marker))
+            })
+            .count()
+    }
+}
+
+/// T-1: agents running in two projects each read their own, and neither
+/// changes what is shared with other agents.
+#[tokio::test]
+async fn agents_in_two_projects_do_not_see_each_others() {
+    let Some(s) = setup().await else { return };
+    let a = &s.aegis;
+    a.agent_share(None).unwrap();
+    s.turn(&s.id).await;
+    s.turn(&s.other).await;
+    let (first, second) = (grant_of(&s, &s.id), grant_of(&s, &s.other));
+    assert_ne!(first, second);
+    assert_eq!(reads(a, &first).await.as_deref(), Ok("Hosted"));
+    assert_eq!(reads(a, &second).await.as_deref(), Ok("Other"));
+    // Starting them shared nothing with outside agents.
+    assert!(a.agent(None).project().await.is_err());
+    assert!(a.agent(Some("made-up".into())).project().await.is_err());
+    a.ai_agent_stop(&s.id).unwrap();
+    assert!(reads(a, &first).await.is_err());
+    assert_eq!(reads(a, &second).await.as_deref(), Ok("Other"));
+    a.ai_agent_stop(&s.other).unwrap();
+    assert_eq!(a.agent_shared(), None);
+}
+
+/// T-9: an archived project's agent ends and it is no longer shared; a
+/// deleted one leaves no agent folder behind.
+#[tokio::test]
+async fn archiving_ends_the_agent_and_deleting_removes_its_folders() {
+    let Some(s) = setup().await else { return };
+    let a = &s.aegis;
+    s.turn(&s.id).await;
+    a.agent_share(Some(s.id.clone())).unwrap();
+    assert!(s.sandboxes() > 0);
+    let work = s.data().join("agent-work").join(s.id.as_str());
+    std::fs::write(work.join("notes.txt"), "what the agent wrote").unwrap();
+
+    a.set_archived(&s.id, true).unwrap();
+    wait_for("the sandbox's end", || (s.sandboxes() == 0).then_some(())).await;
+    assert_eq!(a.agent_shared(), None);
+    assert!(
+        work.join("notes.txt").exists(),
+        "an archived project is kept"
+    );
+
+    a.delete_project(&s.id, "Hosted").unwrap();
+    assert!(!work.exists());
+    assert!(!s.data().join("agent-state").join(s.id.as_str()).exists());
 }
 
 #[tokio::test]
@@ -267,12 +385,13 @@ async fn the_card_shows_the_whole_tool_input_and_refuses_one_too_large_to_show()
 }
 
 #[tokio::test]
-async fn an_agent_that_ends_on_its_own_gives_sharing_back() {
+async fn an_agent_that_ends_on_its_own_loses_its_access() {
     let Some(s) = setup().await else { return };
     let (aegis, id) = (&s.aegis, &s.id);
     let sending = send(&s, "hello, then exit");
     let card = wait_for("a card", || pending_card(aegis, id)).await;
-    assert_eq!(aegis.agent_shared(), Some(id.clone()));
+    let grant = grant_of(&s, id);
+    assert!(reads(aegis, &grant).await.is_ok());
     aegis
         .ai_action_decide(id, card.id, &card.digest, true)
         .await
@@ -282,12 +401,13 @@ async fn an_agent_that_ends_on_its_own_gives_sharing_back() {
         .unwrap()
         .unwrap()
         .unwrap();
-    // The agent exits after its turn: sharing goes back without a Stop (I-1).
-    wait_for("sharing back", || {
-        (aegis.agent_shared() == Some(s.other.clone())).then_some(())
+    // The agent exits after its turn: its access ends without a Stop (I-1).
+    wait_for("the end", || {
+        said(aegis, id, "Claude Code ended on its own.").then_some(())
     })
     .await;
-    assert!(said(aegis, id, "Claude Code ended on its own."));
+    assert!(reads(aegis, &grant).await.is_err());
+    assert_eq!(aegis.agent_shared(), Some(s.other.clone()));
     let state = s.aegis.ai_settings().unwrap();
     assert!(state.agents.iter().any(|a| a.key == "claude-code"));
 }
