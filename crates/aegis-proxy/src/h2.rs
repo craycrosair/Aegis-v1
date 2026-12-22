@@ -489,8 +489,10 @@ impl Stream {
         let mut buffered = BytesMut::new();
         // A two-way stream (gRPC, for example) sends more only after it has
         // heard something, so its first silence is where it is passed on
-        // (E-26). Other requests get longer, and all the time they need when
-        // the operator or a rule wants them whole.
+        // (E-26). Other requests get longer. One that the operator or a rule
+        // wants whole is never passed on in part: it gets all the time it
+        // needs, and a two-way call, which would wait for ever, is refused
+        // (EB2-1).
         let grpc = mime_of(
             parts
                 .headers
@@ -498,16 +500,46 @@ impl Stream {
                 .map(http::HeaderValue::as_bytes),
         )
         .is_some_and(|m| m.starts_with("application/grpc"));
-        let idle = if grpc {
-            Some(IDLE_GRPC)
-        } else if self.shared.intercept.wants(Direction::Request) {
-            None
-        } else {
-            Some(IDLE_UPLOAD)
-        };
-        let complete = match collect(&mut body, &mut buffered, idle).await {
-            Ok(complete) => complete,
-            Err(_) => return,
+        let mut wanted = self.shared.intercept.wanted_whole(&head_text);
+        let complete = loop {
+            let idle = match (grpc, wanted.is_some()) {
+                (true, false) => Some(IDLE_GRPC),
+                (false, true) => None,
+                _ => Some(IDLE_UPLOAD),
+            };
+            match collect(&mut body, &mut buffered, idle).await {
+                Ok(true) => break true,
+                Ok(false) => {}
+                Err(_) => return,
+            }
+            // What holds now decides, not what held when the wait began:
+            // Intercept may have been switched on, or a rule added, since.
+            let before =
+                std::mem::replace(&mut wanted, self.shared.intercept.wanted_whole(&head_text));
+            let Some(by) = wanted else { break false };
+            let too_large = buffered.len() > BODY_KEEP;
+            if too_large && !grpc {
+                // Passed on with a note, as over HTTP/1.1.
+                break false;
+            }
+            if before.is_none() && !too_large {
+                continue;
+            }
+            let reason = if too_large {
+                "not sent: the request is over 32 MiB, too large for Intercept and for match \
+                 and replace; switch them off for requests to let it through"
+            } else {
+                by.refusal()
+            };
+            let mut record = self.record(&head_text, parts.method.as_str(), &path);
+            record.body = Kept::of(&buffered).into_body();
+            if let Some(kept) = record.body.as_mut() {
+                kept.truncated = true;
+            }
+            record.note = Some(reason.to_owned());
+            error_reply(&mut respond, 502, reason).await;
+            self.record_failure(record, reason, started).await;
+            return;
         };
         let mut trailers = None;
         if complete {

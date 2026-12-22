@@ -76,6 +76,7 @@ The medium bugs. E-22 to E-27 are low ones in the same code, fixed with them.
 | E-25 | `Expect: 100-continue` was never answered | The proxy answers it and reads the body | `an_upload_that_waits_to_be_asked_for_is_asked_for` |
 | E-26 | Two-way HTTP/2 calls (gRPC) hung | An upload that pauses (50 ms for gRPC, 3 seconds for others) is passed on as it comes, and the answer with it | `an_http2_call_goes_both_ways` |
 | E-27 | Waiting for the rate limit counted as a timeout | The clock starts after the wait | `waiting_for_the_rate_limit_is_not_a_timeout` |
+| EB2-1 (review of batch 2) | With the change for E-26, a gRPC request that paused for 50 ms went out without being held in Intercept, and without its match and replace rules | A request that the operator or a rule that applies wants whole is never passed on in part. It is read to its end, then held or changed. A gRPC call that stays silent for 3 seconds without ending its request is refused, with the reason in history, and nothing of it is sent. What is switched on when the wait ends decides, for every upload, so switching Intercept on during it counts. With neither on, two-way calls pass as E-26 has it | `a_grpc_request_is_held_like_any_other`, `a_grpc_request_is_changed_by_the_rules_that_apply`, `a_two_way_call_that_cannot_be_held_is_refused`, `an_upload_is_held_when_intercept_is_switched_on_while_it_waits` |
 
 ### Behaviour that changes
 
@@ -84,5 +85,5 @@ The medium bugs. E-22 to E-27 are low ones in the same code, fixed with them.
 - **`Accept-Encoding`** loses `zstd`, `dcz` and `dcb` on in-scope requests that pass through the
   proxy. Repeater sends what is typed.
 - **A two-way or paused HTTP/2 upload** is stored only as far as it had come when it was passed on,
-  marked as cut short. With Intercept or a request rule on, uploads other than gRPC are read whole,
-  as before.
+  marked as cut short. With Intercept on, or a request rule that applies, uploads are read whole,
+  as before, and a two-way gRPC call is refused.

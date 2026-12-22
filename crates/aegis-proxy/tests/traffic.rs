@@ -7,6 +7,7 @@
 
 mod support;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aegis_model::{RuleAction, ScopeRuleInput};
@@ -344,22 +345,30 @@ async fn an_upload_that_waits_to_be_asked_for_is_asked_for() {
     assert!(sent.ends_with("\r\n\r\nhello"), "{sent}");
 }
 
-/// E-26: on an HTTP/2 call that goes both ways, the answer comes while the
-/// request is still being sent, and more can be sent after it.
-#[tokio::test]
-async fn an_http2_call_goes_both_ways() {
-    let origins = Origins::new();
-    let tls = origins.tls("a.test", &[b"h2"]);
+/// What a [`two_way_origin`] was sent: each request's headers, then its body
+/// as it comes.
+type Got = Arc<Mutex<Vec<(http::HeaderMap, Vec<u8>)>>>;
+
+/// An HTTP/2 server that answers at once and sends back each message it gets.
+async fn two_way_origin(tls: tokio_rustls::TlsAcceptor) -> (u16, Got) {
+    let got = Got::default();
+    let seen = got.clone();
     let (listener, port) = loopback_listener().await;
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let tls = tls.clone();
+            let (tls, seen) = (tls.clone(), seen.clone());
             tokio::spawn(async move {
                 let stream = tls.accept(stream).await.unwrap();
                 let mut connection = h2::server::handshake(stream).await.unwrap();
                 while let Some(Ok((request, mut respond))) = connection.accept().await {
+                    let seen = seen.clone();
                     tokio::spawn(async move {
-                        let mut body = request.into_body();
+                        let (parts, mut body) = request.into_parts();
+                        let at = {
+                            let mut seen = seen.lock().unwrap();
+                            seen.push((parts.headers, Vec::new()));
+                            seen.len() - 1
+                        };
                         let head = http::Response::builder()
                             .header("content-type", "application/grpc")
                             .body(())
@@ -367,14 +376,24 @@ async fn an_http2_call_goes_both_ways() {
                         let mut out = respond.send_response(head, false).unwrap();
                         while let Some(Ok(chunk)) = body.data().await {
                             let _ = body.flow_control().release_capacity(chunk.len());
+                            seen.lock().unwrap()[at].1.extend_from_slice(&chunk);
                             out.send_data(chunk, false).unwrap();
                         }
-                        out.send_data(Bytes::new(), true).unwrap();
+                        let _ = out.send_data(Bytes::new(), true);
                     });
                 }
             });
         }
     });
+    (port, got)
+}
+
+/// E-26: on an HTTP/2 call that goes both ways, the answer comes while the
+/// request is still being sent, and more can be sent after it.
+#[tokio::test]
+async fn an_http2_call_goes_both_ways() {
+    let origins = Origins::new();
+    let (port, _) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
     let running = start(&origins, &["a.test"], true).await;
     let authority = format!("a.test:{port}");
     let mut client = h2_browser(&running, &authority).await;
@@ -402,4 +421,161 @@ async fn an_http2_call_goes_both_ways() {
         assert_eq!(response.status, Some(200));
         assert_eq!(response.body.unwrap().size, 6);
     }
+}
+
+const GRPC: [&str; 2] = ["application/grpc", "application/grpc-web+proto"];
+
+/// Starts a call with one message and leaves its request open.
+async fn call(
+    client: &mut h2::client::SendRequest<Bytes>,
+    authority: &str,
+    mime: &str,
+) -> (h2::client::ResponseFuture, h2::SendStream<Bytes>) {
+    let request = http::Request::post(format!("https://{authority}/call"))
+        .header("content-type", mime)
+        .header("x-seen", "as typed")
+        .body(())
+        .unwrap();
+    std::future::poll_fn(|cx| client.poll_ready(cx))
+        .await
+        .unwrap();
+    let (answer, mut up) = client.send_request(request, false).unwrap();
+    up.send_data(Bytes::from_static(b"one"), false).unwrap();
+    (answer, up)
+}
+
+/// EB2-1: with Intercept on, a gRPC request whose messages come with a pause
+/// between them waits for its end and is held; nothing leaves before the
+/// operator decides.
+#[tokio::test]
+async fn a_grpc_request_is_held_like_any_other() {
+    let origins = Origins::new();
+    let (port, got) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    let authority = format!("a.test:{port}");
+    let mut client = h2_browser(&running, &authority).await;
+    running.intercept.set(true, false);
+    for (n, mime) in GRPC.into_iter().enumerate() {
+        let (answer, mut up) = call(&mut client, &authority, mime).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        up.send_data(Bytes::from_static(b"two"), true).unwrap();
+        let id = first_held(&running).await;
+        let text = running.intercept.get(id).unwrap().text;
+        assert!(text.ends_with(b"\r\n\r\nonetwo"), "{mime}");
+        assert_eq!(got.lock().unwrap().len(), n, "{mime}: sent undecided");
+        running.intercept.decide(id, Decision::Forward).unwrap();
+        let answer = timeout(SOON, answer).await.unwrap().unwrap();
+        assert_eq!(body_of(answer.into_body()).await.unwrap(), b"onetwo");
+    }
+}
+
+/// EB2-1: a rule that applies to a gRPC request changes it, and one that does
+/// not leaves a two-way call alone.
+#[tokio::test]
+async fn a_grpc_request_is_changed_by_the_rules_that_apply() {
+    let origins = Origins::new();
+    let (port, got) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    let authority = format!("a.test:{port}");
+    let mut client = h2_browser(&running, &authority).await;
+    let head = rule(RewriteTarget::RequestHead, "as typed", "changed");
+    let body = rule(RewriteTarget::RequestBody, "one", "uno");
+    for (rule, sent) in [
+        (head, ("changed", "onetwo")),
+        (body, ("as typed", "unotwo")),
+    ] {
+        running.intercept.set_rules(&[rule]).unwrap();
+        for mime in GRPC {
+            let (answer, mut up) = call(&mut client, &authority, mime).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            up.send_data(Bytes::from_static(b"two"), true).unwrap();
+            let answer = timeout(SOON, answer).await.unwrap().unwrap();
+            let body = body_of(answer.into_body()).await.unwrap();
+            assert_eq!(String::from_utf8(body).unwrap(), sent.1, "{mime}");
+            let (headers, _) = got.lock().unwrap().pop().unwrap();
+            assert_eq!(headers["x-seen"], sent.0, "{mime}");
+        }
+    }
+    let elsewhere = rule(RewriteTarget::RequestHead, "not in it", "changed");
+    running.intercept.set_rules(&[elsewhere]).unwrap();
+    let (answer, _up) = call(&mut client, &authority, GRPC[0]).await;
+    let answer = timeout(SOON, answer).await.expect("passed on").unwrap();
+    assert_eq!(answer.status(), 200);
+}
+
+/// EB2-1: a call that sends more only after it is answered cannot be held or
+/// changed, so with Intercept on or a rule that applies it is refused, with
+/// the reason in history, and nothing reaches the server. The state when the
+/// wait ends decides: switching Intercept on during it counts.
+#[tokio::test]
+async fn a_two_way_call_that_cannot_be_held_is_refused() {
+    let origins = Origins::new();
+    let (port, got) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    let authority = format!("a.test:{port}");
+    let mut client = h2_browser(&running, &authority).await;
+    let mut calls = 0;
+    for how in ["on", "switched on while it waits", "a rule"] {
+        for mime in GRPC {
+            running.intercept.set_rules(&[]).unwrap();
+            running.intercept.set(how == "on", false);
+            if how == "a rule" {
+                let body = rule(RewriteTarget::RequestBody, "x", "y");
+                running.intercept.set_rules(&[body]).unwrap();
+            }
+            let (answer, _up) = call(&mut client, &authority, mime).await;
+            if how == "switched on while it waits" {
+                running.intercept.set(true, false);
+            }
+            let answer = timeout(Duration::from_secs(8), answer).await;
+            let answer = answer.expect("refused").unwrap();
+            assert_eq!(answer.status(), 502, "{how}, {mime}");
+            let said = String::from_utf8(body_of(answer.into_body()).await.unwrap()).unwrap();
+            let by = if how == "a rule" {
+                "match and replace cannot change a streaming call"
+            } else {
+                "Intercept cannot hold a streaming call"
+            };
+            assert!(said.contains(by), "{how}, {mime}: {said}");
+            assert!(got.lock().unwrap().is_empty(), "{how}, {mime}: it was sent");
+            assert!(running.intercept.list().is_empty(), "{how}, {mime}");
+            calls += 1;
+            let done = running.history.completed(calls).await;
+            let (request, response) = done.last().unwrap();
+            assert!(request.note.as_ref().unwrap().contains(by), "{request:?}");
+            assert!(response.error.as_ref().unwrap().contains(by));
+            assert_eq!(response.status, None);
+        }
+    }
+    // Off again, the same call goes both ways.
+    running.intercept.set_rules(&[]).unwrap();
+    running.intercept.set(false, false);
+    let (answer, mut up) = call(&mut client, &authority, GRPC[0]).await;
+    let mut answer = timeout(SOON, answer).await.expect("passed on").unwrap();
+    let body = answer.body_mut();
+    assert_eq!(body.data().await.unwrap().unwrap(), "one");
+    up.send_data(Bytes::from_static(b"two"), true).unwrap();
+    assert_eq!(body.data().await.unwrap().unwrap(), "two");
+}
+
+/// EB2-1, the same gap for every other upload: one that pauses is still held
+/// when Intercept is switched on during the pause.
+#[tokio::test]
+async fn an_upload_is_held_when_intercept_is_switched_on_while_it_waits() {
+    let origins = Origins::new();
+    let (port, got) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    let authority = format!("a.test:{port}");
+    let mut client = h2_browser(&running, &authority).await;
+    let (answer, mut up) = call(&mut client, &authority, "application/octet-stream").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    running.intercept.set(true, false);
+    // Past the 3 seconds after which it would have been passed on.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(got.lock().unwrap().is_empty(), "sent undecided");
+    up.send_data(Bytes::from_static(b"two"), true).unwrap();
+    let id = first_held(&running).await;
+    running.intercept.decide(id, Decision::Forward).unwrap();
+    let answer = timeout(SOON, answer).await.unwrap().unwrap();
+    assert_eq!(body_of(answer.into_body()).await.unwrap(), b"onetwo");
 }

@@ -122,6 +122,29 @@ pub enum DecideError {
     Invalid(String),
 }
 
+/// Who needs a request read whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WantedBy {
+    Operator,
+    Rule,
+}
+
+impl WantedBy {
+    /// Why a call whose request did not end is not sent.
+    pub(crate) const fn refusal(self) -> &'static str {
+        match self {
+            Self::Operator => {
+                "not sent: Intercept cannot hold a streaming call, whose request does not end \
+                 before it is answered; switch request interception off to let it through"
+            }
+            Self::Rule => {
+                "not sent: match and replace cannot change a streaming call, whose request does \
+                 not end before it is answered; switch off the request rules to let it through"
+            }
+        }
+    }
+}
+
 /// Checks edited text and turns it into what will be sent.
 pub(crate) type Validator =
     Box<dyn Fn(&[u8], bool) -> Result<Vec<u8>, String> + Send + Sync + 'static>;
@@ -217,6 +240,18 @@ impl Intercept {
     /// [`Self::hold`]: interception is on, or a rule changes them.
     pub(crate) fn wants(&self, direction: Direction) -> bool {
         self.enabled(direction) || self.rewriter().applies_to(direction)
+    }
+
+    /// Who needs the request with this head read whole before any of it is
+    /// sent: the operator, or a rule that changes it or could change its body.
+    pub(crate) fn wanted_whole(&self, head: &[u8]) -> Option<WantedBy> {
+        if self.enabled(Direction::Request) {
+            return Some(WantedBy::Operator);
+        }
+        let rules = self.rewriter();
+        (rules.changes_bodies(Direction::Request)
+            || rules.apply_head(Direction::Request, head).is_some())
+        .then_some(WantedBy::Rule)
     }
 
     /// True when a rule changes the bodies of messages going this way.
