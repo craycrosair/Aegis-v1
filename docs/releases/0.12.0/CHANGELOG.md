@@ -112,6 +112,11 @@ it installs on Kali rolling and Debian 13, not on Debian 12. It depends on `bubb
   exactly the requests the crawl recorded, with the places and depth chosen. The page limit and link
   depth are set first; the crawl can be stopped, and then no active scan runs. (Scanner and
   Collaborator)
+- While a host scan crawls, the Scanner shows how far the crawl has got, as the engine counts it:
+  pages fetched out of the limit, links waiting, fetches that failed or that the scope refused, and
+  the URL being fetched (shown as text). No time estimate. The window asks twice a second while the
+  crawl runs and stops asking when it ends; the crawl can be stopped at any point. (Scanner and
+  Collaborator)
 - Scanner review fixes: a WAF block, rate limit or outage no longer marks an issue "Not found in
   last scan", and the scan log says which answers did not count; chunked request bodies offer no
   insertion points; multipart uploads named with `filename*` are left alone and quoted field names

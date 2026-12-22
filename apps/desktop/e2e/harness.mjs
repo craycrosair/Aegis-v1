@@ -47,7 +47,7 @@ export const KNOWN_COMMANDS = new Set([
   "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
-  "history_query", "history_exchange", "history_annotate", "history_tags", "organizer_remove", "organizer_edit", "organizer_items", "organizer_add", "crawl_cancel", "crawl_run", "sequencer_cancel", "sequencer_run", "scan_report", "scan_cancel", "scan_pause", "scan_issue_dismiss", "scan_progress", "scan_issue_types", "scan_oob_state", "scan_active", "scan_clear", "scan_findings", "scan_occurrences", "scan_passive", "intruder_cancel", "intruder_run", "intruder_preview", "match_rules_test", "match_rules_set", "match_rules", "site_map",
+  "history_query", "history_exchange", "history_annotate", "history_tags", "organizer_remove", "organizer_edit", "organizer_items", "organizer_add", "crawl_cancel", "crawl_progress", "crawl_run", "sequencer_cancel", "sequencer_run", "scan_report", "scan_cancel", "scan_pause", "scan_issue_dismiss", "scan_progress", "scan_issue_types", "scan_oob_state", "scan_active", "scan_clear", "scan_findings", "scan_occurrences", "scan_passive", "intruder_cancel", "intruder_run", "intruder_preview", "match_rules_test", "match_rules_set", "match_rules", "site_map",
   "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
   "access_roles", "access_role_save", "access_role_delete", "access_run",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
@@ -128,6 +128,7 @@ export function initScript(scenario) {
           case "sequencer_cancel": return null;
           case "crawl_run": return { pages_fetched: 0, links_found: 0, truncated: false, findings: [], exchange_ids: [] };
           case "crawl_cancel": return null;
+          case "crawl_progress": return null;
           case "organizer_add": return { id: 1, exchange_id: null, scheme: "https", method: "GET", host: "", path: "/", status: null, title: "", note: "", state: "open", created_at: 0 };
           case "organizer_items": return [];
           case "organizer_edit": return { id: 1, exchange_id: null, scheme: "https", method: "GET", host: "", path: "/", status: null, title: "", note: "", state: "open", created_at: 0 };
