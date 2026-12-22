@@ -862,17 +862,20 @@ async fn stop_reaches_the_attack_that_replaced_another() {
     reach("/one", 2).await;
     let second = attack("two");
     first.await.unwrap();
-    reach("/two", 2).await;
+    // The third is with the server, which holds back its answer, so none is on
+    // its way there when Stop is pressed.
+    reach("/two", 3).await;
     assert!(lab.aegis.active_runs(&lab.id).intruder);
 
+    let sent = requests("/two");
     lab.aegis.intruder_cancel(&lab.id);
     let report = tokio::time::timeout(LONG, second).await;
     let report = report.expect("it stopped").unwrap();
     assert!(report.rows.len() < 60, "{} were sent", report.rows.len());
-    // Nothing goes on once the server answers again.
+    // Nothing more is sent, not even once the server answers again.
     gate.open();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(requests("/two") < 60);
+    assert_eq!(requests("/two"), sent);
     assert!(!lab.aegis.active_runs(&lab.id).intruder);
 }
 
