@@ -943,20 +943,26 @@ impl Aegis {
             // that cannot be updated is said beside the answer, never in place
             // of it (T8-1).
             let (tab_id, exchange_id) = (saved.id, sent.exchange_id);
-            let follow_note = match blocking(move || {
+            let updated = blocking(move || {
                 db.set_repeater_last_exchange(tab_id, exchange_id)
-                    .map(|_| ())
                     .map_err(from_store)
             })
-            .await
-            {
-                Ok(()) => follow_note,
-                Err(e) => {
-                    tracing::warn!(code = e.code.as_str(), "a sent Repeater tab was not saved");
-                    let note = format!(
-                        "It was sent, but its Repeater tab could not be saved: {}",
-                        e.message
-                    );
+            .await;
+            let follow_note = match updated {
+                Ok(true) => follow_note,
+                failed => {
+                    let why = match failed {
+                        Err(e) => {
+                            tracing::warn!(
+                                code = e.code.as_str(),
+                                "a sent Repeater tab was not saved"
+                            );
+                            e.message
+                        }
+                        _ => "the tab was closed while the answer was awaited".to_owned(),
+                    };
+                    let note =
+                        format!("It was sent, but its Repeater tab could not be saved: {why}");
                     Some(
                         follow_note.map_or_else(|| note.clone(), |first| format!("{first} {note}")),
                     )
