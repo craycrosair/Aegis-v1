@@ -13,25 +13,33 @@ describe("What's new", () => {
   it("shows once to someone upgrading, and never to a fresh install", () => {
     // Upgrading: preferences saved by the last version.
     window.localStorage.setItem(STORAGE_KEY, "{}");
-    expect(shouldShowWhatsNew("0.12.0", false)).toBe(true);
+    expect(shouldShowWhatsNew("0.12.1", false)).toBe(true);
     markWhatsNewSeen();
     expect(window.localStorage.getItem(WHATS_NEW_KEY)).toBe(WHATS_NEW.release);
-    expect(shouldShowWhatsNew("0.12.3", false)).toBe(false);
+    expect(shouldShowWhatsNew("0.12.1", false)).toBe(false);
 
     // A fresh install: nothing saved, no projects. Marked as seen, so a later start stays quiet too.
     window.localStorage.clear();
-    expect(shouldShowWhatsNew("0.12.0", false)).toBe(false);
+    expect(shouldShowWhatsNew("0.12.1", false)).toBe(false);
     window.localStorage.setItem(STORAGE_KEY, "{}");
-    expect(shouldShowWhatsNew("0.12.0", false)).toBe(false);
+    expect(shouldShowWhatsNew("0.12.1", false)).toBe(false);
 
     // Projects alone show an earlier version was used.
     window.localStorage.clear();
     expect(shouldShowWhatsNew("0.12.1", true)).toBe(true);
   });
 
+  it("shows to someone who saw the 0.12.0 notes, which were kept as major.minor", () => {
+    window.localStorage.setItem(STORAGE_KEY, "{}");
+    window.localStorage.setItem(WHATS_NEW_KEY, "0.12");
+    expect(shouldShowWhatsNew("0.12.1", false)).toBe(true);
+  });
+
   it("is only for the release it describes", () => {
     window.localStorage.setItem(STORAGE_KEY, "{}");
     expect(shouldShowWhatsNew("0.11.0", true)).toBe(false);
+    expect(shouldShowWhatsNew("0.12.0", true)).toBe(false);
+    expect(shouldShowWhatsNew("0.12.2", true)).toBe(false);
     expect(shouldShowWhatsNew("0.13.0", true)).toBe(false);
     expect(shouldShowWhatsNew("not a version", true)).toBe(false);
   });
@@ -51,10 +59,16 @@ describe("What's new", () => {
     expect(keyboardProblems(document.body)).toEqual([]);
   });
 
-  it("leads with agent chat in Aelo and keeps each line short", () => {
-    expect(WHATS_NEW.items[0]?.title).toBe("Chat with your own agents in Aelo");
-    // Still marked as such in the release: the honest label stays in the notes.
-    expect(WHATS_NEW.items[0]?.text).toContain("not yet verified with Aegis");
-    for (const item of WHATS_NEW.items) expect(item.text.length).toBeLessThanOrEqual(320);
+  it("leads with what the owner's 0.12.0 test asked for and keeps each line short", () => {
+    expect(WHATS_NEW.items.slice(0, 3).map((i) => i.title)).toEqual([
+      "Plain ws:// WebSockets are recorded",
+      "Your agents start in Aelo",
+      "Repeater follows redirects",
+    ]);
+    for (const item of WHATS_NEW.items) {
+      expect(item.text.length).toBeLessThanOrEqual(320);
+      // Nothing here has been checked on the owner's machine yet.
+      expect(item.text).not.toMatch(/kali/i);
+    }
   });
 });

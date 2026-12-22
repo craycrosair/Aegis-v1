@@ -4,7 +4,7 @@ A local-first desktop platform for **authorised** web application security
 testing on Debian and Kali Linux, with a Claude Code (MCP) integration that runs
 under human approval.
 
-> **Status: 0.12.0 (in preparation).** Core proxy (HTTP/1.1 and HTTP/2) with optional
+> **Status: 0.12.1 (in preparation).** Core proxy (HTTP/1.1 and HTTP/2) with optional
 > upstream proxies, intercept (requests, responses and WebSocket messages),
 > match-and-replace, history search, Repeater with environments, WebSocket history and
 > replay, Access testing, Session handling (cookie jar, login macros, rules), Intruder,

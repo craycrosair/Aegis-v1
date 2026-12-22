@@ -161,8 +161,22 @@ parameter, not the value.
 2. Expected: the Scanner crawls the host within scope, then runs the active scan on exactly the
    requests the crawl recorded, with the places and depth chosen; the progress card shows each part.
 3. Start it again and press Stop during the crawl: no active scan runs.
-4. With a scope that admits only a folder of the host (say `/app`), the summary says nothing was
-   fetched and why (known gap SEC-14).
+4. With a scope that admits only a folder of the host (say `/app`), the crawl starts from the
+   in-scope page nearest the root that the site map knows, and stays inside the folder. A host with
+   no in-scope page in the site map has no Scan this host button (SEC-14, fixed in `02f4277`).
+
+**Repeater: Follow redirect** (releasable from 0.12.1)
+
+In 0.12.0 the button sent nothing (owner test F4, fixed in 0.12.1 by `492b6fc`); check it with the
+0.12.1 package.
+
+1. In Repeater, send `GET /redirect` to a lab page that answers with a redirect to another page of
+   the same host (your lab's `/redirect` to `/landing`).
+2. Expected: under the answer, a line names where it redirects and a Follow redirect button. Press
+   it: one request goes to `/landing`, its answer shows, and "Sent" and "Redirect 1" buttons above
+   the answer switch between the two. History has both, the second noting the exchange it came from.
+3. A redirect to a host or port the scope does not allow is shown with "which the scope does not
+   allow, so it is not sent", the button is turned off, and nothing is sent.
 
 **Archive import** (releasable)
 

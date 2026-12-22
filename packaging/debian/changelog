@@ -1,3 +1,24 @@
+aegis (0.12.1) unstable; urgency=medium
+
+  * Fixes from the owner's 0.12.0 test on Kali: plain ws:// WebSockets that
+    a browser opens through a tunnel are recorded and can be held; hosted
+    agents start for a normal user where the sandbox could not set up its
+    network; CONNECT rows keep one host in History, HAR and Burp XML
+    (migration 21 repairs old rows); Repeater's Follow redirect sends the
+    next request; a rescan closes an issue only when its answers show the
+    problem is gone (migration 22); Aelo's panel scrolls on its own and pins
+    actions that wait for approval.
+  * Fixes for the bugs found in a review on 22 December: active scans over
+    HTTP/2, held messages when an HTTP/2 server closes, scans and attacks
+    that could not be stopped, excluded paths over HTTPS, redaction of
+    unlabelled JSON and escaped values, one project per hosted agent, and
+    many smaller ones.
+  * Scanner: Mark as fixed, which a later finding opens again (migration 23).
+  * aegis-mcp and aegis-oob answer --version; failed commands are logged by
+    name and kind.
+
+ -- craycrosair <craycrosair@gmail.com>  Tue, 22 Dec 2026 23:30:00 +0530
+
 aegis (0.12.0) unstable; urgency=medium
 
   * The assistant and mascot is now Aelo (formerly Kiro).

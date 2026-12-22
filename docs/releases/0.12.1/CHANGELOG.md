@@ -3,9 +3,9 @@
 # Aegis 0.12.1: changelog (draft)
 
 Kept by the integrator as work is merged into `claude/project-thread-765j5h`. Draft of
-22 December 2026: the version is still 0.12.0 in the code, and engine batch 3 (migration 23,
-"Mark as fixed") with the interface work that goes with it is not merged yet. Test counts and the
-package come from `VALIDATION.md` once the full gate has run.
+22 December 2026: the version is 0.12.1 in the code and every reviewed batch is merged; one
+test-only engine commit is still to come. Test counts and the package come from `VALIDATION.md`
+once the full gate has run.
 
 0.12.1 fixes what the owner's Kali run of 0.12.0 found (`docs/evidence/kali/owner-test-0.12.0.md`,
 IDs F1 to F5, UR-1, UR-2, OBS-3) and the 79 bugs of the 22 December bug hunt
@@ -91,6 +91,27 @@ Unchanged from 0.12.0: glibc 2.39 or later (Kali rolling, Debian 13), with `bubb
 - Ports show in every view that names a host, errors end in words, the Dashboard leaves out
   dismissed findings, and Settings counts history now (U-19 to U-31). (`96391b9`)
 
+## Scanner: Mark as fixed
+
+- **Mark as fixed** on an open issue records that you checked it yourself; the issue says this is
+  your word, not a scan's result. Reopen takes it back. A later finding of the same issue opens it
+  again, reads "Open again" with both times, and the Scanner and Dashboard say so. Scanner's counts
+  and the Dashboard use one rule for what is open: not marked as fixed, not gone in the last scan,
+  not dismissed; "Not found in last scan" has a count of its own. (`e09e43d`, `f14b43e`,
+  migration 23)
+- An open redirect recorded on a page without a redirect can close on a rescan (RX-4). After a
+  restart, "Open again" is shown only as an open issue, because the window remembers it while Aegis
+  is open. (`e09e43d`, `f14b43e`)
+
+## Engine, last batch
+
+- A cookie for a host such as `localhost` may name itself in `Domain` (E-28). Passive checks read
+  every version banner and every Content-Security-Policy header sent (E-29).
+- An Intercept decision names since when its message was held, and is refused for another message
+  with the same number. History says when an upload over 32 MiB was not held. (`e09e43d`)
+- `aegis-oob --bind` keeps the callback ports to one address. (`e09e43d`)
+- Two failures that take turns are each noted in the log once in 30 seconds. (`97e17dd`)
+
 ## Command line and logs
 
 - `aegis-mcp --version` and `aegis-oob --version` print their version and exit; `aegis-mcp`
@@ -108,9 +129,9 @@ Unchanged from 0.12.0: glibc 2.39 or later (Kali rolling, Debian 13), with `bubb
 
 ## Project files
 
-Schema 20 to 22 (migrations 21 and 22; 23 comes with engine batch 3). Each has a down migration.
-An upgrade from a 0.12.0 project and the way back were checked on a file made by 0.12.0's code
-(`VALIDATION.md`).
+Schema 20 to 23 (migrations 21, 22 and 23), each with a down migration. An upgrade from 0.12.0
+and the way back were checked on files made by 0.12.0's code, one with history rows and one with
+scan issues that were open, not found in the last scan and dismissed (`VALIDATION.md`).
 
 ## Still open
 

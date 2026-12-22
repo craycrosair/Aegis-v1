@@ -8,7 +8,7 @@
 import { useEffect, useRef } from "react";
 import { STORAGE_KEY } from "./preferences";
 
-/** Where the last release whose notes were shown is kept, as "major.minor". */
+/** Where the last release whose notes were shown is kept, as "major.minor.patch" (0.12.0 kept "major.minor"). */
 export const WHATS_NEW_KEY = "aegis.whatsnew.v1";
 
 export interface WhatsNewItem {
@@ -17,55 +17,55 @@ export interface WhatsNewItem {
 }
 
 export const WHATS_NEW: { release: string; items: WhatsNewItem[]; fixed: string } = {
-  release: "0.12",
+  release: "0.12.1",
   items: [
     {
-      title: "Chat with your own agents in Aelo",
-      text: "Pick Claude Code or Gemini CLI in Aelo's picker and it answers in the panel, signed in with its own account, in a sandbox. It sees the project only through Aegis, with secrets hidden, and nothing it proposes runs until you approve it. Antigravity and Codex are listed as not yet verified with Aegis.",
+      title: "Plain ws:// WebSockets are recorded",
+      text: "A browser opens a ws:// WebSocket through a tunnel that Aegis used to pass on unread. Its messages now show in History and can be held in Intercept, as wss:// ones already were.",
     },
     {
-      title: "Secrets stay out of Aelo and agents",
-      text: "Passwords, tokens, cookies and keys in request and response bodies reach Aelo and agents as references, not values. Detection is by pattern and can miss a secret with an ordinary name; Aelo's options show what they would see.",
+      title: "Your agents start in Aelo",
+      text: "Where the agent sandbox could not set up its own network for a normal user, Aelo could not start Claude Code or Gemini CLI. It now can. Check the sandbox from Aelo's options under Your agents.",
     },
     {
-      title: "Scan this host",
-      text: "Select an in-scope host in the Target site map and choose Scan this host: the Scanner crawls it within scope, then audits exactly what the crawl found. A running scan shows how far it has got, and you can pause or stop it.",
+      title: "Repeater follows redirects",
+      text: "Follow redirect sends the next request again. Each hop is checked against the scope and paced like any other send.",
     },
     {
-      title: "One finding per issue and place",
-      text: "Scanner lists each problem once, with every sighting under it. Dismiss and reopen issues; a clean re-test marks one Not found in last scan, never fixed. New passive checks find a password in a URL, private addresses in responses and signed-in pages a cache may keep.",
+      title: "Fixed issues can close",
+      text: "A rescan closes an issue only when its answers show the problem is gone, and says why when they cannot. SQL error and path traversal issues are yours to close. Mark as fixed records your own check; a new finding opens the issue again.",
     },
     {
-      title: "Upstream proxies",
-      text: "Send a project's traffic through an HTTP, HTTPS or SOCKS5 proxy you choose, by host, in Settings > Upstream proxies. Aegis checks the scope itself first, and passwords stay in the desktop keyring.",
+      title: "Tunnels show their host once",
+      text: "CONNECT rows no longer show their host twice in History, the site map, HAR or Burp XML. Projects from 0.12.0 are repaired when they open.",
     },
     {
-      title: "Collaborator",
-      text: "The poll address can be written as aegis-oob prints it, with its own port beside your lab's, and callbacks are polled the whole time a project is open.",
+      title: "Aelo's panel",
+      text: "Scrolling a long chat stays inside the panel, requests that wait for your approval are pinned under the conversation, and answers are formatted. The chat is kept only while Aegis is open.",
     },
     {
-      title: "Safer archive import",
-      text: "An imported project's match-and-replace, upstream and session rules and its Collaborator setting arrive turned off, and Aegis lists what came with it before it opens.",
-    },
-    {
-      title: "Text size",
-      text: "Settings > General, or Ctrl + and Ctrl -, scales the whole window up to 200%. Ctrl 0 puts it back.",
+      title: "Agents see only their project",
+      text: "An agent you start in Aelo reads only the project it was started in and changes no sharing. Allow cloud models now covers your own agents too.",
     },
   ],
   fixed:
-    "Also fixed from the 0.11.0 test: save and open dialogs for HAR, Burp XML, scanner reports and traffic import; History keeps its Path column at every width; Enter types a new line in Intruder and Sequencer; time held in Intercept no longer counts as the server's time; the Dashboard counts traffic as History does.",
+    "Also fixed, from a review of 22 December: active scans of requests recorded over HTTP/2, held messages kept when an HTTP/2 server closes, a scan or attack that could not be stopped, Intruder markers in multi-line bodies, Repeater edits kept during a send, the preview box height, and the proxy starting again when you come back to a project.",
 };
 
-function minor(version: string): [number, number] | null {
-  const m = /^(\d+)\.(\d+)/.exec(version);
-  return m === null ? null : [Number(m[1]), Number(m[2])];
+/** A version as major, minor and patch; a missing patch, as 0.12.0 stored it, reads as 0. */
+function parts(version: string): [number, number, number] | null {
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version);
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
 }
 
 function atLeast(a: string, b: string): boolean {
-  const x = minor(a);
-  const y = minor(b);
+  const x = parts(a);
+  const y = parts(b);
   if (x === null || y === null) return false;
-  return x[0] > y[0] || (x[0] === y[0] && x[1] >= y[1]);
+  for (let i = 0; i < 3; i++) {
+    if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+  }
+  return true;
 }
 
 function store(): Storage | null {

@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Aegis 0.12.1: validation (draft)
 
-Draft of 22 December 2026. The full gate, the package and the owner's Kali run come later; their
+Draft of 22 December 2026, version 0.12.1 in the code. The full gate, the package and the owner's Kali run come later; their
 rows below are empty until they have run, and nothing in this file counts as passed before then.
 "Cloud" means the integrator's cloud workspace; "Kali" means the owner's machine.
 
@@ -19,7 +19,8 @@ rows below are empty until they have run, and nothing in this file counts as pas
 | Trust EB2-2 (Aelo says an answer stopped early) | `c94c5ab` | `0.12.1-engine-batch2-review.md` (`99f3b7c`) | Passed |
 | Engine batch 1 (E-1 to E-3, E-5, E-15, E-19, E-21, F1, F3, F5) with RX-1 to RX-3 | `31016a0`, `aff40cd`, `a6a0ae1`, `448717c` | `0.12.1-engine-batch1-review.md` (`ab33ede`) | Passed |
 | Engine batch 2 (Medium and Low engine bugs) with EB2-1 | `77449a3`, `511921f` | `0.12.1-engine-batch2-review.md` (`f36f122`) | Passed |
-| Engine batch 3 (migration 23, Mark as fixed) | `e09e43d`, not merged yet | `0.12.1-engine-batch3-review.md` (`e7188b8`) | Passed; comes with the interface branch |
+| Engine batch 3 (E-28, E-29, RX-4, RX-5, migration 23) | `e09e43d` | `0.12.1-engine-batch3-review.md` (`e7188b8`) | Passed |
+| Interface: Mark as fixed, log rate (with engine batch 3) | `97e17dd`, `f14b43e` | `0.12.1-interface-batch2-review.md` (`99d30c7`) | Passed |
 | From the 0.12.0 queue: Scan this host progress and origin, sandbox check, `--version` | `f912927`, `8c9be69`, `58591a3`, `3ac0954`, `c20b54d`, `27cc4af`, `1ab819e` | `scanner-0.12.0-review.md` and `ADR-0043-agenthost-review.md` (`acd85fe`), `prerelease-0.12.0-check.md` (`0b4e004`) | Passed |
 
 ## Light checks after each merge
@@ -37,6 +38,7 @@ gitleaks before its push. Those are not the full gate.
 | 22 Dec 2026 | Engine to `511921f` | `633ffb8` | 758 passed, 0 failed | 712 passed |
 | 22 Dec 2026 | Interface `b4bd0a6` | `b2412e5` | 33 passed, 0 failed (desktop crate) | 718 passed |
 | 22 Dec 2026 | Trust `c94c5ab` | `6b5d289` | 231 passed, 0 failed (aegis-core) | 718 passed |
+| 22 Dec 2026 | Interface `f14b43e` (with engine batch 3 and Mark as fixed) | `e66225e` | 578 passed, 0 failed, 2 ignored | 722 passed |
 
 ## Migrations
 
@@ -44,11 +46,12 @@ gitleaks before its push. Those are not the full gate.
 |---|---|---|
 | 22 Dec 2026 | A project made by 0.12.0's store code (`130c6f2`) with a CONNECT row, a row left open and a whole row, opened by the merged code at `448717c` | Moved to schema 22; the CONNECT row lost its doubled host and is found at `https://127.0.0.1:8000`; the open row says no response was recorded; the whole row unchanged |
 | 22 Dec 2026 | The same file taken down with `down/project_0022.sql` and `down/project_0021.sql` | Schema 20, identical to the 0.12.0 file; integrity check ok; reopened by 0.12.0's code with all three rows |
-| | The same test on a 0.12.0 file that holds scan issues, with migration 23 | Runs at the full gate |
+| 22 Dec 2026 | A project made by 0.12.0's store code (`130c6f2`) with three scan issues: one open (High), one "Not found in last scan" (High), one dismissed with two occurrences (Medium); opened by the merged code at `f14b43e` | Moved to schema 23; all three issues kept with their states and occurrences, no fixed mark and no retest note; Mark as fixed then set on the open one |
+| 22 Dec 2026 | The same file taken down with `down/project_0023.sql`, `0022` and `0021` | Schema 20 and every `scan_issue` row and value identical to the 0.12.0 file; 4 occurrences kept; integrity check ok; reopened by 0.12.0's code, which lists the same three issues in the same states (the issue marked as fixed is open again, as the down migration says) |
 
 ## Full gate
 
-Runs once engine batch 3 and the interface work that goes with it are merged. Known to be
+Runs on the final code, after the engine's last test-only commit. Known to be
 sensitive to a busy machine: the keyboard test in `Projects.test.tsx` (5 second limit) and the
 E-18 cut-off scan test until its fix is in. A failure is reported and run again alone, never
 skipped or loosened.
