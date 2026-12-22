@@ -3,9 +3,9 @@
 # Aegis 0.12.1: changelog (draft)
 
 Kept by the integrator as work is merged into `claude/project-thread-765j5h`. Draft of
-22 December 2026: the version is 0.12.1 in the code and every reviewed batch is merged; one
-test-only engine commit is still to come. Test counts and the package come from `VALIDATION.md`
-once the full gate has run.
+22 December 2026: the version is 0.12.1 in the code and every reviewed batch is merged, with the
+engine's last, test-only commit (`936ce3d`). Test counts come from the full gate in
+`VALIDATION.md`; the package is recorded there once it is built.
 
 0.12.1 fixes what the owner's Kali run of 0.12.0 found (`docs/evidence/kali/owner-test-0.12.0.md`,
 IDs F1 to F5, UR-1, UR-2, OBS-3) and the 79 bugs of the 22 December bug hunt

@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Aegis 0.12.1: validation (draft)
 
-Draft of 22 December 2026, version 0.12.1 in the code. The full gate, the package and the owner's Kali run come later; their
-rows below are empty until they have run, and nothing in this file counts as passed before then.
+22 December 2026, version 0.12.1 in the code. The full gate has run on the final code (below). The package and the owner's
+Kali run come next; their rows stay empty until they have run.
 "Cloud" means the integrator's cloud workspace; "Kali" means the owner's machine.
 
 ## Reviews
@@ -58,6 +58,7 @@ skipped or loosened.
 
 | Date | Tip | Rust | UI | Checks | Notes |
 |---|---|---|---|---|---|
+| 22 Dec 2026 | `5dc8ffa` (release prep `985c2be` with engine `936ce3d`), version 0.12.1, after `cargo clean` in this checkout's own target folder | 921 passed, 0 failed, 7 ignored | 723 passed in 45 files | 21 of 22 exit 0 | fmt, clippy `-D warnings`, the whole workspace's tests, typecheck, lint, vitest, UI build, `npm audit --audit-level=high`, `cargo deny`, `cargo audit`, check-boundaries, check-skills, check-no-stub, third-party notices, check-licensing, test-guards, test-forgery, shellcheck, gitleaks over history and over the exported tree: all exit 0. Nothing failed, so nothing was rerun. `test-netns.sh` cannot run here (exit 2: "RTNETLINK answers: Operation not supported", no network namespaces in this workspace). 12 minutes from a clean build |
 
 ## Package
 
