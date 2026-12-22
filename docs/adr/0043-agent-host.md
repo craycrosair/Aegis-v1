@@ -131,7 +131,12 @@ client never sees the credential.
      through the gateway, nor abstract Unix sockets: Aegis's proxy listener, the X
      server, local databases and other local services are out of reach. The agent is
      held (`--block-fd`) until the network is set up; if `pasta` fails, the session
-     does not start. **The agent can still reach the internet**, because it must reach
+     does not start. `bwrap` runs twice (since 0.12.1, owner test F2): the outer one makes
+     the user and network namespaces and holds, the inner one is the sandbox. With one
+     `bwrap`, a new `/dev` makes it move a normal user into a second user namespace that
+     does not own the network, and `pasta` is refused ("Couldn't switch to pasta
+     namespaces: Operation not permitted"); as root this does not happen, so the tests now
+     also run as a normal user. **The agent can still reach the internet**, because it must reach
      its model provider. Its only view of Aegis is `aegis-mcp`.
 3. **Protocol.** In-house ACP v1 client on `serde_json`. Protocol version 1 is pinned; an
    agent that answers another version is refused. Unknown capabilities and update kinds
@@ -175,7 +180,8 @@ client never sees the credential.
 9. **Sandbox check.** Aelo's options ("Your agents") has a Check the sandbox button. It
    really runs each step: bubblewrap and pasta are present, a sandbox starts with
    `/usr/bin/true` in it, and a second sandbox gets its own network from pasta and reads
-   its own routing table (nothing contacts the internet). A failed step shows what
+   its own routing table (nothing contacts the internet). Both sandboxes are started by the
+   same code and with the same layout as an agent's. A failed step shows what
    happened and the fix in plain words, read from the kernel's settings where one is the
    cause (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`,
    `kernel.apparmor_restrict_unprivileged_userns`). Aegis never changes a system setting

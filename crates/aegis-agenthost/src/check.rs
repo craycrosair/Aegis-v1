@@ -165,8 +165,8 @@ pub(crate) fn namespace_fix(settings: &Settings) -> String {
         .to_owned()
 }
 
-/// Starts a sandbox held until pasta has given it its own network, as an
-/// agent's is, and has it print its own routing table: a default route
+/// Starts a sandbox as an agent's is started, held until pasta has given it
+/// its own network, and has it print its own routing table: a default route
 /// shows that pasta set the network up.
 async fn own_network(scratch: &Path) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
@@ -175,27 +175,15 @@ async fn own_network(scratch: &Path) -> Result<(), String> {
         .mode(0o700)
         .create(scratch)
         .map_err(|e| format!("Aegis could not make its check folder: {e}"))?;
-    let (hold, release) = crate::sandbox::hold_pipe().map_err(|e| e.to_string())?;
-    let mut argv: Vec<std::ffi::OsString> = crate::sandbox::check_base()
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    argv.push("--block-fd".into());
-    argv.push(std::os::fd::AsRawFd::as_raw_fd(&hold).to_string().into());
+    let mut argv = crate::sandbox::system_layout();
     argv.extend(["/usr/bin/cat", "/proc/net/route"].map(Into::into));
-    let (child, pasta) = crate::sandbox::run_held(
-        argv,
-        Vec::new(),
-        hold,
-        release,
-        &scratch.join("pasta.pid"),
-        Stdio::piped(),
-    )
-    .await
-    .map_err(|e| match e {
-        SandboxError::NetworkFailed(said) => format!("pasta: {said}"),
-        other => other.to_string(),
-    })?;
+    let (child, pasta) =
+        crate::sandbox::run_held(argv, Vec::new(), &scratch.join("pasta.pid"), Stdio::piped())
+            .await
+            .map_err(|e| match e {
+                SandboxError::NetworkFailed(said) => format!("pasta: {said}"),
+                other => other.to_string(),
+            })?;
     let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await;
     crate::sandbox::end_network(pasta);
     let out = match out {
