@@ -26,15 +26,20 @@ There are two separate changes here. **You can accept the first and refuse the s
 
 **Part B, the mode: Aelo repeats plain reads without asking.**
 
-- *What changes:* for one project and a few minutes, if you turn it on, Aelo may send a request
-  that you did not see first.
+- *What changes:* for one project and up to 30 minutes, if you turn it on, Aelo may send a
+  request that you did not see first.
 - *What stays:* it is off until you turn it on in the window, and off again after every restart. It
   only repeats addresses this computer has already sent, with no sign-in and no secret. It has a
   limit, a bar you can always see, and Stop. Everything else still asks.
-- *What can go wrong:* Aegis cannot know what a link does at the server. If a link you already
-  visited deletes, votes or sends mail without a sign-in, Aelo can set it off up to twice more. A
-  hostile site can also learn a very small amount from which known page Aelo repeats.
-- *What you accept:* for those few minutes, Aegis's fixed rules decide for these requests in
+- *What can go wrong:*
+  - Aegis cannot know what a link does at the server. If a link you already visited deletes,
+    votes or sends mail without a sign-in, Aelo can set it off up to twice more.
+  - A share or invite link carries its own rights. If you already visited one and Aelo repeats it,
+    it acts with those rights again.
+  - A VPN or a company gateway outside Aegis can give a request rights that Aegis cannot see.
+  - Answers reach the AI before you see them.
+  - A hostile site can learn a very small amount from which known page Aelo repeats.
+- *What you accept:* for that time, Aegis's fixed rules decide for these requests in
   your place.
 
 **Recommendation:** accept Part A. Decide about Part B later, when Part A has shown on your own
@@ -56,8 +61,8 @@ Both are ruled out today, in part or in whole:
 | Threat model M6 | against approval fatigue: 'no "approve all"' | changes it | changes it |
 | Threat model §6, item 5 | prompt injection "cannot be prevented, only contained by the approval gate" | fits | changes it |
 
-(M6 also says "max 3 pending operations". The code lets ten cards wait. That line is corrected
-with whichever part comes first.)
+(M6 also said "max 3 pending operations", while the code lets ten cards wait. That line has been
+corrected on its own.)
 
 So Part B is not a new button. For some requests it replaces the control that contains prompt
 injection with another one, which must hold when the model is completely steered by a page.
@@ -74,7 +79,8 @@ What the code gives us (0.12.1, `970f815`):
   Repeater traffic, and an approved card is sent as Repeater sends. Only Aelo's *model calls*
   never use an upstream. The card does not show the route, and neither its digest nor its expiry
   notices a change of the upstream rules: a card shown before such a change goes out by the new
-  route (seen in a test run on this code). History does show it, as "via" and the name.
+  route (seen in a test run on this code). History does show it, as "via" and the name. This was
+  corrected afterwards, apart from this record: the card shows the route and holds to it.
 - History stores more than the operator's own sends as plain Repeater rows: session macro steps,
   followed redirects and WebSocket replays too. A macro step is told apart only by a note, which
   can be edited.
@@ -315,7 +321,7 @@ unticked".
 | the same request as HTTP/2 | asks | HTTP/1.1 only |
 | `GET /api?action=delete&id=4`, visited before | asks | a word from the change list, as a value |
 | `GET /products?order=asc`, visited before | asks | `order` is on the change list: a false alarm, and the price of the list |
-| `GET /status` on `http://127.0.0.1:8080`, visited before | sent | a loopback address written as one |
+| `GET /status` on `http://127.0.0.1:3000`, visited before | sent | a loopback address written as one |
 | `GET /status` on `dev.app.test`, which leads to 127.0.0.1 | asks | loopback through a name |
 | `GET /item?id=1'` | asks | a character outside the list; also new |
 | `GET /cart/remove?id=4`, visited before | asks | a word from the change list |
@@ -450,12 +456,11 @@ its own card.
 **Part A alone:**
 
 - ADR-0027 gets a note: one click may cover several requests, each shown whole. Threat model M6
-  is rewritten: a sheet instead of 'no "approve all"', and ten waiting cards instead of three.
+  is rewritten: a sheet instead of 'no "approve all"'.
   ADR-0006, M1 and §6 item 5 stay as they are.
 - One additive migration with a down step: the mark on an exchange (decision 2) and the
   archive's highest exchange number.
-- The single card and the sheet show the route. Today's card does not, which is reported as a
-  finding of its own and is not decided here.
+- The sheet shows the route and holds to it, as the single card already does.
 - Every card gets a line saying whether it "would not need asking" under Part B. It changes
   nothing that is sent. It shows on real projects how often the check says yes and whether it is
   ever wrong.
