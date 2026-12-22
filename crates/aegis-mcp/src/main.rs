@@ -43,22 +43,31 @@ fn cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    match cli(std::env::args().skip(1)) {
-        Cli::Serve => {}
+/// Answers `--version`, `--help` or a bad argument before any session
+/// starts; only then may stdout carry anything but the protocol.
+#[allow(clippy::print_stdout, clippy::print_stderr)]
+fn answer_without_session(cli: Cli) -> Option<ExitCode> {
+    match cli {
+        Cli::Serve => None,
         Cli::Version => {
             println!("aegis-mcp {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
+            Some(ExitCode::SUCCESS)
         }
         Cli::Help => {
             println!("{HELP}");
-            return ExitCode::SUCCESS;
+            Some(ExitCode::SUCCESS)
         }
         Cli::Unknown(arg) => {
             eprintln!("aegis-mcp: unknown argument {arg}\n\n{HELP}");
-            return ExitCode::from(2);
+            Some(ExitCode::from(2))
         }
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    if let Some(code) = answer_without_session(cli(std::env::args().skip(1))) {
+        return code;
     }
 
     // Fixed level: dependency debug logs could echo protocol messages.
