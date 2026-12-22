@@ -31,6 +31,7 @@ records the result here.
 | 21 Dec 2026 | scanner `c9b4afc` on `724f145` | 785 passed, 0 failed, 7 ignored | 636 passed in 40 files | 19 of 20 exit 0 | One conflict in ScannerView (crawl notices kept above design's finished-scan panel). `test-netns.sh` not runnable here |
 | 21 Dec 2026 | trust `8240dd8`, scanner `02f4277` on `1380e55` | 788 passed, 0 failed, 7 ignored | 638 passed in 40 files | 19 of 20 exit 0 | No conflicts. `test-netns.sh` not runnable here |
 | 21 Dec 2026 | freeze: proxy `f7a824a` (Repeater Follow redirect, schema 20), design `475d4c4` on `6971c8d` | 802 passed, 0 failed, 7 ignored | 640 passed in 40 files | 19 of 20 exit 0 | Conflicts in schema version, scanner down-migration tests (kept stepping from the current schema), bindings (134) and KNOWN_GAPS; 133 commands registered, granted and allowed. `test-netns.sh` not runnable here |
+| 22 Dec 2026 | 0.12.1 first batch: scanner `f912927`, `8c9be69`; trust `58591a3`, `3ac0954`, `c20b54d`; `--version` for `aegis-mcp` and `aegis-oob`, on `130c6f2` | 810 passed, 0 failed, 7 ignored | 645 passed in 40 files | 19 of 20 exit 0 | Conflicts in bindings (137) and permissions (135) resolved; a first clippy failure (printing in `aegis-mcp`) fixed. `test-netns.sh` not runnable here. Version still 0.12.0 |
 
 Secret scan note, 21 Dec 2026: gitleaks 8.30.1, the version CI pins, was reported to flag made-up
 test credentials in `crates/aegis-proxy/src/passive.rs`. The tests now build those values at run
