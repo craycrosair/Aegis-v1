@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Declaring the commands makes each one require an explicit capability.
-    let manifest = tauri_build::AppManifest::new().commands(&[
+    let commands: &'static [&'static str] = &[
         "app_info",
         "agent_bridge_status",
         "project_list",
@@ -139,7 +139,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "session_rules",
         "session_rule_save",
         "session_rule_delete",
-    ]);
+        "page_error",
+    ];
+    // The same names for the program itself: the page names a command it could
+    // not call, and only a name on this list is ever written to the log.
+    println!("cargo:rustc-env=AEGIS_COMMANDS={}", commands.join(" "));
+    let manifest = tauri_build::AppManifest::new().commands(commands);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())
 }

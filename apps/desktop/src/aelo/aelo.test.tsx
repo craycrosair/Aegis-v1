@@ -105,6 +105,14 @@ describe("splitFences", () => {
 });
 
 describe("AeloPanel", () => {
+  it("says that the chat is gone after a restart, in the empty chat and in its settings", async () => {
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const log = await screen.findByRole("list", { name: "Conversation" });
+    expect(await within(log).findByText(/kept only while Aegis is open.*restart Aegis/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
+    expect(await screen.findByText(/kept only while Aegis is open/)).toBeTruthy();
+  });
+
   it("asks for a project when none is open", async () => {
     render(<AeloPanel projectId={null} projectName={null} tool="decoder" onClose={() => undefined} />);
     expect(await screen.findByText(/Open a project and I can look through its traffic/)).toBeTruthy();

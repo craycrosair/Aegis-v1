@@ -321,6 +321,7 @@ fn main() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             app_info,
             agent_bridge_status,
+            commands::page_error,
             commands::project_list,
             commands::project_last_opened,
             commands::project_create,

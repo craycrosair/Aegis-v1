@@ -164,6 +164,10 @@ Transport is Tauri 2 IPC only. The app opens no HTTP or WebSocket API.
   `apps/desktop/src/bindings/`. CI fails if they drift.
 - **Errors** are one shape: `{ code: string, message: string, detail?: object }`.
   Messages never contain secrets.
+  A command that fails is logged by its name and error code. One that could not
+  start (a wrong argument, an unknown name) is reported by the page through
+  `page_error`, which takes a kind from a fixed set and logs a name only if it is
+  a declared command, so no text from the page reaches the log.
 - **Events** (`history://appended`, `intercept://queued`, `operation://changed`)
   carry IDs and small summaries, batched at most every 100 ms. The UI then pulls.
 - **Lists** are keyset-paginated. **Bodies** are fetched by byte range as raw

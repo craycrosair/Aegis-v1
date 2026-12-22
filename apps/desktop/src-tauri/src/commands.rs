@@ -57,7 +57,7 @@ fn command_of(closure: &'static str) -> &'static str {
 /// Writes a command that failed to the log: its name and the kind of error.
 /// Never the message, which can quote a target, traffic or what was typed.
 /// Arguments the page sent in the wrong shape are refused before a command
-/// starts, so those are not seen here.
+/// starts, so those are not seen here; the page reports them (`page_error`).
 trait Noted {
     fn noted(self, command: &'static str) -> Self;
 }
@@ -88,6 +88,32 @@ fn repeats(command: &'static str, code: &'static str) -> bool {
     }
     *last = Some((command, code, std::time::Instant::now()));
     false
+}
+
+/// Every command there is, from the list `build.rs` declares to Tauri.
+fn declared() -> impl Iterator<Item = &'static str> {
+    env!("AEGIS_COMMANDS").split(' ')
+}
+
+/// Why the page could not call a command. A fixed set: whatever else the page
+/// hands over is "other", so the error's own text cannot get through.
+const PAGE_ERROR_KINDS: [&str; 4] = ["bad_arguments", "not_allowed", "unknown_command", "other"];
+
+/// Writes to the log that the page could not call a command: a declared
+/// command's name and a kind, both from the lists above. Anything else the page
+/// sends is not repeated, since it could be anything.
+#[tauri::command]
+pub(crate) fn page_error(command: &str, kind: &str) {
+    let command = declared()
+        .find(|known| *known == command)
+        .unwrap_or("not a command");
+    let code = PAGE_ERROR_KINDS
+        .into_iter()
+        .find(|known| *known == kind)
+        .unwrap_or("other");
+    if !repeats(command, code) {
+        tracing::warn!(command, code, "command not started");
+    }
 }
 
 #[tauri::command]
@@ -524,7 +550,10 @@ pub(crate) async fn repeater_follow(
     id: ProjectId,
     exchange_id: i64,
 ) -> Result<aegis_model::RepeaterFollowed, AegisError> {
-    aegis.repeater_follow(&id, exchange_id).await
+    aegis
+        .repeater_follow(&id, exchange_id)
+        .await
+        .noted("repeater_follow")
 }
 
 #[tauri::command]
@@ -1811,11 +1840,30 @@ mod export_tests {
             assert!(failed(ErrorCode::NotFound).noted("repeater_send").is_err());
             assert!(failed(ErrorCode::Internal).noted("repeater_send").is_err());
             assert!(Ok::<_, AegisError>(1).noted("project_list").is_ok());
+            // What the page reports: one of Aegis's own names, or none.
+            page_error("repeater_follow", "bad_arguments");
+            page_error("repeater_follow", "bad_arguments");
+            page_error("https://target.test/?token=t-77", "unknown_command");
+            page_error("project_open", "https://target.test/?token=t-77");
         });
+        assert!(declared().count() > 120);
         let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
         assert_eq!(text.matches("command failed").count(), 2, "{text}");
         assert!(
             text.contains("command=\"repeater_send\" code=\"not_found\""),
+            "{text}"
+        );
+        assert_eq!(text.matches("command not started").count(), 3, "{text}");
+        assert!(
+            text.contains("command=\"repeater_follow\" code=\"bad_arguments\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("command=\"not a command\" code=\"unknown_command\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("command=\"project_open\" code=\"other\""),
             "{text}"
         );
         assert!(

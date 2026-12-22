@@ -12,6 +12,9 @@ use serde_json::Value;
 const ALLOWED_PERMISSIONS: [&str; 136] = [
     "allow-app-info",
     "allow-agent-bridge-status",
+    // Writes one log line, a command name from build.rs and a fixed kind of
+    // error; it reads nothing and answers nothing.
+    "allow-page-error",
     "allow-project-list",
     "allow-project-last-opened",
     "allow-project-create",
