@@ -216,6 +216,7 @@ describe("AeloPanel", () => {
     expect(document.querySelector(".aelo-waiting")).toBeNull();
     expect(within(card).queryAllByRole("button")).toHaveLength(0);
     expect(card.textContent).not.toContain("can be approved until");
+    expect(within(card).getByText("Sending")).toBeTruthy();
   });
 
   it("pins what waits for approval outside the conversation, in the order it came", async () => {
