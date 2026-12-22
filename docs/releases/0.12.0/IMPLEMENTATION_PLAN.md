@@ -171,3 +171,50 @@ Updated by the integrator at each merge. "Evidence" names the test or record tha
 Trust `8240dd8`, Scanner `02f4277` and Design `475d4c4` as the last work in. Later work goes to
 0.12.1: Trust's agent sandbox check (`58591a3`, which waits on its C-1 fix) and Scanner
 `f912927`. The package is built from the frozen tip and recorded in `VALIDATION.md`.
+
+## 7. 0.12.1 plan (from 22 Dec 2026)
+
+Two sources: the owner's 0.12.0 Kali run (`docs/evidence/kali/owner-test-0.12.0.md`, NO-GO on
+G7, G8 and G15) and the bug hunt of the same day (`docs/evidence/reviews/bug-hunt-2026-12-22-ranked-list.md`,
+79 bugs; details in the shared folder's `engine.md`, `trust.md` and `interface.md`). IDs: E for the
+engine, T for Aelo, agents and redaction, U for the window. Each fix comes from its area's own
+branch, is reviewed, and is merged here only after the review passes. The version bump and the
+package wait for the coordinator.
+
+Already merged for 0.12.1, each reviewed: Scanner `f912927` (a host scan's crawl shown as it goes)
+and `8c9be69` (a host scan takes its scheme and port from its start entry, closes SEC-15); Trust
+`58591a3`, `3ac0954` and `c20b54d` (a sandbox check in Aelo's "Your agents"); `aegis-mcp` and
+`aegis-oob` answer `--version`.
+
+### The owner's Kali failures
+
+| Kali | Test | Bug | Area |
+|---|---|---|---|
+| F1 | G8, P3-ws-intercept | E-3: `ws://` through CONNECT neither recorded nor held | Engine |
+| F2 | G15 | Claude Code cannot start in Aelo: pasta cannot join the sandbox's namespaces (SEC-21) | Aelo and agents |
+| F3 | G7 | CONNECT rows exported and shown with a doubled host; HAR import gives the wrong host | Engine |
+| F4 | N2 | U-1: Follow redirect sends no `exchangeId` | Window |
+| F5 | N4 | A fixed issue stays Open and High after a rescan; an encoded occurrence keeps it open (related to E-5, E-6) | Engine |
+| UR-1 | outside the IDs | Scrolling past the end of a long Aelo chat blanks the window and can hide waiting cards | Window |
+| UR-2 | outside the IDs | Aelo stops after 8 steps while approvals wait | Aelo and agents |
+| OBS-3 | outside the IDs | "Preview the selected exchange" box is one line tall; raw Markdown in Aelo; chat empty after a restart | Window |
+
+### High, in fix order
+
+U-2 (a running active scan or Intruder attack can become impossible to stop), T-1 (agents in two
+projects read each other's project; SEC-16), U-1 (Follow redirect), U-3 (Intruder marks the wrong
+characters in multi-line bodies), U-4 (Repeater loses edits), E-1 (the active scanner fails on
+requests recorded over HTTP/2), E-2 (held HTTP/2 messages lost when the server closes), E-3
+(`ws://` through CONNECT; SEC-17).
+
+### Medium and Low, by area
+
+- **Engine:** Medium E-4 to E-10, E-12 to E-14 (E-12, E-14 in SEC-19), E-16 to E-20; Low E-21 to E-29.
+- **Aelo, agents and redaction:** Medium T-2 to T-13 (masking T-2 to T-5 in SEC-18, agent files
+  T-9 and T-10 in SEC-20); Low T-14 to T-21 (T-15 needs a product decision, SEC-22).
+- **Window:** Medium U-5 to U-18 (U-14: the proxy is off after switching projects, also seen on
+  Kali); Low U-19 to U-31.
+
+The owner also asked for an opt-in per-project mode in which Aelo sends low-risk in-scope requests
+on its own, with limits and a Stop button, and an "Approve all" for a batch. That is a product
+change, not a bug, and is not planned here until the coordinator schedules it.
