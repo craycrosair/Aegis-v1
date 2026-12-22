@@ -103,6 +103,22 @@ pub enum SandboxError {
     Layout(String),
 }
 
+impl SandboxError {
+    /// What went wrong, in fixed words for the log. The full text can name
+    /// paths or quote another program, so it is only shown to the operator.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Missing => "bubblewrap is not installed",
+            Self::NoNetwork => "pasta is not installed",
+            Self::Refused(_) => "bubblewrap could not start a sandbox",
+            Self::NetworkFailed(_) => "pasta could not set up the network",
+            Self::Spawn(_) => "the sandbox could not be started",
+            Self::Layout(_) => "a folder it needs was refused",
+        }
+    }
+}
+
 /// What one agent needs, decided by the host from the catalogue.
 #[derive(Debug, Clone)]
 pub struct Launch {

@@ -331,7 +331,11 @@ impl AiState {
         let path = data_dir.join(SETTINGS_FILE);
         let stored = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "ai.json could not be read; starting with no models");
+                // Where, not what: the error can quote a value.
+                tracing::warn!(
+                    line = e.line(),
+                    "ai.json could not be read; starting with no models"
+                );
                 Stored::default()
             }),
             Err(_) => Stored::default(),
