@@ -520,11 +520,7 @@ impl Aegis {
         let scratch = data_dir.join("agent-state").join("check");
         let _ = aegis_agenthost::sandbox::wipe(&scratch);
         let steps = aegis_agenthost::check::check(&scratch).await;
-        for step in &steps {
-            if step.state == aegis_agenthost::check::SandboxStepState::Failed {
-                tracing::warn!(step = %step.label, detail = ?step.detail, "a sandbox check step failed");
-            }
-        }
+        log_failed_steps(&steps);
         self.audit(
             crate::AuditActor::Operator,
             "agent_sandbox_check",
@@ -633,18 +629,28 @@ impl Aegis {
     }
 }
 
-/// A hosted agent that did not start, in Aegis's log: the sandbox's own error,
-/// or only the kind of failure where the text comes from the agent, which may
-/// quote anything.
+/// A hosted agent that did not start, in Aegis's log: only the kind of
+/// failure. Its text can name a path or quote the agent; the chat shows it
+/// (LOG-1).
 fn log_start_failure(known: &Known, error: &StartError) {
     let reason = match error {
-        StartError::Sandbox(e) => e.to_string(),
-        StartError::SignIn => "it is not signed in".to_owned(),
-        StartError::Version(_) => "it speaks another protocol version".to_owned(),
-        StartError::Protocol(_) => "it did not open a session".to_owned(),
-        StartError::Mode(_) => "it could not be set to ask first".to_owned(),
+        StartError::Sandbox(e) => e.kind(),
+        StartError::SignIn => "it is not signed in",
+        StartError::Version(_) => "it speaks another protocol version",
+        StartError::Protocol(_) => "it did not open a session",
+        StartError::Mode(_) => "it could not be set to ask first",
     };
-    tracing::warn!(agent = known.key, reason = %reason, "a hosted agent did not start");
+    tracing::warn!(agent = known.key, reason, "a hosted agent did not start");
+}
+
+/// The sandbox check's failed steps, in Aegis's log: their names. What
+/// bubblewrap or pasta printed is shown with the check (LOG-1).
+fn log_failed_steps(steps: &[aegis_agenthost::check::SandboxStep]) {
+    for step in steps {
+        if step.state == aegis_agenthost::check::SandboxStepState::Failed {
+            tracing::warn!(step = %step.label, "a sandbox check step failed");
+        }
+    }
 }
 
 /// Runs the sandbox check one at a time.
@@ -948,6 +954,77 @@ pub(crate) type Permissions = Mutex<HashMap<(ProjectId, u32), Waiting>>;
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// LOG-1: a path in a sandbox error, or in what a check step printed,
+    /// stays out of the log; the operator still sees it in the app.
+    #[test]
+    fn no_path_from_a_sandbox_error_reaches_the_log() {
+        use aegis_agenthost::{
+            check::{SandboxStep, SandboxStepState},
+            sandbox::SandboxError,
+        };
+        /// Every event's fields, as a log would write them.
+        struct Lines(Arc<Mutex<Vec<String>>>);
+        impl tracing::Subscriber for Lines {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                let mut line = String::new();
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        line.push_str(&format!("{field}={value:?} "));
+                    },
+                );
+                self.0.lock().unwrap().push(line);
+            }
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+        let known = catalog::by_key("claude-code").unwrap();
+        let path = "/home/someone/tools/agent";
+        let said = || format!("cannot use {path}");
+        let errors = [
+            StartError::Sandbox(SandboxError::Layout(said())),
+            StartError::Sandbox(SandboxError::NetworkFailed(said())),
+            StartError::Sandbox(SandboxError::Refused(said())),
+            StartError::Sandbox(SandboxError::Spawn(said())),
+            StartError::Protocol(said()),
+            StartError::Version(said()),
+            StartError::Mode(said()),
+        ];
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let log = Lines(lines.clone());
+        tracing::subscriber::with_default(log, || {
+            for e in &errors {
+                assert!(e.to_string().contains(path), "shown in the app: {e}");
+                log_start_failure(known, e);
+            }
+            log_failed_steps(&[SandboxStep {
+                label: "A sandbox starts".into(),
+                state: SandboxStepState::Failed,
+                detail: Some(said()),
+                fix: Some(said()),
+            }]);
+        });
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), errors.len() + 1, "{lines:?}");
+        let text = lines.join("\n");
+        assert!(
+            text.contains("pasta could not set up the network"),
+            "{text}"
+        );
+        assert!(text.contains("step=A sandbox starts"), "{text}");
+        assert!(
+            !text.contains("/home/") && !text.contains("cannot use"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn files_a_crash_left_go_at_the_next_start_but_not_a_running_agents() {
