@@ -18,10 +18,12 @@ import type { HeldDetail } from "../bindings/HeldDetail";
 import type { HeldItem } from "../bindings/HeldItem";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
-import { DataTable } from "../ui/DataTable";
+import type { Column } from "../ui/DataTable";
 import { EmptyState, Hint, SplitPane } from "../ui/primitives";
 import { formatTime, restoreLineEndings } from "./text";
 import { MessageEditor } from "../ui/MessageEditor";
+import { useKept } from "./kept";
+import { VirtualTable } from "./VirtualTable";
 
 const QUEUE_POLL_MS = 500;
 
@@ -45,13 +47,35 @@ function isWebSocket(direction: HeldDirection): boolean {
   return direction === "ws_to_server" || direction === "ws_to_client";
 }
 
+/** Which request is held, first: its URL keeps its room and the last two give way. */
+export const INTERCEPT_COLUMNS: Column<HeldItem>[] = [
+  { key: "dir", header: "Kind", width: "92px", essential: true, render: (h) => KIND_WORDS[h.direction] },
+  { key: "method", header: "Method", width: "76px", mono: true, essential: true, render: (h) => h.method },
+  {
+    key: "url",
+    header: "URL",
+    clip: true,
+    mono: true,
+    flex: true,
+    minWidth: 220,
+    // Without the scheme the path is in view sooner; the message's heading has it all.
+    render: (h) => <span title={h.url}>{h.url.replace(/^[a-z]+:\/\//i, "")}</span>,
+  },
+  { key: "status", header: "Status", width: "60px", numeric: true, priority: 2, render: (h) => h.status ?? "" },
+  { key: "at", header: "Held at", width: "100px", priority: 3, render: (h) => formatTime(h.held_at).slice(11, 19) },
+];
+
+const NO_EDITS: Readonly<Record<number, string>> = {};
+
 export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => void }) {
   const { projectId } = props;
   const [status, setStatus] = useState<ProxyStatus | null>(null);
   const [held, setHeld] = useState<HeldItem[]>([]);
   const [chosen, setChosen] = useState<number | null>(null);
   const [loaded, setLoaded] = useState<HeldDetail | null>(null);
-  const [text, setText] = useState("");
+  // Edits by held message, kept while other messages, tools or projects are
+  // shown: the message waits for a decision, and so does what was typed.
+  const [edits, setEdits] = useKept<Readonly<Record<number, string>>>(projectId, "intercept.edits", NO_EDITS);
   const [updateLength, setUpdateLength] = useState(true);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -95,6 +119,15 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
     chosen !== null && held.some((h) => h.id === chosen) ? chosen : (held[0]?.id ?? null);
   const detail = loaded !== null && loaded.item.id === selected ? loaded : null;
   const setSelected = setChosen;
+  const text = detail === null ? "" : (edits[detail.item.id] ?? detail.text);
+  const forget = (id: number) =>
+    setEdits((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== String(id))));
+  const setText = (next: string) => {
+    if (detail === null) return;
+    const id = detail.item.id;
+    if (next === detail.text) forget(id);
+    else setEdits((all) => ({ ...all, [id]: next }));
+  };
 
   useEffect(() => {
     const seq = ++detailSeq.current;
@@ -103,7 +136,6 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
       (d) => {
         if (!mounted.current || seq !== detailSeq.current) return;
         setLoaded(d);
-        setText(d.text);
       },
       (err: unknown) => {
         if (mounted.current && seq === detailSeq.current) setError(formatError(err));
@@ -155,6 +187,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
       await interceptDecide(projectId, detail.item.id, decision);
       if (!mounted.current) return;
       setHeld((list) => list.filter((h) => h.id !== detail.item.id));
+      forget(detail.item.id);
       setSelected(null);
     } catch (err: unknown) {
       if (mounted.current) setError(formatError(err));
@@ -332,19 +365,14 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
             a={
               <div className="panel">
                 <div className="panel-head">Held</div>
-                <DataTable
+                <VirtualTable
                   label="Held messages"
+                  layoutId="intercept"
                   rows={held}
                   rowId={(h) => String(h.id)}
                   selectedId={selected === null ? null : String(selected)}
                   onSelect={(id) => setSelected(Number(id))}
-                  columns={[
-                    { key: "dir", header: "Kind", width: "108px", render: (h) => KIND_WORDS[h.direction] },
-                    { key: "method", header: "Method", width: "70px", mono: true, render: (h) => h.method },
-                    { key: "url", header: "URL", clip: true, mono: true, render: (h) => h.url },
-                    { key: "status", header: "Status", width: "60px", numeric: true, render: (h) => h.status ?? "" },
-                    { key: "at", header: "Held at", width: "100px", render: (h) => formatTime(h.held_at).slice(11, 19) },
-                  ]}
+                  columns={INTERCEPT_COLUMNS}
                   empty={<p className="muted panel-pad">Held messages are listed here.</p>}
                 />
               </div>

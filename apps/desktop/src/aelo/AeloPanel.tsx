@@ -31,6 +31,7 @@ import { Icon } from "../ui/Icon";
 import { AiModelsManager } from "./AiModelsManager";
 import { useReadFocus } from "./context";
 import { AeloMascot } from "./AeloMascot";
+import { Markdown } from "./Markdown";
 import type { AeloMood } from "./mascot";
 import { useAeloChat } from "./useAeloChat";
 import "./aelo.css";
@@ -197,7 +198,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
           <p className="aelo-agent-label muted">
             {visibleText(entry.author ?? "Outside agent")}. Its words are its own; Aegis has not checked them.
           </p>
-          {entry.text !== "" && <EntryText text={entry.text} />}
+          {entry.text !== "" && <Markdown text={entry.text} />}
           {entry.action !== null && (
             <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
           )}
@@ -230,7 +231,8 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
       )}
       <div className="aelo-bubble">
         <span className="sr-only">{mine ? "You:" : "Aelo:"}</span>
-        {entry.text !== "" && <EntryText text={entry.text} />}
+        {/* What the user typed is shown as typed; only answers are formatted. */}
+        {entry.text !== "" && (mine ? <EntryText text={entry.text} /> : <Markdown text={entry.text} />)}
         {entry.action !== null && (
           <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
         )}

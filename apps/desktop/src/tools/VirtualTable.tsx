@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Column } from "../ui/DataTable";
 import { ContextMenu, type MenuItem, type MenuPoint } from "../ui/Menu";
 import { rememberColumns, rowHeightFor, usePreferences } from "../ui/preferences";
@@ -43,13 +43,22 @@ export function VirtualTable<T>(props: {
   const rowHeight = rowHeightFor(prefs.density);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  // The list itself comes and goes (an empty result shows a message instead),
+  // so what is measured follows the element, not the first render.
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    wrapRef.current = el;
+    setWrap(el);
+    // A new list starts at its top, whatever the last one was scrolled to.
+    if (el !== null) setScrollTop(el.scrollTop);
+  }, []);
   const [height, setHeight] = useState(600);
   const [width, setWidth] = useState<number | null>(null);
   const [drag, setDrag] = useState<{ key: string; startX: number; startW: number; w: number } | null>(null);
   const [menu, setMenu] = useState<{ items: MenuItem[]; at: MenuPoint } | null>(null);
 
   useLayoutEffect(() => {
-    const el = wrapRef.current;
+    const el = wrap;
     if (el === null) return;
     const measure = () => {
       if (el.clientHeight > 0) setHeight(el.clientHeight);
@@ -60,7 +69,7 @@ export function VirtualTable<T>(props: {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [wrap]);
 
   const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN);
@@ -154,7 +163,7 @@ export function VirtualTable<T>(props: {
         />
       )}
       <div
-        ref={wrapRef}
+        ref={attach}
         className="panel-body"
         tabIndex={0}
         role="region"

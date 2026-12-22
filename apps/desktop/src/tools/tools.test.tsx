@@ -43,8 +43,10 @@ import type { ExchangeView } from "../bindings/ExchangeView";
 import type { HeldItem } from "../bindings/HeldItem";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
-import { HistoryView, parseTags, toQuery } from "./HistoryView";
-import { InterceptView } from "./InterceptView";
+import { KeptProvider } from "./kept";
+import { HistoryView, notAsText, parseTags, toQuery } from "./HistoryView";
+import { fitColumns } from "./columnLayout";
+import { INTERCEPT_COLUMNS, InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
 import { RepeaterView, syncHost } from "./RepeaterView";
 import { formatBytes, headerLines, parsePort, restoreLineEndings, visibleText } from "./text";
@@ -295,6 +297,52 @@ describe("VirtualTable", () => {
   });
 });
 
+describe("VirtualTable after an empty result (U-6)", () => {
+  it("starts at the top and keeps measuring when the list comes back", () => {
+    const observed = new Set<Element>();
+    const before = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private readonly mine = new Set<Element>();
+      observe(el: Element) {
+        this.mine.add(el);
+        observed.add(el);
+      }
+      unobserve() {}
+      disconnect() {
+        for (const el of this.mine) observed.delete(el);
+      }
+    } as unknown as typeof ResizeObserver;
+    try {
+      const all = Array.from({ length: 800 }, (_, i) => row(i + 1));
+      const table = (rows: HistoryRow[]) => (
+        <VirtualTable
+          label="Rows"
+          columns={[{ key: "id", header: "#", render: (r: HistoryRow) => r.id }]}
+          rows={rows}
+          rowId={(r) => String(r.id)}
+          selectedId={null}
+          onSelect={vi.fn()}
+          empty={<p>Nothing</p>}
+        />
+      );
+      const view = render(table(all));
+      const first = screen.getByRole("region", { name: "Rows" });
+      act(() => {
+        first.scrollTop = 26 * 600;
+        fireEvent.scroll(first);
+      });
+      view.rerender(table([]));
+      expect(screen.getByText("Nothing")).toBeTruthy();
+      view.rerender(table(all));
+      const again = screen.getByRole("region", { name: "Rows" });
+      expect(again.querySelector('[data-row-id="1"]')).not.toBeNull();
+      expect(observed.has(again)).toBe(true);
+    } finally {
+      globalThis.ResizeObserver = before;
+    }
+  });
+});
+
 describe("InterceptView", () => {
   const ITEM: HeldItem = {
     id: 7,
@@ -350,6 +398,38 @@ describe("InterceptView", () => {
     await screen.findByRole("textbox", { name: "Held message" });
     fireEvent.click(screen.getByRole("button", { name: "Drop" }));
     await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "drop" }));
+  });
+
+  it("gives the URL its room and drops the other columns first in a narrow list", () => {
+    // The list is 398 px wide in a 1100 px window.
+    expect(fitColumns(INTERCEPT_COLUMNS, undefined, 398).shown.map((c) => c.key)).toEqual(["dir", "method", "url"]);
+  });
+
+  it("keeps an edit of a held message while other tools are open (U-10)", async () => {
+    vi.mocked(interceptList).mockResolvedValue([ITEM, { ...ITEM, id: 8, url: "https://shop.example.test/other" }]);
+    vi.mocked(interceptGet).mockImplementation((_p, id) => Promise.resolve({ item: { ...ITEM, id }, text: TEXT }));
+    vi.mocked(interceptDecide).mockResolvedValue();
+    const page = (open: boolean) => (
+      <KeptProvider>{open && <InterceptView projectId="p1" onOpenProxy={vi.fn()} />}</KeptProvider>
+    );
+    const view = render(page(true));
+    const edited = "GET /changed HTTP/1.1\nHost: shop.example.test\n\n";
+    fireEvent.change(await screen.findByRole("textbox", { name: "Held message" }), { target: { value: edited } });
+    view.rerender(page(false));
+    view.rerender(page(true));
+    const back = (await screen.findByRole("textbox", { name: "Held message" })) as HTMLTextAreaElement;
+    expect(back.value).toBe(edited);
+    // The edit belongs to that message only.
+    const held = screen.getByRole("region", { name: "Held messages" });
+    fireEvent.click(within(held).getByText("shop.example.test/other"));
+    await waitFor(() =>
+      expect((screen.getByRole("textbox", { name: "Held message" }) as HTMLTextAreaElement).value).toContain("POST /login"),
+    );
+    fireEvent.click(within(held).getByTitle("https://shop.example.test/login"));
+    fireEvent.click(await screen.findByRole("button", { name: "Forward edited" }));
+    await waitFor(() =>
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, expect.objectContaining({ kind: "edit", text: edited })),
+    );
   });
 
   it("does not offer to edit a binary body", async () => {
@@ -497,6 +577,38 @@ describe("HistoryView", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ab" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getByRole("alert").textContent).toContain("at least three characters");
+  });
+
+  it("keeps the reason an action failed through the live refresh (U-16)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setup();
+      fireEvent.click(await screen.findByText("/item/3"));
+      vi.mocked(repeaterFromExchange).mockRejectedValue({ code: "invalid_input", message: "this request is not text" });
+      fireEvent.click(await screen.findByRole("button", { name: "Send to Repeater" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("this request is not text");
+      const asked = vi.mocked(historyQuery).mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(4_500));
+      expect(vi.mocked(historyQuery).mock.calls.length).toBeGreaterThan(asked);
+      expect(screen.getByRole("alert").textContent).toContain("this request is not text");
+      // The next thing the operator does clears it.
+      fireEvent.click(screen.getByText("/item/2"));
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when a request's text is not the request (U-7)", () => {
+    const body = { size: 4, truncated: false, stored: true, raw: "a=1", raw_shortened: false, decoded: null, decoded_shortened: false, decode_problem: null, binary: false };
+    const head = "POST / HTTP/1.1\r\n\r\n";
+    expect(notAsText({ head, body: null })).toBeNull();
+    expect(notAsText({ head, body })).toBeNull();
+    expect(notAsText({ head, body: { ...body, binary: true } })).toContain("not text");
+    expect(notAsText({ head, body: { ...body, truncated: true } })).toContain("start of its body");
+    expect(notAsText({ head, body: { ...body, raw_shortened: true } })).toContain("too large");
+    expect(notAsText({ head, body: { ...body, stored: false, raw: "" } })).toContain("not stored");
+    expect(notAsText({ head, body: { ...body, decoded: "{}" } })).toContain("compressed");
   });
 
   it("shows the decoded body as text and sends the request to Repeater", async () => {

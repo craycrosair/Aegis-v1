@@ -132,6 +132,9 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
   const [rulesSaved, setRulesSaved] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const current = useRef(projectId);
+  // Rules changed here and not saved yet: reading the proxies again must not
+  // put the saved rules over them.
+  const rulesEdited = useRef(false);
 
   const load = useCallback(() => {
     const asked = projectId;
@@ -139,7 +142,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
       (loaded) => {
         if (current.current !== asked) return;
         setSettings(loaded);
-        setRules(loaded.rules.map(rowOf));
+        if (!rulesEdited.current) setRules(loaded.rules.map(rowOf));
         setLoadError(null);
       },
       (err: unknown) => {
@@ -156,6 +159,9 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
   }, [projectId, load]);
 
   const proxies = settings?.proxies ?? [];
+  /** An unsaved rule whose proxy has been deleted since. */
+  const gone = (row: RuleRow): boolean =>
+    row.upstream !== null && !proxies.some((p) => p.id === row.upstream);
 
   const submitProxy = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -233,6 +239,12 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
           return;
         }
       }
+      // Never turned into "Directly" on its own: that would send traffic
+      // around the proxy the operator chose.
+      if (gone(row)) {
+        setRulesError(`Rule ${i + 1}: its proxy was deleted. Choose where the rule goes.`);
+        return;
+      }
       out.push({
         host_match: row.host_match,
         host: row.host_match === "any" ? "" : row.host,
@@ -245,6 +257,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
     try {
       const saved = await upstreamRulesSet(asked, out);
       if (current.current !== asked) return;
+      rulesEdited.current = false;
       setRules(saved.map(rowOf));
       setSettings((prev) => (prev === null ? prev : { ...prev, rules: saved }));
       setRulesSaved(true);
@@ -255,11 +268,13 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
   };
 
   const updateRule = (key: number, change: Partial<RuleRow>) => {
+    rulesEdited.current = true;
     setRulesSaved(false);
     setRules((prev) => prev.map((r) => (r.key === key ? { ...r, ...change } : r)));
   };
 
   const moveRule = (index: number, by: -1 | 1) => {
+    rulesEdited.current = true;
     setRulesSaved(false);
     setRules((prev) => {
       const next = [...prev];
@@ -598,6 +613,11 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                     })
                   }
                 >
+                  {gone(row) && row.upstream !== null && (
+                    <option value={String(row.upstream)} disabled>
+                      Deleted proxy
+                    </option>
+                  )}
                   <option value="">Directly</option>
                   {proxies.map((p) => (
                     <option key={p.id} value={String(p.id)}>
@@ -629,6 +649,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                     className="btn btn-sm btn-ghost"
                     aria-label={`Remove rule ${index + 1}`}
                     onClick={() => {
+                      rulesEdited.current = true;
                       setRulesSaved(false);
                       setRules((prev) => prev.filter((r) => r.key !== row.key));
                     }}
@@ -646,6 +667,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
             className="btn"
             disabled={settings === null}
             onClick={() => {
+              rulesEdited.current = true;
               setRulesSaved(false);
               setRules((prev) => [
                 ...prev,

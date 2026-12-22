@@ -55,6 +55,17 @@ afterEach(() => {
 });
 
 describe("SessionView", () => {
+  it("shows cookies that requests stored since it was opened (U-13)", async () => {
+    const stored = { id: 4, domain: "app.test", host_only: true, path: "/", name: "sid", value: "v", secure: false, http_only: true, expires_at: null, updated_at: 1 };
+    const view = render(<SessionView projectId="p1" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Cookie/ }));
+    expect(await screen.findByText("Cookie jar is empty")).toBeTruthy();
+    view.rerender(<SessionView projectId="p1" visible={false} />);
+    vi.mocked(api.sessionCookies).mockResolvedValueOnce([stored] as never);
+    view.rerender(<SessionView projectId="p1" visible />);
+    expect(await screen.findByText("sid")).toBeTruthy();
+  });
+
   it("saves a session rule, validates refresh-before-send, and links tabpanel to tab", async () => {
     render(<SessionView projectId="p1" />);
     await screen.findByText("No session rules");

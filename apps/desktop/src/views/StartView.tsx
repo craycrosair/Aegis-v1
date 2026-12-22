@@ -24,6 +24,7 @@ interface StartViewProps {
   /** Opens a project; resolves once it is open. */
   onOpen: (id: ProjectId) => Promise<void>;
   onCreate: (name: string) => Promise<ProjectId>;
+  onRename: (id: ProjectId, name: string) => Promise<void>;
   onAddRule: (projectId: ProjectId, rule: ScopeRuleInput) => Promise<void>;
   /**
    * Asks for an archive file in the system dialog and adds the project in it
@@ -54,6 +55,7 @@ export function StartView({
   openingProjectId,
   onOpen,
   onCreate,
+  onRename,
   onAddRule,
   onImportArchive,
   onStarted,
@@ -63,6 +65,9 @@ export function StartView({
   const projects = projectsState.status === "ready" ? projectsState.data.filter((p) => !p.archived) : [];
   const noProjects = projectsState.status === "ready" && projects.length === 0;
   const [creating, setCreating] = useState(false);
+  // Made by this form with a target that was then refused: pressing Start again
+  // goes on with it instead of making a second one.
+  const [made, setMade] = useState<{ id: ProjectId; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
@@ -91,7 +96,7 @@ export function StartView({
     }
   };
 
-  const showForm = !importing && (creating || noProjects);
+  const showForm = !importing && (creating || noProjects || made !== null);
 
   const startImport = () => {
     setError(null);
@@ -164,12 +169,24 @@ export function StartView({
     }
     setBusy(true);
     setError(null);
+    let project = made;
     try {
-      const id = await onCreate(name.trim());
-      if (parsed !== null) await onAddRule(id, parsed.rule);
+      const wanted = name.trim();
+      if (project === null) {
+        project = { id: await onCreate(wanted), name: wanted };
+      } else if (project.name !== wanted) {
+        await onRename(project.id, wanted);
+        project = { id: project.id, name: wanted };
+      }
+      if (parsed !== null) await onAddRule(project.id, parsed.rule);
       onStarted(setup ? "setup" : parsed !== null ? "traffic" : "scope");
     } catch (err: unknown) {
-      setError(formatError(err));
+      setMade(project);
+      setError(
+        project === null
+          ? formatError(err)
+          : `The project ${project.name} is made, but not started: ${formatError(err)}. Correct it and press Start again.`,
+      );
       setBusy(false);
     }
   };
@@ -338,6 +355,7 @@ export function StartView({
                   onClick={() => {
                     focusNext("[data-start-new]");
                     setCreating(false);
+                    setMade(null);
                   }}
                 >
                   Back

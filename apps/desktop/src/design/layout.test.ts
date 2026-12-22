@@ -40,6 +40,26 @@ describe("scrolling stays inside", () => {
   });
 });
 
+describe("large text and small windows", () => {
+  // Owner's screen at 200% text: a 1100x720 window measures 550x360 here.
+  it("keeps the panes at a height that can be read and lets the tool scroll", () => {
+    expect(rule(".ws")).toMatch(/overflow-y: auto/);
+    expect(rule(".ws")).toMatch(/position: relative/);
+    expect(rule(".ws > .ws-body")).toMatch(/flex: 1 0 \d{3}px/);
+    expect(rule('.ws > .ws-body > .split[data-dir="column"]:not(.split-single)')).toMatch(/flex-basis: 3\d\dpx/);
+  });
+
+  it("stacks what would be a sliver, and wraps the status bar", () => {
+    expect(rule('.main-pane[data-work="narrow"] :is(.sequencer-grid, .crawl-grid)')).toMatch(/grid-template-columns: minmax\(0, 1fr\)/);
+    expect(rule(".status-bar-group")).toMatch(/flex-wrap: wrap/);
+    expect(rule(".app-shell")).toMatch(/minmax\(var\(--statusbar-height\), auto\)/);
+  });
+
+  it("never squeezes the preview of what Aelo sees", () => {
+    expect(rule(".aelo-preview")).toMatch(/flex-shrink: 0/);
+  });
+});
+
 describe("responsive grammar", () => {
   it("uses only the breakpoints in layout.ts", () => {
     const allowed = new Set<number>();

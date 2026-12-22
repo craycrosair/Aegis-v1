@@ -46,6 +46,18 @@ describe("OrganizerView", () => {
     expect(keyboardProblems(document.body)).toEqual([]);
   });
 
+  it("shows what was sent to it while another tool was open (U-5)", async () => {
+    vi.mocked(organizerItems).mockResolvedValue([]);
+    const view = render(<OrganizerView projectId="p1" visible={false} />);
+    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" })]);
+    view.rerender(<OrganizerView projectId="p1" visible />);
+    expect(await screen.findByText("Sent from Logger")).toBeTruthy();
+    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" }), item({ id: 2, title: "And another" })]);
+    view.rerender(<OrganizerView projectId="p1" visible={false} />);
+    view.rerender(<OrganizerView projectId="p1" visible />);
+    expect(await screen.findByText("And another")).toBeTruthy();
+  });
+
   it("picks, moves and notes an entry by keyboard", async () => {
     const first = item({ id: 1, title: "Account page" });
     const second = item({ id: 2, title: "Reset form", path: "/reset", method: "POST" });
