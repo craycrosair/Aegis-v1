@@ -14,7 +14,7 @@ use aegis_proxy::{
     ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
     insertion_points_for, oob_values, passive_scan, with_value,
 };
-use aegis_store::{HistoryFilter, NewFinding, ScanPlace};
+use aegis_store::{HistoryFilter, NewFinding, ScanPlace, place_identity};
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::{blocking, recorded_protocol, request_text};
@@ -154,14 +154,16 @@ struct Retest {
     answered: u32,
 }
 
-/// The key of the place and check a probe re-tests within one request.
-fn retest_key(exchange_id: i64, probe: &ActiveProbe) -> String {
-    format!(
-        "{exchange_id}\u{1f}{}\u{1f}{:?}\u{1f}{}",
-        probe.check.kind(),
-        probe.target.kind,
-        probe.target.name
-    )
+/// The place and check a probe re-tests.
+fn retest_place(base: &Base, probe: &ActiveProbe) -> ScanPlace {
+    ScanPlace {
+        kind: probe.check.kind().to_string(),
+        scheme: Some(base.scheme),
+        host: base.host.clone(),
+        port: Some(base.port),
+        path: base.path.clone(),
+        point: Some(probe.target.clone()),
+    }
 }
 
 /// Most of a recorded response body kept as a probe baseline. A signature
@@ -497,9 +499,10 @@ impl Aegis {
         // hosts; a callback to one later becomes a finding (ADR-0038).
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
-        // Each place and check this scan re-tests, with how many of its
-        // probes there are and how many were answered: a place is clean only
-        // when every one was answered and none raised a finding there.
+        // Each issue's place this scan re-tests, with how many of its probes
+        // there are, over every request that reaches it, and how many were
+        // answered: a place is clean only when every one was answered and
+        // none raised a finding there.
         let mut retests: std::collections::HashMap<String, Retest> =
             std::collections::HashMap::new();
         'outer: for (n, base) in bases.iter().enumerate() {
@@ -536,17 +539,11 @@ impl Aegis {
                 if matches!(probe.check, ActiveCheck::OobSsrf | ActiveCheck::OobCommand) {
                     continue;
                 }
+                let place = retest_place(base, probe);
                 retests
-                    .entry(retest_key(base.exchange_id, probe))
+                    .entry(place_identity(&place))
                     .or_insert_with(|| Retest {
-                        place: ScanPlace {
-                            kind: probe.check.kind().to_string(),
-                            scheme: Some(base.scheme),
-                            host: base.host.clone(),
-                            port: Some(base.port),
-                            path: base.path.clone(),
-                            point: Some(probe.target.clone()),
-                        },
+                        place,
                         probes: 0,
                         answered: 0,
                     })
@@ -649,21 +646,26 @@ impl Aegis {
                     }
                 };
                 tally.answered += 1;
-                if let Some(r) = retests.get_mut(&retest_key(base.exchange_id, &probe)) {
+                let (head, raw_body) = split_message(&response.text);
+                let coding = header(head, "content-encoding");
+                let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT);
+                let whole = decoded.is_ok() && !response.body_truncated;
+                let decoded = decoded.ok().flatten();
+                let body = decoded.as_deref().unwrap_or(raw_body);
+                let place = retest_place(base, &probe);
+                if let Some(r) = retests.get_mut(&place_identity(&place)) {
                     // Only an answer like the recorded one shows the check
                     // reached the code it tests; a block, a rate limit or an
-                    // outage does not.
+                    // outage does not. Nor does one that was not read whole.
                     match retest_refusal(base.status, response.status) {
-                        None => r.answered += 1,
+                        None if whole => r.answered += 1,
+                        None => tally.note(
+                            "not counted as a re-test: the response could not be read whole"
+                                .to_owned(),
+                        ),
                         Some(why) => tally.note(why),
                     }
                 }
-                let (head, raw_body) = split_message(&response.text);
-                let coding = header(head, "content-encoding");
-                let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT)
-                    .ok()
-                    .flatten();
-                let body = decoded.as_deref().unwrap_or(raw_body);
                 if let Some(hit) = active_detect_against(
                     &probe,
                     Some(response.status),

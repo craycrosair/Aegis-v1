@@ -15,9 +15,10 @@ servers through the real engine; nothing here has been checked on Kali or in a r
 | E-2 | When an HTTP/2 server closed its connection, held messages and arrived responses were lost, and the history row stayed open | Running streams finish; a request forwarded after the close opens its own connection, decided under the current scope; a request the server says it did not process is sent once more. Every way out completes the history row, for HTTP/1.1 too, with what was known of the answer | `aegis-proxy/tests/connections.rs` |
 | E-3, F1 | `ws://` from a real browser (CONNECT, then a plain upgrade) was neither recorded nor held | An in-scope tunnel that begins with an HTTP request is served like any other in-scope HTTP, so its WebSocket messages are recorded and can be held | `a_browsers_plain_websocket_is_recorded`, `a_browsers_plain_websocket_message_is_held_and_edited` |
 | F3 | A CONNECT row had its host twice in every address | A CONNECT row has no path. HAR and Burp XML keep it whole both ways, and the Site map leaves it out | `a_connect_row_survives_har_and_burp_xml` |
-| F5 | A fixed issue stayed Open and High after a rescan | A milder sighting at the same place is kept as an occurrence and no longer counts as the issue being seen again, so the rescan marks it "Not found in last scan" | `a_fixed_reflection_is_not_found_in_the_next_scan` |
+| F5 | A fixed issue stayed Open and High after a rescan | A value that comes back held at the same place is kept as an occurrence and no longer counts as the issue being seen again, so the rescan marks it "Not found in last scan" | `a_fixed_reflection_is_not_found_in_the_next_scan` |
 | E-5 | A reflection was High only when all of `"'<>` came back, and "encoded" otherwise | Each reflection is judged for where it stands (text, attribute, comment, script) and by the characters that matter there; the finding names the ones that came back | `reflect.rs` unit tests |
 | E-19 | Template and command injection were missed beside non-Latin text | The text beside the marker is cut at whole characters | `evaluated_input_is_found_beside_any_script` |
+| RX-1 (review of batch 1) | A value in a script outside any string, or in an attribute without quotes, was graded Info when `"'<>` were encoded, and a rescan could then close an issue that still ran | Script outside a string always counts as breaking out. The probe also sends a space, which decides an attribute without quotes, and a backslash, which decides a string whose quote comes back escaped. Places that run their value (`onclick`, `srcdoc`, the start of a link, a template string) are at least Medium, Tentative. A rescan closes an issue only when every request that reaches it was answered as before, was read whole, and shows every reflection held where it stands | `reflect.rs` unit tests, `a_reflection_that_may_still_run_keeps_its_issue_open`, `an_issue_closes_only_when_every_request_that_reaches_it_is_clean` |
 
 ### Behaviour that changes
 
@@ -26,7 +27,10 @@ servers through the real engine; nothing here has been checked on Kali or in a r
   host passes by unread; before, the whole tunnel passed by. A tunnel the scope names only for
   the other scheme is still never read or recorded.
 - **The reflection probe** ends with a short marker (`zqx`), so a page's own quote after a value
-  whose characters were removed is not mistaken for one that came back.
+  whose characters were removed is not mistaken for one that came back. Before that marker it now
+  sends `"'<>`, a space and a backslash.
+- **An Info reflection finding** is Firm when the answer shows the value held where it stands, and
+  Tentative when the answer does not show it either way.
 - **Stopping the proxy** waits up to 2 seconds for open exchanges to write their history row.
 
 ### Migration

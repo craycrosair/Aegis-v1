@@ -11,7 +11,7 @@
 //! Each probe carries a per-point unique id so a reflection cannot be confused
 //! with text the page already held.
 
-use crate::reflect;
+use crate::reflect::{self, Place, Risk};
 use aegis_model::{
     ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity, ScanTier,
 };
@@ -1230,51 +1230,84 @@ pub fn detect(
                 return None;
             }
             let body = String::from_utf8_lossy(response_body);
-            let found = reflect::worst(&body, &probe.marker)?;
+            let (found, risk) = reflect::worst(&body, &probe.marker)?;
             let evidence = Some(snippet(&body, found.at));
             let (place, unchanged) = (found.place_name(), found.unchanged());
-            if found.breaks_out() {
-                return Some(Hit {
-                    severity: ScanSeverity::High,
-                    confidence: ScanConfidence::Firm,
-                    title: "Input reflected into HTML without encoding".to_string(),
-                    detail: format!(
-                        "The value of `{}` came back in {place} of an HTML response with \
-                         {unchanged} unchanged. That is enough to leave that place, so a crafted \
-                         value could add markup or script (cross-site scripting).",
-                        probe.point
+            let point = &probe.point;
+            let (severity, confidence, title, detail) = match risk {
+                Risk::BreaksOut => (
+                    ScanSeverity::High,
+                    ScanConfidence::Firm,
+                    "Input reflected into HTML without encoding",
+                    if found.place == Place::Script {
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response. What \
+                             stands there runs as code, whichever characters are encoded, so a \
+                             crafted value could run script (cross-site scripting)."
+                        )
+                    } else {
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response with \
+                             {unchanged} unchanged. That is enough to leave that place, so a \
+                             crafted value could add markup or script (cross-site scripting)."
+                        )
+                    },
+                ),
+                Risk::Likely => (
+                    ScanSeverity::Medium,
+                    ScanConfidence::Tentative,
+                    "Input reflected where script may run",
+                    format!(
+                        "The value of `{point}` came back in {place} of an HTML response. {}. \
+                         Check by hand whether a crafted value runs there (cross-site scripting).",
+                        found.concern()
                     ),
-                    remediation:
-                        "Encode user input for the HTML context it is placed in (element text, \
-                         attribute value, script or URL), and set a Content-Security-Policy."
-                            .to_string(),
-                    evidence,
-                });
-            }
-            // The value came back and could not leave where it stands. Worth
-            // a look: reflection points are where XSS tends to hide.
-            let how = if unchanged.is_empty() {
-                "The characters that could break out of it were encoded or removed".to_owned()
-            } else {
-                format!(
-                    "Of the characters that could break out, {unchanged} came back unchanged, \
-                         which is not enough there"
-                )
+                ),
+                // The value came back and was not shown to leave where it
+                // stands. Worth a look: reflection points are where XSS tends
+                // to hide. Firm says that the answer shows it held, and a
+                // rescan goes by that (RX-1).
+                Risk::Unclear | Risk::Held => {
+                    let how = if risk == Risk::Unclear {
+                        "The answer does not show whether a crafted value could leave it, and"
+                    } else if unchanged.is_empty() {
+                        "The characters that could break out of it were encoded or removed, but"
+                    } else {
+                        &format!(
+                            "Of the characters that could break out, {unchanged} came back \
+                             unchanged, which is not enough there, but"
+                        )
+                    };
+                    (
+                        ScanSeverity::Info,
+                        if risk == Risk::Held {
+                            ScanConfidence::Firm
+                        } else {
+                            ScanConfidence::Tentative
+                        },
+                        "Input reflected into the HTML response",
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response. \
+                             {how} reflected values are worth reviewing for cross-site scripting \
+                             in other contexts (attributes, script blocks, event handlers)."
+                        ),
+                    )
+                }
             };
             Some(Hit {
-                severity: ScanSeverity::Info,
-                confidence: ScanConfidence::Tentative,
-                title: "Input reflected into the HTML response".to_string(),
-                detail: format!(
-                    "The value of `{}` came back in {place} of an HTML response. {how}, but \
-                     reflected values are worth reviewing for cross-site scripting in other \
-                     contexts (attributes, script blocks, event handlers).",
-                    probe.point
-                ),
-                remediation:
+                severity,
+                confidence,
+                title: title.to_string(),
+                detail,
+                remediation: if risk >= Risk::Likely {
+                    "Encode user input for the context it is placed in (element text, attribute \
+                     value, script or URL), put quotes around attribute values, and set a \
+                     Content-Security-Policy."
+                } else {
                     "Confirm the value is encoded for every context it is placed in, and set a \
                      Content-Security-Policy."
-                        .to_string(),
+                }
+                .to_string(),
                 evidence,
             })
         }
@@ -1515,7 +1548,11 @@ mod tests {
         let safe = format!("<div>{}&quot;&#39;&lt;&gt;</div>", probe.marker);
         let info = detect(&probe, Some(200), html, safe.as_bytes()).unwrap();
         assert_eq!(info.severity, ScanSeverity::Info);
-        assert_eq!(info.confidence, ScanConfidence::Tentative);
+        assert_eq!(info.confidence, ScanConfidence::Tentative, "cut short");
+        let held = format!("<div>{}&quot;&#39;&lt;&gt; \\zqx</div>", probe.marker);
+        let info = detect(&probe, Some(200), html, held.as_bytes()).unwrap();
+        assert_eq!(info.severity, ScanSeverity::Info);
+        assert_eq!(info.confidence, ScanConfidence::Firm, "shown to be held");
         // No reflection at all does not fire.
         let gone = b"<div>nothing here</div>";
         assert!(detect(&probe, Some(200), html, gone).is_none());

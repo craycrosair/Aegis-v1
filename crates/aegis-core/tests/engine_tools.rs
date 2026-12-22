@@ -13,7 +13,7 @@
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,8 +21,8 @@ use aegis_ca::{CertificateAuthority, LeafName, MemoryKeyring};
 use aegis_core::Aegis;
 use aegis_model::{
     HistoryQuery, HistoryRow, HostKind, IntruderAttack, IntruderConfig, IntruderGrep, PayloadSet,
-    PayloadSource, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, ScanIssue,
-    ScanSeverity, ScanTier, Scheme, ScopeRuleInput,
+    PayloadSource, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
+    ScanIssue, ScanSeverity, ScanTier, Scheme, ScopeRuleInput,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use bytes::Bytes;
@@ -384,6 +384,153 @@ async fn a_fixed_reflection_is_not_found_in_the_next_scan() {
     // Broken again: open again.
     fixed.store(false, Ordering::SeqCst);
     assert!(scan().await.retest_clean_at.is_none());
+}
+
+/// RX-1: a rescan closes an issue only when it shows that every place the
+/// value comes back in holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reflection_that_may_still_run_keeps_its_issue_open() {
+    use ScanConfidence::{Firm, Tentative};
+    use ScanSeverity::{High, Info, Medium};
+    let spaced = |q: &str| encoded(q).replace(' ', "&#32;");
+    type Page = Box<dyn Fn(&str) -> String + Send + Sync>;
+    type Case = (
+        &'static str,
+        Page,
+        Page,
+        (ScanSeverity, ScanConfidence),
+        bool,
+    );
+    // The page before and after the change, how the second is graded when it
+    // is all there is, and whether it closes the issue.
+    let cases: Vec<Case> = vec![
+        (
+            "a script variable, every character encoded",
+            Box::new(|q| format!("<script>var q = {};</script>", q)),
+            Box::new(|q| format!("<script>var q = {};</script>", encoded(q))),
+            (High, Firm),
+            false,
+        ),
+        (
+            "an attribute without quotes, the space as sent",
+            Box::new(|q| format!("<a title={}>x</a>", q)),
+            Box::new(|q| format!("<a title={}>x</a>", encoded(q))),
+            (High, Firm),
+            false,
+        ),
+        (
+            "an attribute without quotes, cut short before the space",
+            Box::new(|q| format!("<a title={}>x</a>", q)),
+            Box::new(|q| format!("<a title={}>x</a>", &q[..q.find('"').unwrap_or(q.len())])),
+            (Medium, Tentative),
+            false,
+        ),
+        (
+            "an attribute without quotes, the space encoded",
+            Box::new(|q| format!("<a title={}>x</a>", q)),
+            Box::new(move |q| format!("<a title={}>x</a>", spaced(q))),
+            (Info, Firm),
+            true,
+        ),
+        (
+            "plain text, encoded",
+            Box::new(|q| format!("<p>{}</p>", q)),
+            Box::new(|q| format!("<p>{}</p>", encoded(q))),
+            (Info, Firm),
+            true,
+        ),
+        (
+            "encoded in the text and cut short in the title",
+            Box::new(|q| format!("<p>{}</p>", q)),
+            Box::new(|q| {
+                let short = &q[..q.find('"').unwrap_or(q.len())];
+                format!("<title>{short}</title><p>{}</p>", encoded(q))
+            }),
+            (Info, Tentative),
+            false,
+        ),
+        (
+            "encoded in the text and in a script",
+            Box::new(|q| format!("<p>{}</p>", q)),
+            Box::new(|q| format!("<p>{0}</p><script>go({0})</script>", encoded(q))),
+            (High, Firm),
+            false,
+        ),
+    ];
+    for (what, before, after, grade, closes) in cases {
+        let changed = Arc::new(AtomicBool::new(true));
+        let read = changed.clone();
+        let (port, _) = origin(move |request| {
+            let q = param(target(request), "q");
+            let page = if read.load(Ordering::SeqCst) {
+                &after
+            } else {
+                &before
+            };
+            html(&page(&q))
+        })
+        .await;
+        let request = format!("GET /search?q=shoes HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        let scan = async |lab: &Lab| {
+            let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+            let report = report.unwrap();
+            assert_eq!(report.failed, 0, "{what}");
+            found(&report.findings, "reflected-input").unwrap().clone()
+        };
+
+        // On its own.
+        let fresh = lab();
+        fresh.send(Scheme::Http, port, false, &request).await;
+        let issue = scan(&fresh).await;
+        assert_eq!((issue.severity, issue.confidence), grade, "{what}");
+
+        // After it was High.
+        let lab = lab();
+        changed.store(false, Ordering::SeqCst);
+        lab.send(Scheme::Http, port, false, &request).await;
+        assert_eq!(scan(&lab).await.severity, High, "{what}");
+        changed.store(true, Ordering::SeqCst);
+        let again = scan(&lab).await;
+        assert_eq!(again.severity, High, "{what}");
+        assert_eq!(again.retest_clean_at.is_some(), closes, "{what}");
+    }
+}
+
+/// RX-1: one request that no longer shows an issue does not close it while
+/// another at the same place still does, or was not answered as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_issue_closes_only_when_every_request_that_reaches_it_is_clean() {
+    let state = Arc::new(AtomicUsize::new(0));
+    let read = state.clone();
+    let (port, _) = origin(move |request| {
+        let to = target(request);
+        let q = param(to, "q");
+        match (param(to, "view").as_str(), read.load(Ordering::SeqCst)) {
+            ("old", 0) => html(&format!("<p>{q}</p>")),
+            ("old", 1) => html(&format!("<script>go({})</script>", encoded(&q))),
+            ("old", 2) => b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            _ => html(&format!("<p>{}</p>", encoded(&q))),
+        }
+    })
+    .await;
+    let lab = lab();
+    for view in ["new", "old"] {
+        let request =
+            format!("GET /search?q=shoes&view={view} HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        lab.send(Scheme::Http, port, false, &request).await;
+    }
+    for (step, open) in [(0, true), (1, true), (2, true), (3, false)] {
+        state.store(step, Ordering::SeqCst);
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        let report = report.unwrap();
+        let issues = report.findings.iter().filter(|i| {
+            i.kind == "reflected-input" && i.point.as_ref().is_some_and(|p| p.name == "q")
+        });
+        let issue = issues.clone().next().unwrap();
+        assert_eq!(issues.count(), 1);
+        assert_eq!(issue.severity, ScanSeverity::High);
+        assert_eq!(issue.retest_clean_at.is_none(), open, "step {step}");
+    }
 }
 
 /// E-15, U-2: an attack started while another was ending can be stopped, and

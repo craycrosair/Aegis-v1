@@ -321,12 +321,24 @@ fn severity_sql(t: &str) -> String {
     )
 }
 
-/// Whether the sighting `new` is at least as serious as what `old` states. A
-/// milder one at the same place, such as a value that now comes back encoded,
-/// is not a sighting of the stated problem: it is kept as an occurrence and
-/// does not make the issue seen again (owner test 0.12.0 F5).
+/// Whether `new` is a sighting of the problem `old` states: anything but a
+/// note, or a note where the issue is no more than one. A value that now comes
+/// back encoded is only a note: it is kept as an occurrence and does not make
+/// the issue seen again (owner test 0.12.0 F5). One graded lower that could
+/// still do harm does (RX-1).
 fn as_bad_sql(new: &str, old: &str) -> String {
-    format!("{} >= {}", severity_sql(new), severity_sql(old))
+    format!(
+        "({new}.severity <> 'info' OR {} >= {})",
+        severity_sql(new),
+        severity_sql(old)
+    )
+}
+
+/// Whether a finding raised by a re-test keeps the issue at its place from
+/// being marked "not found in last scan": it is a problem itself, or the
+/// answer did not show either way. A Firm note says what was seen is harmless.
+fn holds_open(f: &NewFinding) -> bool {
+    f.severity != ScanSeverity::Info || f.confidence == ScanConfidence::Tentative
 }
 
 /// Writes the 0.11.0 row, unchanged in behaviour, for a lossless way back
@@ -700,7 +712,8 @@ impl ProjectDb {
 
     /// Records an active scan's findings and, in the same transaction, marks
     /// "not found in last scan" on each existing issue at a place in `clean`
-    /// that none of `findings` raised at its own severity or worse. `clean` lists only places the scan
+    /// where every finding raised is a note milder than the issue that says
+    /// what came back is harmless. `clean` lists only places the scan
     /// re-tested with every probe of the check answered; the caller never
     /// lists a passive or out-of-band check.
     pub fn scan_record_active(
@@ -719,7 +732,12 @@ impl ProjectDb {
         let mut found: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         for f in findings {
             let worst = found.entry(identity(f)).or_insert(0);
-            *worst = (*worst).max(f.severity as i64);
+            let weight = if holds_open(f) {
+                i64::MAX
+            } else {
+                f.severity as i64
+            };
+            *worst = (*worst).max(weight);
         }
         let at = now_millis()?;
         for place in clean {
