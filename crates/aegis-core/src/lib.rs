@@ -51,7 +51,7 @@ use aegis_scope::{Destination, Host, Scope, validate_rule};
 use aegis_store::{AuditActor, AuditEvent, AuditOutcome, ProjectDb, Store, StoreError};
 
 pub use aegis_ca::Zeroizing;
-pub use ai::{ACTION_LIFETIME, AgentAccess, MAX_PENDING_ACTIONS};
+pub use ai::{ACTION_LIFETIME, AgentAccess, MAX_PENDING_ACTIONS, PREPARE_WAIT};
 pub use archive::ARCHIVE_EXTENSION;
 pub use policy::ProjectPolicy;
 
@@ -505,32 +505,66 @@ impl Aegis {
     pub fn check_scope(&self, id: &ProjectId, url: &str) -> Result<ScopeVerdict> {
         let inner = self.inner()?;
         let scope = inner.scope(&*self.db(id)?)?;
-        let destination = match Destination::parse(url.trim()) {
-            Ok(destination) => destination,
-            Err(e) => {
-                return Ok(ScopeVerdict {
-                    allowed: false,
-                    canonical: None,
-                    reason: e.to_string(),
-                });
-            }
-        };
-        let decision = scope.admit(&destination).and_then(|scoped| {
-            // An address in the URL can be checked now; a name only later.
-            match destination.host() {
-                Host::Ip(ip) => scoped
-                    .authorize_addresses(&[*ip], &[])
-                    .map(|_| "Allowed by the scope.".to_owned()),
-                Host::Domain(_) => Ok("Allowed by name. Its addresses are checked when a \
+        Ok(verdict(&scope, url))
+    }
+}
+
+/// The path of a raw request's target, without its query: what a scope rule
+/// limited to a path is about. `/` when the target is not a path.
+pub(crate) fn request_path(request: &str) -> &str {
+    let target = request.split_whitespace().nth(1).unwrap_or("/");
+    path_only(target)
+}
+
+/// A request target's path without its query, or `/`.
+pub(crate) fn path_only(target: &str) -> &str {
+    let path = target.split(['?', '#']).next().unwrap_or("/");
+    if path.starts_with('/') { path } else { "/" }
+}
+
+/// What `scope` says about `url`.
+fn verdict(scope: &Scope, url: &str) -> ScopeVerdict {
+    let destination = match Destination::parse(url.trim()) {
+        Ok(destination) => destination,
+        Err(e) => {
+            return ScopeVerdict {
+                allowed: false,
+                canonical: None,
+                reason: e.to_string(),
+            };
+        }
+    };
+    let decision = scope.admit(&destination).and_then(|scoped| {
+        // An address in the URL can be checked now; a name only later.
+        match destination.host() {
+            Host::Ip(ip) => scoped
+                .authorize_addresses(&[*ip], &[])
+                .map(|_| "Allowed by the scope.".to_owned()),
+            Host::Domain(_) => Ok("Allowed by name. Its addresses are checked when a \
                                        request is made."
-                    .to_owned()),
+                .to_owned()),
+        }
+    });
+    let allowed = decision.is_ok();
+    ScopeVerdict {
+        allowed,
+        canonical: Some(destination.url()),
+        reason: decision.unwrap_or_else(|denied| denied.to_string()),
+    }
+}
+
+impl Aegis {
+    /// Scope decisions for many addresses, made on the rules as they are now.
+    fn scope_checker(&self, id: &ProjectId) -> Result<impl FnMut(String) -> bool + use<>> {
+        let scope = self.inner()?.scope(&*self.db(id)?)?;
+        let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        Ok(move |url: String| {
+            if let Some(allowed) = known.get(&url) {
+                return *allowed;
             }
-        });
-        let allowed = decision.is_ok();
-        Ok(ScopeVerdict {
-            allowed,
-            canonical: Some(destination.url()),
-            reason: decision.unwrap_or_else(|denied| denied.to_string()),
+            let allowed = verdict(&scope, &url).allowed;
+            known.insert(url, allowed);
+            allowed
         })
     }
 

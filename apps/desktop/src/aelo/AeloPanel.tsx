@@ -96,6 +96,7 @@ const APPROVE_LABEL: Record<AiAction["kind"], string> = {
 
 const STATE_LABEL: Record<AiAction["state"], string> = {
   pending: "Waiting for you",
+  sending: "Sending",
   done: "Done",
   failed: "Failed",
   rejected: "Rejected",

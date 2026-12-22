@@ -52,9 +52,11 @@ client never sees the credential.
    redaction boundary (ADR-0042); everything that would touch a target is a card approved
    in the window (ADR-0006). The agent reads the project its session was started in and
    no other: Aegis gives its `aegis-mcp` a random token (`AEGIS_AGENT_GRANT`) that every
-   request carries, and the token ends with the session (T-1, since 0.12.1; before, the
-   session changed the one shared project of the whole app). What the operator shares
-   with other agents is separate and unchanged. Archiving a project ends its session;
+   request carries, and the token ends with the session. The sandbox holds only the hosted
+   agents' own socket (`$XDG_RUNTIME_DIR/aegis/hosted/aegis/agent.sock`), which refuses a
+   request without a token; the socket outside agents use is not in it (T-1 and review G-1,
+   since 0.12.1; before, a session changed the one shared project of the whole app). What
+   the operator shares with other agents is separate and unchanged. Archiving a project ends its session;
    deleting it also removes the agent's working and private folders (T-9).
 5. **No file system or terminal from Aegis.** The client advertises neither the `fs` nor
    the `terminal` capability, so the agent cannot ask Aegis to read or write files or run
@@ -208,8 +210,5 @@ client never sees the credential.
 - Settings changed inside Aegis (a model choice in the agent's own `/config`, say) last
   for that session only, because they are made in the private copy.
 - The agent can reach any internet address; DNS goes through the host's resolver.
-- The token keeps agents apart; it is not a lock on the socket. A hosted agent that talks
-  to the socket itself, without its token, is treated as an outside agent: it sees the
-  project the operator shares with every agent, if one is shared, and nothing otherwise.
 - Sign-in from inside Aegis, `session/load` and collapsible tool-call rows are planned
   for after 0.12.0.

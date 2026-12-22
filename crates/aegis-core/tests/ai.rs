@@ -1635,3 +1635,166 @@ async fn a_stored_key_does_not_follow_a_changed_base_url() {
     let cleared = aegis.ai_model_save(clear).await.unwrap();
     assert!(!cleared.models[0].has_key);
 }
+
+fn action(aegis: &Aegis, id: &ProjectId, number: u32) -> aegis_model::AiAction {
+    let view = aegis.ai_chat(id).unwrap();
+    view.entries
+        .iter()
+        .find_map(|e| e.action.clone().filter(|a| a.id == number))
+        .unwrap()
+}
+
+/// T-6: scope is decided on the request's path, for an agent's proposals and
+/// for imported traffic.
+#[tokio::test]
+async fn a_scope_limited_to_a_path_covers_requests_under_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    let mut shop = lab("app.test");
+    shop.path_prefix = Some("/shop".into());
+    aegis.add_rule(&id, &shop).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let agent = aegis.agent(None);
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: app.test\r\n\r\n");
+    let ask = |path: &str| agent.propose("https://app.test".into(), get(path), None, false);
+    assert!(ask("/shop/cart?x=1").await.unwrap().contains("waiting"));
+    for outside in ["/", "/admin", "/shop/../admin", "/?next=/shop/"] {
+        let refused = ask(outside).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::OutOfScope, "{outside}");
+    }
+
+    // Imported traffic: under the path in, elsewhere out, and an excluded
+    // path out although its host is in.
+    let entry = |path: &str| har_entry(0, "", "ok").replace("/p0", path);
+    let har = har_of(&[entry("/shop/cart"), entry("/admin/x")]);
+    let report = aegis.history_import(&id, None, har.clone()).await.unwrap();
+    assert_eq!((report.imported, report.in_scope), (2, 1));
+    let other = aegis.create_project("Excluding").unwrap().id;
+    aegis.add_rule(&other, &lab("app.test")).unwrap();
+    let mut admin = lab("app.test");
+    admin.action = aegis_model::RuleAction::Exclude;
+    admin.allow_private = false;
+    admin.path_prefix = Some("/admin".into());
+    aegis.add_rule(&other, &admin).unwrap();
+    let report = aegis.history_import(&other, None, har).await.unwrap();
+    assert_eq!((report.imported, report.in_scope), (2, 1));
+
+    // And an API description's requests, a path variable included.
+    let spec = json!({"openapi": "3.0.0", "info": {"title": "t"},
+        "servers": [{"url": "https://app.test"}],
+        "paths": {"/shop/{id}": {"get": {}}, "/admin": {"get": {}}}});
+    let preview = aegis.import_parse(&id, &spec.to_string(), None).unwrap();
+    let marks: Vec<_> = preview.requests.iter().map(|r| r.in_scope).collect();
+    assert_eq!(marks.iter().filter(|m| **m == Some(true)).count(), 1);
+    assert_eq!(marks.iter().filter(|m| **m == Some(false)).count(), 1);
+}
+
+/// T-8: from the approval on, a request is being sent: a scope change does
+/// not make its card, or the agent, say that nothing was sent.
+#[tokio::test]
+async fn a_request_being_sent_is_not_reported_as_expired() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let agent = aegis.agent(None);
+    // Answers only when told to.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived, on_arrival) = tokio::sync::oneshot::channel();
+    let (answer, on_answer) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_request(&mut stream).await;
+        arrived.send(()).unwrap();
+        on_answer.await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let said = agent
+        .propose(
+            format!("http://app.test:{port}"),
+            "POST /transfer HTTP/1.1\r\nHost: app.test\r\n\r\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let number = action_number(&said);
+    let digest = action(&aegis, &id, number).digest;
+    let deciding = {
+        let (aegis, id) = (aegis.clone(), id.clone());
+        tokio::spawn(async move { aegis.ai_action_decide(&id, number, &digest, true).await })
+    };
+    on_arrival.await.unwrap();
+    aegis.add_rule(&id, &lab("other.test")).unwrap();
+    let told = agent.action_status(number).unwrap();
+    assert!(told.contains("being sent"), "{told}");
+    assert_eq!(action(&aegis, &id, number).state, AiActionState::Sending);
+    answer.send(()).unwrap();
+    // The scope change ends the wait for the answer or not; either way the
+    // card ends as what happened to it, never as undecided.
+    deciding.await.unwrap().unwrap();
+    let ended = action(&aegis, &id, number).state;
+    assert!(
+        matches!(ended, AiActionState::Done | AiActionState::Failed),
+        "{ended:?}"
+    );
+}
+
+/// T-12: while agents search a large history, the async threads stay free
+/// for the proxy. With one such thread, a search on it would stop the ticks
+/// for as long as it takes.
+#[tokio::test]
+async fn agent_searches_do_not_hold_up_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let body = "lorem ipsum dolor sit amet ".repeat(1500);
+    let entries: Vec<_> = (0..150).map(|n| har_entry(n, "", &body)).collect();
+    aegis
+        .history_import(&id, None, har_of(&entries))
+        .await
+        .unwrap();
+    aegis.agent(None).project().await.unwrap();
+    let ticker = tokio::spawn(async {
+        let mut longest = std::time::Duration::ZERO;
+        let mut last = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            longest = longest.max(last.elapsed());
+            last = std::time::Instant::now();
+            if TICKS_DONE.load(std::sync::atomic::Ordering::Relaxed) {
+                return longest;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let searches: Vec<_> = (0..2)
+        .map(|_| {
+            let agent = aegis.agent(None);
+            tokio::spawn(async move {
+                agent
+                    .history(Some("lorem".into()), None, None, None, Some(50))
+                    .await
+            })
+        })
+        .collect();
+    for search in searches {
+        search.await.unwrap().unwrap();
+    }
+    let took = started.elapsed();
+    TICKS_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest = ticker.await.unwrap();
+    assert!(
+        longest < took / 4,
+        "nothing else ran for {longest:?} of {took:?}"
+    );
+}
+
+static TICKS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

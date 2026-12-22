@@ -186,17 +186,33 @@ fn npm_package(real: &Path) -> Option<PathBuf> {
     (take <= parts.len()).then(|| parts[..take].iter().collect())
 }
 
-/// The folder a program needs: its npm package, its own folder, or, when it
-/// sits in a shared `bin` folder, the file alone.
+/// What is bound for the program: its npm package folder, or the file by
+/// itself. Never the folder a loose program happens to be in, which may hold
+/// anything, such as `~/Downloads` (T-10).
 fn program_bind(real: &Path) -> PathBuf {
-    if let Some(package) = npm_package(real) {
-        return package;
-    }
-    match real.parent() {
-        Some(parent) if parent.file_name().is_some_and(|n| n == "bin") => real.to_path_buf(),
-        Some(parent) => parent.to_path_buf(),
-        None => real.to_path_buf(),
-    }
+    npm_package(real)
+        .or_else(|| own_package(real))
+        .unwrap_or_else(|| real.to_path_buf())
+}
+
+/// The folder of an npm package outside `node_modules` (a checkout installed
+/// with `npm link`): the nearest one whose `package.json` names this program
+/// in its `bin`.
+fn own_package(real: &Path) -> Option<PathBuf> {
+    let folder = real
+        .ancestors()
+        .skip(1)
+        .take(6)
+        .find(|dir| dir.join("package.json").is_file())?;
+    let text = std::fs::read(folder.join("package.json")).ok()?;
+    let package: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    let named = |path: &serde_json::Value| {
+        path.as_str()
+            .is_some_and(|p| lexical(&folder.join(p)) == real)
+    };
+    let bin = package.get("bin")?;
+    (named(bin) || bin.as_object().is_some_and(|all| all.values().any(named)))
+        .then(|| folder.to_path_buf())
 }
 
 /// The interpreter a script names on its first line, if it names one.
@@ -1098,6 +1114,39 @@ mod tests {
                 .to_string()
                 .contains("Aegis's own data")
         );
+    }
+
+    #[test]
+    fn a_loose_program_is_bound_without_its_folder() {
+        let h = home();
+        let mut l = launch(&h);
+        // ~/.local/bin/codex-acp -> ~/Downloads/codex-acp, beside a report.
+        let real = h.home.join("Downloads/codex-acp");
+        executable(&real, "\u{7f}ELF");
+        std::fs::write(h.home.join("Downloads/client-report.pdf"), "x").unwrap();
+        // Another program's package.json does not make the folder an install.
+        std::fs::write(
+            h.home.join("Downloads/package.json"),
+            r#"{"bin":{"other":"other.js"}}"#,
+        )
+        .unwrap();
+        let link = h.home.join(".local/bin/codex-acp");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        l.program = link;
+        assert_eq!(l.install().unwrap().ro, vec![real]);
+
+        // A checkout installed with `npm link` is bound whole.
+        let checkout = h.home.join("src/claude-agent-acp");
+        let script = checkout.join("dist/index.js");
+        executable(&script, "#!/usr/bin/env sh\n");
+        std::fs::write(
+            checkout.join("package.json"),
+            r#"{"bin":{"claude-agent-acp":"./dist/index.js"}}"#,
+        )
+        .unwrap();
+        l.program = script;
+        assert_eq!(l.install().unwrap().ro, vec![checkout]);
     }
 
     #[test]

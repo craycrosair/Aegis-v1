@@ -92,9 +92,12 @@ struct Primed {
     older: u32,
 }
 
+/// Tool calls that run at once, across projects.
+const TOOL_SLOTS: usize = 2;
+
 /// How long a model or agent read waits for the background learning before
 /// it is told to ask again.
-const PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+pub const PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the operator or an agent is told while a project's older traffic is
 /// still being learned.
@@ -250,7 +253,10 @@ impl Chat {
         self.entries
             .iter()
             .filter_map(|e| e.action.as_ref())
-            .filter(|a| a.author == AiAuthor::Aelo && a.state == AiActionState::Pending)
+            .filter(|a| {
+                a.author == AiAuthor::Aelo
+                    && matches!(a.state, AiActionState::Pending | AiActionState::Sending)
+            })
             .count()
     }
 
@@ -295,6 +301,9 @@ pub(crate) struct AiState {
     changed: tokio::sync::Notify,
     /// The operator's agents running per project (ADR-0043).
     hosted: Mutex<HashMap<ProjectId, hosted::Hosted>>,
+    /// Tool calls running at once. Each reads the database and redacts, so
+    /// more would only compete with the proxy (T-12).
+    tool_slots: tokio::sync::Semaphore,
     /// Their tool requests waiting on cards.
     permissions: hosted::Permissions,
     /// Where `aegis-mcp` and the agent socket are, once the window knows.
@@ -331,6 +340,7 @@ impl AiState {
             shared: Mutex::default(),
             changed: tokio::sync::Notify::new(),
             hosted: Mutex::default(),
+            tool_slots: tokio::sync::Semaphore::new(TOOL_SLOTS),
             permissions: Mutex::default(),
             bridge: Mutex::default(),
             agent_env: Mutex::default(),
@@ -530,18 +540,24 @@ fn clip_body(text: &str, max: usize) -> String {
     }
 }
 
-/// Line endings as HTTP/1.1 wants them, and a blank line after the headers.
+/// The headers with the line endings HTTP/1.1 wants and a blank line after
+/// them. The body is left exactly as written: in a multipart or chunked body
+/// the line endings are part of it (T-7).
 fn normalise_request(text: &str) -> String {
-    let unified = text.replace("\r\n", "\n");
-    let (head, body) = match unified.split_once("\n\n") {
-        Some((h, b)) => (h.to_owned(), Some(b.to_owned())),
-        None => (unified.trim_end_matches('\n').to_owned(), None),
-    };
-    let mut out = head.replace('\n', "\r\n");
-    out.push_str("\r\n\r\n");
-    if let Some(body) = body {
-        out.push_str(&body);
+    let text = text.trim_start();
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut read = 0;
+    for line in text.split_inclusive('\n') {
+        read += line.len();
+        let content = line.trim_end_matches(['\r', '\n']);
+        if content.is_empty() {
+            break;
+        }
+        out.push_str(content);
+        out.push_str("\r\n");
     }
+    out.push_str("\r\n");
+    out.push_str(&text[read..]);
     out
 }
 
@@ -624,12 +640,13 @@ impl Transport for EgressTransport {
 
 /// The tools Aelo has in one project. Every answer leaves through the
 /// redaction boundary.
+#[derive(Clone)]
 struct Tools {
     aegis: Aegis,
     project: ProjectId,
     author: AiAuthor,
     /// A card was queued since [`Toolbox::waits`] was last asked.
-    queued: AtomicBool,
+    queued: Arc<AtomicBool>,
 }
 
 fn arg<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
@@ -657,6 +674,21 @@ struct Proposed {
     /// As the model wrote it, references and all: what the card shows.
     shown: String,
     filled: Vec<Filled>,
+}
+
+/// Where a tab's request goes, path included: what its scope is decided on.
+fn request_url(tab: &RepeaterTabView) -> String {
+    let host = if tab.host.contains(':') {
+        format!("[{}]", tab.host)
+    } else {
+        tab.host.clone()
+    };
+    format!(
+        "{}://{host}:{}{}",
+        scheme_name(tab.scheme),
+        tab.port,
+        crate::request_path(&tab.request)
+    )
 }
 
 impl Tools {
@@ -943,7 +975,11 @@ impl Tools {
                 "target is required, such as https://app.test",
             )
         })?;
-        let request = arg(arguments, "request")
+        // Not trimmed: a body may end in a line ending of its own.
+        let request = arguments
+            .get("request")
+            .and_then(Value::as_str)
+            .filter(|r| !r.trim().is_empty())
             .ok_or_else(|| error(ErrorCode::InvalidInput, "request is required"))?;
         let destination = Destination::parse(target).map_err(|e| {
             error(
@@ -1087,6 +1123,24 @@ impl Tools {
         Ok(id)
     }
 
+    /// One tool call as a model or agent sees it: its answer, or its error,
+    /// through the last pass and cut to `limit`. Database reads and
+    /// redaction can take seconds on a large history, so it runs off the
+    /// async threads the proxy answers on, a few at a time (T-12).
+    async fn run(&self, name: &str, arguments: Value, limit: usize) -> Result<String> {
+        let _slot = self.state()?.tool_slots.acquire().await;
+        let tools = self.clone();
+        let name = name.to_owned();
+        let runtime = tokio::runtime::Handle::current();
+        crate::live::blocking(
+            move || match runtime.block_on(tools.run_tool(&name, arguments)) {
+                Ok(text) => Ok(clip(&tools.shown(&text), limit)),
+                Err(e) => Err(tools.shown_error(e)),
+            },
+        )
+        .await
+    }
+
     async fn run_tool(&self, name: &str, arguments: Value) -> Result<String> {
         match name {
             "get_project" => self.project_summary(),
@@ -1147,7 +1201,7 @@ impl Tools {
                 let proposed = self.proposed(&arguments, "")?;
                 let tab = &proposed.tab;
                 let url = format!("{}://{}:{}", scheme_name(tab.scheme), tab.host, tab.port);
-                let verdict = self.aegis.check_scope(&self.project, &url)?;
+                let verdict = self.aegis.check_scope(&self.project, &request_url(tab))?;
                 let first = proposed.shown.lines().next().unwrap_or_default().to_owned();
                 let title = format!("{first}  →  {url}");
                 let mut detail = proposed.shown.clone();
@@ -1306,9 +1360,9 @@ impl Toolbox for Tools {
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, String> {
         Box::pin(async move {
-            match self.run_tool(name, arguments).await {
-                Ok(text) => clip(&self.shown(&text), MAX_TOOL_CHARS),
-                Err(e) => format!("Error: {}", self.shown(&e.message)),
+            match self.run(name, arguments, MAX_TOOL_CHARS).await {
+                Ok(text) => text,
+                Err(e) => format!("Error: {}", e.message),
             }
         })
     }
@@ -1805,7 +1859,9 @@ impl Aegis {
     /// exchange could otherwise reach one in the moments before it is
     /// learned. Returns what to tell the operator or agent while it runs.
     pub(crate) async fn ai_prepared(&self, project: &ProjectId) -> std::result::Result<(), String> {
-        self.ai_learn(project);
+        // Reads and redacts up to 500 exchanges: off the async threads.
+        let (aegis, owned) = (self.clone(), project.clone());
+        let _ = tokio::task::spawn_blocking(move || aegis.ai_learn(&owned)).await;
         self.wait_prepared(project, PREPARE_WAIT).await
     }
 
@@ -2086,7 +2142,7 @@ impl Aegis {
             aegis: self.clone(),
             project: project.clone(),
             author: AiAuthor::Aelo,
-            queued: AtomicBool::new(false),
+            queued: Arc::default(),
         };
         let text = tools.exchange_text(exchange_id, MAX_BODY_CHARS)?;
         Ok(tools.shown(&text))
@@ -2147,7 +2203,10 @@ impl Aegis {
             });
         });
         let context_text = match context {
-            Some(c) => self.context_text(project, &c),
+            Some(c) => {
+                let (aegis, owned) = (self.clone(), project.clone());
+                crate::live::blocking(move || Ok(aegis.context_text(&owned, &c))).await?
+            }
             None => String::new(),
         };
         self.converse(project, format!("{context_text}{text}"))
@@ -2160,7 +2219,7 @@ impl Aegis {
             aegis: self.clone(),
             project: project.clone(),
             author: AiAuthor::Aelo,
-            queued: AtomicBool::new(false),
+            queued: Arc::default(),
         };
         let mut out = format!(
             "[Aegis context: the operator is on the {} tab.",
@@ -2296,7 +2355,7 @@ impl Aegis {
             aegis: self.clone(),
             project: project.clone(),
             author: AiAuthor::Aelo,
-            queued: AtomicBool::new(false),
+            queued: Arc::default(),
         };
         let mut working = turns;
         let mut without_tools = false;
@@ -2465,8 +2524,14 @@ impl Aegis {
                 }
                 return Ok((plan, author));
             }
-            // Single use: the plan leaves the chat as it is approved.
+            // Single use: the plan leaves the chat as it is approved. From
+            // here the card says so, and no sweep can call it expired (T-8).
             chat.plans.remove(&action_id);
+            if !matches!(plan, Plan::AgentTool { .. })
+                && let Some(action) = chat.action_mut(action_id)
+            {
+                action.state = AiActionState::Sending;
+            }
             Ok((plan, author))
         });
         self.audit(
@@ -2790,7 +2855,7 @@ impl AgentAccess {
             aegis: self.aegis.clone(),
             project,
             author: AiAuthor::Agent,
-            queued: AtomicBool::new(false),
+            queued: Arc::default(),
         })
     }
 
@@ -2800,11 +2865,7 @@ impl AgentAccess {
             .ai_prepared(&tools.project)
             .await
             .map_err(|m| error(ErrorCode::LimitExceeded, m))?;
-        let text = tools
-            .run_tool(tool, arguments)
-            .await
-            .map_err(|e| tools.shown_error(e))?;
-        Ok(clip(&tools.shown(&text), MAX_AGENT_CHARS))
+        tools.run(tool, arguments, MAX_AGENT_CHARS).await
     }
 
     pub async fn project(&self) -> Result<String> {
@@ -2857,7 +2918,7 @@ impl AgentAccess {
             .map_err(|e| tools.shown_error(e))?;
         let tab = &proposed.tab;
         let url = format!("{}://{}:{}", scheme_name(tab.scheme), tab.host, tab.port);
-        let verdict = self.aegis.check_scope(&tools.project, &url)?;
+        let verdict = self.aegis.check_scope(&tools.project, &request_url(tab))?;
         if !verdict.allowed {
             return Err(tools.shown_error(error(
                 ErrorCode::OutOfScope,
@@ -2905,6 +2966,9 @@ impl AgentAccess {
             .ok_or_else(|| error(ErrorCode::NotFound, "there is no such action"))?;
         let state = match action.state {
             AiActionState::Pending => "waiting for the operator",
+            AiActionState::Sending => {
+                "approved and being sent; there is no answer yet, so do not propose it again"
+            }
             AiActionState::Done => "approved and sent",
             AiActionState::Failed => "approved but it failed",
             AiActionState::Rejected => "rejected by the operator; nothing was sent",
@@ -2999,6 +3063,29 @@ mod tests {
         aegis.ai_learn(&id);
         assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
         assert!(begin_learning(aegis.ai().unwrap(), &id).1);
+    }
+
+    /// T-7: only the headers get new line endings; the body is what was
+    /// written, its last line ending included.
+    #[test]
+    fn a_proposed_body_keeps_its_line_endings() {
+        let body = "--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx\r\n--B--\r\n";
+        for head in [
+            "POST /up HTTP/1.1\nHost: a\n\n",
+            "\nPOST /up HTTP/1.1\r\nHost: a\r\n\r\n",
+        ] {
+            assert_eq!(
+                normalise_request(&format!("{head}{body}")),
+                format!("POST /up HTTP/1.1\r\nHost: a\r\n\r\n{body}")
+            );
+        }
+        for bare in ["GET / HTTP/1.1\nHost: a", "GET / HTTP/1.1\r\nHost: a\r\n"] {
+            assert_eq!(normalise_request(bare), "GET / HTTP/1.1\r\nHost: a\r\n\r\n");
+        }
+        assert!(
+            normalise_request("POST / HTTP/1.1\n\n5\r\nhello\r\n0\r\n\r\n")
+                .ends_with("\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+        );
     }
 
     #[test]

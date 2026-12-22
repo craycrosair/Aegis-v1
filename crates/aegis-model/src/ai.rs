@@ -137,6 +137,8 @@ pub enum AiActionKind {
 pub enum AiActionState {
     /// Waits for the operator.
     Pending,
+    /// Approved and on its way; it can no longer be stopped or expire.
+    Sending,
     /// Approved and carried out.
     Done,
     /// Approved, but carrying it out failed (for example out of scope).

@@ -6,6 +6,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use aegis_model::{AegisError, AgentStatus};
 use serde::de::DeserializeOwned;
@@ -15,6 +16,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Maximum permitted IPC frame payload size in bytes (64 KiB).
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
+
+/// How long the app takes at most to answer a request. The bridge waits
+/// longer, so it always hears the app's reason.
+pub const ANSWER_DEADLINE: Duration = Duration::from_secs(25);
 
 /// Unix socket filename under the runtime directory.
 pub const SOCKET_NAME: &str = "agent.sock";
