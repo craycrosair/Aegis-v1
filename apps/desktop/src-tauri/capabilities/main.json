@@ -121,6 +121,7 @@
     "allow-ai-chat-cancel",
     "allow-ai-references-describe",
     "allow-ai-agent-stop",
+    "allow-ai-agent-sandbox-check",
     "allow-ai-chat-watch",
     "allow-ai-preview-exchange",
     "allow-ai-action-decide",

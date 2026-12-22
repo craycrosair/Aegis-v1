@@ -583,3 +583,9 @@
 .aelo-preparing progress {
   width: 100%;
 }
+
+/* The agent sandbox check's steps. */
+.aelo-sandbox-steps {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+}

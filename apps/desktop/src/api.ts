@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
+import type { SandboxStep } from "./bindings/SandboxStep";
 import type { AccessReport } from "./bindings/AccessReport";
 import type { IntruderConfig } from "./bindings/IntruderConfig";
 import type { IntruderReport } from "./bindings/IntruderReport";
@@ -786,6 +787,11 @@ export function aiReferencesDescribe(id: ProjectId, tab: RepeaterTabView): Promi
 /** Asks the project's hosted agent to stop its current turn. */
 export function aiChatCancel(id: ProjectId): Promise<ChatView> {
   return invoke<ChatView>("ai_chat_cancel", { id });
+}
+
+/** Checks that the sandbox for the operator's own agents works here; each step really runs. */
+export function aiAgentSandboxCheck(): Promise<SandboxStep[]> {
+  return invoke<SandboxStep[]>("ai_agent_sandbox_check");
 }
 
 /** Ends the project's hosted agent and its sandbox. */
