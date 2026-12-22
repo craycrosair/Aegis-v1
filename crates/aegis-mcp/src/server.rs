@@ -55,7 +55,7 @@ impl AegisMcp {
     }
 
     /// The request as this agent sends it: with its grant, if it has one.
-    fn from_here(&self, request: Request) -> Request {
+    fn as_this_agent(&self, request: Request) -> Request {
         match &self.grant {
             Some(grant) => Request::Granted {
                 contract_version: AGENT_CONTRACT_VERSION,
@@ -289,7 +289,7 @@ impl ServerHandler for AegisMcp {
         if request.name != TOOL_STATUS {
             let args = request.arguments.unwrap_or_default();
             let agent_request = match request_for(&request.name, &args) {
-                Ok(r) => self.from_here(r),
+                Ok(r) => self.as_this_agent(r),
                 Err("unknown tool") => {
                     return Err(ErrorData::invalid_params("unknown tool", None));
                 }
@@ -311,7 +311,7 @@ impl ServerHandler for AegisMcp {
         }
         let result = match bridge::query_status(
             self.runtime_dir.as_deref(),
-            &self.from_here(Request::Status {
+            &self.as_this_agent(Request::Status {
                 contract_version: AGENT_CONTRACT_VERSION,
             }),
         )
