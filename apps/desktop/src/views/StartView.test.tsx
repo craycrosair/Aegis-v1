@@ -21,6 +21,7 @@ function setup(projects: Project[], lastOpened: string | null = null) {
     openingProjectId: null,
     onOpen: vi.fn(() => Promise.resolve()),
     onCreate: vi.fn(() => Promise.resolve(A.id)),
+    onRename: vi.fn(() => Promise.resolve()),
     onAddRule: vi.fn(() => Promise.resolve()),
     onImportArchive: vi.fn((): Promise<ImportedProject | null> => Promise.resolve(null)),
     onStarted: vi.fn(),
@@ -56,7 +57,7 @@ describe("StartView", () => {
     const props = setup([A]);
     props.onOpen.mockRejectedValueOnce({ code: "io", message: "database is locked" });
     fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("database is locked (io)");
+    expect((await screen.findByRole("alert")).textContent).toBe("database is locked");
     expect(props.onStarted).not.toHaveBeenCalled();
   });
 
@@ -112,6 +113,25 @@ describe("StartView", () => {
     fireEvent.click(screen.getByRole("button", { name: /Start/ }));
     expect(screen.getByRole("alert").textContent).toContain("Only http and https targets can be tested.");
     expect(props.onCreate).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the same project after the scope refuses its target (U-15)", async () => {
+    const props = setup([]);
+    props.onAddRule.mockRejectedValueOnce({ code: "invalid_input", message: "that covers a public suffix" } as never);
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Client B" } });
+    fireEvent.change(screen.getByLabelText("Target you are authorised to test"), { target: { value: "*.co.uk" } });
+    fireEvent.click(screen.getByRole("button", { name: /Start/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("that covers a public suffix");
+    expect(props.onStarted).not.toHaveBeenCalled();
+
+    // The form is still there with what was typed; the name can change too.
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Client C" } });
+    fireEvent.change(screen.getByLabelText("Target you are authorised to test"), { target: { value: "shop.co.uk" } });
+    fireEvent.click(screen.getByRole("button", { name: /Start/ }));
+    await waitFor(() => expect(props.onStarted).toHaveBeenCalledWith("traffic"));
+    expect(props.onCreate).toHaveBeenCalledTimes(1);
+    expect(props.onRename).toHaveBeenCalledWith(A.id, "Client C");
+    expect(props.onAddRule).toHaveBeenLastCalledWith(A.id, expect.objectContaining({ host: "shop.co.uk" }));
   });
 
   it("goes back from New engagement without creating anything", () => {

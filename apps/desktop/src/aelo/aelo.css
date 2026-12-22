@@ -188,6 +188,76 @@
   margin-top: var(--space-2);
 }
 
+/* Formatting in an answer (Markdown.tsx). */
+.aelo-bubble > :is(.aelo-code, .aelo-md-head, .aelo-md-list, .aelo-md-quote, .aelo-md-rule, .aelo-md-table):not(:first-child),
+.aelo-bubble > :is(.aelo-md-list, .aelo-md-quote, .aelo-md-table) + .aelo-text,
+.aelo-md-quote > * + * {
+  margin-top: var(--space-2);
+}
+
+.aelo-md-head {
+  font-weight: 650;
+}
+
+.aelo-md-code {
+  background: var(--bg-code);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  padding: 0 var(--space-1);
+}
+
+.aelo-md-list {
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding-left: var(--space-5);
+}
+
+.aelo-md-list li + li,
+.aelo-md-list li > * {
+  margin-top: var(--space-1);
+}
+
+.aelo-md-quote {
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+  margin: 0;
+  padding-left: var(--space-3);
+}
+
+.aelo-md-rule {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+
+.aelo-md-address {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.aelo-md-image {
+  color: var(--text-secondary);
+}
+
+.aelo-md-table {
+  overflow-x: auto;
+}
+
+.aelo-md-table table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.aelo-md-table :is(th, td) {
+  border: 1px solid var(--border);
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+}
+
 .aelo-code {
   background: var(--bg-code);
   border: 1px solid var(--border);
@@ -240,6 +310,10 @@
 
 .aelo-card[data-state="pending"] {
   border-left-color: var(--caution);
+}
+
+.aelo-card[data-state="sending"] {
+  border-left-color: var(--accent);
 }
 
 .aelo-card[data-state="done"] {
@@ -335,6 +409,9 @@
 }
 
 .aelo-preview {
+  /* The options are a column that scrolls: without this the column squeezes
+     the preview to one line instead. */
+  flex-shrink: 0;
   max-height: 320px;
   overflow: auto;
 }

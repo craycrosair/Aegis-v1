@@ -21,6 +21,7 @@ function item(over: Partial<OrganizerItem>): OrganizerItem {
     scheme: "https",
     method: "GET",
     host: "lab.test",
+    port: 443,
     path: "/account",
     status: 200,
     title: "Account page",
@@ -44,6 +45,20 @@ describe("OrganizerView", () => {
     expect(await screen.findByRole("heading", { name: "Nothing set aside yet" })).toBeTruthy();
     expect(screen.getByText(/Shift\+F10/)).toBeTruthy();
     expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
+  it("shows what was sent to it while another tool was open (U-5)", async () => {
+    vi.mocked(organizerItems).mockResolvedValue([]);
+    const view = render(<OrganizerView projectId="p1" visible={false} />);
+    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" })]);
+    view.rerender(<OrganizerView projectId="p1" visible />);
+    expect(await screen.findByText("Sent from Logger")).toBeTruthy();
+    expect(screen.getByText("GET https://lab.test/account")).toBeTruthy();
+    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" }), item({ id: 2, title: "And another", port: 8443 })]);
+    view.rerender(<OrganizerView projectId="p1" visible={false} />);
+    view.rerender(<OrganizerView projectId="p1" visible />);
+    expect(await screen.findByText("And another")).toBeTruthy();
+    expect(screen.getByText("GET https://lab.test:8443/account")).toBeTruthy();
   });
 
   it("picks, moves and notes an entry by keyboard", async () => {

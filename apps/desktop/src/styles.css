@@ -71,7 +71,8 @@ body {
   background-color: var(--bg-app);
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr) auto;
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--statusbar-height);
+  /* The status bar grows a line where its text does not fit on one. */
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr) minmax(var(--statusbar-height), auto);
   grid-template-areas:
     "topbar topbar topbar"
     "rail main aelo"
@@ -134,6 +135,26 @@ body {
 .topbar-project .select-input {
   max-width: 240px;
   min-width: 140px;
+}
+
+/* Below the compact width (a small window, or a large text size) the bar keeps
+   its icons and gives the words up, so nothing covers anything else. The scope
+   and proxy buttons keep their full names for screen readers. */
+.app-shell[data-viewport="narrow"] .topbar {
+  gap: var(--space-2);
+}
+
+.app-shell[data-viewport="narrow"] .topbar-project {
+  flex: 1 1 0;
+}
+
+.app-shell[data-viewport="narrow"] .topbar-project .select-input {
+  min-width: 0;
+  width: 100%;
+}
+
+.app-shell[data-viewport="narrow"] .topbar :is(.brand > span, .topbar-spacer, .kbd) {
+  display: none;
 }
 
 .topbar-spacer {
@@ -331,17 +352,22 @@ body {
 .status-bar-item {
   align-items: center;
   display: inline-flex;
+  flex-shrink: 0;
   gap: 6px;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 .status-bar-group {
   align-items: center;
   display: inline-flex;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
   min-width: 0;
 }
 
 .status-bar-project {
+  flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1096,6 +1122,14 @@ input[type="radio"]:focus-visible {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  /* In a small window, or at a large text size, the panes keep a height that
+     can be read (below) and the tool scrolls instead. */
+  overflow-y: auto;
+  position: relative;
+}
+
+.ws > .ws-body {
+  flex: 1 0 280px;
 }
 
 .ws-toolbar {
@@ -1499,6 +1533,16 @@ input[type="radio"]:focus-visible {
 .ws-body > .split,
 .ws-body > .panel {
   flex: 1;
+}
+
+.ws > .ws-body > .split,
+.ws > .ws-body > .panel {
+  flex: 1 0 240px;
+}
+
+/* Two panes above each other need room for both. */
+.ws > .ws-body > .split[data-dir="column"]:not(.split-single) {
+  flex-basis: 360px;
 }
 
 /* ---------- Tools: Proxy, Intercept, History, Repeater ---------- */

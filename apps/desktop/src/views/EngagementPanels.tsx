@@ -5,6 +5,7 @@
 // findings and the scope. Everything shown comes from the engine
 // (history_query, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
+import { hostPort } from "../tools/text";
 import { HISTORY_SOURCES } from "../tools/historySources";
 import { useEffect, useRef, useState } from "react";
 import { historyQuery, scanFindings } from "../api";
@@ -93,7 +94,10 @@ export function EngagementPanels(props: {
   const page = traffic.status === "ready" ? traffic.data : null;
   const recorded = page?.total ?? null;
   const rows = page?.rows ?? null;
-  const issues = findings.status === "ready" ? findings.data : null;
+  // What the tester dismissed is not counted here either, as in Scanner.
+  const found = findings.status === "ready" ? findings.data : null;
+  const issues = found?.filter((f) => f.dismissed_at === null) ?? null;
+  const dismissed = (found?.length ?? 0) - (issues?.length ?? 0);
   const includes = detail.rules.filter((r) => r.rule.action === "include");
   const excludes = detail.rules.length - includes.length;
 
@@ -128,8 +132,8 @@ export function EngagementPanels(props: {
               {rows.map((r) => (
                 <li key={r.id}>
                   <span className="eng-method mono">{r.method}</span>
-                  <span className="eng-url mono" title={`${r.host}${r.path}`}>
-                    {r.host}
+                  <span className="eng-url mono" title={`${hostPort(r.host, r.port, r.scheme)}${r.path}`}>
+                    {hostPort(r.host, r.port, r.scheme)}
                     <span className="muted">{r.path}</span>
                   </span>
                   <span
@@ -169,7 +173,11 @@ export function EngagementPanels(props: {
                 ))}
               </ul>
               {issues.length === 0 ? (
-                <p className="muted">No findings yet. The passive checks run on recorded traffic and send nothing.</p>
+                <p className="muted">
+                  {dismissed > 0
+                    ? `Nothing open. Dismissed: ${dismissed}.`
+                    : "No findings yet. The passive checks run on recorded traffic and send nothing."}
+                </p>
               ) : (
                 <ol className="eng-list" aria-label="Most severe first">
                   {issues.slice(0, TOP_FINDINGS).map((f) => (
@@ -177,7 +185,7 @@ export function EngagementPanels(props: {
                       <SeverityChip severity={f.severity} />
                       <span className="eng-url">
                         {f.title}
-                        <span className="muted mono"> {f.host}{f.path}</span>
+                        <span className="muted mono"> {hostPort(f.host, f.port, f.scheme)}{f.path}</span>
                       </span>
                     </li>
                   ))}

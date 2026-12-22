@@ -11,7 +11,11 @@ export type OrganizerItem = { id: number,
 /**
  * The exchange this was saved from, if it is still in history.
  */
-exchange_id: number | null, scheme: Scheme, method: string, host: string, path: string, status: number | null, 
+exchange_id: number | null, scheme: Scheme, method: string, host: string, 
+/**
+ * The exchange's port, while the exchange is still in history.
+ */
+port: number | null, path: string, status: number | null, 
 /**
  * The tester's own title; defaults to the method and path when unset.
  */

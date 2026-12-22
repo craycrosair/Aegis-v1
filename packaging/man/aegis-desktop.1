@@ -13,8 +13,9 @@ WebSocket traffic of browsers it starts, for authorised security testing of
 web applications. It runs a proxy on the loopback interface, holds requests,
 responses and WebSocket messages for editing, keeps a searchable history per
 project, and resends requests with Repeater, Intruder and the scanner. Scope
-rules decide which hosts Aegis may contact; nothing outside the scope receives
-traffic.
+rules decide which hosts Aegis and its tools send requests to. A browser's
+traffic to other hosts still passes through the proxy, but it is not recorded or
+shown, and HTTPS to those hosts is not decrypted.
 .PP
 Use Aegis only against systems you have explicit permission to test.
 .SH OPTIONS

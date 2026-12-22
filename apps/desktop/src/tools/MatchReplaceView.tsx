@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatError } from "../App";
+import { useKept } from "./kept";
 import { matchRules, matchRulesSet, matchRulesTest } from "../api";
 import type { HeldDirection } from "../bindings/HeldDirection";
 import type { MatchRule } from "../bindings/MatchRule";
@@ -184,10 +185,14 @@ function RuleRow(props: {
   );
 }
 
+const NO_RULES: MatchRule[] = [];
+
 export function MatchReplaceView(props: { projectId: ProjectId }) {
   const { projectId } = props;
   const [saved, setSaved] = useState<MatchRule[] | null>(null);
-  const [rules, setRules] = useState<MatchRule[]>([]);
+  // Rules changed and not saved yet stay while other tools are open.
+  const [draft, setDraft] = useKept<MatchRule[] | null>(projectId, "match.rules", null);
+  const rules = draft ?? saved ?? NO_RULES;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -215,7 +220,6 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
       (list) => {
         if (!mounted.current) return;
         setSaved(list);
-        setRules(list);
       },
       (e: unknown) => {
         if (mounted.current) setLoadError(formatError(e));
@@ -224,7 +228,7 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
   }, [projectId]);
 
   const edit = (next: MatchRule[]) => {
-    setRules(next);
+    setDraft(next);
     setSavedNote(false);
     setSaveError(null);
   };
@@ -241,16 +245,17 @@ export function MatchReplaceView(props: { projectId: ProjectId }) {
     setSaveError(null);
     try {
       const list = await matchRulesSet(projectId, rules);
+      // What was changed while it was being saved is not saved yet.
+      setDraft((now) => (now === draft ? null : now));
       if (!mounted.current) return;
       setSaved(list);
-      setRules(list);
       setSavedNote(true);
     } catch (e) {
       if (mounted.current) setSaveError(formatError(e));
     } finally {
       if (mounted.current) setSaving(false);
     }
-  }, [projectId, rules]);
+  }, [projectId, rules, draft, setDraft]);
 
   const test = useCallback(async () => {
     setTesting(true);

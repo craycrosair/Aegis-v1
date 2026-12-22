@@ -1366,6 +1366,8 @@ pub struct OrganizerItem {
     pub scheme: Scheme,
     pub method: String,
     pub host: String,
+    /// The exchange's port, while the exchange is still in history.
+    pub port: Option<u16>,
     pub path: String,
     pub status: Option<u16>,
     /// The tester's own title; defaults to the method and path when unset.

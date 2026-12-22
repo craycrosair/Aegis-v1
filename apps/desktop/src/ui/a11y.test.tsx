@@ -9,7 +9,7 @@ import { keyboardProblems } from "../test/keyboardAudit";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState, Hint, Tabs } from "./primitives";
 
-vi.mock("../api", () => ({ projectVerify: vi.fn(() => Promise.resolve()), scopeCheck: vi.fn() }));
+vi.mock("../api", () => ({ projectSummary: vi.fn(() => new Promise(() => undefined)), projectVerify: vi.fn(() => Promise.resolve()), scopeCheck: vi.fn() }));
 
 afterEach(() => {
   cleanup();

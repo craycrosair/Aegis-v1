@@ -9,12 +9,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import App from "./App";
 import {
   caStatus,
   projectSummary,
   agentBridgeStatus,
+  aiChatGet,
+  aiChatWatch,
   appInfo,
   browserOpen,
   browserStatus,
@@ -25,6 +27,7 @@ import {
   oobSettings,
   proxyStart,
   proxyStatus,
+  proxyStop,
   projectCreate,
   projectDelete,
   projectLastOpened,
@@ -35,6 +38,7 @@ import {
   projectSetSettings,
   projectVerify,
   scanActive,
+  scanFindings,
   scopeAddRule,
   scopeCheck,
   scopeRemoveRule,
@@ -519,7 +523,7 @@ describe("Projects and Scope UI", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      "wildcards are not accepted; choose the subdomains rule type (invalid_input)",
+      "wildcards are not accepted; choose the subdomains rule type",
     );
   });
 
@@ -614,6 +618,42 @@ describe("Projects and Scope UI", () => {
     ).toBeTruthy();
   });
 
+  it("takes a verdict down once the rules it was asked with change (U-21)", async () => {
+    const rule = { action: "include" as const, scheme: "https" as const, host_kind: "exact" as const, host: "new.example.com", port: null, path_prefix: null, allow_private: false, note: null };
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockScopeCheck.mockResolvedValue({ allowed: false, canonical: "https://new.example.com/", reason: "No include rule covers it." });
+    mockScopeAddRule.mockResolvedValue(makeDetail(PROJECT_A, [{ id: 1, rule }]));
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Scope" }));
+    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://new.example.com/" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check URL" }));
+    expect(await screen.findByText("No include rule covers it.")).toBeTruthy();
+    fireEvent.change(document.getElementById("scope-host") as HTMLElement, { target: { value: "new.example.com" } });
+    fireEvent.submit((document.getElementById("scope-host") as HTMLInputElement).form as HTMLFormElement);
+    await screen.findByText("Included new.example.com.");
+    expect(screen.queryByText("No include rule covers it.")).toBeNull();
+  });
+
+  it("ignores the palette, Aelo and shortcut list on the start screen (U-27)", async () => {
+    localStorage.clear();
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    render(<App />);
+    await screen.findByRole("button", { name: "Continue with Alpha" });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    await continueWith("Alpha");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Aelo" })).toBeNull();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("dialog", { name: "Go to" })).toBeTruthy();
+  });
+
   it("keeps permanent delete disabled until the exact project name is typed", async () => {
     mockProjectList.mockResolvedValue([ARCHIVED_PROJECT]);
     mockProjectLastOpened.mockResolvedValue(null);
@@ -699,7 +739,7 @@ describe("Projects and Scope UI", () => {
 
     mockProjectVerify.mockRejectedValueOnce({ code: "internal", message: "database is corrupt" });
     fireEvent.click(screen.getByRole("button", { name: "Verify database" }));
-    await screen.findByText("database is corrupt (internal)");
+    await screen.findByText("database is corrupt");
     expect(screen.queryByText("No damage found.")).toBeNull();
   });
 
@@ -870,6 +910,31 @@ describe("Projects and Scope UI", () => {
     fireEvent.click(option);
     await waitFor(() => expect(historyExchange).toHaveBeenCalledWith(PROJECT_A.id, 42));
     expect(screen.queryByRole("dialog", { name: "Go to" })).toBeNull();
+
+    // The search is used once: cleared, or with another tool in between, it stays away (U-11).
+    const box = () => screen.getByRole("searchbox", { name: /Search URLs/ }) as HTMLInputElement;
+    expect(box().value).toBe("admin");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Proxy" }));
+    expect(box().value).toBe("");
+  });
+
+  it("does not carry a history search into another project (U-11)", async () => {
+    localStorage.clear();
+    mockProjectList.mockResolvedValue([PROJECT_A, PROJECT_B]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockImplementation((id) => Promise.resolve(makeDetail(id === PROJECT_A.id ? PROJECT_A : PROJECT_B)));
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [], next: null, total: 0 });
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.change(screen.getByRole("combobox", { name: "Go to" }), { target: { value: "admin" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Search HTTP history for/ }));
+    await waitFor(() => expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("admin"));
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: PROJECT_B.id } });
+    await waitFor(() => expect(historyQuery).toHaveBeenLastCalledWith(PROJECT_B.id, expect.objectContaining({ text: null }), null, 200));
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
   });
 
   describe("a project with a target", () => {
@@ -892,7 +957,7 @@ describe("Projects and Scope UI", () => {
           },
         },
       ]);
-    const proxy = (over: Partial<{ running: boolean; ca_needed: boolean }>) => ({
+    const proxy = (over: Partial<{ running: boolean; address: string | null; ca_needed: boolean }>) => ({
       running: false,
       address: null,
       problem: null,
@@ -918,6 +983,143 @@ describe("Projects and Scope UI", () => {
         await new Promise((r) => setTimeout(r, 30));
       });
       expect(proxyStart).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts the proxy again on the way back to a project, unless it was stopped by hand (U-14)", async () => {
+      const running = new Map<string, string>();
+      vi.mocked(proxyStatus).mockImplementation((id) =>
+        Promise.resolve(proxy({ running: running.has(id), address: running.get(id) ?? null })),
+      );
+      vi.mocked(proxyStart).mockImplementation((id, port) => {
+        running.set(id, `127.0.0.1:${port}`);
+        return Promise.resolve(proxy({ running: true, address: `127.0.0.1:${port}` }));
+      });
+      vi.mocked(proxyStop).mockImplementation((id) => {
+        running.delete(id);
+        return Promise.resolve(proxy({}));
+      });
+      onTestFinished(() => {
+        vi.mocked(proxyStatus).mockResolvedValue(proxy({}));
+        vi.mocked(proxyStart).mockResolvedValue(proxy({ running: true, address: "127.0.0.1:8080" }));
+        vi.mocked(proxyStop).mockResolvedValue(proxy({}));
+      });
+      const detail = withTarget();
+      mockProjectList.mockResolvedValue([PROJECT_A, PROJECT_B]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockImplementation((id) =>
+        Promise.resolve({ ...detail, project: id === PROJECT_A.id ? PROJECT_A : PROJECT_B }),
+      );
+      const go = async (id: string) => {
+        fireEvent.change(screen.getByLabelText("Project"), { target: { value: id } });
+        await waitFor(() => expect(mockProjectOpen).toHaveBeenLastCalledWith(id));
+      };
+      render(<App />);
+      await continueWith("Alpha");
+      await waitFor(() => expect(running.has(PROJECT_A.id)).toBe(true));
+      // Moved to another port by hand: that port is the one it returns to.
+      running.set(PROJECT_A.id, "127.0.0.1:9090");
+      await go(PROJECT_B.id);
+      await waitFor(() => expect(running.has(PROJECT_B.id)).toBe(true));
+      expect(running.has(PROJECT_A.id)).toBe(false);
+      await go(PROJECT_A.id);
+      await waitFor(() => expect(proxyStart).toHaveBeenLastCalledWith(PROJECT_A.id, 9090));
+
+      // Stopped by hand, it stays stopped on the way back.
+      running.delete(PROJECT_A.id);
+      await go(PROJECT_B.id);
+      await waitFor(() => expect(running.has(PROJECT_B.id)).toBe(true));
+      const starts = vi.mocked(proxyStart).mock.calls.length;
+      await go(PROJECT_A.id);
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(vi.mocked(proxyStart).mock.calls.length).toBe(starts);
+    });
+
+    it("shows a scope rule as soon as it is approved in Aelo (U-12)", async () => {
+      const before = withTarget();
+      const added = { id: 2, rule: { ...(before.rules[0]?.rule as ProjectDetail["rules"][number]["rule"]), host: "api.example.com" } };
+      const action = {
+        id: 5,
+        kind: "add_scope_rule" as const,
+        author: "aelo" as const,
+        title: "Include api.example.com",
+        detail: "",
+        filled: [],
+        digest: "ab".repeat(32),
+        scope_revision: 1,
+        expires_at: Date.now() + 60_000,
+        state: "pending" as const,
+        outcome: null,
+        exchange_id: null,
+      };
+      const chat = (revision: number, state: "pending" | "done") => ({
+        entries: [{ id: 1, role: "aelo" as const, author: null, text: "", at: 0, action: { ...action, state } }],
+        busy: false,
+        cloud_allowed: false,
+        revision,
+        pending: state === "pending" ? 1 : 0,
+        agent: null,
+        preparing: null,
+      });
+      onTestFinished(() => {
+        vi.mocked(aiChatGet).mockResolvedValue({ entries: [], busy: false, cloud_allowed: false, revision: 1, pending: 0 } as never);
+        vi.mocked(projectSummary).mockRejectedValue({ code: "internal", message: "not mocked" });
+      });
+      let approve: () => void = () => undefined;
+      vi.mocked(aiChatGet).mockResolvedValue(chat(1, "pending") as never);
+      vi.mocked(aiChatWatch)
+        .mockImplementationOnce(() => new Promise((resolve) => (approve = () => resolve(chat(2, "done") as never))))
+        .mockImplementation(() => new Promise(() => undefined));
+      vi.mocked(projectSummary).mockResolvedValue({ ...before, rules: [...before.rules, added] });
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(before);
+      render(<App />);
+      await continueWith("Alpha");
+      const status = screen.getByRole("contentinfo", { name: "Status" });
+      await waitFor(() => expect(status.textContent).toContain("Aelo: 1 action waits"));
+      expect(status.textContent).toContain("1 included");
+      const reads = vi.mocked(projectSummary).mock.calls.length;
+      act(() => approve());
+      await waitFor(() => expect(status.textContent).toContain("2 included"));
+      expect(vi.mocked(projectSummary).mock.calls.length).toBe(reads + 1);
+    });
+
+    it("does not send a request to Intruder as text that is not the request (U-7)", async () => {
+      const row = {
+        id: 9, source: "proxy" as const, started_at: 0, duration_ms: 3, hold_ms: null, scheme: "https" as const,
+        host: "alpha.example.com", port: 443, remote_ip: null, upstream: null, http_version: "HTTP/1.1", method: "POST",
+        path: "/upload", status: 200, mime: "html", request_size: 1, response_size: 1, in_scope: true, error: null,
+        note: null, edited: false, comment: null, highlight: null, tags: [],
+      };
+      vi.mocked(historyQuery).mockResolvedValue({ rows: [row], next: null, total: 1 });
+      vi.mocked(historyExchange).mockResolvedValue({
+        row,
+        request: {
+          head: "POST /upload HTTP/1.1\r\nHost: alpha.example.com\r\n\r\n",
+          body: { size: 3, truncated: false, stored: true, raw: "\\u{0}\\xff\\xfe", raw_shortened: false, decoded: null, decoded_shortened: false, decode_problem: null, binary: true },
+        },
+        response: null,
+        original_request: null,
+        original_response: null,
+      });
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      onTestFinished(() => {
+        vi.mocked(historyQuery).mockResolvedValue({ rows: [], next: null, total: null });
+        vi.mocked(historyExchange).mockReturnValue(new Promise(() => undefined));
+      });
+      for (const tool of ["Intruder", "Sequencer"]) {
+        fireEvent.click(screen.getByRole("button", { name: "Logger" }));
+        fireEvent.contextMenu(await screen.findByText("/upload", { selector: "td, td *" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: `Send to ${tool}` }));
+        expect(await screen.findByText(new RegExp(`Not sent to ${tool}: its body is not text`))).toBeTruthy();
+        expect(screen.getByRole("heading", { level: 1, name: "Logger" })).toBeTruthy();
+      }
     });
 
     it("does not start the proxy for a project with nothing in scope", async () => {
@@ -1029,6 +1231,30 @@ describe("Projects and Scope UI", () => {
       fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
       fireEvent.click(await screen.findByRole("button", { name: "Edit scope" }));
       expect(screen.getByRole("tab", { name: "Scope" }).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("leaves dismissed findings out of the Dashboard and shows ports (U-19, U-29)", async () => {
+      const issue = (id: number, over: object) => ({
+        id, kind: "k", severity: "medium", confidence: "certain", title: `Issue ${id}`, detail: "", remediation: "",
+        scheme: "http", host: "127.0.0.1", port: 9009, path: "/x", point: null, exchange_id: null, evidence: null,
+        occurrences: 1, occurrences_dropped: 0, created_at: 1, last_seen_at: 1, retest_clean_at: null, dismissed_at: null,
+        evidence_exchange_id: null, evidence_deleted: false, ...over,
+      });
+      vi.mocked(scanFindings).mockResolvedValue([issue(1, { dismissed_at: 5 }), issue(2, {})] as never);
+      onTestFinished(() => {
+        vi.mocked(scanFindings).mockResolvedValue([]);
+      });
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      const counts = await screen.findByRole("list", { name: "Findings by severity" });
+      expect(within(counts).getByText("Medium").parentElement?.textContent).toBe("1Medium");
+      const top = screen.getByRole("list", { name: "Most severe first" });
+      expect(within(top).getAllByRole("listitem")).toHaveLength(1);
+      expect(top.textContent).toContain("Issue 2 127.0.0.1:9009/x");
     });
 
     it("keeps a running scan's Stop when another request is sent to Scanner", async () => {

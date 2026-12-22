@@ -158,4 +158,36 @@ describe("Upstream proxy settings (ADR-0044)", () => {
     await shown();
     expect(keyboardProblems(document.body)).toEqual([]);
   });
+
+  it("keeps rules that are not saved yet when a proxy is saved or deleted (U-18)", async () => {
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(screen.getByLabelText("Rule 2 matches"), { target: { value: "exact" } });
+    fireEvent.change(screen.getByLabelText("Rule 2 host"), { target: { value: "new.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add upstream proxy" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "office" } });
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: "proxy.office.test" } });
+    fireEvent.change(screen.getByLabelText("Port"), { target: { value: "3128" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save upstream proxy" }));
+    await screen.findByText(/Upstream proxy saved/);
+    await waitFor(() => expect(api.upstreamSettings).toHaveBeenCalledTimes(2));
+    expect((screen.getByLabelText("Rule 2 host") as HTMLInputElement).value).toBe("new.example.test");
+    // Saving them makes the engine's list the one shown again.
+    fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+    await waitFor(() => expect(api.upstreamRulesSet).toHaveBeenCalledTimes(1));
+    expect(api.upstreamRulesSet.mock.calls[0]?.[1]).toHaveLength(2);
+  });
+
+  it("does not turn a rule for a deleted proxy into a direct connection", async () => {
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    api.upstreamSettings.mockResolvedValue({ proxies: [], rules: [] });
+    fireEvent.click(screen.getByRole("button", { name: /Delete/ }));
+    const confirm = screen.queryAllByRole("button", { name: /^Delete/ });
+    if (api.upstreamProxyDelete.mock.calls.length === 0) fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
+    await waitFor(() => expect(screen.getAllByText("Deleted proxy")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("its proxy was deleted");
+    expect(api.upstreamRulesSet).not.toHaveBeenCalled();
+  });
 });

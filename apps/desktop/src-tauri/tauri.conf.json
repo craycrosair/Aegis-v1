@@ -36,7 +36,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Local-first web security testing workbench",
-    "longDescription": "Aegis records and changes the HTTP, HTTPS and WebSocket traffic of\nbrowsers it starts, for authorised security testing of web applications.\nIt runs a proxy on the loopback interface, holds requests, responses and\nWebSocket messages for editing, keeps a searchable history per project,\nand resends requests with Repeater, Intruder and the scanner. Scope rules\ndecide which hosts Aegis may contact.",
+    "longDescription": "Aegis records and changes the HTTP, HTTPS and WebSocket traffic of\nbrowsers it starts, for authorised security testing of web applications.\nIt runs a proxy on the loopback interface, holds requests, responses and\nWebSocket messages for editing, keeps a searchable history per project,\nand resends requests with Repeater, Intruder and the scanner. Scope rules\ndecide which hosts Aegis and its tools send requests to; a browser's\ntraffic to other hosts passes through the proxy unrecorded.",
     "copyright": "Copyright 2026 The Aegis Authors. Licensed under the Apache License 2.0.",
     "icon": [
       "icons/icon.png",
@@ -52,6 +52,7 @@
     ],
     "linux": {
       "deb": {
+        "desktopTemplate": "../../../packaging/aegis.desktop",
         "files": {
           "/usr/bin/aegis-mcp": "../../../target/release/aegis-mcp",
           "/usr/bin/aegis-oob": "../../../target/release/aegis-oob",

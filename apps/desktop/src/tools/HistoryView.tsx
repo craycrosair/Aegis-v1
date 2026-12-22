@@ -33,7 +33,8 @@ import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
-import { formatBytes, formatTime, headerLines, startLine } from "./text";
+import { useKept } from "./kept";
+import { formatBytes, formatTime, headerLines, hostPort, startLine } from "./text";
 import { useReportFocus } from "../aelo/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
@@ -210,10 +211,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     minWidth: 100,
     clip: true,
     essential: true,
-    render: (r) =>
-      r.port === (r.scheme === "https" ? 443 : 80)
-        ? r.host
-        : `${r.host}:${r.port}`,
+    render: (r) => hostPort(r.host, r.port, r.scheme),
   },
   {
     key: "path",
@@ -228,7 +226,7 @@ const COLUMNS: Column<HistoryRow>[] = [
   {
     key: "status",
     header: "Status",
-    width: "64px",
+    width: "80px",
     numeric: true,
     essential: true,
     render: (r) =>
@@ -324,6 +322,23 @@ const LOGGER_COLUMNS: Column<HistoryRow>[] = [
 const rowClass = (r: HistoryRow) =>
   r.highlight === null ? undefined : `hl-row hl-${r.highlight}`;
 
+interface NoteDraft {
+  comment: string;
+  highlight: "" | Highlight;
+  tags: string;
+}
+
+const NO_DRAFTS: Readonly<Record<string, NoteDraft>> = {};
+
+/** Names one exchange for good, should its number ever be used again. */
+const noteKey = (row: HistoryRow): string => `${row.id}@${row.started_at}`;
+
+const noteOf = (row: HistoryRow): NoteDraft => ({
+  comment: row.comment ?? "",
+  highlight: row.highlight ?? "",
+  tags: row.tags.join(", "),
+});
+
 /** The operator's comment, highlight and tags for one exchange. */
 function AnnotationPanel(props: {
   projectId: ProjectId;
@@ -331,11 +346,12 @@ function AnnotationPanel(props: {
   onSaved: (row: HistoryRow) => void;
 }) {
   const { row } = props;
-  const [comment, setComment] = useState(row.comment ?? "");
-  const [highlight, setHighlight] = useState<"" | Highlight>(
-    row.highlight ?? "",
-  );
-  const [tags, setTags] = useState(row.tags.join(", "));
+  // Notes not saved yet stay while other exchanges and tools are shown.
+  const [drafts, setDrafts] = useKept<Readonly<Record<string, NoteDraft>>>(props.projectId, "history.notes", NO_DRAFTS);
+  const key = noteKey(row);
+  const { comment, highlight, tags } = drafts[key] ?? noteOf(row);
+  const change = (patch: Partial<NoteDraft>) =>
+    setDrafts((all) => ({ ...all, [key]: { ...(all[key] ?? noteOf(row)), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -367,8 +383,13 @@ function AnnotationPanel(props: {
         highlight: highlight === "" ? null : highlight,
         tags: parsed,
       });
+      // What was typed while it was being saved is not saved yet.
+      setDrafts((all) =>
+        all[key] === undefined || all[key] === drafts[key]
+          ? Object.fromEntries(Object.entries(all).filter(([other]) => other !== key))
+          : all,
+      );
       if (!mounted.current) return;
-      setTags(updated.tags.join(", "));
       setSaved(true);
       props.onSaved(updated);
     } catch (err: unknown) {
@@ -391,7 +412,7 @@ function AnnotationPanel(props: {
           rows={5}
           value={comment}
           onChange={(e) => {
-            setComment(e.target.value);
+            change({ comment: e.target.value });
             setSaved(false);
           }}
         />
@@ -403,7 +424,7 @@ function AnnotationPanel(props: {
           className="select-input"
           value={highlight}
           onChange={(e) => {
-            setHighlight(e.target.value as "" | Highlight);
+            change({ highlight: e.target.value as "" | Highlight });
             setSaved(false);
           }}
         >
@@ -422,7 +443,7 @@ function AnnotationPanel(props: {
           list="history-known-tags"
           value={tags}
           onChange={(e) => {
-            setTags(e.target.value);
+            change({ tags: e.target.value });
             setSaved(false);
           }}
         />
@@ -437,7 +458,7 @@ function AnnotationPanel(props: {
           {saving ? "Saving…" : "Save notes"}
         </button>
         <span role="status" className="muted">
-          {saved ? "Saved." : ""}
+          {saved ? "Saved." : drafts[key] !== undefined ? "Not saved yet." : ""}
         </span>
       </div>
       {problem !== null && (
@@ -558,6 +579,22 @@ export function messageText(message: MessageView): string {
   return message.body === null ? head : `${head}\n\n${message.body.raw}`;
 }
 
+/**
+ * Why a request's text is not the request itself, or null when it is. A tool
+ * that sends the text again must not take one that is not: bytes shown as
+ * escapes would go out as the escapes.
+ */
+export function notAsText(message: MessageView): string | null {
+  const body = message.body;
+  if (body === null) return null;
+  if (!body.stored) return "its body was not stored";
+  if (body.truncated) return "only the start of its body was kept";
+  if (body.raw_shortened) return "its body is too large to edit as text";
+  if (body.binary) return "its body is not text";
+  if (body.decoded !== null) return "its body is compressed, so it is not text as sent";
+  return null;
+}
+
 export interface ComparerItem {
   label: string;
   text: string;
@@ -590,7 +627,7 @@ function sendToItems(
       onSelect: () => {
         if (message === null) return;
         toComparer({
-          label: `#${view.row.id} ${part} ${view.row.method} ${view.row.host}${view.row.path}`,
+          label: `#${view.row.id} ${part} ${view.row.method} ${hostPort(view.row.host, view.row.port, view.row.scheme)}${view.row.path}`,
           text: messageText(message),
         });
       },
@@ -722,6 +759,15 @@ export function ExchangeDetail(props: {
   );
 }
 
+/** A full-text search, with the exchange to show from it, if one was picked. */
+export interface HistorySearch {
+  text: string;
+  select?: number;
+}
+
+const searchFilters = (search: HistorySearch | null): Filters =>
+  search === null ? NO_FILTERS : { ...NO_FILTERS, text: search.text };
+
 export function HistoryView(props: {
   projectId: ProjectId;
   onSendToRepeater: (tab: RepeaterTabView) => void;
@@ -733,17 +779,15 @@ export function HistoryView(props: {
   onSendToOrganizer?: (row: HistoryRow) => void;
   /** Every tool's requests with a Tool column (Logger); otherwise the proxy's only. */
   logger?: boolean;
-  /** A full-text search to start with, such as one typed in the command palette. */
-  initialText?: string;
-  /** An exchange to show first, such as a match picked in the command palette. */
-  initialSelected?: number;
+  /** A search to show once, such as one typed in the command palette. */
+  search?: HistorySearch | null;
+  /** The search is shown; it is not to be given again. */
+  onSearchTaken?: () => void;
   /** What to offer while nothing is recorded, such as opening a browser through the proxy. */
   emptyActions?: ReactNode;
 }) {
   const { projectId, logger = false } = props;
-  const [initialFilters] = useState<Filters>(() =>
-    props.initialText ? { ...NO_FILTERS, text: props.initialText } : NO_FILTERS,
-  );
+  const search = props.search ?? null;
   const build = useCallback(
     (f: Filters): HistoryQuery | string => {
       const q = toQuery(f);
@@ -751,9 +795,9 @@ export function HistoryView(props: {
     },
     [logger],
   );
-  const [form, setForm] = useState<Filters>(initialFilters);
+  const [form, setForm] = useState<Filters>(() => searchFilters(search));
   const [query, setQuery] = useState<HistoryQuery | null>(() => {
-    const q = build(initialFilters);
+    const q = build(searchFilters(search));
     return typeof q === "string" ? (build(NO_FILTERS) as HistoryQuery) : q;
   });
   const [showFilters, setShowFilters] = useState(false);
@@ -764,9 +808,31 @@ export function HistoryView(props: {
   const [total, setTotal] = useState<number | null>(null);
   const [pages, setPages] = useState(0);
   const [loading, setLoading] = useState(true);
+  // What went wrong with something the operator did stays until the next
+  // thing they do; a refresh clears only its own problem.
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [live, setLive] = useState(true);
-  const [selected, setSelected] = useState<number | null>(props.initialSelected ?? null);
+  const [selected, setSelected] = useState<number | null>(search?.select ?? null);
+  // A search given while the view is open replaces what it shows.
+  const [taken, setTaken] = useState(search);
+  if (search !== null && search !== taken) {
+    setTaken(search);
+    const filters = searchFilters(search);
+    const q = build(filters);
+    setForm(filters);
+    setFormError(typeof q === "string" ? q : null);
+    setError(null);
+    setSelected(search.select ?? null);
+    if (typeof q !== "string") {
+      setLoading(true);
+      setQuery(q);
+    }
+  }
+  const { onSearchTaken } = props;
+  useEffect(() => {
+    if (search !== null) onSearchTaken?.();
+  }, [search, onSearchTaken]);
   const [loadedDetail, setDetail] = useState<ExchangeView | null>(null);
   const detail =
     loadedDetail !== null && loadedDetail.row.id === selected
@@ -798,12 +864,12 @@ export function HistoryView(props: {
           setNext(page.next);
           setTotal(page.total);
           setPages(1);
-          setError(null);
+          setRefreshError(null);
           setLoading(false);
         },
         (err: unknown) => {
           if (!current()) return;
-          setError(formatError(err));
+          setRefreshError(formatError(err));
           setLoading(false);
         },
       );
@@ -891,6 +957,7 @@ export function HistoryView(props: {
       return;
     }
     setFormError(null);
+    setError(null);
     setLoading(true);
     setQuery(q);
   };
@@ -898,6 +965,7 @@ export function HistoryView(props: {
   const clear = () => {
     setForm(NO_FILTERS);
     setFormError(null);
+    setError(null);
     setLoading(true);
     setQuery(build(NO_FILTERS) as HistoryQuery);
   };
@@ -922,6 +990,7 @@ export function HistoryView(props: {
       setForm((f) => ({ ...f, [key]: e.target.value })),
   });
 
+  const problem = formError ?? error ?? refreshError;
   const filtered = JSON.stringify(query) !== JSON.stringify(build(NO_FILTERS));
 
   return (
@@ -982,6 +1051,7 @@ export function HistoryView(props: {
           className="btn btn-sm"
           onClick={() => {
             if (query === null) return;
+            setError(null);
             setLoading(true);
             void loadFirst(query);
           }}
@@ -1103,10 +1173,10 @@ export function HistoryView(props: {
           <option key={t.tag} value={t.tag}>{`${t.tag} (${t.count})`}</option>
         ))}
       </datalist>
-      {(formError ?? error) !== null && (
+      {problem !== null && (
         <div className="notice notice-error ws-alert" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
-          <span>{formError ?? error}</span>
+          <span>{problem}</span>
         </div>
       )}
       <div className="ws-body">
@@ -1131,7 +1201,10 @@ export function HistoryView(props: {
                 rowId={(r) => String(r.id)}
                 rowClass={rowClass}
                 selectedId={selected === null ? null : String(selected)}
-                onSelect={(id) => setSelected(Number(id))}
+                onSelect={(id) => {
+                  setError(null);
+                  setSelected(Number(id));
+                }}
                 onNearEnd={loadMore}
                 rowMenu={(row) => [
                   {

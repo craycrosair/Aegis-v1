@@ -40,7 +40,7 @@ import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
 import { useKept, useKeptRef } from "./kept";
-import { formatTime, visibleText } from "./text";
+import { formatTime, visibleText, hostPort } from "./text";
 import "./workbench.css";
 
 const CONFIDENCE_WORDS: Record<ScanIssue["confidence"], string> = {
@@ -875,7 +875,7 @@ export function ScannerView(props: {
       {queued !== null && (
         <section className="scanner-queued" aria-label="Request to scan">
           <span className="mono wrap">
-            <strong>{queued.method}</strong> {queued.scheme}://{queued.host}
+            <strong>{queued.method}</strong> {queued.scheme}://{hostPort(queued.host, queued.port, queued.scheme)}
             {queued.path}
           </span>
           <span className="scanner-queued-actions">

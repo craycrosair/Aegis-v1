@@ -10,6 +10,7 @@ import { DataTable, type Column } from "../ui/DataTable";
 import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState } from "../ui/primitives";
 import { notify } from "../ui/toast";
+import { hostPort } from "./text";
 import "./workbench.css";
 
 const STATES: OrganizerState[] = ["open", "in_progress", "done"];
@@ -21,7 +22,7 @@ const STATE_WORDS: Record<OrganizerState, string> = {
 
 /** Where an item points, in one line. */
 function location(it: OrganizerItem): string {
-  return `${it.method} ${it.scheme}://${it.host}${it.path}`;
+  return `${it.method} ${it.scheme}://${hostPort(it.host, it.port, it.scheme)}${it.path}`;
 }
 
 const COLUMNS: Column<OrganizerItem>[] = [
@@ -39,7 +40,12 @@ const COLUMNS: Column<OrganizerItem>[] = [
  * Organizer: a worklist of requests the operator has set aside, each with a
  * state and a note. One table, one detail pane; everything by keyboard.
  */
-export function OrganizerView(props: { projectId: ProjectId }) {
+export function OrganizerView(props: {
+  projectId: ProjectId;
+  /** False while another tool is shown; the view stays mounted behind it. */
+  visible?: boolean;
+}) {
+  const visible = props.visible ?? true;
   const [items, setItems] = useState<OrganizerItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,9 +69,11 @@ export function OrganizerView(props: { projectId: ProjectId }) {
     [props.projectId],
   );
 
+  // Read again each time it is shown: requests are sent here from other tools.
+  // A note being written stays.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (visible) void refresh();
+  }, [refresh, visible]);
 
   const current = items.find((it) => it.id === selected) ?? null;
 

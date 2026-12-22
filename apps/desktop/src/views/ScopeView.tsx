@@ -55,7 +55,9 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   const [checkUrl, setCheckUrl] = useState("");
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const [verdict, setVerdict] = useState<ScopeVerdict | null>(null);
+  const [checked, setChecked] = useState<{ of: ProjectDetail["rules"]; result: ScopeVerdict } | null>(null);
+  // A verdict holds for the rules it was asked with, and no others.
+  const verdict = checked !== null && checked.of === detail.rules ? checked.result : null;
 
   let includeCount = 0;
   let excludeCount = 0;
@@ -152,16 +154,17 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   const handleCheckSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const seq = ++checkSeqRef.current;
+    const rules = detail.rules;
     setCheckError(null);
     setChecking(true);
 
     try {
       const result = await scopeCheck(projectId, checkUrl);
       if (!mountedRef.current || seq !== checkSeqRef.current) return;
-      setVerdict(result);
+      setChecked({ of: rules, result });
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== checkSeqRef.current) return;
-      setVerdict(null);
+      setChecked(null);
       setCheckError(formatError(err));
     } finally {
       if (mountedRef.current && seq === checkSeqRef.current) {

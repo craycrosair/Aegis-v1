@@ -30,24 +30,21 @@ import { visibleText } from "../tools/text";
 import { Icon } from "../ui/Icon";
 import { SandboxCheck } from "./SandboxCheck";
 import { AiModelsManager } from "./AiModelsManager";
-import { useReadFocus } from "./context";
+import { useHasFocus, useReadFocus } from "./context";
+import { useKept } from "../tools/kept";
 import { AeloMascot } from "./AeloMascot";
+import { Markdown } from "./Markdown";
 import type { AeloMood } from "./mascot";
 import { useAeloChat } from "./useAeloChat";
 import "./aelo.css";
 
 const MAX_MESSAGE = 8000;
 
+/** The tools that tell Aelo what is open in them (useReportFocus). */
 const TOOL_NAMES: Record<string, string> = {
-  dashboard: "Dashboard",
-  target: "Target",
-  proxy: "Proxy",
+  proxy: "HTTP history",
   repeater: "Repeater",
-  decoder: "Decoder",
-  comparer: "Comparer",
-  projects: "Projects",
-  agents: "Agents",
-  settings: "Settings",
+  logger: "Logger",
 };
 
 /** Splits a reply into text and fenced code, shown as plain text either way. */
@@ -149,7 +146,7 @@ function ActionCard(props: {
       </div>
       {action.outcome !== null && <p className="aelo-card-outcome">{visibleText(action.outcome)}</p>}
       {action.exchange_id !== null && (
-        <p className="aelo-card-outcome muted">Saved in HTTP history as #{action.exchange_id}.</p>
+        <p className="aelo-card-outcome muted">Saved in Logger as #{action.exchange_id}.</p>
       )}
       {action.state === "pending" && (
         <div className="aelo-card-actions">
@@ -199,7 +196,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
           <p className="aelo-agent-label muted">
             {visibleText(entry.author ?? "Outside agent")}. Its words are its own; Aegis has not checked them.
           </p>
-          {entry.text !== "" && <EntryText text={entry.text} />}
+          {entry.text !== "" && <Markdown text={entry.text} />}
           {entry.action !== null && (
             <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
           )}
@@ -232,7 +229,8 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
       )}
       <div className="aelo-bubble">
         <span className="sr-only">{mine ? "You:" : "Aelo:"}</span>
-        {entry.text !== "" && <EntryText text={entry.text} />}
+        {/* What the user typed is shown as typed; only answers are formatted. */}
+        {entry.text !== "" && (mine ? <EntryText text={entry.text} /> : <Markdown text={entry.text} />)}
         {entry.action !== null && (
           <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
         )}
@@ -300,7 +298,8 @@ export function AeloPanel(props: {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [shared, setShared] = useState<ProjectId | null>(null);
   const [view, setView] = useState<"chat" | "options">("chat");
-  const [draft, setDraft] = useState("");
+  // A message being written stays while the panel is closed.
+  const [draft, setDraft] = useKept(projectId ?? "none", "aelo.draft", "");
   const [pending, setPending] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [deciding, setDeciding] = useState(false);
@@ -352,7 +351,7 @@ export function AeloPanel(props: {
     const text = draft.trim();
     if (projectId === null || text === "" || busy) return;
     const focus = readFocus();
-    const context = withContext
+    const context = withContext && open !== undefined
       ? {
           tool: props.tool,
           exchange_id: focus.exchange_id,
@@ -415,7 +414,8 @@ export function AeloPanel(props: {
             ? "sleepy"
             : "idle";
 
-  const toolName = TOOL_NAMES[props.tool] ?? props.tool;
+  // Offered only where there is something to include.
+  const open = useHasFocus() ? TOOL_NAMES[props.tool] : undefined;
   const last = chat === null ? undefined : chat.entries[chat.entries.length - 1];
 
   return (
@@ -737,10 +737,12 @@ export function AeloPanel(props: {
               onKeyDown={onKey}
             />
             <div className="aelo-composer-bar">
-              <label className="checkbox-label aelo-context" title="Sent with your message so Aelo knows what you mean">
-                <input type="checkbox" checked={withContext} onChange={(e) => setWithContext(e.target.checked)} />
-                <span>Include what is open in {toolName}</span>
-              </label>
+              {open !== undefined && (
+                <label className="checkbox-label aelo-context" title="Sent with your message so Aelo knows what you mean">
+                  <input type="checkbox" checked={withContext} onChange={(e) => setWithContext(e.target.checked)} />
+                  <span>Include what is open in {open}</span>
+                </label>
+              )}
               <span className="grow" />
               <button
                 type="button"

@@ -51,6 +51,7 @@ export function WsReplay(props: {
   const [kind, setKind] = useState<Kind>("text");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingNow = useRef(false);
   const [seenDraft, setSeenDraft] = useState<number | null>(null);
   const openId = useRef<number | null>(null);
   const mounted = useRef(true);
@@ -116,16 +117,20 @@ export function WsReplay(props: {
   }, [projectId, replayId]);
 
   const send = () => {
-    if (view === null || !view.open) return;
+    // Ctrl+Enter repeats faster than the button can grey out.
+    if (view === null || !view.open || sendingNow.current) return;
+    sendingNow.current = true;
     setSending(true);
     setProblem(null);
     wsReplaySend(projectId, view.replay, { binary: kind === "binary", data: text }).then(
       (v) => {
+        sendingNow.current = false;
         if (!mounted.current) return;
         setView(v);
         setSending(false);
       },
       (err: unknown) => {
+        sendingNow.current = false;
         if (!mounted.current) return;
         setProblem(formatError(err));
         setSending(false);

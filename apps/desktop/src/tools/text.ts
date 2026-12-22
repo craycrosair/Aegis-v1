@@ -132,3 +132,10 @@ export function hiddenParts(text: string): { text: string; hidden: boolean }[] {
   if (at < text.length) parts.push({ text: text.slice(at), hidden: false });
   return parts;
 }
+
+/** A host with its port, unless it is the scheme's usual one or not known. */
+export function hostPort(host: string, port: number | null, scheme: string | null): string {
+  const name = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  if (port === null || (scheme === "https" && port === 443) || (scheme === "http" && port === 80)) return name;
+  return `${name}:${port}`;
+}

@@ -109,6 +109,26 @@ describe("WebSocket replay", () => {
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("sends once while a send is running, however often Ctrl+Enter is pressed (U-30)", async () => {
+    pages({ 42: [], 99: [] });
+    vi.mocked(wsReplayOpen).mockResolvedValue(OPEN);
+    vi.mocked(wsReplayStatus).mockResolvedValue(OPEN);
+    let done: () => void = () => undefined;
+    vi.mocked(wsReplaySend).mockClear();
+    vi.mocked(wsReplaySend).mockImplementation(() => new Promise((resolve) => (done = () => resolve(OPEN))));
+    render(<WsTab projectId="p1" exchangeId={42} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Replay" }));
+    await screen.findByText("Connected (handshake answered 101)");
+    const editor = screen.getByRole("textbox", { name: "Message to send" });
+    fireEvent.change(editor, { target: { value: "pay" } });
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    expect(wsReplaySend).toHaveBeenCalledTimes(1);
+    done();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    expect(wsReplaySend).toHaveBeenCalledTimes(2);
+  });
+
   it("says why a handshake was refused and offers to reconnect", async () => {
     pages({ 42: [] });
     vi.mocked(wsReplayOpen).mockResolvedValue({

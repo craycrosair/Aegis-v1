@@ -22,6 +22,7 @@ import { AiModelsManager } from "./AiModelsManager";
 import { AeloFocusProvider, useReportFocus } from "./context";
 import { AeloPanel, splitFences } from "./AeloPanel";
 import { AeloChatProvider, useWatchedChat } from "./useAeloChat";
+import { KeptProvider } from "../tools/kept";
 import { keyboardProblems } from "../test/keyboardAudit";
 
 vi.mock("../api", () => ({
@@ -137,11 +138,46 @@ describe("AeloPanel", () => {
 
   it("sends no context when the operator unticks it", async () => {
     vi.mocked(aiChatSend).mockResolvedValue(chat());
-    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="repeater" onClose={() => undefined} />);
+    function Tool() {
+      useReportFocus({ request_text: "GET / HTTP/1.1" });
+      return null;
+    }
+    render(
+      <AeloFocusProvider>
+        <Tool />
+        <AeloPanel projectId={PROJECT} projectName="Alpha" tool="repeater" onClose={() => undefined} />
+      </AeloFocusProvider>,
+    );
     fireEvent.click(await screen.findByLabelText("Include what is open in Repeater"));
     fireEvent.change(screen.getByLabelText("Message Aelo"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(aiChatSend).toHaveBeenCalledWith(PROJECT, "hello", null));
+  });
+
+  it("offers to include what is open only where there is something to include (U-24)", async () => {
+    vi.mocked(aiChatSend).mockResolvedValue(chat());
+    render(
+      <AeloFocusProvider>
+        <AeloPanel projectId={PROJECT} projectName="Alpha" tool="scanner" onClose={() => undefined} />
+      </AeloFocusProvider>,
+    );
+    fireEvent.change(await screen.findByLabelText("Message Aelo"), { target: { value: "hello" } });
+    expect(screen.queryByText(/Include what is open/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(aiChatSend).toHaveBeenCalledWith(PROJECT, "hello", null));
+  });
+
+  it("keeps a half-written message when the panel is closed (U-25)", async () => {
+    const page = (open: boolean) => (
+      <KeptProvider>
+        {open && <AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />}
+      </KeptProvider>
+    );
+    const view = render(page(true));
+    fireEvent.change(await screen.findByLabelText("Message Aelo"), { target: { value: "half a thou" } });
+    view.rerender(page(false));
+    view.rerender(page(true));
+    expect(((await screen.findByLabelText("Message Aelo")) as HTMLTextAreaElement).value).toBe("half a thou");
   });
 
   it("approves an action with the digest it shows", async () => {
@@ -164,8 +200,22 @@ describe("AeloPanel", () => {
     expect(card.textContent).toContain("abababababab");
     fireEvent.click(screen.getByRole("button", { name: "Approve and send" }));
     await waitFor(() => expect(aiActionDecide).toHaveBeenCalledWith(PROJECT, 7, ACTION.digest, true));
-    expect(await screen.findByText("Saved in HTTP history as #9.")).toBeTruthy();
+    expect(await screen.findByText("Saved in Logger as #9.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
+  });
+
+  it("treats an approved action that is still being sent as decided", async () => {
+    // The engine's state between an approval and its answer.
+    const sending = { ...ACTION, state: "sending" as AiAction["state"] };
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([{ id: 3, role: "aelo", author: null, text: "I can send this.", at: 1, action: sending }], { pending: 0 }),
+    );
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const card = await screen.findByRole("group", { name: "Send request: GET https://app.test/admin" });
+    expect(card.closest(".aelo-log")).not.toBeNull();
+    expect(document.querySelector(".aelo-waiting")).toBeNull();
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
+    expect(card.textContent).not.toContain("can be approved until");
   });
 
   it("pins what waits for approval outside the conversation, in the order it came", async () => {

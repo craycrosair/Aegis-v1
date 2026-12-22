@@ -136,7 +136,18 @@ function validitySummary(rule: SessionRule): string {
   return parts.length > 0 ? parts.join(" · ") : "Cookie jar only";
 }
 
-export function SessionView({ projectId }: { projectId: ProjectId }) {
+/** One past the last rule, wherever gaps are left by deleted ones. */
+const nextRulePosition = (list: SessionRule[]): number =>
+  list.reduce((max, r) => Math.max(max, r.position + 1), 0);
+
+export function SessionView({
+  projectId,
+  visible = true,
+}: {
+  projectId: ProjectId;
+  /** False while another tool is shown; the view stays mounted behind it. */
+  visible?: boolean;
+}) {
   const [tab, setTab] = useState<SessionTab>("rules");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -162,40 +173,49 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
   const [ruleDraft, setRuleDraft] = useState<SessionRule>(() => blankRule(0));
   const [statusText, setStatusText] = useState("401, 403");
 
+  // Counts what was saved here, so a read that started before it does not put
+  // the older list back.
+  const changes = useRef({ cookies: 0, macros: 0, rules: 0 });
+  // Read again each time Session or its cookie jar is shown: requests and
+  // macros store cookies while other tools are open. What is being written in
+  // the forms stays.
+  const jarShown = visible && tab === "cookies";
   useEffect(() => {
+    if (!visible) return;
     let cancelled = false;
-    Promise.all([
-      sessionCookies(projectId),
-      sessionMacros(projectId),
-      sessionRules(projectId),
-    ]).then(
-      ([c, m, r]) => {
+    const read = async (): Promise<void> => {
+      const at = { ...changes.current };
+      try {
+        const [c, m, r] = await Promise.all([
+          sessionCookies(projectId),
+          sessionMacros(projectId),
+          sessionRules(projectId),
+        ]);
         if (cancelled) return;
-        setCookies(c);
-        setMacros(m);
-        setRules(r);
-        setRuleDraft((prev) => (prev.id === 0 ? { ...prev, position: r.length } : prev));
+        if (at.cookies === changes.current.cookies) setCookies(c);
+        if (at.macros === changes.current.macros) setMacros(m);
+        if (at.rules === changes.current.rules) {
+          setRules(r);
+          setRuleDraft((prev) => (prev.id === 0 ? { ...prev, position: nextRulePosition(r) } : prev));
+        }
         setLoading(false);
-      },
-      (err) => {
+      } catch (err: unknown) {
         if (cancelled) return;
+        setLoading(false);
         setError(formatError(err));
-        setLoading(false);
-      },
-    );
+      }
+    };
+    void read();
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, visible, jarShown]);
 
   useEffect(() => {
     if (confirmClearJar) {
       cancelClearBtnRef.current?.focus();
     }
   }, [confirmClearJar]);
-
-  const nextRulePosition = (list: SessionRule[]): number =>
-    list.reduce((max, r) => Math.max(max, r.position + 1), 0);
 
   const handleSaveRule = async () => {
     const parsed = parseStatusCodes(statusText);
@@ -221,6 +241,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
               body_contains: ruleDraft.validity?.body_contains ?? null,
             };
       const updated = await sessionRuleSave(projectId, { ...ruleDraft, validity });
+      changes.current.rules += 1;
       setRules(updated);
       setRuleDraft(blankRule(nextRulePosition(updated)));
       setStatusText("401, 403");
@@ -243,6 +264,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
       const posB = current.position === neighbor.position ? targetIndex : neighbor.position;
       await sessionRuleSave(projectId, { ...current, position: posB });
       const updated = await sessionRuleSave(projectId, { ...neighbor, position: posA });
+      changes.current.rules += 1;
       setRules(updated);
     } catch (err) {
       setError(formatError(err));
@@ -256,6 +278,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionRuleSave(projectId, { ...rule, enabled: !rule.enabled });
+      changes.current.rules += 1;
       setRules(updated);
     } catch (err) {
       setError(formatError(err));
@@ -269,6 +292,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionRuleDelete(projectId, ruleId);
+      changes.current.rules += 1;
       setRules(updated);
       if (ruleDraft.id === ruleId) {
         setRuleDraft(blankRule(nextRulePosition(updated)));
@@ -286,6 +310,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionMacroSave(projectId, macroDraft);
+      changes.current.macros += 1;
       setMacros(updated);
       setMacroDraft(blankMacro());
     } catch (err) {
@@ -300,6 +325,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionMacroDelete(projectId, macroId);
+      changes.current.macros += 1;
       setMacros(updated);
       if (macroDraft.id === macroId) setMacroDraft(blankMacro());
       const freshRules = await sessionRules(projectId);
@@ -321,6 +347,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
       const report = await sessionMacroRun(projectId, macroId);
       setMacroReport(report);
       const freshCookies = await sessionCookies(projectId);
+      changes.current.cookies += 1;
       setCookies(freshCookies);
     } catch (err) {
       setError(formatError(err));
@@ -355,6 +382,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionCookieSave(projectId, cookieDraft);
+      changes.current.cookies += 1;
       setCookies(updated);
       setCookieDraft(blankCookie());
       setRevealDraftValue(false);
@@ -370,6 +398,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       const updated = await sessionCookieDelete(projectId, cookieId);
+      changes.current.cookies += 1;
       setCookies(updated);
       if (cookieDraft.id === cookieId) {
         setCookieDraft(blankCookie());
@@ -386,6 +415,7 @@ export function SessionView({ projectId }: { projectId: ProjectId }) {
     setError(null);
     try {
       await sessionCookiesClear(projectId);
+      changes.current.cookies += 1;
       setCookies([]);
       setConfirmClearJar(false);
     } catch (err) {

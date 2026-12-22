@@ -14,7 +14,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState } from "../ui/primitives";
 import { messageText } from "./HistoryView";
-import { formatBytes } from "./text";
+import { formatBytes, hostPort } from "./text";
 import { primaryActionKey } from "../ui/primaryAction";
 import "./workbench.css";
 
@@ -27,10 +27,10 @@ const MAX_ROLE_NAME_CHARS = 64;
 const PICKER_PAGE = 50;
 
 /** A request waiting to be tested: what History shows of it. */
-export type AccessItem = Pick<HistoryRow, "id" | "method" | "host" | "path" | "status">;
+export type AccessItem = Pick<HistoryRow, "id" | "method" | "scheme" | "host" | "port" | "path" | "status">;
 
 export function accessItem(row: HistoryRow): AccessItem {
-  return { id: row.id, method: row.method, host: row.host, path: row.path, status: row.status };
+  return { id: row.id, method: row.method, scheme: row.scheme, host: row.host, port: row.port, path: row.path, status: row.status };
 }
 
 /** Adds rows to the queue once each, keeping the limit. Returns the new queue and how many did not fit. */
@@ -326,7 +326,7 @@ function HistoryPicker(props: {
                     />
                     <span className="mono import-method">{r.method}</span>
                     <span className="mono grow access-url">
-                      {r.host}
+                      {hostPort(r.host, r.port, r.scheme)}
                       {r.path}
                     </span>
                     <span className="mono muted">{r.status ?? "—"}</span>
@@ -705,7 +705,7 @@ export function AccessView(props: {
               <li key={q.id} className="access-queued">
                 <span className="mono import-method">{q.method}</span>
                 <span className="mono grow access-url">
-                  {q.host}
+                  {hostPort(q.host, q.port, q.scheme)}
                   {q.path}
                 </span>
                 <span className="mono muted">#{q.id}</span>

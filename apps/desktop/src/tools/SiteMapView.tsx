@@ -124,7 +124,7 @@ export function crawlStart(entries: SiteMapEntry[]): SiteMapEntry | null {
 export function endpointsUnder(node: SiteNode): SiteMapEntry[] {
   const out: SiteMapEntry[] = [];
   const walk = (n: SiteNode) => {
-    out.push(...n.entries);
+    for (const e of n.entries) out.push(e);
     for (const c of n.children) walk(c);
   };
   walk(node);

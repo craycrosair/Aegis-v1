@@ -24,6 +24,10 @@
   padding: var(--space-3);
 }
 
+.decoder-step[data-waiting] .decoder-text {
+  color: var(--text-tertiary);
+}
+
 .decoder-step-head,
 .decoder-actions,
 .comparer-bar,
@@ -731,6 +735,8 @@ del.diff-removed {
 /* Sequencer */
 .sequencer-view { display: flex; flex-direction: column; height: 100%; }
 .sequencer-grid { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 1rem; flex: 1; min-height: 0; overflow: auto; }
+/* Side by side, the results would be a sliver (layout.ts useWorkWidth). */
+.main-pane[data-work="narrow"] :is(.sequencer-grid, .crawl-grid) { grid-template-columns: minmax(0, 1fr); }
 .sequencer-config { display: flex; flex-direction: column; gap: .6rem; }
 .sequencer-actions { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; flex-wrap: wrap; }
 .sequencer-problem { color: var(--text-tertiary); font-size: .85rem; }

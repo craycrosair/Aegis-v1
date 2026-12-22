@@ -312,7 +312,7 @@
 }
 
 .app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .engagement-chip span:last-child { display: none; }
-.app-shell:is([data-viewport="compact"], [data-viewport="narrow"]) .engagement-chip.is-warn span:last-child { display: inline; }
+.app-shell[data-viewport="compact"] .engagement-chip.is-warn span:last-child { display: inline; }
 
 /* ---------- Start screen promises ----------
    The three rules the engine enforces, stated before the first project. */

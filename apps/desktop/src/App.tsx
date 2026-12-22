@@ -14,6 +14,7 @@ import {
   projectList,
   projectOpen,
   projectRename,
+  projectSummary,
   projectSetArchived,
   projectSetSettings,
   proxyStart,
@@ -27,6 +28,7 @@ import {
 import type { AegisError } from "./bindings/AegisError";
 import type { HistoryQuery } from "./bindings/HistoryQuery";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { ChatView } from "./bindings/ChatView";
 import type { BridgeStatus } from "./bindings/BridgeStatus";
 import type { Project } from "./bindings/Project";
 import type { ProjectDetail } from "./bindings/ProjectDetail";
@@ -73,7 +75,7 @@ import {
   type ComparerItems,
 } from "./tools/ComparerView";
 import { DecoderView } from "./tools/DecoderView";
-import { HistoryView, messageText, type ComparerItem } from "./tools/HistoryView";
+import { HistoryView, messageText, notAsText, type ComparerItem, type HistorySearch } from "./tools/HistoryView";
 import { HISTORY_SOURCES } from "./tools/historySources";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import { CollaboratorView } from "./tools/CollaboratorView";
@@ -198,7 +200,8 @@ function isAegisError(value: unknown): value is AegisError {
 
 export function formatError(err: unknown): string {
   if (isAegisError(err)) {
-    return err.code ? `${err.message} (${err.code})` : err.message;
+    // The code is for programs; the message says it in words.
+    return err.message || "Something went wrong inside Aegis.";
   }
   if (err instanceof Error) {
     return err.message || "Unknown error";
@@ -256,6 +259,28 @@ function renderStatusBarBridge(bridgeState: LoadState<BridgeStatus>) {
   );
 }
 
+/**
+ * Stops the proxy of a project that is being left. When it was running,
+ * `wasRunning` gets its port first, so it can start again on the way back.
+ */
+async function leaveProxy(id: ProjectId, wasRunning: (port: number) => void): Promise<void> {
+  const status = await proxyStatus(id).catch(() => null);
+  if (status?.running === true) {
+    const port = Number(status.address?.split(":").at(-1));
+    wasRunning(Number.isInteger(port) && port > 0 ? port : DEFAULT_PROXY_PORT);
+  }
+  await proxyStop(id);
+}
+
+/** The scope rules approved in a chat, as one value that changes with them. */
+function approvedRules(chat: ChatView | null): string | null {
+  if (chat === null) return null;
+  return chat.entries
+    .filter((e) => e.action?.kind === "add_scope_rule" && e.action.state === "done")
+    .map((e) => e.action?.id)
+    .join(",");
+}
+
 interface AppProps {
   /** What the startup screen already fetched, so it is not asked for again. */
   initial?: { info: AppInfo; bridge: LoadState<BridgeStatus> };
@@ -275,13 +300,9 @@ function AppShell({ initial }: AppProps) {
   const prefs = usePreferences();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  // A history search typed in the palette; the nonce remounts HTTP history with it.
-  const [historySearch, setHistorySearch] = useState<{
-    text: string;
-    nonce: number;
-    /** An exchange picked in the palette, selected when History opens. */
-    select?: number;
-  } | null>(null);
+  // A history search picked in the palette, until HTTP history has shown it.
+  const [historySearch, setHistorySearch] = useState<HistorySearch | null>(null);
+  const handleSearchTaken = useCallback(() => setHistorySearch(null), []);
   const [aeloOpen, setAeloOpen] = useState(false);
   // "What's new", once after an upgrade (ui/WhatsNew.tsx decides).
   const [whatsNew, setWhatsNew] = useState<"undecided" | "show" | "hidden">("undecided");
@@ -362,6 +383,14 @@ function AppShell({ initial }: AppProps) {
   const projectRequestSeqRef = useRef(0);
   const listRequestSeqRef = useRef(0);
   const activeProjectIdRef = useRef<ProjectId | null>(null);
+  // The proxy starts on its own once a project has a target, once per project
+  // in this session, so stopping it by hand keeps it stopped. Leaving a project
+  // stops its proxy too: that one starts again, on its port, on the way back.
+  const autoStarted = useRef(new Set<ProjectId>());
+  const resumePorts = useRef(new Map<ProjectId, number>());
+  const leaving = useRef<Promise<void>>(Promise.resolve());
+  // Counts changes made here to the open project's scope and settings.
+  const detailChanges = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -376,7 +405,10 @@ function AppShell({ initial }: AppProps) {
     activeProjectIdRef.current = id;
     // Only the project on screen records traffic.
     if (previous !== null && previous !== id) {
-      proxyStop(previous).catch((err: unknown) => {
+      leaving.current = leaveProxy(previous, (port) => {
+        autoStarted.current.delete(previous);
+        resumePorts.current.set(previous, port);
+      }).catch((err: unknown) => {
         if (mountedRef.current) {
           setStartupError(
             `The previous project's proxy could not be stopped: ${formatError(err)}`,
@@ -385,6 +417,7 @@ function AppShell({ initial }: AppProps) {
       });
     }
     setRepeaterIncoming(null);
+    setHistorySearch(null);
     setStartupError(null);
     setCurrentProjectState({ status: "loading", projectId: id });
 
@@ -619,6 +652,7 @@ function AppShell({ initial }: AppProps) {
     async (id: ProjectId, settings: ProjectSettings) => {
       const seqAtStart = projectRequestSeqRef.current;
       await projectSetSettings(id, settings);
+      detailChanges.current += 1;
       if (
         !mountedRef.current ||
         seqAtStart !== projectRequestSeqRef.current ||
@@ -639,6 +673,7 @@ function AppShell({ initial }: AppProps) {
     async (id: ProjectId, rule: ScopeRuleInput) => {
       const seqAtStart = projectRequestSeqRef.current;
       const updated = await scopeAddRule(id, rule);
+      detailChanges.current += 1;
       if (
         !mountedRef.current ||
         seqAtStart !== projectRequestSeqRef.current ||
@@ -655,6 +690,7 @@ function AppShell({ initial }: AppProps) {
     async (id: ProjectId, ruleId: number) => {
       const seqAtStart = projectRequestSeqRef.current;
       const updated = await scopeRemoveRule(id, ruleId);
+      detailChanges.current += 1;
       if (
         !mountedRef.current ||
         seqAtStart !== projectRequestSeqRef.current ||
@@ -712,28 +748,35 @@ function AppShell({ initial }: AppProps) {
       />
     ) : undefined;
 
-  // The proxy starts on its own once a project has a target, once per project
-  // in this session, so stopping it by hand keeps it stopped.
-  const autoStarted = useRef(new Set<string>());
   const hasTarget =
     currentProjectState.status === "ready" &&
     currentProjectState.data.rules.some((r) => r.rule.action === "include");
   useEffect(() => {
-    if (currentProjectId === null || !hasTarget || proxyState === null) return;
+    if (currentProjectId === null || proxyState === null) return;
     if (proxyState.running || autoStarted.current.has(currentProjectId)) return;
-    autoStarted.current.add(currentProjectId);
     const id = currentProjectId;
-    proxyStart(id, DEFAULT_PROXY_PORT).then(
-      (status) => {
+    const resumed = resumePorts.current.get(id);
+    if (!hasTarget && resumed === undefined) return;
+    autoStarted.current.add(id);
+    const port = resumed ?? DEFAULT_PROXY_PORT;
+    const start = async () => {
+      // The last project's proxy may still be closing, on the same port.
+      await leaving.current;
+      if (activeProjectIdRef.current !== id) {
+        autoStarted.current.delete(id);
+        return;
+      }
+      try {
+        const status = await proxyStart(id, port);
         if (mountedRef.current) setProxyPoll({ id, status });
-      },
-      (err: unknown) => {
+      } catch (err: unknown) {
         notify(
           "error",
-          `The proxy could not start on 127.0.0.1:${DEFAULT_PROXY_PORT}: ${formatError(err)}. Choose another port in Proxy settings.`,
+          `The proxy could not start on 127.0.0.1:${port}: ${formatError(err)}. Choose another port in Proxy settings.`,
         );
-      },
-    );
+      }
+    };
+    void start();
   }, [currentProjectId, hasTarget, proxyState]);
 
   const handleSendToRepeater = useCallback((tab: RepeaterTabView) => {
@@ -764,6 +807,11 @@ function AppShell({ initial }: AppProps) {
       if (currentProjectId === null) return;
       historyExchange(currentProjectId, row.id).then(
         (view) => {
+          const why = notAsText(view.request);
+          if (why !== null) {
+            notify("error", `Not sent to Intruder: ${why}, so Intruder would send something else.`);
+            return;
+          }
           setIntruderSeed({
             projectId: currentProjectId,
             seed: {
@@ -805,6 +853,11 @@ function AppShell({ initial }: AppProps) {
       if (currentProjectId === null) return;
       historyExchange(currentProjectId, row.id).then(
         (view) => {
+          const why = notAsText(view.request);
+          if (why !== null) {
+            notify("error", `Not sent to Sequencer: ${why}, so Sequencer would send something else.`);
+            return;
+          }
           setSequencerSeed({
             projectId: currentProjectId,
             seed: {
@@ -947,6 +1000,8 @@ function AppShell({ initial }: AppProps) {
       const action = matchShortcut(event);
       if (action === null) return;
       event.preventDefault();
+      // These open over the workspace, which the start screen does not show yet.
+      if (!started && ["palette", "aelo", "sheet", "back"].includes(action.id)) return;
       switch (action.id) {
         case "palette":
           setSheetOpen(false);
@@ -990,13 +1045,38 @@ function AppShell({ initial }: AppProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goBack, toggleAelo]);
+  }, [goBack, toggleAelo, started]);
 
   // One watched chat for the open project: the Aelo button and the status bar
   // show how many actions wait for approval, open panel or not, and change the
   // moment an agent proposes one.
   const aeloChat = useWatchedChat(currentProjectId);
   const aeloPending = aeloChat.chat?.pending ?? 0;
+
+  // A scope rule approved in the chat changes the project behind the window's
+  // back: read it again, so the scope shown is the scope that holds.
+  const approved = approvedRules(aeloChat.chat);
+  const seenApproved = useRef<{ id: ProjectId; rules: string } | null>(null);
+  useEffect(() => {
+    if (currentProjectId === null || approved === null) return;
+    const id = currentProjectId;
+    const seen = seenApproved.current;
+    seenApproved.current = { id, rules: approved };
+    if (seen === null || seen.id !== id || seen.rules === approved) return;
+    const read = async (): Promise<void> => {
+      const changes = detailChanges.current;
+      const detail = await projectSummary(id);
+      if (!mountedRef.current || activeProjectIdRef.current !== id) return;
+      // A change made here meanwhile is newer than what was read.
+      if (changes !== detailChanges.current) return read();
+      setCurrentProjectState((prev) =>
+        prev.status === "ready" && prev.data.project.id === id ? { status: "ready", data: detail } : prev,
+      );
+    };
+    read().catch((err: unknown) =>
+      notify("error", `The scope changed, but it could not be read again: ${formatError(err)}`),
+    );
+  }, [currentProjectId, approved]);
 
   const noProjectReason = "Open a project first";
   const paletteItems: PaletteItem[] = [
@@ -1143,14 +1223,14 @@ function AppShell({ initial }: AppProps) {
         return;
       case "exchange": {
         const [exchange, ...text] = rest;
-        setHistorySearch({ text: text.join(":"), select: Number(exchange), nonce: Date.now() });
+        setHistorySearch({ text: text.join(":"), select: Number(exchange) });
         setProxyTab("history");
         navigate("proxy");
         setPickedTick((n) => n + 1);
         return;
       }
       case "search":
-        setHistorySearch({ text: value, nonce: Date.now() });
+        setHistorySearch({ text: value });
         setProxyTab("history");
         navigate("proxy");
         setPickedTick((n) => n + 1);
@@ -1277,10 +1357,10 @@ function AppShell({ initial }: AppProps) {
         )}
         {proxyTab === "history" && (
           <HistoryView
-            key={`${projectId}:${historySearch?.nonce ?? "base"}`}
+            key={projectId}
             projectId={projectId}
-            initialText={historySearch?.text}
-            initialSelected={historySearch?.select}
+            search={historySearch}
+            onSearchTaken={handleSearchTaken}
             onSendToRepeater={handleSendToRepeater}
             onSendToComparer={handleSendToComparer}
             onSendToAccess={handleSendToAccess}
@@ -1492,6 +1572,7 @@ function AppShell({ initial }: AppProps) {
           pendingNav.current = null;
           return handleOnboardingCreate(name);
         }}
+        onRename={handleRenameProject}
         onAddRule={handleAddRule}
         onImportArchive={async (passphrase) => {
           const imported = await projectImportArchive(passphrase);
@@ -1819,7 +1900,11 @@ function AppShell({ initial }: AppProps) {
         )}
         {currentProject !== null && (
           <div hidden={activeView !== "session"}>
-            <SessionView key={currentProject.id} projectId={currentProject.id} />
+            <SessionView
+              key={currentProject.id}
+              projectId={currentProject.id}
+              visible={activeView === "session"}
+            />
           </div>
         )}
         {currentProject !== null && (
@@ -1870,7 +1955,11 @@ function AppShell({ initial }: AppProps) {
         )}
         {currentProject !== null && (
           <div hidden={activeView !== "organizer"}>
-            <OrganizerView key={currentProject.id} projectId={currentProject.id} />
+            <OrganizerView
+              key={currentProject.id}
+              projectId={currentProject.id}
+              visible={activeView === "organizer"}
+            />
           </div>
         )}
       </main>
