@@ -21,7 +21,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
 
 use crate::edit;
-use crate::intercept::{Direction, HeldSummary, Outcome};
+use crate::intercept::{Direction, HeldSummary, Outcome, WantedBy};
 use crate::record::{
     BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
     now_ms,
@@ -638,15 +638,16 @@ impl Stream {
                     if let Some(kept) = record.body.as_mut() {
                         kept.truncated = true;
                     }
-                    record.note = Some(
-                        if body.len() > BODY_KEEP {
-                            "request body over 32 MiB: forwarded, only the first 32 MiB stored"
-                        } else {
-                            "the request body was still arriving when it was passed on: only \
-                             its start is stored"
-                        }
-                        .to_owned(),
-                    );
+                    record.note = Some(if body.len() > BODY_KEEP {
+                        format!(
+                            "{}request body over 32 MiB: forwarded, only the first 32 MiB stored",
+                            wanted.map_or("", WantedBy::passed_by)
+                        )
+                    } else {
+                        "the request body was still arriving when it was passed on: only \
+                         its start is stored"
+                            .to_owned()
+                    });
                 }
                 (forwarded, body, record)
             }

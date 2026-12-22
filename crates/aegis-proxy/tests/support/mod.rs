@@ -565,6 +565,11 @@ pub async fn loopback_listener() -> (TcpListener, u16) {
     (listener, port)
 }
 
+/// Since when the message with this number has been held.
+pub fn held_since(running: &Running, id: u64) -> i64 {
+    running.intercept.get(id).unwrap().summary.held_at
+}
+
 /// The first message Intercept holds.
 pub async fn first_held(running: &Running) -> u64 {
     for _ in 0..400 {

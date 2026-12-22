@@ -35,6 +35,7 @@ fn config() -> Config {
         domain: "oob.example".into(),
         answer_ip: Ipv4Addr::new(203, 0, 113, 9),
         secret: "test-secret-test-secret-test-secret".into(),
+        bind: Ipv4Addr::UNSPECIFIED.into(),
         dns_port: 0,
         http_port: 0,
         https_port: 0,
@@ -350,4 +351,32 @@ async fn a_callback_with_labels_in_front_keeps_its_token() {
     let seen = &interactions.since(0)[0];
     assert_eq!(seen.token.as_deref(), Some("a1b2"));
     assert_eq!(seen.detail, name, "the whole name is kept");
+}
+
+/// Owner test 0.12.0: kept to one address, the callback ports are closed on
+/// every other one of the machine. All of 127.0.0.0/8 is this machine on Linux.
+#[tokio::test]
+async fn the_callback_ports_keep_to_the_address_they_are_given() {
+    let everywhere = server::bind(&config()).await.unwrap().addrs;
+    for port in [everywhere.dns, everywhere.http, everywhere.https] {
+        assert!(port.ip().is_unspecified());
+    }
+    let one = Ipv4Addr::new(127, 0, 0, 2);
+    let config = Config {
+        bind: one.into(),
+        ..config()
+    };
+    let bound = server::bind(&config).await.unwrap();
+    let addrs = bound.addrs;
+    for port in [addrs.dns, addrs.http, addrs.https] {
+        assert_eq!(port.ip(), one);
+    }
+    for port in [addrs.http.port(), addrs.https.port()] {
+        assert!(TcpStream::connect((one, port)).await.is_ok());
+        assert!(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .is_err()
+        );
+    }
 }

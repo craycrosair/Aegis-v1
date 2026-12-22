@@ -347,6 +347,7 @@ async fn websocket_messages_are_held_edited_and_dropped_in_intercept() {
         .intercept
         .decide(
             id,
+            held_since(&running, id),
             Decision::Edited {
                 text: b"uno".to_vec(),
                 update_length: false,
@@ -355,7 +356,10 @@ async fn websocket_messages_are_held_edited_and_dropped_in_intercept() {
         .unwrap();
     let (id, text) = held(&running.intercept, Direction::WsToClient).await;
     assert_eq!(text, b"echo:uno");
-    running.intercept.decide(id, Decision::Forward).unwrap();
+    running
+        .intercept
+        .decide(id, held_since(&running, id), Decision::Forward)
+        .unwrap();
     assert_eq!(read_frame(&mut browser).await, (0x1, b"echo:uno".to_vec()));
 
     // A text message must stay UTF-8.
@@ -366,6 +370,7 @@ async fn websocket_messages_are_held_edited_and_dropped_in_intercept() {
             .intercept
             .decide(
                 id,
+                held_since(&running, id),
                 Decision::Edited {
                     text: vec![0xff],
                     update_length: false
@@ -374,7 +379,10 @@ async fn websocket_messages_are_held_edited_and_dropped_in_intercept() {
             .is_err()
     );
     // Dropped: the server never sees it.
-    running.intercept.decide(id, Decision::Drop).unwrap();
+    running
+        .intercept
+        .decide(id, held_since(&running, id), Decision::Drop)
+        .unwrap();
 
     // Switching holding off passes the held message on unchanged.
     browser.write_all(&send(b"three")).await.unwrap();

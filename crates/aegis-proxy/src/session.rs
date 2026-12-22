@@ -289,7 +289,14 @@ pub fn parse_set_cookies_for_scheme(
                         // RFC 6265 §5.2.3: ignore empty Domain attribute.
                         continue;
                     }
-                    if domain_matches_origin(&clean, &origin) {
+                    if clean == origin && is_public_suffix(&clean) {
+                        // RFC 6265 §5.3 step 5: a host that is itself a public
+                        // suffix, such as `localhost`, may name itself. The
+                        // cookie is then for that host alone (E-28).
+                        domain = origin.clone();
+                        has_domain_attr = true;
+                        domain_invalid = false;
+                    } else if domain_matches_origin(&clean, &origin) {
                         domain = if is_ip_literal(&origin) {
                             origin.clone()
                         } else {
@@ -659,6 +666,26 @@ mod tests {
 
         assert_eq!(cookies[2].name, "gone");
         assert_eq!(cookies[2].expires_at, Some(0));
+    }
+
+    /// E-28: a host that is itself a public suffix, `localhost` above all, may
+    /// name itself; the cookie is then for that host alone.
+    #[test]
+    fn a_cookie_for_localhost_is_kept_for_localhost() {
+        let head = b"HTTP/1.1 200 OK\r\n\
+            Set-Cookie: sid=1; Domain=localhost\r\n\
+            Set-Cookie: dot=2; Domain=.LocalHost\r\n\
+            Set-Cookie: __Host-x=3; Domain=localhost; Path=/; Secure\r\n\r\n";
+        let cookies = parse_set_cookies(head, "localhost", "/", 1);
+        let names: Vec<_> = cookies.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["sid", "dot"]);
+        for cookie in &cookies {
+            assert_eq!(cookie.domain, "localhost");
+            assert!(cookie_matches(cookie, false, "localhost", "/", 1));
+            assert!(!cookie_matches(cookie, false, "app.localhost", "/", 1));
+        }
+        // Never for a suffix the host is only under.
+        assert!(parse_set_cookies(head, "app.localhost", "/", 1).is_empty());
     }
 
     #[test]

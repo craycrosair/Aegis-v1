@@ -5,6 +5,7 @@
 // findings and the scope. Everything shown comes from the engine
 // (history_query, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
+import { closedCounts, foundAgainText, isOpen, useFixedTrail } from "../tools/issueState";
 import { hostPort } from "../tools/text";
 import { HISTORY_SOURCES } from "../tools/historySources";
 import { useEffect, useRef, useState } from "react";
@@ -90,14 +91,24 @@ export function EngagementPanels(props: {
   // The latest rows and the recorded count come from one read, the same query
   // History counts with, so the two screens cannot disagree (F-15).
   const traffic = usePoll(() => historyQuery(id, PROXIED, null, LATEST_ROWS), TRAFFIC_POLL_MS, id);
-  const findings = usePoll(() => scanFindings(id), FINDINGS_POLL_MS, id);
+  const { again, follow } = useFixedTrail(id);
+  const findings = usePoll(
+    () =>
+      scanFindings(id).then((found) => {
+        follow(found);
+        return found;
+      }),
+    FINDINGS_POLL_MS,
+    id,
+  );
   const page = traffic.status === "ready" ? traffic.data : null;
   const recorded = page?.total ?? null;
   const rows = page?.rows ?? null;
-  // What the tester dismissed is not counted here either, as in Scanner.
+  // Only open issues are counted here, by the same rule as in Scanner.
   const found = findings.status === "ready" ? findings.data : null;
-  const issues = found?.filter((f) => f.dismissed_at === null) ?? null;
-  const dismissed = (found?.length ?? 0) - (issues?.length ?? 0);
+  const issues = found?.filter(isOpen) ?? null;
+  const closed = closedCounts(found ?? []);
+  const againCount = issues?.filter((f) => again[f.id] !== undefined).length ?? 0;
   const includes = detail.rules.filter((r) => r.rule.action === "include");
   const excludes = detail.rules.length - includes.length;
 
@@ -172,10 +183,11 @@ export function EngagementPanels(props: {
                   </li>
                 ))}
               </ul>
+              {againCount > 0 && <p>{foundAgainText(againCount)}</p>}
               {issues.length === 0 ? (
                 <p className="muted">
-                  {dismissed > 0
-                    ? `Nothing open. Dismissed: ${dismissed}.`
+                  {closed.length > 0
+                    ? `Nothing open. ${closed.map(([state, n]) => `${state}: ${n}.`).join(" ")}`
                     : "No findings yet. The passive checks run on recorded traffic and send nothing."}
                 </p>
               ) : (

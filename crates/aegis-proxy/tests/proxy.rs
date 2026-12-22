@@ -178,7 +178,7 @@ async fn a_dropped_request_never_reaches_the_server() {
     assert_eq!(summary.method, "GET");
     running
         .intercept
-        .decide(summary.id, Decision::Drop)
+        .decide(summary.id, summary.held_at, Decision::Drop)
         .unwrap();
     let (head, _) = browser.await.unwrap();
     assert!(head.starts_with("HTTP/1.1 502"), "{head}");
@@ -213,7 +213,7 @@ async fn time_held_in_intercept_is_recorded_apart_from_the_total() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     running
         .intercept
-        .decide(request.id, Decision::Forward)
+        .decide(request.id, request.held_at, Decision::Forward)
         .unwrap();
     let response = loop {
         let item = held(&running).await.expect("the response was not held");
@@ -225,7 +225,7 @@ async fn time_held_in_intercept_is_recorded_apart_from_the_total() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     running
         .intercept
-        .decide(response.id, Decision::Forward)
+        .decide(response.id, response.held_at, Decision::Forward)
         .unwrap();
     let (head, _) = browser.await.unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
@@ -297,6 +297,7 @@ async fn requests_and_responses_can_be_edited() {
             .intercept
             .decide(
                 request.id,
+                request.held_at,
                 Decision::Edited {
                     text: moved.into_bytes(),
                     update_length: true
@@ -308,6 +309,7 @@ async fn requests_and_responses_can_be_edited() {
         .intercept
         .decide(
             request.id,
+            request.held_at,
             Decision::Edited {
                 text: edited.into_bytes(),
                 update_length: true,
@@ -335,6 +337,7 @@ async fn requests_and_responses_can_be_edited() {
         .intercept
         .decide(
             response.id,
+            response.held_at,
             Decision::Edited {
                 text: changed.into_bytes(),
                 update_length: true,

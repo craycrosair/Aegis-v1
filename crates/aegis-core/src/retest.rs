@@ -8,13 +8,13 @@
 //! that the probe reached the code it tests: its value came back and did no
 //! harm. A check that looks for something else in the page, a database error or
 //! a system file, has no such proof, however like the recorded page the answer
-//! is, so its issues are for the tester to close (RX-3). When in doubt the
-//! issue stays open and says why.
+//! is, so its issues are for the tester to mark as fixed (RX-3, RX-5). When in
+//! doubt the issue stays open and says why.
 
 use std::collections::{BTreeMap, HashMap};
 
 use aegis_model::{ScanConfidence, ScanPointKind, ScanSeverity};
-use aegis_proxy::{ActiveCheck, ActiveHit, ActiveProbe};
+use aegis_proxy::{ActiveCheck, ActiveHit, ActiveProbe, redirect_probe_refused};
 use aegis_store::{RetestOutcome, ScanPlace, ScanRetest, place_identity};
 
 use crate::capture::header;
@@ -134,18 +134,25 @@ pub(crate) fn outcome(
         Check::Ssti | Check::CommandInjection => came_back(got.body),
         Check::HeaderInjection => came_back(got.head),
         Check::OpenRedirect => {
-            return if got.location().is_some() && got.location() == recorded.location() {
-                RetestOutcome::Clean
-            } else {
-                RetestOutcome::Not("it was not sent where the recorded request was".to_owned())
+            return match (recorded.location(), got.location()) {
+                (Some(was), Some(now)) if was == now => RetestOutcome::Clean,
+                // Neither was sent anywhere (RX-4). That alone any page can
+                // do; one that names the address and offers no way there has
+                // read it.
+                (None, None)
+                    if got.mime().as_deref() == Some("text/html")
+                        && redirect_probe_refused(got.head, got.body) =>
+                {
+                    RetestOutcome::Clean
+                }
+                (None, None) => RetestOutcome::Unproven,
+                _ => {
+                    RetestOutcome::Not("it was not sent where the recorded request was".to_owned())
+                }
             };
         }
-        Check::SqlError | Check::PathTraversal => {
-            return RetestOutcome::Not(
-                "its sign did not show, and an answer without it does not prove that it is gone"
-                    .to_owned(),
-            );
-        }
+        // Their sign did not show, and an answer without it proves nothing.
+        Check::SqlError | Check::PathTraversal => return RetestOutcome::Unproven,
         // A callback can arrive after the scan, so these are never listed.
         Check::OobSsrf | Check::OobCommand => Return::No,
     };
@@ -240,8 +247,8 @@ impl Retests {
         let requests = |all: BTreeMap<i64, Request>| {
             all.into_iter()
                 .map(|(id, r)| {
-                    let stopped = r.left > 0 && r.worst.rank() < 2;
-                    let outcome = if stopped {
+                    let refused = matches!(r.worst, RetestOutcome::Not(_));
+                    let outcome = if r.left > 0 && !refused {
                         RetestOutcome::Not("it stopped before the end".to_owned())
                     } else {
                         r.worst
@@ -369,8 +376,13 @@ mod tests {
         assert!(clean(ActiveCheck::HeaderInjection, "aegz1", kept, PAGE));
         assert!(!clean(ActiveCheck::HeaderInjection, "aegz1", HTML, &shown));
         // RX-3: not even the recorded page shows it for these.
-        assert!(!clean(ActiveCheck::SqlError, "", HTML, PAGE));
-        assert!(!clean(ActiveCheck::PathTraversal, "", HTML, PAGE));
+        for check in [ActiveCheck::SqlError, ActiveCheck::PathTraversal] {
+            let page = answer(HTML, PAGE);
+            assert_eq!(
+                outcome(&probe(check, ""), &page, &page, None),
+                RetestOutcome::Unproven
+            );
+        }
 
         // An open redirect is gone when the value no longer decides.
         let to = |place: &str| format!("HTTP/1.1 302 Found\r\nLocation: {place}\r\n\r\n");
@@ -382,6 +394,49 @@ mod tests {
         };
         assert_eq!(now(&home), RetestOutcome::Clean);
         assert_ne!(now(&login), RetestOutcome::Clean);
+    }
+
+    /// RX-4: a page that sent nobody anywhere, before and now, shows that the
+    /// redirect is gone only when it names the address and could not act on
+    /// it. Otherwise it is for the tester.
+    #[test]
+    fn a_redirect_that_became_a_page_is_gone_when_the_page_names_the_address() {
+        const TO: &str = "https://aegis-redirect.example/";
+        let shown = |head: &[u8], body: &str| {
+            let body = format!("<title>Shop</title>{body}");
+            let recorded = answer(HTML, PAGE);
+            let redirect = probe(ActiveCheck::OpenRedirect, "");
+            outcome(&redirect, &recorded, &answer(head, &body), None)
+        };
+        for body in [
+            format!("<p>{TO} is not a page of this shop</p>"),
+            // A template that encodes the slashes too.
+            "<p>https:&#x2F;&#x2F;Aegis-Redirect.example&#x2F; is not allowed</p>".to_owned(),
+        ] {
+            assert_eq!(shown(HTML, &body), RetestOutcome::Clean, "{body}");
+        }
+        for body in [
+            "<p>three pairs of shoes found</p>".to_owned(),
+            format!("<p>{TO}</p><meta http-equiv=refresh content=\"0;url={TO}\">"),
+            format!("<p>Going to {TO}</p><script>location = '{TO}'</script>"),
+            format!("<p>Leaving for {TO}</p><a href=\"{TO}\">Go on</a>"),
+            format!("<form><input type=hidden name=next value=\"{TO}\"></form>"),
+        ] {
+            assert_eq!(shown(HTML, &body), RetestOutcome::Unproven, "{body}");
+        }
+        let named = format!("<p>{TO}</p>");
+        let refresh =
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nRefresh: 0;url={TO}\r\n\r\n");
+        assert_eq!(shown(refresh.as_bytes(), &named), RetestOutcome::Unproven);
+        // A page's own script may act on what an API answers.
+        let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+        let redirect = probe(ActiveCheck::OpenRedirect, "");
+        let recorded = answer(json, "{}");
+        let to = format!("{{\"to\":\"{TO}\"}}");
+        assert_eq!(
+            outcome(&redirect, &recorded, &answer(json, &to), None),
+            RetestOutcome::Unproven
+        );
     }
 
     #[test]

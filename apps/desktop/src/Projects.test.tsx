@@ -1233,14 +1233,16 @@ describe("Projects and Scope UI", () => {
       expect(screen.getByRole("tab", { name: "Scope" }).getAttribute("aria-selected")).toBe("true");
     });
 
-    it("leaves dismissed findings out of the Dashboard and shows ports (U-19, U-29)", async () => {
+    it("leaves findings that are not open out of the Dashboard and shows ports (U-19, U-29)", async () => {
       const issue = (id: number, over: object) => ({
         id, kind: "k", severity: "medium", confidence: "certain", title: `Issue ${id}`, detail: "", remediation: "",
         scheme: "http", host: "127.0.0.1", port: 9009, path: "/x", point: null, exchange_id: null, evidence: null,
-        occurrences: 1, occurrences_dropped: 0, created_at: 1, last_seen_at: 1, retest_clean_at: null, dismissed_at: null,
+        occurrences: 1, occurrences_dropped: 0, created_at: 1, last_seen_at: 1, retest_clean_at: null, fixed_at: null, dismissed_at: null,
         evidence_exchange_id: null, evidence_deleted: false, ...over,
       });
-      vi.mocked(scanFindings).mockResolvedValue([issue(1, { dismissed_at: 5 }), issue(2, {})] as never);
+      vi.mocked(scanFindings).mockResolvedValue([
+        issue(1, { dismissed_at: 5 }), issue(2, {}), issue(3, { fixed_at: 5 }), issue(4, { retest_clean_at: 5 }),
+      ] as never);
       onTestFinished(() => {
         vi.mocked(scanFindings).mockResolvedValue([]);
       });
@@ -1255,6 +1257,19 @@ describe("Projects and Scope UI", () => {
       const top = screen.getByRole("list", { name: "Most severe first" });
       expect(within(top).getAllByRole("listitem")).toHaveLength(1);
       expect(top.textContent).toContain("Issue 2 127.0.0.1:9009/x");
+
+      // The one marked as fixed is found again while another view is shown.
+      vi.mocked(scanFindings).mockResolvedValue([issue(3, {}), issue(1, { dismissed_at: 5 })] as never);
+      fireEvent.click(screen.getByRole("button", { name: "Edit scope" }));
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      expect(await screen.findByText("1 issue you marked as fixed was found again, so it is open.")).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Most severe first" }).textContent).toContain("Issue 3");
+
+      vi.mocked(scanFindings).mockResolvedValue([issue(3, { fixed_at: 9 }), issue(1, { dismissed_at: 5 })] as never);
+      fireEvent.click(screen.getByRole("button", { name: "Edit scope" }));
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      expect(await screen.findByText("Nothing open. Marked as fixed: 1. Dismissed: 1.")).toBeTruthy();
+      expect(screen.queryByText(/found again/)).toBeNull();
     });
 
     it("keeps a running scan's Stop when another request is sent to Scanner", async () => {

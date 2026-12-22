@@ -12,6 +12,7 @@ import {
   scanClear,
   scanFindings,
   scanIssueDismiss,
+  scanIssueMarkFixed,
   scanIssueTypes,
   scanOccurrences,
   scanOobState,
@@ -39,6 +40,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
+import { closedCounts, foundAgainText, isOpen, issueState, stateRank, useFixedTrail } from "./issueState";
 import { useKept, useKeptRef } from "./kept";
 import { formatTime, visibleText, hostPort } from "./text";
 import "./workbench.css";
@@ -76,17 +78,6 @@ export function seenText(f: ScanIssue): string {
   const total = f.occurrences + f.occurrences_dropped;
   const times = total === 1 ? "once" : `${total} times`;
   return f.occurrences_dropped > 0 ? `${times} (${f.occurrences} kept)` : times;
-}
-
-/**
- * What became of an issue after it was found, or null while it is open:
- * dismissed by the tester, or not found when an active scan re-tested its
- * place. Never "fixed": a clean re-test shows only what that scan saw.
- */
-export function issueState(f: ScanIssue): string | null {
-  if (f.dismissed_at !== null) return "Dismissed";
-  if (f.retest_clean_at !== null) return "Not found in last scan";
-  return null;
 }
 
 /** Every sighting of the open issue; picking one shows its exchange. */
@@ -371,13 +362,11 @@ function ScanProgressPanel(props: { progress: ActiveScanProgress | null; paused:
   );
 }
 
-/** What became of an issue, as a tag beside its title. */
-function IssueStateTag({ issue }: { issue: ScanIssue }) {
+/** What became of an issue, as a tag beside its title. Only a scan's own result is green. */
+function IssueStateTag({ issue, again = false }: { issue: ScanIssue; again?: boolean }) {
   const state = issueState(issue);
-  if (state === null) return null;
-  return (
-    <span className={`issue-state-tag${issue.dismissed_at !== null ? " is-dismissed" : " is-clean"}`}>{state}</span>
-  );
+  if (state === null) return again ? <span className="issue-state-tag is-open">Open again</span> : null;
+  return <span className={`issue-state-tag${state === "Not found in last scan" ? " is-clean" : ""}`}>{state}</span>;
 }
 
 /**
@@ -506,7 +495,15 @@ export function ScannerView(props: {
    */
   oobFindingsSeq?: number;
 }) {
-  const [findings, setFindings] = useKept<ScanIssue[]>(props.projectId, "scanner.findings", NO_ISSUES);
+  const [findings, keepFindings] = useKept<ScanIssue[]>(props.projectId, "scanner.findings", NO_ISSUES);
+  const { again, follow, takenBack } = useFixedTrail(props.projectId);
+  const setFindings = useCallback(
+    (found: ScanIssue[]) => {
+      follow(found);
+      keepFindings(found);
+    },
+    [follow, keepFindings],
+  );
   const [selected, setSelected] = useState<number | null>(null);
   // The occurrence whose exchanges the detail shows; the issue's strongest by default.
   const [chosen, setChosen] = useState<{
@@ -566,9 +563,15 @@ export function ScannerView(props: {
   const depthProblem =
     depthNumber >= 0 && depthNumber <= HOST_MAX_DEPTH ? null : `Give a whole number from 0 to ${HOST_MAX_DEPTH}.`;
 
+  // Of two reads under way, only the later one counts: the earlier can hold
+  // a mark that the tester has taken back since.
+  const reads = useRef(0);
   const load = useCallback(() => {
+    reads.current += 1;
+    const read = reads.current;
     scanFindings(props.projectId).then(
       (f) => {
+        if (read !== reads.current) return;
         setFindings(f);
         setLoaded(true);
         setLoadError(null);
@@ -819,29 +822,41 @@ export function ScannerView(props: {
     }
   }, [props.projectId, setBusy, setError, setFindings]);
 
-  // Dismissed issues are counted apart, so the severity counts are what is open.
+  // Issues that are not open are counted apart, so the severity counts are what is.
   const counts = SEVERITY_ORDER.map(
-    (s) => [s, findings.filter((f) => f.severity === s && f.dismissed_at === null).length] as const,
+    (s) => [s, findings.filter((f) => f.severity === s && isOpen(f)).length] as const,
   );
+  const againCount = findings.filter((f) => isOpen(f) && again[f.id] !== undefined).length;
   const dismissedCount = findings.filter((f) => f.dismissed_at !== null).length;
   const open = findings.find((f) => f.id === selected) ?? null;
+  const openAgain = open === null ? undefined : again[open.id];
   const picked = open !== null && chosen !== null && chosen.issue === open.id ? chosen : null;
   const shownExchange = open === null ? null : picked !== null ? picked.exchange : open.exchange_id;
   const shownProbe = open === null ? null : picked !== null ? picked.evidence : open.evidence_exchange_id;
   const probeDeleted = open === null ? false : picked !== null ? picked.evidenceDeleted : open.evidence_deleted;
   const shownMark = evidenceMark(open === null ? null : picked !== null ? picked.text : open.evidence);
-  // Dismissed issues last, then highest severity first; the engine's order
+  // Open issues first and dismissed ones last, then highest severity first; the engine's order
   // is kept within a level.
   const sorted = [...findings].sort(
     (a, b) =>
-      Number(a.dismissed_at !== null) - Number(b.dismissed_at !== null) ||
+      stateRank(a) - stateRank(b) ||
       SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
   );
-  const setDismissed = (issueId: number, dismissed: boolean) => {
-    scanIssueDismiss(props.projectId, issueId, dismissed).then(load, (e: unknown) =>
-      setError(formatError(e)),
+  const stateRef = useRef<HTMLDivElement>(null);
+  const settle = (change: Promise<void>, reopened?: number) => {
+    change.then(
+      () => {
+        if (reopened !== undefined) takenBack(reopened);
+        load();
+        // The button that was pressed goes away; the keyboard stays with the issue.
+        stateRef.current?.focus();
+      },
+      (e: unknown) => setError(formatError(e)),
     );
   };
+  const markFixed = (issueId: number) => settle(scanIssueMarkFixed(props.projectId, issueId));
+  const dismiss = (issueId: number) => settle(scanIssueDismiss(props.projectId, issueId, true));
+  const reopen = (issueId: number) => settle(scanIssueDismiss(props.projectId, issueId, false), issueId);
   const columns: Column<ScanIssue>[] = [
     { key: "sev", header: "Severity", width: "120px", render: (f) => <SeverityChip severity={f.severity} /> },
     {
@@ -850,7 +865,7 @@ export function ScannerView(props: {
       clip: true,
       render: (f) => (
         <>
-          {f.title} <IssueStateTag issue={f} />
+          {f.title} <IssueStateTag issue={f} again={again[f.id] !== undefined} />
         </>
       ),
     },
@@ -1112,7 +1127,11 @@ export function ScannerView(props: {
               {SEVERITY_LABEL[sev]} {n}
             </span>
           ))}
-          {dismissedCount > 0 && <span className="scanner-pill">Dismissed {dismissedCount}</span>}
+          {closedCounts(findings).map(([state, n]) => (
+            <span key={state} className="scanner-pill">
+              {state} {n}
+            </span>
+          ))}
         </span>
       </div>
 
@@ -1133,6 +1152,12 @@ export function ScannerView(props: {
       {saved !== null && (
         <div className="notice notice-ok ws-alert" role="status">
           {saved}
+        </div>
+      )}
+
+      {againCount > 0 && (
+        <div className="notice ws-alert" role="status">
+          {foundAgainText(againCount)}
         </div>
       )}
 
@@ -1219,7 +1244,7 @@ export function ScannerView(props: {
               columns={open === null ? columns : columns.filter((c) => COMPACT_KEYS.has(c.key))}
               rows={sorted}
               rowId={(f) => String(f.id)}
-              rowClass={(f) => (f.dismissed_at !== null ? "row-dismissed" : undefined)}
+              rowClass={(f) => (f.dismissed_at !== null || f.fixed_at !== null ? "row-dismissed" : undefined)}
               selectedId={selected === null ? null : String(selected)}
               onSelect={(id) => setSelected(Number(id))}
             />
@@ -1232,13 +1257,26 @@ export function ScannerView(props: {
                 <SeverityChip severity={open.severity} /> {CONFIDENCE_WORDS[open.confidence]}{" "}
                 confidence · seen {seenText(open)}
               </p>
-              <div className="scanner-issue-state" role="group" aria-label="What became of this issue">
+              <div
+                ref={stateRef}
+                tabIndex={-1}
+                className="scanner-issue-state"
+                role="group"
+                aria-label="What became of this issue"
+              >
                 <p>
                   {open.dismissed_at !== null ? (
                     <>
                       <IssueStateTag issue={open} />{" "}
                       <span className="muted">{formatTime(open.dismissed_at).slice(0, 16)}.</span> You set it
                       aside; the HTML and XML reports still list it, marked as dismissed.
+                    </>
+                  ) : open.fixed_at !== null ? (
+                    <>
+                      <IssueStateTag issue={open} />{" "}
+                      <span className="muted">{formatTime(open.fixed_at).slice(0, 16)}.</span> Your word,
+                      not a scan&apos;s result. A scan that finds it again opens it. Reports still list it, with
+                      your mark.
                     </>
                   ) : open.retest_clean_at !== null ? (
                     <>
@@ -1249,25 +1287,47 @@ export function ScannerView(props: {
                     </>
                   ) : (
                     <>
-                      <span className="issue-state-tag is-open">Open</span> Found and not set aside.
+                      {openAgain !== undefined ? (
+                        <>
+                          <IssueStateTag issue={open} again /> You marked it as fixed{" "}
+                          {formatTime(openAgain).slice(0, 16)}, and it was found again{" "}
+                          {formatTime(open.last_seen_at).slice(0, 16)}.
+                        </>
+                      ) : (
+                        <>
+                          <span className="issue-state-tag is-open">Open</span> Found and not set aside.
+                        </>
+                      )}
                       {open.retest_note !== null && (
                         <>
                           {" "}
                           The last scan did not re-test it: {visibleText(open.retest_note)}. Check it by hand,
-                          and dismiss it if it is gone.
+                          then mark it as fixed if it is gone.
+                        </>
+                      )}
+                      {open.retest_unproven && (
+                        <>
+                          {" "}
+                          The last scan can&apos;t show whether this is gone. Check it by hand, then mark it as
+                          fixed.
                         </>
                       )}
                     </>
                   )}
                 </p>
                 <span className="scanner-issue-actions">
+                  {isOpen(open) && (
+                    <button type="button" className="btn btn-sm" onClick={() => markFixed(open.id)}>
+                      Mark as fixed
+                    </button>
+                  )}
                   {open.dismissed_at === null && (
-                    <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, true)}>
+                    <button type="button" className="btn btn-sm" onClick={() => dismiss(open.id)}>
                       Dismiss
                     </button>
                   )}
-                  {(open.dismissed_at !== null || open.retest_clean_at !== null) && (
-                    <button type="button" className="btn btn-sm" onClick={() => setDismissed(open.id, false)}>
+                  {!isOpen(open) && (
+                    <button type="button" className="btn btn-sm" onClick={() => reopen(open.id)}>
                       Reopen
                     </button>
                   )}

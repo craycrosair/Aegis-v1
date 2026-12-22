@@ -188,6 +188,8 @@ fn down_migration_to_14_keeps_every_exchange() {
     {
         let raw = Connection::open(&path).unwrap();
         // Schemas 16 and 17 sit on top of 15; going down to 14 passes through them.
+        raw.execute_batch(include_str!("../migrations/down/project_0023.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0022.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
@@ -602,6 +604,8 @@ fn schema_21_repairs_connect_rows_and_rows_left_open() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0023.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0022.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))

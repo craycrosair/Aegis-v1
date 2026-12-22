@@ -43,6 +43,18 @@ const REDIRECT_NAMES: &[&str] = &[
 /// The harmless origin an open-redirect probe tries to send the response to.
 /// It is on a reserved example domain, so following it reaches nothing.
 const REDIRECT_PROBE: &str = "https://aegis-redirect.example/";
+const REDIRECT_HOST: &str = "aegis-redirect.example";
+
+/// Whether an answer without a `Location` shows that it read an open-redirect
+/// probe's address and did not go there: the address stands in the page's
+/// text, and in no header, link, script or other place that could still act
+/// on it.
+#[must_use]
+pub fn redirect_probe_refused(response_head: &[u8], html: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(response_head).to_ascii_lowercase();
+    let html = String::from_utf8_lossy(html).to_ascii_lowercase();
+    !head.contains(REDIRECT_HOST) && crate::reflect::only_in_text(&html, REDIRECT_HOST)
+}
 
 /// Two primes whose product is distinctive enough that seeing it next to the
 /// probe marker is a strong sign the value was evaluated, not just reflected.

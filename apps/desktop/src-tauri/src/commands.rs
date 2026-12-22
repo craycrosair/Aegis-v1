@@ -73,20 +73,23 @@ impl<T> Noted for Result<T, AegisError> {
     }
 }
 
-/// Whether the last failure noted was this one, less than half a minute ago:
-/// the page asks for some things every second.
+/// Whether this failure was noted less than half a minute ago: the page asks
+/// for some things every second, and two that take turns must not fill the log
+/// either. Both parts come from fixed lists, so the map stays small.
 fn repeats(command: &'static str, code: &'static str) -> bool {
-    type Last = Option<(&'static str, &'static str, std::time::Instant)>;
-    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
-    let mut last = LAST
+    use std::{collections::BTreeMap, time::Instant};
+    static NOTED: std::sync::Mutex<BTreeMap<(&str, &str), Instant>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut noted = NOTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if last.is_some_and(|(c, k, at)| {
-        c == command && k == code && at.elapsed() < std::time::Duration::from_secs(30)
-    }) {
+    if noted
+        .get(&(command, code))
+        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(30))
+    {
         return true;
     }
-    *last = Some((command, code, std::time::Instant::now()));
+    noted.insert((command, code), Instant::now());
     false
 }
 
@@ -325,9 +328,13 @@ pub(crate) async fn intercept_decide(
     aegis: State<'_, Aegis>,
     id: ProjectId,
     held: u64,
+    held_at: i64,
     decision: HeldDecision,
 ) -> Result<(), AegisError> {
-    run(aegis, move |a| a.intercept_decide(&id, held, decision)).await
+    run(aegis, move |a| {
+        a.intercept_decide(&id, held, held_at, decision)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -932,8 +939,23 @@ pub(crate) async fn active_runs(
     Ok(aegis.active_runs(&id))
 }
 
+/// Marks an issue as fixed, on the tester's word. A later scan that finds it
+/// again opens it. `scan_issue_dismiss` with dismissed false takes it back.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_mark_fixed(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    issue_id: i64,
+) -> Result<(), AegisError> {
+    aegis
+        .scan_issue_mark_fixed(&id, issue_id)
+        .await
+        .noted("scan_issue_mark_fixed")
+}
+
 /// Dismisses an issue (dismissed true) or reopens it; reopening also clears
-/// "not found in last scan". The issue and its occurrences stay.
+/// "marked as fixed" and "not found in last scan". The issue and its
+/// occurrences stay.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_issue_dismiss(
     aegis: State<'_, Aegis>,
@@ -1845,6 +1867,11 @@ mod export_tests {
             page_error("repeater_follow", "bad_arguments");
             page_error("https://target.test/?token=t-77", "unknown_command");
             page_error("project_open", "https://target.test/?token=t-77");
+            // Two that take turns are each written once, not every time.
+            for _ in 0..50 {
+                page_error("scan_progress", "bad_arguments");
+                page_error("crawl_progress", "bad_arguments");
+            }
         });
         assert!(declared().count() > 120);
         let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
@@ -1853,7 +1880,7 @@ mod export_tests {
             text.contains("command=\"repeater_send\" code=\"not_found\""),
             "{text}"
         );
-        assert_eq!(text.matches("command not started").count(), 3, "{text}");
+        assert_eq!(text.matches("command not started").count(), 5, "{text}");
         assert!(
             text.contains("command=\"repeater_follow\" code=\"bad_arguments\""),
             "{text}"

@@ -387,14 +387,14 @@ describe("InterceptView", () => {
     // A textarea reports CRLF as LF, as browsers do.
     expect((editor as HTMLTextAreaElement).value).toBe(TEXT.replace(/\r\n/g, "\n"));
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "forward" }));
   });
 
   it("forwards with Ctrl+Enter from the editor", async () => {
     setup();
     const editor = await screen.findByRole("textbox", { name: "Held message" });
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "forward" }));
   });
 
   it("sends an edited message with the length updated", async () => {
@@ -404,7 +404,7 @@ describe("InterceptView", () => {
     fireEvent.change(editor, { target: { value: edited } });
     fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
     await waitFor(() =>
-      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "edit", text: edited, update_length: true }),
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "edit", text: edited, update_length: true }),
     );
   });
 
@@ -412,7 +412,7 @@ describe("InterceptView", () => {
     setup();
     await screen.findByRole("textbox", { name: "Held message" });
     fireEvent.click(screen.getByRole("button", { name: "Drop" }));
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "drop" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "drop" }));
   });
 
   it("gives the URL its room and drops the other columns first in a narrow list", () => {
@@ -443,7 +443,7 @@ describe("InterceptView", () => {
     fireEvent.click(within(held).getByTitle("https://shop.example.test/login"));
     fireEvent.click(await screen.findByRole("button", { name: "Forward edited" }));
     await waitFor(() =>
-      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, expect.objectContaining({ kind: "edit", text: edited })),
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, expect.objectContaining({ kind: "edit", text: edited })),
     );
   });
 
@@ -470,7 +470,7 @@ describe("InterceptView", () => {
     expect((await editor()).value).toBe(other.replace(/\r\n/g, "\n"));
     expect(screen.queryByRole("button", { name: "Forward edited" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, later.held_at, { kind: "forward" }));
 
     // Its message is gone, so the edit is gone too, even if the first one came back.
     view.rerender(page(false));
@@ -517,7 +517,7 @@ describe("InterceptView", () => {
     fireEvent.change(editor, { target: { value: '{"op":"say","text":"bye"}' } });
     fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
     await waitFor(() =>
-      expect(interceptDecide).toHaveBeenCalledWith("p1", 9, {
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 9, ITEM.held_at, {
         kind: "edit",
         text: '{"op":"say","text":"bye"}',
         update_length: true,

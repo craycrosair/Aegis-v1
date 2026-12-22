@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The server's settings, read from the command line and the environment.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 /// How the server was asked to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,9 @@ pub struct Config {
     pub answer_ip: Ipv4Addr,
     /// The secret the polling API requires. Clients send it to read callbacks.
     pub secret: String,
+    /// The one address the DNS, HTTP and HTTPS listeners use, or every IPv4
+    /// address of the machine (`0.0.0.0`) by default.
+    pub bind: IpAddr,
     pub dns_port: u16,
     pub http_port: u16,
     pub https_port: u16,
@@ -56,6 +59,7 @@ impl Config {
         let mut domain = None;
         let mut answer_ip = None;
         let mut secret = env_secret;
+        let mut bind = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
         let mut dns_port = 53u16;
         let mut http_port = 80u16;
         let mut https_port = 443u16;
@@ -75,6 +79,10 @@ impl Config {
                     );
                 }
                 "--secret" => secret = Some(value("--secret")?),
+                "--bind" => {
+                    let v = value("--bind")?;
+                    bind = v.parse().map_err(|_| ConfigError::BadValue(v, "--bind"))?;
+                }
                 "--dns-port" => dns_port = parse_port(value("--dns-port")?, "--dns-port")?,
                 "--http-port" => http_port = parse_port(value("--http-port")?, "--http-port")?,
                 "--https-port" => https_port = parse_port(value("--https-port")?, "--https-port")?,
@@ -100,6 +108,7 @@ impl Config {
             domain: domain.ok_or(ConfigError::MissingDomain)?,
             answer_ip: answer_ip.ok_or(ConfigError::MissingAnswerIp)?,
             secret,
+            bind,
             dns_port,
             http_port,
             https_port,
@@ -249,6 +258,29 @@ mod tests {
         assert_eq!(c.http_port, 18080);
         assert_eq!(c.https_port, 18443);
         assert_eq!(c.poll_addr.port(), 0);
+    }
+
+    /// Owner test 0.12.0: the callback ports can keep to one address.
+    #[test]
+    fn the_callback_ports_can_be_kept_to_one_address() {
+        let with = |bind: &[&str]| {
+            let base = args(&["--domain", "oob.example", "--answer-ip", "1.2.3.4"]);
+            Config::from_args(base.into_iter().chain(args(bind)), None)
+        };
+        assert!(with(&[]).unwrap().bind.is_unspecified());
+        for ip in ["203.0.113.5", "2001:db8::5"] {
+            assert_eq!(with(&["--bind", ip]).unwrap().bind.to_string(), ip);
+        }
+        for bad in ["eth0", "127.0.0.1:53", ""] {
+            assert_eq!(
+                with(&["--bind", bad]).unwrap_err(),
+                ConfigError::BadValue(bad.to_owned(), "--bind")
+            );
+        }
+        assert_eq!(
+            with(&["--bind"]).unwrap_err(),
+            ConfigError::MissingValue("--bind")
+        );
     }
 
     #[test]

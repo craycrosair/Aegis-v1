@@ -216,7 +216,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
         if (mounted.current) setError("This message is no longer held, so nothing was sent. The list shows what is held now.");
         return;
       }
-      await interceptDecide(projectId, detail.item.id, decision);
+      await interceptDecide(projectId, detail.item.id, detail.item.held_at, decision);
       if (!mounted.current) return;
       setHeld((list) => list.filter((h) => keyOf(h) !== key));
       forget(key);

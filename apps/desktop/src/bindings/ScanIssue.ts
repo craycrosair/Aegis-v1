@@ -73,13 +73,28 @@ last_seen_at: number,
  */
 retest_clean_at: number | null, 
 /**
+ * The last active scan re-tested this open issue's place and did not see
+ * it, and no answer to this check can prove that it is gone, so it is for
+ * the tester to check by hand and mark as fixed. `retest_note` is None
+ * then.
+ */
+retest_unproven: boolean, 
+/**
  * Why the last active scan of an open issue's place did not show whether
  * it is gone, as a clause: "the value did not come back". None when it
- * was not re-tested, was seen again, or has `retest_clean_at`.
+ * was not re-tested, was seen again, or has `retest_unproven`,
+ * `retest_clean_at` or `fixed_at`.
  */
 retest_note: string | null, 
 /**
- * When the operator dismissed the issue; cleared when they reopen it.
+ * When the operator marked the issue as fixed. Cleared when it is seen
+ * again in an answer got since, dismissed or reopened: without it (and
+ * without `retest_clean_at` and `dismissed_at`) the issue is open.
+ */
+fixed_at: number | null, 
+/**
+ * When the operator dismissed the issue as no real one; cleared when they
+ * reopen it or mark it as fixed, and kept when it is seen again.
  */
 dismissed_at: number | null, 
 /**

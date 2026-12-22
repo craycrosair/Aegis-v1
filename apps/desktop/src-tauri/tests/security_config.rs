@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 137] = [
+const ALLOWED_PERMISSIONS: [&str; 138] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     // Writes one log line, a command name from build.rs and a fixed kind of
@@ -83,6 +83,7 @@ const ALLOWED_PERMISSIONS: [&str; 137] = [
     "allow-scan-cancel",
     "allow-scan-pause",
     "allow-scan-issue-dismiss",
+    "allow-scan-issue-mark-fixed",
     "allow-scan-progress",
     "allow-active-runs",
     "allow-scan-issue-types",

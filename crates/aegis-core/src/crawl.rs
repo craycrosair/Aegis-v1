@@ -274,6 +274,7 @@ impl Aegis {
                     exchange_id: Some(got.exchange_id),
                     evidence: f.evidence.as_deref().map(crate::oob::visible),
                     evidence_exchange_id: None,
+                    observed_at: None,
                 });
             }
 

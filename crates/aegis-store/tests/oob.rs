@@ -152,6 +152,7 @@ fn a_callback_and_its_finding_are_kept_together() {
         exchange_id: None,
         evidence: None,
         evidence_exchange_id: None,
+        observed_at: None,
     };
     let stored = db
         .add_oob_page("http://127.0.0.1:8899", &page, 2, |_| {

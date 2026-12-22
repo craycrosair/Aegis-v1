@@ -72,6 +72,8 @@ fn down_migration_to_19_keeps_every_exchange() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0023.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0022.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
