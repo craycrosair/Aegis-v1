@@ -324,14 +324,14 @@ describe("InterceptView", () => {
     // A textarea reports CRLF as LF, as browsers do.
     expect((editor as HTMLTextAreaElement).value).toBe(TEXT.replace(/\r\n/g, "\n"));
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "forward" }));
   });
 
   it("forwards with Ctrl+Enter from the editor", async () => {
     setup();
     const editor = await screen.findByRole("textbox", { name: "Held message" });
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "forward" }));
   });
 
   it("sends an edited message with the length updated", async () => {
@@ -341,7 +341,7 @@ describe("InterceptView", () => {
     fireEvent.change(editor, { target: { value: edited } });
     fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
     await waitFor(() =>
-      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "edit", text: edited, update_length: true }),
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "edit", text: edited, update_length: true }),
     );
   });
 
@@ -349,7 +349,7 @@ describe("InterceptView", () => {
     setup();
     await screen.findByRole("textbox", { name: "Held message" });
     fireEvent.click(screen.getByRole("button", { name: "Drop" }));
-    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "drop" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, ITEM.held_at, { kind: "drop" }));
   });
 
   it("does not offer to edit a binary body", async () => {
@@ -380,7 +380,7 @@ describe("InterceptView", () => {
     fireEvent.change(editor, { target: { value: '{"op":"say","text":"bye"}' } });
     fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
     await waitFor(() =>
-      expect(interceptDecide).toHaveBeenCalledWith("p1", 9, {
+      expect(interceptDecide).toHaveBeenCalledWith("p1", 9, ITEM.held_at, {
         kind: "edit",
         text: '{"op":"say","text":"bye"}',
         update_length: true,

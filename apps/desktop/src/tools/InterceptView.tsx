@@ -152,7 +152,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
     setBusy(true);
     setError(null);
     try {
-      await interceptDecide(projectId, detail.item.id, decision);
+      await interceptDecide(projectId, detail.item.id, detail.item.held_at, decision);
       if (!mounted.current) return;
       setHeld((list) => list.filter((h) => h.id !== detail.item.id));
       setSelected(null);

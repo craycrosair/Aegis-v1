@@ -628,10 +628,13 @@ impl Aegis {
         })
     }
 
+    /// Forwards, edits or drops the message held as `held` since `held_at`.
+    /// `NotFound` when that very message is no longer held.
     pub fn intercept_decide(
         &self,
         id: &ProjectId,
         held: u64,
+        held_at: i64,
         decision: HeldDecision,
     ) -> Result<()> {
         let result = (|| {
@@ -653,7 +656,7 @@ impl Aegis {
             };
             running
                 .intercept
-                .decide(held, decision)
+                .decide(held, held_at, decision)
                 .map_err(|e| match e {
                     DecideError::NotHeld => error(ErrorCode::NotFound, e.to_string()),
                     DecideError::Invalid(_) => error(ErrorCode::InvalidInput, e.to_string()),

@@ -92,6 +92,7 @@ fn reflected(path: &str, ex: i64, param: &str) -> NewFinding {
         exchange_id: Some(ex),
         evidence: Some(format!("{path} evidence")),
         evidence_exchange_id: None,
+        observed_at: None,
     }
 }
 
@@ -111,6 +112,7 @@ fn framing(path: &str, ex: i64) -> NewFinding {
         exchange_id: Some(ex),
         evidence: None,
         evidence_exchange_id: None,
+        observed_at: None,
     }
 }
 
@@ -548,8 +550,7 @@ fn schema_22_goes_back_and_keeps_every_issue() {
     .unwrap();
     drop(db);
     let raw = Connection::open(&fx.path).unwrap();
-    raw.execute_batch(include_str!("../migrations/down/project_0022.sql"))
-        .unwrap();
+    down_to(&raw, 21);
     let version: i32 = raw
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
@@ -566,6 +567,128 @@ fn schema_22_goes_back_and_keeps_every_issue() {
         .query_row("SELECT count(*) FROM scan_issue", [], |r| r.get(0))
         .unwrap();
     assert_eq!(kept, 1);
+}
+
+/// Schema 23 adds what the tester marked and what a scan cannot show; going
+/// back keeps the issues.
+#[test]
+fn schema_23_goes_back_and_keeps_every_issue() {
+    let fx = fixture();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let db = fx.db();
+    db.scan_upsert(&[reflected("/s?q=1", ex, "q")]).unwrap();
+    let id = db.scan_findings().unwrap()[0].id;
+    db.scan_issue_mark_fixed(id).unwrap();
+    drop(db);
+    let raw = Connection::open(&fx.path).unwrap();
+    down_to(&raw, 22);
+    let version: i32 = raw
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 22);
+    drop(raw);
+    // Upgraded again, the issue is there and open.
+    let again = fx.db().scan_findings().unwrap();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].id, id);
+    assert_eq!((again[0].fixed_at, again[0].retest_unproven), (None, false));
+}
+
+/// RX-5: the tester's "fixed" holds until the issue is seen again in an answer
+/// got since; "dismissed" holds whatever is seen.
+#[test]
+fn an_issue_marked_as_fixed_opens_when_it_is_seen_again() {
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let q = reflected("/s?q=1", ex, "q");
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    let issue = || db.scan_findings().unwrap().remove(0);
+    let id = issue().id;
+
+    // What the last scan could not show is no longer said once it is settled,
+    // and a later scan that cannot show it either does not bring it back.
+    let unproven = [retest(&q, RetestOutcome::Unproven)];
+    record(&db, &[], &unproven).unwrap();
+    assert!(issue().retest_unproven);
+    db.scan_issue_mark_fixed(id).unwrap();
+    let fixed = issue();
+    assert!(fixed.fixed_at.is_some());
+    assert!(!fixed.retest_unproven);
+    record(&db, &[], &unproven).unwrap();
+    let not = RetestOutcome::Not("it got no answer".to_owned());
+    record(&db, &[], &[retest(&q, not)]).unwrap();
+    assert_eq!(issue(), fixed);
+
+    // Traffic from before it was marked, and a value that comes back held.
+    let mut old = q.clone();
+    old.observed_at = Some(1);
+    let mut held = q.clone();
+    held.severity = ScanSeverity::Info;
+    db.scan_upsert(&[old, held]).unwrap();
+    assert_eq!(issue().fixed_at, fixed.fixed_at);
+    assert_eq!(issue().last_seen_at, fixed.last_seen_at);
+
+    // Seen since, in new traffic or by a probe: open, as the same issue.
+    for by_probe in [false, true] {
+        db.scan_issue_mark_fixed(id).unwrap();
+        let mut seen = q.clone();
+        seen.observed_at = (!by_probe).then(|| issue().fixed_at.unwrap() + 1);
+        db.scan_upsert(&[seen]).unwrap();
+        let open = issue();
+        assert_eq!(open.id, id);
+        assert_eq!((open.fixed_at, open.dismissed_at), (None, None));
+    }
+
+    // Fixed and dismissed say different things, so the last word stands.
+    db.scan_issue_set_dismissed(id, true).unwrap();
+    db.scan_issue_mark_fixed(id).unwrap();
+    assert!(issue().fixed_at.is_some() && issue().dismissed_at.is_none());
+    db.scan_issue_set_dismissed(id, true).unwrap();
+    assert!(issue().fixed_at.is_none() && issue().dismissed_at.is_some());
+    // Reopening takes either back.
+    db.scan_issue_mark_fixed(id).unwrap();
+    db.scan_issue_set_dismissed(id, false).unwrap();
+    assert!(issue().fixed_at.is_none() && issue().dismissed_at.is_none());
+
+    assert!(matches!(
+        db.scan_issue_mark_fixed(id + 100),
+        Err(aegis_store::StoreError::NotFound)
+    ));
+}
+
+/// What a check cannot show is said only while it is the last word: a clean
+/// re-test, a scan that did not re-test, or a new sighting replaces it.
+#[test]
+fn what_a_scan_cannot_show_is_said_until_a_scan_shows_more() {
+    use RetestOutcome::{Clean, Not, Unproven};
+    let fx = fixture();
+    let db = fx.db();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let q = reflected("/s?q=1", ex, "q");
+    let state = || {
+        let issue = db.scan_findings().unwrap().remove(0);
+        let clean = issue.retest_clean_at.is_some();
+        (issue.retest_unproven, issue.retest_note, clean)
+    };
+    let unanswered = || "it got no answer".to_owned();
+    for (outcome, want) in [
+        (Not(unanswered()), (false, Some(unanswered()), false)),
+        (Clean, (false, None, true)),
+    ] {
+        db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+        assert_eq!(state(), (false, None, false));
+        record(&db, &[], &[retest(&q, Unproven)]).unwrap();
+        assert_eq!(state(), (true, None, false));
+        record(&db, &[], &[retest(&q, outcome)]).unwrap();
+        assert_eq!(state(), want);
+    }
+    // One request that was not re-tested at all is what is said of both.
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    let mut both = retest(&q, Unproven);
+    both.requests.push((ex + 1, Not(unanswered())));
+    record(&db, &[], &[both]).unwrap();
+    assert_eq!(state(), (false, Some(unanswered()), false));
 }
 
 fn place_of(f: &NewFinding) -> aegis_store::ScanPlace {

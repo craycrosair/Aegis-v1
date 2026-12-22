@@ -105,6 +105,11 @@ fn confidence_word(c: ScanConfidence) -> &'static str {
     }
 }
 
+/// Said of an open issue that the last scan did not see again, when no answer
+/// to its check proves that it is gone.
+pub(crate) const UNPROVEN: &str =
+    "The last scan can't show whether this is gone. Check it by hand, then mark it as fixed.";
+
 /// Counts of each severity, worst first.
 fn severity_counts(findings: &[ReportIssue]) -> [(ScanSeverity, usize); 4] {
     let order = [
@@ -366,6 +371,13 @@ pub(crate) fn render_html(data: &ReportData) -> String {
                 escape_html(&format_utc(at))
             );
         }
+        if let Some(at) = f.fixed_at {
+            let _ = writeln!(
+                out,
+                "<p class=\"sub\">Marked as fixed by the tester {}.</p>",
+                escape_html(&format_utc(at))
+            );
+        }
         if let Some(at) = f.retest_clean_at {
             let _ = writeln!(
                 out,
@@ -380,6 +392,9 @@ pub(crate) fn render_html(data: &ReportData) -> String {
                 "<p class=\"sub\">Not re-tested by the last scan: {}.</p>",
                 escape_html(why)
             );
+        }
+        if f.retest_unproven {
+            let _ = writeln!(out, "<p class=\"sub\">{UNPROVEN}</p>");
         }
         let place = if f.path.is_empty() {
             format!("{} (every page)", issue_origin(f))
@@ -512,6 +527,13 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
             };
             let _ = writeln!(out, "      <point kind=\"{kind}\">{}</point>", x(&p.name));
         }
+        if let Some(at) = f.fixed_at {
+            let _ = writeln!(
+                out,
+                "      <marked_as_fixed at=\"{}\"/>",
+                escape_xml(&format_utc(at))
+            );
+        }
         if let Some(at) = f.retest_clean_at {
             let _ = writeln!(
                 out,
@@ -524,6 +546,13 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 out,
                 "      <not_retested_by_last_scan>{}</not_retested_by_last_scan>",
                 x(why)
+            );
+        }
+        if f.retest_unproven {
+            let _ = writeln!(
+                out,
+                "      <last_scan_cannot_show>{}</last_scan_cannot_show>",
+                x(UNPROVEN)
             );
         }
         if let Some(at) = f.dismissed_at {
@@ -622,6 +651,8 @@ mod tests {
             last_seen_at: 0,
             retest_clean_at: None,
             retest_note: None,
+            retest_unproven: false,
+            fixed_at: None,
             dismissed_at: None,
             evidence_exchange_id: None,
             evidence_deleted: false,
@@ -741,6 +772,21 @@ mod tests {
         assert!(render_xml(&d).contains(
             "<not_retested_by_last_scan>the value did not come back</not_retested_by_last_scan>"
         ));
+        // RX-5: what no answer can show, and what the tester found.
+        d.findings[0].issue.retest_note = None;
+        d.findings[0].issue.retest_unproven = true;
+        assert!(
+            render_html(&d).contains(
+                "The last scan can't show whether this is gone. Check it by hand, then mark it as fixed."
+            )
+        );
+        assert!(!render_html(&d).contains("Not re-tested"));
+        assert!(render_xml(&d).contains("<last_scan_cannot_show>The last scan can"));
+        d.findings[0].issue.retest_unproven = false;
+        d.findings[0].issue.fixed_at = Some(1_609_459_260_000);
+        let fixed = "Marked as fixed by the tester 2021-01-01 00:01:00 UTC.";
+        assert!(render_html(&d).contains(fixed));
+        assert!(render_xml(&d).contains("<marked_as_fixed at=\"2021-01-01 00:01:00 UTC\"/>"));
     }
 
     #[test]

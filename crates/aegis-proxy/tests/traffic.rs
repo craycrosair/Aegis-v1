@@ -314,7 +314,10 @@ async fn a_head_answer_keeps_its_length_under_a_rule() {
             browser.write_all(request.as_bytes()).await.unwrap();
             if hold {
                 let id = first_held(&running).await;
-                running.intercept.decide(id, Decision::Forward).unwrap();
+                running
+                    .intercept
+                    .decide(id, held_since(&running, id), Decision::Forward)
+                    .unwrap();
             }
             let answer = read_until(&mut browser, "\r\n\r\n").await;
             assert!(answer.contains("Content-Length: 1234\r\n"), "{answer}");
@@ -463,7 +466,10 @@ async fn a_grpc_request_is_held_like_any_other() {
         let text = running.intercept.get(id).unwrap().text;
         assert!(text.ends_with(b"\r\n\r\nonetwo"), "{mime}");
         assert_eq!(got.lock().unwrap().len(), n, "{mime}: sent undecided");
-        running.intercept.decide(id, Decision::Forward).unwrap();
+        running
+            .intercept
+            .decide(id, held_since(&running, id), Decision::Forward)
+            .unwrap();
         let answer = timeout(SOON, answer).await.unwrap().unwrap();
         assert_eq!(body_of(answer.into_body()).await.unwrap(), b"onetwo");
     }
@@ -575,7 +581,84 @@ async fn an_upload_is_held_when_intercept_is_switched_on_while_it_waits() {
     assert!(got.lock().unwrap().is_empty(), "sent undecided");
     up.send_data(Bytes::from_static(b"two"), true).unwrap();
     let id = first_held(&running).await;
-    running.intercept.decide(id, Decision::Forward).unwrap();
+    running
+        .intercept
+        .decide(id, held_since(&running, id), Decision::Forward)
+        .unwrap();
     let answer = timeout(SOON, answer).await.unwrap().unwrap();
     assert_eq!(body_of(answer.into_body()).await.unwrap(), b"onetwo");
+}
+
+/// An upload over 32 MiB is passed on whatever is switched on, so history must
+/// say that Intercept did not hold it, or that no rule changed it.
+#[tokio::test]
+async fn history_says_when_a_large_upload_was_not_held() {
+    const SIZE: usize = 33 * 1024 * 1024;
+    let origins = Origins::new();
+    let h1 = h1_origin(None, |_| ok("done", &["Connection: close"])).await;
+    let (h2, _) = two_way_origin(origins.tls("a.test", &[b"h2"])).await;
+    let running = start(&origins, &["a.test"], true).await;
+    let authority = format!("a.test:{h2}");
+    let mut client = h2_browser(&running, &authority).await;
+    let mut sent = 0;
+    for (hold, change, said) in [
+        (
+            true,
+            false,
+            "not held in Intercept, because it is over 32 MiB; ",
+        ),
+        (
+            false,
+            true,
+            "not changed by match and replace, because it is over 32 MiB; ",
+        ),
+        (false, false, ""),
+    ] {
+        running.intercept.set(hold, false);
+        let body = rule(RewriteTarget::RequestBody, "x", "y");
+        let rules = if change { vec![body] } else { Vec::new() };
+        running.intercept.set_rules(&rules).unwrap();
+
+        let mut browser = dial(running.proxy.address()).await;
+        let head = format!(
+            "POST http://a.test:{0}/up HTTP/1.1\r\nHost: a.test:{0}\r\nContent-Length: {SIZE}\r\n\r\n",
+            h1.port
+        );
+        browser.write_all(head.as_bytes()).await.unwrap();
+        browser.write_all(&vec![b'a'; SIZE]).await.unwrap();
+        let answer = read_until(&mut browser, "done").await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+        let (answer, mut up) = call(&mut client, &authority, "application/octet-stream").await;
+        let upload = tokio::spawn(async move {
+            let mut left = Bytes::from(vec![b'a'; SIZE]);
+            while !left.is_empty() {
+                up.reserve_capacity(left.len().min(64 * 1024));
+                let room = std::future::poll_fn(|cx| up.poll_capacity(cx)).await;
+                let part = left.split_to(room.unwrap().unwrap().min(left.len()));
+                up.send_data(part, false).unwrap();
+            }
+            up.send_data(Bytes::new(), true).unwrap();
+        });
+        let answer = timeout(Duration::from_secs(20), answer).await;
+        let got = body_of(answer.unwrap().unwrap().into_body()).await.unwrap();
+        assert_eq!(got.len(), SIZE + 3);
+        upload.await.unwrap();
+
+        sent += 2;
+        let done = running.history.completed(sent).await;
+        let notes: Vec<_> = done[sent - 2..]
+            .iter()
+            .map(|(request, _)| request.note.clone().unwrap())
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                format!(
+                    "{said}request body of {SIZE} bytes forwarded but not stored (over 32 MiB)"
+                ),
+                format!("{said}request body over 32 MiB: forwarded, only the first 32 MiB stored"),
+            ]
+        );
+    }
 }

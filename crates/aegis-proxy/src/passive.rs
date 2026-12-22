@@ -493,8 +493,10 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
 
     if html
         && !has(ob.response_head, "x-frame-options")
-        && !header(ob.response_head, "content-security-policy")
-            .is_some_and(|v| v.to_ascii_lowercase().contains("frame-ancestors"))
+        // A browser enforces every policy that was sent, not the first alone.
+        && !headers(ob.response_head, "content-security-policy")
+            .iter()
+            .any(|v| v.to_ascii_lowercase().contains("frame-ancestors"))
     {
         out.push(finding(
             "clickjacking",
@@ -608,9 +610,9 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         "x-aspnet-version",
         "x-aspnetmvc-version",
     ] {
-        if let Some(value) = header(ob.response_head, name)
-            && value.chars().any(|c| c.is_ascii_digit())
-        {
+        let mut values = headers(ob.response_head, name);
+        values.retain(|v| v.chars().any(|c| c.is_ascii_digit()));
+        if !values.is_empty() {
             out.push(
                 finding(
                     "version-disclosure",
@@ -620,11 +622,10 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
                     "A response header named the server software and its version, which helps an \
                  attacker look up known weaknesses.",
                     "Remove or shorten the version in server banners where the platform allows it.",
-                    Some(format!("{name}: {value}")),
+                    Some(format!("{name}: {}", values.join(", "))),
                 )
                 .at(ScanPointKind::Header, name),
             );
-            break;
         }
     }
 
@@ -1001,6 +1002,44 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// E-29: every header that names a version is its own issue, and every
+    /// value of it is shown.
+    #[test]
+    fn every_version_banner_is_reported() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+            Server: proxy\r\nServer: nginx/1.25.3\r\nServer: Apache/2.4.1\r\n\
+            X-Powered-By: PHP/5.6.40\r\n\r\n";
+        let found = scan(&ob(false, head, b"{}"));
+        let shown: Vec<_> = found
+            .iter()
+            .filter(|f| f.kind == "version-disclosure")
+            .filter_map(|f| f.evidence.as_deref())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "server: nginx/1.25.3, Apache/2.4.1",
+                "x-powered-by: PHP/5.6.40"
+            ]
+        );
+    }
+
+    /// E-29: a browser enforces every policy sent, so framing protection in
+    /// the second one is framing protection.
+    #[test]
+    fn framing_protection_is_found_in_any_policy() {
+        let page = |second: &str| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                 Content-Security-Policy: default-src 'self'\r\n\
+                 Content-Security-Policy: {second}\r\n\r\n"
+            );
+            kinds(&scan(&ob(false, head.as_bytes(), b"<p>x</p>"))).contains(&"clickjacking")
+        };
+        assert!(!page("Frame-Ancestors 'none'"));
+        assert!(page("img-src *"));
     }
 
     #[test]

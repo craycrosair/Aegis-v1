@@ -1187,6 +1187,13 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
                 crate::report::format_utc(at)
             );
         }
+        if let Some(at) = f.fixed_at {
+            let _ = writeln!(
+                detail,
+                "Marked as fixed by the tester {}.",
+                crate::report::format_utc(at)
+            );
+        }
         if let Some(at) = f.retest_clean_at {
             let _ = writeln!(
                 detail,
@@ -1196,6 +1203,9 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         }
         if let Some(why) = &f.retest_note {
             let _ = writeln!(detail, "Not re-tested by the last scan: {why}.");
+        }
+        if f.retest_unproven {
+            let _ = writeln!(detail, "{}", crate::report::UNPROVEN);
         }
         if about.is_some() {
             let _ = writeln!(detail, "{}", f.detail);
@@ -1837,6 +1847,8 @@ mod tests {
             last_seen_at: 0,
             retest_clean_at: None,
             retest_note: None,
+            retest_unproven: false,
+            fixed_at: None,
             dismissed_at: None,
             evidence_exchange_id: None,
             evidence_deleted: false,

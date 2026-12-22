@@ -211,12 +211,18 @@ export function interceptGet(id: ProjectId, held: number): Promise<HeldDetail> {
   return invoke<HeldDetail>("intercept_get", { id, held });
 }
 
+/**
+ * Forwards, edits or drops the message held as `held` since `heldAt`. The
+ * numbers start again with the proxy, so the engine refuses, as no longer
+ * held, a decision made on another message with the same number.
+ */
 export function interceptDecide(
   id: ProjectId,
   held: number,
+  heldAt: number,
   decision: HeldDecision,
 ): Promise<void> {
-  return invoke<void>("intercept_decide", { id, held, decision });
+  return invoke<void>("intercept_decide", { id, held, heldAt, decision });
 }
 
 // History
@@ -408,6 +414,14 @@ export function scanProgress(id: ProjectId): Promise<ActiveScanProgress | null> 
  */
 export function scanIssueDismiss(id: ProjectId, issueId: number, dismissed: boolean): Promise<void> {
   return invoke<void>("scan_issue_dismiss", { id, issue_id: issueId, dismissed });
+}
+
+/**
+ * Marks an issue as fixed, on the tester's word. A later scan that finds it
+ * again opens it. `scanIssueDismiss` with dismissed false takes it back.
+ */
+export function scanIssueMarkFixed(id: ProjectId, issueId: number): Promise<void> {
+  return invoke<void>("scan_issue_mark_fixed", { id, issue_id: issueId });
 }
 
 /** Cancels this project's running active scan. */

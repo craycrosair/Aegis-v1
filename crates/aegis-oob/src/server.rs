@@ -71,9 +71,9 @@ pub struct Addrs {
 
 /// Binds the four listeners named in `config`.
 pub async fn bind(config: &Config) -> io::Result<Bound> {
-    let dns = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, config.dns_port)).await?;
-    let http = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.http_port)).await?;
-    let https = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.https_port)).await?;
+    let dns = UdpSocket::bind((config.bind, config.dns_port)).await?;
+    let http = TcpListener::bind((config.bind, config.http_port)).await?;
+    let https = TcpListener::bind((config.bind, config.https_port)).await?;
     let poll = TcpListener::bind(config.poll_addr).await?;
     let addrs = Addrs {
         dns: dns.local_addr()?,
@@ -413,6 +413,7 @@ mod tests {
             domain: "oob.example".into(),
             answer_ip: Ipv4Addr::new(1, 2, 3, 4),
             secret: "s3cret-s3cret-s3cret-s3cret-s3cret".into(),
+            bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
             dns_port: 0,
             http_port: 0,
             https_port: 0,

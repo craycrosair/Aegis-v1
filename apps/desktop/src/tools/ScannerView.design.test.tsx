@@ -49,6 +49,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     last_seen_at: 0,
     retest_clean_at: null,
     retest_note: null,
+    retest_unproven: false,
+    fixed_at: null,
     dismissed_at: null,
     evidence_exchange_id: null,
     evidence_deleted: false,

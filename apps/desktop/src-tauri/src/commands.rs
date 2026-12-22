@@ -250,9 +250,13 @@ pub(crate) async fn intercept_decide(
     aegis: State<'_, Aegis>,
     id: ProjectId,
     held: u64,
+    held_at: i64,
     decision: HeldDecision,
 ) -> Result<(), AegisError> {
-    run(aegis, move |a| a.intercept_decide(&id, held, decision)).await
+    run(aegis, move |a| {
+        a.intercept_decide(&id, held, held_at, decision)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -812,8 +816,20 @@ pub(crate) async fn active_runs(
     Ok(aegis.active_runs(&id))
 }
 
+/// Marks an issue as fixed, on the tester's word. A later scan that finds it
+/// again opens it. `scan_issue_dismiss` with dismissed false takes it back.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn scan_issue_mark_fixed(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+    issue_id: i64,
+) -> Result<(), AegisError> {
+    aegis.scan_issue_mark_fixed(&id, issue_id).await
+}
+
 /// Dismisses an issue (dismissed true) or reopens it; reopening also clears
-/// "not found in last scan". The issue and its occurrences stay.
+/// "marked as fixed" and "not found in last scan". The issue and its
+/// occurrences stay.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_issue_dismiss(
     aegis: State<'_, Aegis>,

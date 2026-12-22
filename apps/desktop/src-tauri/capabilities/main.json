@@ -75,6 +75,7 @@
     "allow-scan-cancel",
     "allow-scan-pause",
     "allow-scan-issue-dismiss",
+    "allow-scan-issue-mark-fixed",
     "allow-scan-progress",
     "allow-active-runs",
     "allow-scan-issue-types",
