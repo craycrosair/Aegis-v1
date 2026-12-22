@@ -1665,7 +1665,7 @@ async fn one_vulnerable_parameter_is_one_issue_across_query_strings_and_rescans(
 }
 
 /// A lab origin that reflects only the parameter `which` names unencoded, and
-/// the whole query as it was sent, percent-encoded: switching it between scans stands for the owner fixing one input and
+/// every value as it was sent, percent-encoded: switching it between scans stands for the owner fixing one input and
 /// another one breaking. With `which` set to "drop" it reflects nothing and
 /// closes the connection, unanswered, on a request carrying an encoded `<`;
 /// set to a status code such as "403", it answers every request with that
@@ -1714,8 +1714,14 @@ async fn switchable_reflect_origin(which: Arc<Mutex<&'static str>>) -> u16 {
                     .replace("%22", "\"")
                     .replace("%27", "'")
                     .replace("%20", " ");
-                let query = target.split_once('?').map_or("", |(_, query)| query);
-                let body = format!("<html><body>Result {value} for {query}</body></html>");
+                let sent: Vec<&str> = target
+                    .split_once('?')
+                    .map_or("", |(_, query)| query)
+                    .split('&')
+                    .filter_map(|p| Some(p.split_once('=')?.1))
+                    .collect();
+                let sent = sent.join(" ");
+                let body = format!("<html><body>Result {value} for {sent}</body></html>");
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
                      Connection: close\r\n\r\n{body}",

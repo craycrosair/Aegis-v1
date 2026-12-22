@@ -6,12 +6,14 @@
 //! error page sent with status 200 or a page that no longer takes the value
 //! all look clean (reviews RX-1 and RX-2). An answer counts only when it shows
 //! that the probe reached the code it tests: its value came back and did no
-//! harm, or, for a check whose value does not come back, the page is the
-//! recorded one. When in doubt the issue stays open and says why.
+//! harm. A check that looks for something else in the page, a database error or
+//! a system file, has no such proof, however like the recorded page the answer
+//! is, so its issues are for the tester to close (RX-3). When in doubt the
+//! issue stays open and says why.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
-use aegis_model::{ScanConfidence, ScanSeverity};
+use aegis_model::{ScanConfidence, ScanPointKind, ScanSeverity};
 use aegis_proxy::{ActiveCheck, ActiveHit, ActiveProbe};
 use aegis_store::{RetestOutcome, ScanPlace, ScanRetest, place_identity};
 
@@ -25,33 +27,6 @@ const BLOCK_STATUSES: &[u16] = &[401, 403, 407, 429];
 const SIGN_IN: &[&str] = &[
     "sign in", "signin", "sign-in", "log in", "login", "log on", "logon",
 ];
-
-/// Words that make a page an error or a refusal when the recorded one had
-/// none.
-const TROUBLE: &[&str] = &[
-    "blocked",
-    "captcha",
-    "denied",
-    "error",
-    "exception",
-    "expired",
-    "failed",
-    "failure",
-    "forbidden",
-    "invalid",
-    "maintenance",
-    "sorry",
-    "unauthorised",
-    "unauthorized",
-    "unavailable",
-    "unexpected",
-    "unknown",
-    "wrong",
-];
-
-/// How much of two pages' words must be the same for them to be one page, in
-/// hundredths of all the words in either.
-const ALIKE: usize = 90;
 
 /// One answer, content-decoded.
 #[derive(Clone, Copy)]
@@ -98,14 +73,6 @@ fn title(text: &str) -> Option<&str> {
     Some(text[from..from + len].trim())
 }
 
-/// A page's words, without those that look made for one answer, such as
-/// numbers and tokens.
-fn words(text: &str) -> BTreeSet<&str> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty() && !w.contains(|c: char| c.is_ascii_digit()))
-        .collect()
-}
-
 /// What makes `got` another page than the recorded one, if anything does.
 /// `marker` is in the probe's value, or empty when that has none.
 fn another_page(recorded: &Answer<'_>, got: &Answer<'_>, marker: &str) -> Option<&'static str> {
@@ -135,17 +102,6 @@ fn another_page(recorded: &Answer<'_>, got: &Answer<'_>, marker: &str) -> Option
     None
 }
 
-/// Whether two pages are the same but for what changes at every request.
-fn alike(recorded: &Answer<'_>, got: &Answer<'_>) -> bool {
-    let (was, now) = (recorded.text(), got.text());
-    let (was, now) = (words(&was), words(&now));
-    if TROUBLE.iter().any(|w| now.contains(w) && !was.contains(w)) {
-        return false;
-    }
-    let shared = was.intersection(&now).count();
-    shared * 100 >= was.union(&now).count() * ALIKE
-}
-
 /// What the answer to `probe` shows about an issue found before at its place,
 /// when the check raised `hit` or nothing. `recorded` is what the request got
 /// before any probe.
@@ -159,11 +115,7 @@ pub(crate) fn outcome(
     if let Some(page) = another_page(recorded, got, &probe.marker) {
         return RetestOutcome::Not(format!("it got {page}, not the recorded page"));
     }
-    let came_back = |bytes: &[u8]| {
-        bytes
-            .windows(probe.marker.len().max(1))
-            .any(|w| w == probe.marker.as_bytes())
-    };
+    let came_back = |bytes: &[u8]| returned(bytes, probe);
     let shown = match probe.check {
         Check::ReflectedHtml => {
             let note = hit.filter(|h| h.severity == ScanSeverity::Info);
@@ -173,7 +125,11 @@ pub(crate) fn outcome(
                         .to_owned(),
                 );
             }
-            hit.is_some()
+            if hit.is_none() {
+                Return::No
+            } else {
+                came_back(got.body)
+            }
         }
         Check::Ssti | Check::CommandInjection => came_back(got.body),
         Check::HeaderInjection => came_back(got.head),
@@ -185,20 +141,60 @@ pub(crate) fn outcome(
             };
         }
         Check::SqlError | Check::PathTraversal => {
-            return if alike(recorded, got) {
-                RetestOutcome::Clean
-            } else {
-                RetestOutcome::Not("it did not get the recorded page".to_owned())
-            };
+            return RetestOutcome::Not(
+                "its sign did not show, and an answer without it does not prove that it is gone"
+                    .to_owned(),
+            );
         }
         // A callback can arrive after the scan, so these are never listed.
-        Check::OobSsrf | Check::OobCommand => false,
+        Check::OobSsrf | Check::OobCommand => Return::No,
     };
-    if shown {
-        RetestOutcome::Clean
-    } else {
-        RetestOutcome::Silent("the value did not come back".to_owned())
+    let why = match shown {
+        Return::Used => return RetestOutcome::Clean,
+        Return::InAddress => "the value came back only inside the tested address",
+        Return::No => "the value did not come back",
+    };
+    RetestOutcome::Silent(why.to_owned())
+}
+
+/// How a probe's value came back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Return {
+    No,
+    /// Only where the page repeats the address it was asked for, as a sign-in
+    /// page does to come back to it. That any page can do, so it shows
+    /// nothing of the one tested.
+    InAddress,
+    Used,
+}
+
+fn returned(bytes: &[u8], probe: &ActiveProbe) -> Return {
+    let marker = probe.marker.as_bytes();
+    if marker.is_empty() {
+        return Return::No;
     }
+    let signs: &[&str] = if probe.target.kind == ScanPointKind::PathSegment {
+        &["/", "%2f", "&#47;", "&#x2f;"]
+    } else {
+        &["=", "%3d", "&#61;", "&#x3d;"]
+    };
+    let mut found = Return::No;
+    for at in (0..bytes.len()).filter(|&at| bytes[at..].starts_with(marker)) {
+        let before = bytes[at.saturating_sub(80)..at].to_ascii_lowercase();
+        let named = signs.iter().any(|sign| {
+            before
+                .strip_suffix(sign.as_bytes())
+                .is_some_and(|b| match probe.target.kind {
+                    ScanPointKind::PathSegment => true,
+                    _ => b.ends_with(probe.target.name.to_ascii_lowercase().as_bytes()),
+                })
+        });
+        if !named {
+            return Return::Used;
+        }
+        found = Return::InAddress;
+    }
+    found
 }
 
 /// How the probes of one request stand at one place.
@@ -266,7 +262,7 @@ impl Retests {
 
 #[cfg(test)]
 mod tests {
-    use aegis_model::{ScanPoint, ScanPointKind};
+    use aegis_model::ScanPoint;
 
     use super::*;
 
@@ -357,14 +353,24 @@ mod tests {
         let shown = format!("{PAGE} aegz1${{73*137}}");
         assert!(clean(ActiveCheck::Ssti, "aegz1", HTML, &shown));
         assert!(clean(ActiveCheck::CommandInjection, "aegz1", HTML, &shown));
+        // Any page can repeat the address it was asked for.
+        for address in [
+            "/s?q=aegz1%24",
+            "/in?to=%2Fs%3Fq%3Daegz1",
+            "/s?a=1&amp;Q=aegz1",
+        ] {
+            let link = format!("{PAGE}<a href=\"{address}\">Sitzung abgelaufen</a>");
+            assert!(!clean(ActiveCheck::Ssti, "aegz1", HTML, &link), "{address}");
+            let both = format!("{link}<p>aegz1</p>");
+            assert!(clean(ActiveCheck::Ssti, "aegz1", HTML, &both), "{address}");
+        }
         // The value is in a header, on one line.
         let kept = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-Seen: aegz1%0D%0Ax\r\n\r\n";
         assert!(clean(ActiveCheck::HeaderInjection, "aegz1", kept, PAGE));
         assert!(!clean(ActiveCheck::HeaderInjection, "aegz1", HTML, &shown));
-        // The recorded page, with a number and a token of its own.
-        let same = format!("{PAGE}<i>17</i><b>f3a9c1d2</b>");
-        assert!(clean(ActiveCheck::SqlError, "", HTML, &same));
-        assert!(clean(ActiveCheck::PathTraversal, "", HTML, PAGE));
+        // RX-3: not even the recorded page shows it for these.
+        assert!(!clean(ActiveCheck::SqlError, "", HTML, PAGE));
+        assert!(!clean(ActiveCheck::PathTraversal, "", HTML, PAGE));
 
         // An open redirect is gone when the value no longer decides.
         let to = |place: &str| format!("HTTP/1.1 302 Found\r\nLocation: {place}\r\n\r\n");
