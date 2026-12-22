@@ -390,6 +390,7 @@ impl Session {
             }
         };
         let ended = |mut child: tokio::process::Child| end(&mut child, pasta, &launch.session_dir);
+        let last_words = child.stderr.take().map(LastWords::of);
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             ended(child);
             return Err(StartError::Protocol("no pipes to the agent".to_owned()));
@@ -398,7 +399,13 @@ impl Session {
             Ok(connected) => connected,
             Err(e) => {
                 ended(child);
-                return Err(e);
+                return Err(match (e, last_words) {
+                    (StartError::Protocol(why), Some(words)) => match words.heard().await {
+                        Some(said) => StartError::Protocol(format!("{why}. It said: {said}")),
+                        None => StartError::Protocol(why),
+                    },
+                    (e, _) => e,
+                });
             }
         };
         *session
@@ -596,6 +603,70 @@ impl Session {
     pub fn id(&self) -> &str {
         &self.id
     }
+}
+
+/// The end of what the agent wrote to its error output, kept only to say why
+/// one did not start (T-17). It is read for the agent's whole life, so the
+/// agent never waits on a full pipe.
+struct LastWords {
+    kept: Arc<std::sync::Mutex<Vec<u8>>>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+/// Most of an agent's error output that is kept, and shown.
+const LAST_WORDS: usize = 2 * 1024;
+const LAST_WORDS_SHOWN: usize = 600;
+
+impl LastWords {
+    fn of(mut stderr: tokio::process::ChildStderr) -> Self {
+        use tokio::io::AsyncReadExt;
+        let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = kept.clone();
+        let reader = tokio::spawn(async move {
+            let mut part = [0_u8; 1024];
+            while let Ok(n @ 1..) = stderr.read(&mut part).await {
+                let mut kept = into
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                kept.extend_from_slice(&part[..n]);
+                let over = kept.len().saturating_sub(LAST_WORDS);
+                kept.drain(..over);
+            }
+        });
+        Self { kept, reader }
+    }
+
+    /// The last lines, once the agent has ended, as plain text on one line.
+    async fn heard(self) -> Option<String> {
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.reader).await;
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        readable(&String::from_utf8_lossy(&kept))
+    }
+}
+
+/// Terminal text as one plain line, its last [`LAST_WORDS_SHOWN`] characters.
+fn readable(text: &str) -> Option<String> {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // A colour or cursor code: up to its final letter.
+            if chars.next() == Some('[') {
+                let _ = chars.find(|c| ('@'..='~').contains(c));
+            }
+        } else if c.is_control() || c.is_whitespace() {
+            plain.push(' ');
+        } else {
+            plain.push(c);
+        }
+    }
+    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let from = line.chars().count().saturating_sub(LAST_WORDS_SHOWN);
+    let shown: String = line.chars().skip(from).collect();
+    (!shown.is_empty()).then_some(shown)
 }
 
 fn kill_group(child: &mut tokio::process::Child) {

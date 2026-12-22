@@ -188,6 +188,18 @@ describe("AeloPanel", () => {
     expect(await screen.findByText(/^Cloud models are off for this project, so this one will not be asked\./)).toBeTruthy();
   });
 
+  it("says an agent will not start while cloud is off for the project", async () => {
+    vi.mocked(aiSettingsGet).mockResolvedValue({
+      models: [],
+      agents: [{ key: "claude-code", name: "Claude Code", path: "/usr/bin/claude-agent-acp", setup: "", verified: true }],
+      active: "agent:claude-code",
+    });
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    expect(await screen.findByText(/^Claude Code sends what it reads to its provider, and cloud models are off/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Models and access" }));
+    expect(screen.getByText(/your own agents, such as Claude Code, may run here/)).toBeTruthy();
+  });
+
   it("turns on cloud and agent sharing for the project from the options", async () => {
     vi.mocked(aiSetCloudAllowed).mockResolvedValue(chat([], { cloud_allowed: true }));
     vi.mocked(agentShare).mockResolvedValue(PROJECT);

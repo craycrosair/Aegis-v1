@@ -367,7 +367,8 @@ pub struct RepeaterResult {
     pub hops: Vec<RepeaterHop>,
     /// The redirect the last response asks for, offered to follow by hand.
     pub redirect: Option<RepeaterRedirect>,
-    /// Why a redirect was not followed on its own, or cannot be followed.
+    /// Why a redirect was not followed on its own, or cannot be followed, or
+    /// why the tab was not saved after it was sent.
     pub follow_note: Option<String>,
 }
 

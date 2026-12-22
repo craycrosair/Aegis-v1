@@ -13,7 +13,9 @@ use aegis_http::{
 use aegis_scope::Destination;
 
 /// Hop-by-hop and connection headers that HTTP/2 forbids.
-const H2_FORBIDDEN: [&str; 6] = [
+/// Headers HTTP/2 has no place for; they are left out of what is sent (the
+/// host goes as `:authority`).
+pub const H2_FORBIDDEN: [&str; 6] = [
     "connection",
     "keep-alive",
     "proxy-connection",

@@ -1264,11 +1264,22 @@ fn body(data: Vec<u8>) -> Option<CapturedBody> {
     })
 }
 
+/// How much of an imported body can be found by text search.
+const MAX_SEARCH_BODY: usize = 1024 * 1024;
+
 fn search_text(url: &str, head: &[u8], body: &[u8]) -> String {
     let mut text = String::from(url);
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(head));
-    if let Ok(b) = std::str::from_utf8(&body[..body.len().min(1024 * 1024)]) {
+    let part = &body[..body.len().min(MAX_SEARCH_BODY)];
+    let readable = match std::str::from_utf8(part) {
+        Ok(b) => Some(b),
+        // Only the cut is inside a character: everything before it is text
+        // (T-21).
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&part[..e.valid_up_to()]).ok(),
+        Err(_) => None,
+    };
+    if let Some(b) = readable {
         text.push('\n');
         text.push_str(b);
     }
@@ -1876,5 +1887,15 @@ mod tests {
         assert_eq!(detect(" {\"log\":1}"), Some(Format::Har));
         assert_eq!(detect("\u{feff}<?xml"), Some(Format::BurpItems));
         assert_eq!(detect("GET /"), None);
+    }
+
+    #[test]
+    fn a_body_cut_inside_a_character_is_still_searchable() {
+        for lead in ["", "x"] {
+            let body = format!("{lead}needle {}", "é".repeat(MAX_SEARCH_BODY / 2));
+            let text = search_text("https://a.test/", b"", body.as_bytes());
+            assert!(text.contains("needle"), "{lead:?}");
+        }
+        assert!(!search_text("u", b"", b"needle \xff\xff").contains("needle"));
     }
 }

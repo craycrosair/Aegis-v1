@@ -265,9 +265,10 @@ function ModelForm(props: {
         </p>
       )}
       <p className="muted form-note">
-        Keys are kept in the desktop keyring, never in a file. Servers on this computer or a private
-        network count as local; anything else is a cloud service and is used only in projects where you
-        allow it.
+        Keys are kept in the desktop keyring, never in a file. A server anywhere but on this computer,
+        your own network included, counts as cloud and is used only in projects where you allow it. A
+        server on this computer may still pass on what it is sent, as a bridge to a cloud model does;
+        Aegis cannot tell.
       </p>
       {error !== null && (
         <div className="notice notice-error" role="alert">
@@ -357,7 +358,7 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
                   {m.model} · {KIND_NAMES[m.kind]}
                 </span>
                 <span className="aelo-model-badges">
-                  <span className={`badge ${m.local ? "badge-ok" : "badge-caution"}`}>{m.local ? "Local" : "Cloud"}</span>
+                  <span className={`badge ${m.local ? "badge-ok" : "badge-caution"}`}>{m.local ? "On this computer" : "Cloud"}</span>
                   {m.has_key && <span className="badge">Key in keyring</span>}
                   {state.active === m.id && <span className="badge badge-accent">In use</span>}
                 </span>

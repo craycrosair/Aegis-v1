@@ -58,6 +58,7 @@ pub use crawl::{
     Link as CrawlLink, extract_links as crawl_links, request_for as crawl_request,
     resolve as crawl_resolve,
 };
+pub use edit::H2_FORBIDDEN;
 pub use intercept::{
     DecideError, Decision, Direction, HOLD_TIMEOUT, HeldMessage, HeldSummary, Intercept, MAX_HELD,
 };

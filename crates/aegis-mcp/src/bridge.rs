@@ -5,8 +5,8 @@
 use std::{ffi::OsStr, time::Duration};
 
 use aegis_ipc::{
-    ANSWER_DEADLINE, FrameError, Request, Response, SOCKET_NAME, read_frame, socket_dir,
-    write_frame,
+    ANSWER_DEADLINE, FrameError, MAX_FRAME_BYTES, Request, Response, SOCKET_NAME, read_frame,
+    socket_dir, write_frame,
 };
 use aegis_model::{AegisError, AgentStatus, ErrorCode};
 use tokio::net::UnixStream;
@@ -90,6 +90,17 @@ async fn exchange(runtime_dir: Option<&OsStr>, request: &Request) -> Result<Resp
     // The app may hang up at either step, for example while closing.
     let reply = match write_frame(&mut stream, request).await {
         Ok(()) => read_frame::<_, Response>(&mut stream).await,
+        // Nothing was sent: the call itself is too long (T-20).
+        Err(FrameError::TooLarge(size)) => {
+            return Err(error(
+                ErrorCode::LimitExceeded,
+                &format!(
+                    "this request is too large for the agent channel: {} KiB, at most {} KiB. Shorten the body, or ask the operator to send it from Repeater.",
+                    size.div_ceil(1024),
+                    MAX_FRAME_BYTES / 1024
+                ),
+            ));
+        }
         Err(e) => Err(e),
     };
     match reply {

@@ -37,7 +37,8 @@ design; this ADR records how it is built.
    folded continuation lines of those headers, values of query parameters and
    fragments, URL-encoded form fields, multipart fields, JSON keys at any depth
    (and every value under a secret key), XML and HTML elements and attributes, and HTML
-   inputs whose name is secret or whose type is `password`, all judged by name after
+   inputs (and the text of `<textarea>`s, T-19) whose name is secret or whose type is
+   `password`, all judged by name after
    decoding `%XX`, `+` and JSON `\u` escapes. A body is read as JSON when it is JSON,
    whatever its `Content-Type` says, behind a guard prefix (`)]}'`), in a callback, on the
    `data:` lines of an event stream and in a multipart part (T-3, 0.12.1). By shape anywhere: JWTs, bearer and
@@ -70,6 +71,9 @@ design; this ADR records how it is built.
    CR, LF, NUL or a delimiter of its place (`&`, `#`, space in a query; `;`, `,` in a
    cookie). A reference from text with no origin (the operator's typed message) never
    resolves. Any refusal refuses the whole proposal, with a reason the agent can act on.
+   The card's text is the request in the form it goes out (T7-1, 0.12.1): the
+   Content-Length is that of the body with its values filled in, for HTTP/2 the headers
+   it has no place for are left out, and nothing is changed between approval and send.
 6. **Search judges what the agent may read.** Results of a full-text or URL search are
    kept only when every search word appears in the redacted exchange. Dropped rows are
    not counted or mentioned, and the limit counts only rows the agent may see, so a
@@ -157,6 +161,9 @@ design; this ADR records how it is built.
   still depends on how many rows it had to drop.
 - Short ordinary-looking names that are often secret but often not (`code`, `state`,
   `hash`, `nonce`) are not treated as secret, to keep exchanges useful.
+- An unquoted value typed in plain text (`password=Sup3r(Secret)99`) is hidden with the
+  brackets in it. One that starts with a bracket is not recognised, and after a colon
+  one is cut at a `}` or `]` that nothing in it opened, where an object may end.
 - Equal values from one origin share a reference, which reveals equality.
 - Redaction lowers what reaches a model; it does not make a model trustworthy. The
   approval gate and the scope gate remain the controls.

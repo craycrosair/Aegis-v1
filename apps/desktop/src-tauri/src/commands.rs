@@ -30,6 +30,7 @@ async fn run<T: Send + 'static>(
     aegis: State<'_, Aegis>,
     work: impl FnOnce(Aegis) -> Result<T, AegisError> + Send + 'static,
 ) -> Result<T, AegisError> {
+    let command = command_of(std::any::type_name_of_val(&work));
     let aegis = aegis.inner().clone();
     tauri::async_runtime::spawn_blocking(move || work(aegis))
         .await
@@ -39,6 +40,53 @@ async fn run<T: Send + 'static>(
                 message: "the operation failed unexpectedly".to_owned(),
             })
         })
+        .noted(command)
+}
+
+/// The command a closure is written in, from its type's name
+/// (`…::commands::project_open::{{closure}}::{{closure}}`).
+fn command_of(closure: &'static str) -> &'static str {
+    closure
+        .split("::")
+        .take_while(|part| !part.starts_with('{'))
+        .last()
+        .unwrap_or("a command")
+}
+
+/// Writes a command that failed to the log: its name and the kind of error.
+/// Never the message, which can quote a target, traffic or what was typed.
+/// Arguments the page sent in the wrong shape are refused before a command
+/// starts, so those are not seen here.
+trait Noted {
+    fn noted(self, command: &'static str) -> Self;
+}
+
+impl<T> Noted for Result<T, AegisError> {
+    fn noted(self, command: &'static str) -> Self {
+        if let Err(e) = &self
+            && !repeats(command, e.code.as_str())
+        {
+            tracing::warn!(command, code = e.code.as_str(), "command failed");
+        }
+        self
+    }
+}
+
+/// Whether the last failure noted was this one, less than half a minute ago:
+/// the page asks for some things every second.
+fn repeats(command: &'static str, code: &'static str) -> bool {
+    type Last = Option<(&'static str, &'static str, std::time::Instant)>;
+    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last.is_some_and(|(c, k, at)| {
+        c == command && k == code && at.elapsed() < std::time::Duration::from_secs(30)
+    }) {
+        return true;
+    }
+    *last = Some((command, code, std::time::Instant::now()));
+    false
 }
 
 #[tauri::command]
@@ -162,7 +210,7 @@ pub(crate) async fn ca_create(
     aegis: State<'_, Aegis>,
     passphrase: Option<String>,
 ) -> Result<CaStatus, AegisError> {
-    aegis.ca_create(passphrase).await
+    aegis.ca_create(passphrase).await.noted("ca_create")
 }
 
 #[tauri::command]
@@ -170,7 +218,7 @@ pub(crate) async fn ca_unlock(
     aegis: State<'_, Aegis>,
     passphrase: Option<String>,
 ) -> Result<CaStatus, AegisError> {
-    aegis.ca_unlock(passphrase).await
+    aegis.ca_unlock(passphrase).await.noted("ca_unlock")
 }
 
 #[tauri::command]
@@ -180,7 +228,7 @@ pub(crate) async fn ca_lock(aegis: State<'_, Aegis>) -> Result<CaStatus, AegisEr
 
 #[tauri::command]
 pub(crate) async fn ca_delete(aegis: State<'_, Aegis>) -> Result<CaStatus, AegisError> {
-    aegis.ca_delete().await
+    aegis.ca_delete().await.noted("ca_delete")
 }
 
 #[tauri::command]
@@ -197,7 +245,7 @@ pub(crate) async fn proxy_start(
     id: ProjectId,
     port: u16,
 ) -> Result<ProxyStatus, AegisError> {
-    aegis.proxy_start(&id, port).await
+    aegis.proxy_start(&id, port).await.noted("proxy_start")
 }
 
 #[tauri::command]
@@ -205,7 +253,7 @@ pub(crate) async fn proxy_stop(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<ProxyStatus, AegisError> {
-    aegis.proxy_stop(&id).await
+    aegis.proxy_stop(&id).await.noted("proxy_stop")
 }
 
 #[tauri::command]
@@ -417,7 +465,10 @@ pub(crate) async fn access_run(
     exchange_ids: Vec<i64>,
     role_ids: Vec<i64>,
 ) -> Result<AccessReport, AegisError> {
-    aegis.access_run(&id, &exchange_ids, &role_ids).await
+    aegis
+        .access_run(&id, &exchange_ids, &role_ids)
+        .await
+        .noted("access_run")
 }
 
 #[tauri::command]
@@ -461,7 +512,7 @@ pub(crate) async fn repeater_send(
     id: ProjectId,
     tab: RepeaterTabView,
 ) -> Result<RepeaterResult, AegisError> {
-    aegis.repeater_send(&id, tab).await
+    aegis.repeater_send(&id, tab).await.noted("repeater_send")
 }
 
 /// Follows the redirect a Repeater response asks for: one hop, checked
@@ -506,14 +557,20 @@ pub(crate) async fn browser_open(
     kind: BrowserKind,
     url: Option<String>,
 ) -> Result<Vec<BrowserStatus>, AegisError> {
-    aegis.browser_open(&id, kind, url).await
+    aegis
+        .browser_open(&id, kind, url)
+        .await
+        .noted("browser_open")
 }
 
 #[tauri::command]
 pub(crate) async fn browser_remove_trust(
     aegis: State<'_, Aegis>,
 ) -> Result<Vec<BrowserStatus>, AegisError> {
-    aegis.browser_remove_trust().await
+    aegis
+        .browser_remove_trust()
+        .await
+        .noted("browser_remove_trust")
 }
 
 // ---- Aelo ------------------------------------------------------------------
@@ -528,7 +585,7 @@ pub(crate) async fn ai_model_save(
     aegis: State<'_, Aegis>,
     model: AiModelInput,
 ) -> Result<AiSettings, AegisError> {
-    aegis.ai_model_save(model).await
+    aegis.ai_model_save(model).await.noted("ai_model_save")
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -536,7 +593,10 @@ pub(crate) async fn ai_model_delete(
     aegis: State<'_, Aegis>,
     model_id: String,
 ) -> Result<AiSettings, AegisError> {
-    aegis.ai_model_delete(&model_id).await
+    aegis
+        .ai_model_delete(&model_id)
+        .await
+        .noted("ai_model_delete")
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -552,7 +612,10 @@ pub(crate) async fn ai_models_discover(
     aegis: State<'_, Aegis>,
     model: AiModelInput,
 ) -> Result<Vec<String>, AegisError> {
-    aegis.ai_models_discover(model).await
+    aegis
+        .ai_models_discover(model)
+        .await
+        .noted("ai_models_discover")
 }
 
 #[tauri::command]
@@ -579,7 +642,10 @@ pub(crate) async fn ai_chat_send(
     text: String,
     context: Option<ChatContext>,
 ) -> Result<ChatView, AegisError> {
-    aegis.ai_chat_send(&id, text, context).await
+    aegis
+        .ai_chat_send(&id, text, context)
+        .await
+        .noted("ai_chat_send")
 }
 
 #[tauri::command]
@@ -607,7 +673,7 @@ pub(crate) async fn ai_chat_cancel(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<ChatView, AegisError> {
-    aegis.ai_chat_cancel(&id).await
+    aegis.ai_chat_cancel(&id).await.noted("ai_chat_cancel")
 }
 
 /// Checks that the sandbox for the operator's own agents works here.
@@ -615,7 +681,10 @@ pub(crate) async fn ai_chat_cancel(
 pub(crate) async fn ai_agent_sandbox_check(
     aegis: State<'_, Aegis>,
 ) -> Result<Vec<SandboxStep>, AegisError> {
-    aegis.ai_agent_sandbox_check().await
+    aegis
+        .ai_agent_sandbox_check()
+        .await
+        .noted("ai_agent_sandbox_check")
 }
 
 /// Ends the project's hosted agent and its sandbox.
@@ -636,7 +705,10 @@ pub(crate) async fn ai_chat_watch(
     id: ProjectId,
     revision: u32,
 ) -> Result<ChatView, AegisError> {
-    aegis.ai_chat_watch(&id, revision).await
+    aegis
+        .ai_chat_watch(&id, revision)
+        .await
+        .noted("ai_chat_watch")
 }
 
 /// One exchange exactly as Aelo and outside agents are shown it.
@@ -662,6 +734,7 @@ pub(crate) async fn ai_action_decide(
     aegis
         .ai_action_decide(&id, action_id, &digest, approve)
         .await
+        .noted("ai_action_decide")
 }
 
 /// Shares one project with outside agents (Claude Code, Antigravity), or none.
@@ -695,7 +768,7 @@ pub(crate) async fn intruder_run(
     id: ProjectId,
     cfg: IntruderConfig,
 ) -> Result<IntruderReport, AegisError> {
-    aegis.intruder_run(&id, cfg).await
+    aegis.intruder_run(&id, cfg).await.noted("intruder_run")
 }
 
 /// Cancels this project's running Intruder attack.
@@ -719,7 +792,10 @@ pub(crate) async fn scan_passive(
     id: ProjectId,
     exchange_ids: Option<Vec<i64>>,
 ) -> Result<Vec<ScanIssue>, AegisError> {
-    aegis.scan_passive(&id, exchange_ids).await
+    aegis
+        .scan_passive(&id, exchange_ids)
+        .await
+        .noted("scan_passive")
 }
 
 /// Every scan finding the project holds, worst first.
@@ -728,7 +804,7 @@ pub(crate) async fn scan_findings(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<Vec<ScanIssue>, AegisError> {
-    aegis.scan_findings(&id).await
+    aegis.scan_findings(&id).await.noted("scan_findings")
 }
 
 /// Every kept sighting of one scan issue, strongest first.
@@ -738,13 +814,16 @@ pub(crate) async fn scan_occurrences(
     id: ProjectId,
     issue_id: i64,
 ) -> Result<Vec<ScanOccurrence>, AegisError> {
-    aegis.scan_occurrences(&id, issue_id).await
+    aegis
+        .scan_occurrences(&id, issue_id)
+        .await
+        .noted("scan_occurrences")
 }
 
 /// Removes every scan finding.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn scan_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result<(), AegisError> {
-    aegis.scan_clear(&id).await
+    aegis.scan_clear(&id).await.noted("scan_clear")
 }
 
 /// Probes the chosen recorded requests at their own method (or recent GET
@@ -761,7 +840,10 @@ pub(crate) async fn scan_active(
     points: Option<ScanInsertionPoints>,
     tier: Option<ScanTier>,
 ) -> Result<ActiveScanReport, AegisError> {
-    aegis.scan_active(&id, exchange_ids, points, tier).await
+    aegis
+        .scan_active(&id, exchange_ids, points, tier)
+        .await
+        .noted("scan_active")
 }
 
 /// Cancels this project's running active scan. What was sent stays in history.
@@ -819,7 +901,10 @@ pub(crate) async fn scan_issue_dismiss(
     issue_id: i64,
     dismissed: bool,
 ) -> Result<(), AegisError> {
-    aegis.scan_issue_dismiss(&id, issue_id, dismissed).await
+    aegis
+        .scan_issue_dismiss(&id, issue_id, dismissed)
+        .await
+        .noted("scan_issue_dismiss")
 }
 
 /// Sends the request many times, takes a token from each response, and
@@ -830,7 +915,10 @@ pub(crate) async fn sequencer_run(
     id: ProjectId,
     config: SequencerConfig,
 ) -> Result<SequencerReport, AegisError> {
-    aegis.sequencer_run(&id, config).await
+    aegis
+        .sequencer_run(&id, config)
+        .await
+        .noted("sequencer_run")
 }
 
 /// Cancels this project's running Sequencer collection.
@@ -854,7 +942,10 @@ pub(crate) async fn crawl_run(
     max_pages: u32,
     max_depth: u32,
 ) -> Result<CrawlReport, AegisError> {
-    aegis.crawl_run(&id, seeds, max_pages, max_depth).await
+    aegis
+        .crawl_run(&id, seeds, max_pages, max_depth)
+        .await
+        .noted("crawl_run")
 }
 
 /// How far this project's running crawl has got, or `None` when none is
@@ -882,7 +973,10 @@ pub(crate) async fn organizer_add(
     exchange_id: i64,
     title: Option<String>,
 ) -> Result<OrganizerItem, AegisError> {
-    aegis.organizer_add(&id, exchange_id, title).await
+    aegis
+        .organizer_add(&id, exchange_id, title)
+        .await
+        .noted("organizer_add")
 }
 
 /// Every Organizer item for the project, newest first.
@@ -891,7 +985,7 @@ pub(crate) async fn organizer_items(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<Vec<OrganizerItem>, AegisError> {
-    aegis.organizer_items(&id).await
+    aegis.organizer_items(&id).await.noted("organizer_items")
 }
 
 /// Changes an Organizer item's title, note or state.
@@ -904,7 +998,10 @@ pub(crate) async fn organizer_edit(
     note: Option<String>,
     state: Option<OrganizerState>,
 ) -> Result<OrganizerItem, AegisError> {
-    aegis.organizer_edit(&id, item_id, title, note, state).await
+    aegis
+        .organizer_edit(&id, item_id, title, note, state)
+        .await
+        .noted("organizer_edit")
 }
 
 /// Removes an item from the Organizer.
@@ -914,7 +1011,10 @@ pub(crate) async fn organizer_remove(
     id: ProjectId,
     item_id: i64,
 ) -> Result<(), AegisError> {
-    aegis.organizer_remove(&id, item_id).await
+    aegis
+        .organizer_remove(&id, item_id)
+        .await
+        .noted("organizer_remove")
 }
 
 /// Records a HAR or Burp saved-items file in history as imported traffic.
@@ -926,7 +1026,10 @@ pub(crate) async fn history_import(
     format: Option<String>,
     text: String,
 ) -> Result<HistoryImportReport, AegisError> {
-    aegis.history_import(&id, format, text).await
+    aegis
+        .history_import(&id, format, text)
+        .await
+        .noted("history_import")
 }
 
 /// Writes the given exchanges, or the whole history, as HAR (`"har"`) or
@@ -938,7 +1041,10 @@ pub(crate) async fn history_export(
     exchange_ids: Option<Vec<i64>>,
     format: String,
 ) -> Result<String, AegisError> {
-    aegis.history_export(&id, exchange_ids, format).await
+    aegis
+        .history_export(&id, exchange_ids, format)
+        .await
+        .noted("history_export")
 }
 
 /// The WebSocket messages recorded on the connection an exchange upgraded
@@ -951,7 +1057,10 @@ pub(crate) async fn ws_messages(
     after: Option<i64>,
     limit: u32,
 ) -> Result<WsMessagePage, AegisError> {
-    aegis.ws_messages(&id, exchange_id, after, limit).await
+    aegis
+        .ws_messages(&id, exchange_id, after, limit)
+        .await
+        .noted("ws_messages")
 }
 
 /// The project's out-of-band (Collaborator) client settings.
@@ -960,7 +1069,7 @@ pub(crate) async fn oob_settings(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<OobSettingsView, AegisError> {
-    aegis.oob_settings(&id).await
+    aegis.oob_settings(&id).await.noted("oob_settings")
 }
 
 /// Saves the out-of-band client settings; the secret goes to the keyring.
@@ -970,7 +1079,10 @@ pub(crate) async fn oob_settings_set(
     id: ProjectId,
     settings: OobSettingsInput,
 ) -> Result<OobSettingsView, AegisError> {
-    aegis.oob_settings_set(&id, settings).await
+    aegis
+        .oob_settings_set(&id, settings)
+        .await
+        .noted("oob_settings_set")
 }
 
 /// A project's upstream proxies and rules (ADR-0044). No password is returned.
@@ -994,6 +1106,7 @@ pub(crate) async fn upstream_proxy_save(
     aegis
         .save_upstream_proxy(&id, proxy_id, proxy, credentials)
         .await
+        .noted("upstream_proxy_save")
 }
 
 /// Deletes an upstream proxy and its keyring entry.
@@ -1003,7 +1116,10 @@ pub(crate) async fn upstream_proxy_delete(
     id: ProjectId,
     proxy_id: i64,
 ) -> Result<(), AegisError> {
-    aegis.delete_upstream_proxy(&id, proxy_id).await
+    aegis
+        .delete_upstream_proxy(&id, proxy_id)
+        .await
+        .noted("upstream_proxy_delete")
 }
 
 /// Replaces a project's upstream rules, in the order they are tried.
@@ -1023,7 +1139,10 @@ pub(crate) async fn oob_payload_new(
     id: ProjectId,
     note: Option<String>,
 ) -> Result<OobPayloadView, AegisError> {
-    aegis.oob_payload_new(&id, note).await
+    aegis
+        .oob_payload_new(&id, note)
+        .await
+        .noted("oob_payload_new")
 }
 
 /// Pulls new callbacks from the callback server once.
@@ -1032,7 +1151,7 @@ pub(crate) async fn oob_poll(
     aegis: State<'_, Aegis>,
     id: ProjectId,
 ) -> Result<OobPollReport, AegisError> {
-    aegis.oob_poll(&id).await
+    aegis.oob_poll(&id).await.noted("oob_poll")
 }
 
 /// Stored callbacks, newest first.
@@ -1043,13 +1162,16 @@ pub(crate) async fn oob_interactions(
     before: Option<i64>,
     limit: u32,
 ) -> Result<Vec<OobInteractionView>, AegisError> {
-    aegis.oob_interactions(&id, before, limit).await
+    aegis
+        .oob_interactions(&id, before, limit)
+        .await
+        .noted("oob_interactions")
 }
 
 /// Removes every callback the project keeps; returns how many there were.
 #[tauri::command]
 pub(crate) async fn oob_clear(aegis: State<'_, Aegis>, id: ProjectId) -> Result<u64, AegisError> {
-    aegis.oob_clear(&id).await
+    aegis.oob_clear(&id).await.noted("oob_clear")
 }
 
 /// Opens a WebSocket replay with a recorded exchange's handshake.
@@ -1059,7 +1181,10 @@ pub(crate) async fn ws_replay_open(
     id: ProjectId,
     exchange_id: i64,
 ) -> Result<WsReplayView, AegisError> {
-    aegis.ws_replay_open(&id, exchange_id).await
+    aegis
+        .ws_replay_open(&id, exchange_id)
+        .await
+        .noted("ws_replay_open")
 }
 
 /// Sends one message on an open WebSocket replay.
@@ -1070,7 +1195,10 @@ pub(crate) async fn ws_replay_send(
     replay: u64,
     message: WsReplayMessage,
 ) -> Result<WsReplayView, AegisError> {
-    aegis.ws_replay_send(&id, replay, message).await
+    aegis
+        .ws_replay_send(&id, replay, message)
+        .await
+        .noted("ws_replay_send")
 }
 
 /// Where an open WebSocket replay stands.
@@ -1080,7 +1208,9 @@ pub(crate) async fn ws_replay_status(
     id: ProjectId,
     replay: u64,
 ) -> Result<WsReplayView, AegisError> {
-    aegis.ws_replay_status(&id, replay)
+    aegis
+        .ws_replay_status(&id, replay)
+        .noted("ws_replay_status")
 }
 
 /// Closes a WebSocket replay.
@@ -1090,7 +1220,10 @@ pub(crate) async fn ws_replay_close(
     id: ProjectId,
     replay: u64,
 ) -> Result<WsReplayView, AegisError> {
-    aegis.ws_replay_close(&id, replay).await
+    aegis
+        .ws_replay_close(&id, replay)
+        .await
+        .noted("ws_replay_close")
 }
 
 /// Builds a scan report (the findings and a host summary) as HTML or XML text,
@@ -1106,6 +1239,7 @@ pub(crate) async fn scan_report(
     aegis
         .scan_report(&id, project, format, include_dismissed.unwrap_or(false))
         .await
+        .noted("scan_report")
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1174,7 +1308,10 @@ pub(crate) async fn session_macro_run(
     id: ProjectId,
     macro_id: i64,
 ) -> Result<MacroRunReport, AegisError> {
-    aegis.session_macro_run(&id, macro_id).await
+    aegis
+        .session_macro_run(&id, macro_id)
+        .await
+        .noted("session_macro_run")
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1432,7 +1569,11 @@ pub(crate) async fn project_export_archive(
     passphrase: String,
 ) -> Result<Option<String>, AegisError> {
     let passphrase = aegis_core::Zeroizing::new(passphrase);
-    let name = aegis.project_detail(&id)?.project.name;
+    let name = aegis
+        .project_detail(&id)
+        .noted("project_export_archive")?
+        .project
+        .name;
     let file_name = format!("{}.{}", file_slug(&name), aegis_core::ARCHIVE_EXTENSION);
     let Some(path) = ask_save_path(
         &app,
@@ -1443,7 +1584,10 @@ pub(crate) async fn project_export_archive(
     else {
         return Ok(None);
     };
-    aegis.project_export(&id, path.clone(), passphrase).await?;
+    aegis
+        .project_export(&id, path.clone(), passphrase)
+        .await
+        .noted("project_export_archive")?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -1466,7 +1610,11 @@ pub(crate) async fn project_import_archive(
     else {
         return Ok(None);
     };
-    aegis.project_import(path, passphrase).await.map(Some)
+    aegis
+        .project_import(path, passphrase)
+        .await
+        .noted("project_import_archive")
+        .map(Some)
 }
 
 /// The project's summary (name, settings, scope and how many exchanges are
@@ -1616,6 +1764,54 @@ mod window_tests {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_command_is_logged_by_name_and_kind_only() {
+        #[derive(Clone, Default)]
+        struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(part);
+                Ok(part.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let to = lines.clone();
+        let log = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || to.clone())
+            .finish();
+        let failed = |code| -> Result<(), AegisError> {
+            Err(AegisError {
+                code,
+                message: "https://target.test/?token=t-77 answered 500".to_owned(),
+            })
+        };
+        tracing::subscriber::with_default(log, || {
+            let closure = |_: Aegis| Ok::<_, AegisError>(());
+            assert_eq!(
+                command_of(std::any::type_name_of_val(&closure)),
+                "a_failed_command_is_logged_by_name_and_kind_only"
+            );
+            assert!(failed(ErrorCode::NotFound).noted("repeater_send").is_err());
+            assert!(failed(ErrorCode::NotFound).noted("repeater_send").is_err());
+            assert!(failed(ErrorCode::Internal).noted("repeater_send").is_err());
+            assert!(Ok::<_, AegisError>(1).noted("project_list").is_ok());
+        });
+        let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(text.matches("command failed").count(), 2, "{text}");
+        assert!(
+            text.contains("command=\"repeater_send\" code=\"not_found\""),
+            "{text}"
+        );
+        assert!(
+            !text.contains("target.test") && !text.contains("t-77"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn project_names_become_safe_file_names() {

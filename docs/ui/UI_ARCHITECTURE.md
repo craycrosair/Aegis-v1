@@ -193,7 +193,8 @@ Models: the operator adds local models (Ollama or any OpenAI-compatible endpoint
 and cloud models with their own API keys, picks the active one in the panel and
 edits or removes them in Settings, Aelo models. Keys are stored in the OS keyring
 (Secret Service), never in files or the UI. Local is the default; cloud models
-are refused for a project until "Allow cloud models" is switched on for it.
+and hosted agents are refused for a project until "Allow cloud models" is switched
+on for it. Only a server on this computer counts as local.
 
 Agents (ADR-0043): the same picker lists the operator's own coding agents under
 "Your agents", each by its own name, with "not installed" (disabled) or "not yet

@@ -36,6 +36,7 @@ hops: Array<RepeaterHop>,
  */
 redirect: RepeaterRedirect | null, 
 /**
- * Why a redirect was not followed on its own, or cannot be followed.
+ * Why a redirect was not followed on its own, or cannot be followed, or
+ * why the tab was not saved after it was sent.
  */
 follow_note: string | null, };
