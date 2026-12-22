@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde_json::Value;
 
-const ALLOWED_PERMISSIONS: [&str; 136] = [
+const ALLOWED_PERMISSIONS: [&str; 137] = [
     "allow-app-info",
     "allow-agent-bridge-status",
     // Writes one log line, a command name from build.rs and a fixed kind of
