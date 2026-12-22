@@ -83,6 +83,9 @@ MUTANTS = [
     ("archiving does not revoke", CORE + "lib.rs", "let result = inner.changing(id, || {\n            let result = inner.store.set_archived", "let result = (|_: &ProjectId, write: &dyn Fn() -> Result<()>| write())(id, &|| {\n            let result = inner.store.set_archived"),
     ("no change revokes anything", CORE + "lib.rs", "let _change = self.authority(id).revoke();", "let _ = id;"),
     ("lease taken after reading", LEASE + "lib.rs", "let grant = self.grant();\n        (read(), grant)", "let value = read();\n        (value, self.grant())"),
+    ("a connection takes a route its policy refuses", NET + "lib.rs", "if policy.accepts_route(via.as_deref()) {", "if true {"),
+    ("an approved request takes any route", CORE + "policy.rs", "== self.approved.route;", "== self.approved.route || true;"),
+    ("a rerouted card can still be approved", CORE + "ai.rs", "routes.route_to(&to) != *route)", "routes.route_to(&to) != *route && false)"),
     ("two processes may share the data", STORE + "store.rs", "Err(fs::TryLockError::WouldBlock) => Err(StoreError::InUse),", "Err(fs::TryLockError::WouldBlock) => Ok(file),"),
 ]
 

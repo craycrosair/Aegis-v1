@@ -55,11 +55,11 @@ B6 build ↔ dependencies.
 | W2 | Spoofed UI text (bidi, control characters) misleads an approval | T1, T4 | show control and bidi characters escaped; show destination from parsed fields, not from agent text | SR-11 |
 | **Agent** |
 | M1 | Prompt injection in traffic makes the agent draft harmful requests | T1→T4 | approval in GUI for every send; exact bytes shown | SR-12 |
-| M2 | Draft changes after approval | T4 | approval bound to content hash and scope revision; single use; expiry | SR-13 |
+| M2 | Draft changes after approval | T4 | approval bound to a hash of the content and the upstream route, and to the scope revision; the route is checked again before connecting; single use; expiry | SR-13 |
 | M3 | Agent exfiltrates a cookie to another origin via a draft | T4 | placeholders resolve only for their source origin | SR-14 |
 | M4 | Agent recovers redacted secrets through search or diff | T4 | redacted index and redacted inputs only | SR-15 |
 | M5 | Agent widens its own permissions | T4 | no tool or socket message exists for it | SR-16 |
-| M6 | Approval fatigue: many or large requests | T4 | request and rate caps; max 3 pending operations; no "approve all" | SR-17 |
+| M6 | Approval fatigue: many or large requests | T4 | one request to a card; at most 10 cards wait per project, each for 15 minutes; the project's request rate applies to approved sends; no "approve all" | SR-17 |
 | M7 | Confidential data sent to the model provider | T7 | per-project access, default off; redaction; audit log | SR-18 |
 | M8 | Another local user connects to the agent socket | T3 | runtime dir, 0600, peer UID check | SR-19 |
 | **Storage and secrets** |
@@ -98,7 +98,8 @@ dedicated security review.
 6. With an upstream proxy (ADR-0044), Aegis still resolves and checks every
    target and asks the upstream for that exact address, so resolution stays
    pinned; the upstream sees target addresses, ports and timing, and can read
-   and change plain-HTTP content. Target names are looked up from this machine,
+   and change plain-HTTP content, a secret that an approval card fills in
+   included; the card says so. Target names are looked up from this machine,
    so its resolver and network see them even through a SOCKS jump host.
 7. Subdomain include rules are checked against the Public Suffix List compiled
    into the `psl` crate (SEC-2). A suffix added to the list after that build is

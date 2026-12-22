@@ -18,12 +18,7 @@ import type { UpstreamKind } from "../../bindings/UpstreamKind";
 import type { UpstreamProxy } from "../../bindings/UpstreamProxy";
 import type { UpstreamRuleInput } from "../../bindings/UpstreamRuleInput";
 import type { UpstreamSettings } from "../../bindings/UpstreamSettings";
-
-const KIND_LABELS: Record<UpstreamKind, string> = {
-  http: "HTTP proxy",
-  https: "HTTPS proxy (TLS to the proxy)",
-  socks5: "SOCKS5",
-};
+import { UPSTREAM_KIND_LABELS, upstreamAddress } from "../../upstreams";
 
 const MATCH_LABELS: Record<UpstreamHostMatch, string> = {
   any: "Every host",
@@ -114,8 +109,7 @@ export function upstreamMoved(form: Pick<ProxyForm, "kind" | "host" | "port" | "
 }
 
 function describeProxy(proxy: UpstreamProxy): string {
-  const where = proxy.proxy.host.includes(":") ? `[${proxy.proxy.host}]` : proxy.proxy.host;
-  const parts = [`${KIND_LABELS[proxy.proxy.kind]}, ${where}:${proxy.proxy.port}`];
+  const parts = [`${UPSTREAM_KIND_LABELS[proxy.proxy.kind]}, ${upstreamAddress(proxy.proxy)}`];
   if (proxy.has_credentials) parts.push("user name and password in the keyring");
   if (proxy.proxy.allow_cleartext_credentials) parts.push("password may be sent unencrypted");
   return parts.join("; ");
@@ -301,6 +295,11 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
         </li>
         <li>TLS to each target is still verified end to end against the target&apos;s name.</li>
         <li>
+          Requests that Aelo or an agent proposes and you approve use these proxies too. Each
+          approval card shows the route. If a change here would send a waiting card another way,
+          that card ends and nothing is sent.
+        </li>
+        <li>
           Aelo&apos;s model calls and the Collaborator poll do not use an upstream proxy; they keep
           their own settings.
         </li>
@@ -408,9 +407,9 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                 value={form.kind}
                 onChange={(e) => setForm({ ...form, kind: e.target.value as UpstreamKind })}
               >
-                {(Object.keys(KIND_LABELS) as UpstreamKind[]).map((kind) => (
+                {(Object.keys(UPSTREAM_KIND_LABELS) as UpstreamKind[]).map((kind) => (
                   <option key={kind} value={kind}>
-                    {KIND_LABELS[kind]}
+                    {UPSTREAM_KIND_LABELS[kind]}
                   </option>
                 ))}
               </select>

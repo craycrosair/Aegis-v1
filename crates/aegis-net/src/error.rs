@@ -32,6 +32,12 @@ pub enum NetError {
     AmbiguousRedirect,
     #[error("the URL cannot be sent as written; percent-encode unusual characters")]
     InvalidRequest,
+    /// The policy refused the route picked for this connection
+    /// ([`crate::Policy::accepts_route`]). Nothing was connected.
+    #[error(
+        "the upstream proxy settings changed, so it would go another way than approved. Nothing was sent"
+    )]
+    RouteChanged,
     #[error("{0}")]
     Endpoint(crate::EndpointError),
     #[error("the service sent a response larger than Aegis accepts")]
@@ -127,6 +133,7 @@ impl NetError {
         match self {
             Self::Denied(_) | Self::PolicyUnavailable | Self::Revoked => ErrorCode::OutOfScope,
             Self::Resolve | Self::Connect | Self::Http => ErrorCode::Network,
+            Self::RouteChanged => ErrorCode::ApprovalRequired,
             Self::Tls(_) => ErrorCode::Tls,
             Self::Timeout => ErrorCode::Timeout,
             Self::Cancelled => ErrorCode::Cancelled,

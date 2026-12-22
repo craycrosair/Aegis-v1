@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
-use aegis_model::{ProjectId, ProjectSettings};
-use aegis_net::{Policy, PolicyRead, PolicyUnavailable, RoutesRead};
+use aegis_model::{AiRoute, ProjectId, ProjectSettings, Scheme};
+use aegis_net::{Policy, PolicyRead, PolicyUnavailable, RoutesRead, UpstreamRoute};
 use aegis_scope::Scope;
 use tokio::sync::Semaphore;
 
@@ -54,6 +57,55 @@ impl Policy for ProjectPolicy {
     /// that cannot be read sends nothing.
     fn routes(&self) -> RoutesRead<'_> {
         Box::pin(crate::upstream::routes(&self.inner, &self.project))
+    }
+}
+
+/// The route an approved request was shown with, and whether a connection for
+/// it was refused because the rules now pick another.
+#[derive(Debug)]
+pub(crate) struct ApprovedRoute {
+    route: AiRoute,
+    refused: AtomicBool,
+}
+
+impl ApprovedRoute {
+    pub(crate) fn new(route: AiRoute) -> Self {
+        Self {
+            route,
+            refused: AtomicBool::new(false),
+        }
+    }
+
+    /// The request was not sent, because it would have gone another way.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.load(Ordering::SeqCst)
+    }
+}
+
+/// A project's policy for one approved request: the same scope, limits and
+/// rules, and no other route than the one its card showed.
+#[derive(Debug)]
+pub(crate) struct ApprovedPolicy {
+    pub(crate) policy: ProjectPolicy,
+    pub(crate) scheme: Scheme,
+    pub(crate) approved: Arc<ApprovedRoute>,
+}
+
+impl Policy for ApprovedPolicy {
+    fn current(&self) -> PolicyRead<'_> {
+        self.policy.current()
+    }
+
+    fn routes(&self) -> RoutesRead<'_> {
+        self.policy.routes()
+    }
+
+    fn accepts_route(&self, picked: Option<&UpstreamRoute>) -> bool {
+        let same = crate::upstream::shown_route(picked, self.scheme) == self.approved.route;
+        if !same {
+            self.approved.refused.store(true, Ordering::SeqCst);
+        }
+        same
     }
 }
 

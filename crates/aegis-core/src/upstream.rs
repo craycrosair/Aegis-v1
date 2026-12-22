@@ -11,7 +11,9 @@
 //! - A change to the settings goes through `Inner::changing`, so connections
 //!   made under the old route end at once, as after a scope change.
 //! - Aelo's model calls and the Collaborator poll do not use an upstream
-//!   (ADR-0044 decision 6).
+//!   (ADR-0044 decision 6). A request that Aelo or an agent proposed and the
+//!   operator approved does: it is sent as Repeater sends. Its card shows the
+//!   route, and it is sent by that route or not at all.
 
 use std::{
     collections::HashMap,
@@ -21,10 +23,11 @@ use std::{
 
 use aegis_ca::{Keyring, KeyringError, Zeroizing};
 use aegis_model::{
-    ErrorCode, ProjectId, UpstreamCredentialChange, UpstreamCredentials, UpstreamProxy,
-    UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings,
+    AiRoute, ErrorCode, ProjectId, Scheme, UpstreamCredentialChange, UpstreamCredentials,
+    UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings,
 };
-use aegis_net::{PolicyUnavailable, ProxyCredentials, Routes, UpstreamSecret};
+use aegis_net::{PolicyUnavailable, ProxyCredentials, Routes, UpstreamRoute, UpstreamSecret};
+use aegis_scope::Destination;
 use aegis_store::StoreError;
 
 use crate::{Aegis, Inner, Result, error};
@@ -207,6 +210,35 @@ async fn build_routes(
     Ok((Arc::new(routes), retry_after))
 }
 
+/// A picked route as an approval card shows it and an approval is bound to it.
+pub(crate) fn shown_route(picked: Option<&UpstreamRoute>, scheme: Scheme) -> AiRoute {
+    picked.map_or(AiRoute::Direct, |route| {
+        let proxy = route.proxy();
+        AiRoute::Upstream {
+            name: proxy.name.clone(),
+            kind: proxy.kind,
+            host: proxy.host.clone(),
+            port: proxy.port,
+            readable: scheme == Scheme::Http,
+        }
+    })
+}
+
+/// How the settings, as they are now, would route a request. Holds no
+/// password and never asks the keyring, so nothing can be sent with it.
+pub(crate) struct RoutesShown(Routes);
+
+impl RoutesShown {
+    pub(crate) fn route_to(&self, destination: &Destination) -> AiRoute {
+        shown_route(
+            self.0
+                .pick(destination.host(), destination.port())
+                .as_deref(),
+            destination.scheme(),
+        )
+    }
+}
+
 /// Removes a deleted project's upstream passwords from the keyring, in the
 /// background, as with the callback server's secret.
 pub(crate) fn forget_secrets(inner: &Inner, project: &ProjectId, proxies: &[i64]) {
@@ -227,6 +259,24 @@ pub(crate) fn forget_secrets(inner: &Inner, project: &ProjectId, proxies: &[i64]
 }
 
 impl Aegis {
+    pub(crate) fn routes_shown(&self, id: &ProjectId) -> Result<RoutesShown> {
+        Routes::from_settings(self.upstream_settings(id)?, |_| UpstreamSecret::None)
+            .map(RoutesShown)
+            .map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))
+    }
+
+    /// Ends the waiting approvals that a change of the settings would send
+    /// another way, at once rather than when somebody next looks. Sending
+    /// checks the route again whether or not this ran.
+    fn upstream_changed(&self, id: &ProjectId) {
+        if let Err(e) = self.ai_sweep(id) {
+            tracing::warn!(
+                code = e.code.as_str(),
+                "waiting approvals were not checked after an upstream change"
+            );
+        }
+    }
+
     /// A project's upstream proxies and rules. No password is ever returned.
     pub fn upstream_settings(&self, id: &ProjectId) -> Result<UpstreamSettings> {
         self.db(id)?.upstream_settings().map_err(store_problem)
@@ -245,6 +295,8 @@ impl Aegis {
         let result = self
             .save_upstream_proxy_now(id, proxy_id, input, credentials)
             .await;
+        // Also after an error: the settings may be saved without a password.
+        self.upstream_changed(id);
         self.audited("upstream_proxy_save", Some(id), result)
     }
 
@@ -408,6 +460,7 @@ impl Aegis {
         rules: Vec<UpstreamRuleInput>,
     ) -> Result<Vec<UpstreamRuleInput>> {
         let result = self.set_upstream_rules_now(id, rules);
+        self.upstream_changed(id);
         self.audited("upstream_rules_set", Some(id), result)
     }
 

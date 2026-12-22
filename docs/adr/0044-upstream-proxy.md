@@ -81,6 +81,10 @@ cannot pin DNS resolution."
    Repeater, Intruder, the scanner, Crawl, Sequencer, WebSocket replay and
    session macros. Service calls (Aelo's model endpoints, the Collaborator
    poll) do not use it in this version; they keep their own settings.
+   *Clarified 23 December 2026:* a request that Aelo or an agent proposed and
+   the operator approved is sent as Repeater sends, so it follows the rules
+   too. Its card shows the route and the approval is bound to it: if the rules
+   would now pick another, the card ends and nothing is sent.
 
 7. **Rules.** Per project, an ordered list, first match wins: a host pattern
    (exact host, `*.example.com`, or any host), an optional port, and an action

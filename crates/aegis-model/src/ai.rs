@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::UpstreamKind;
+
 /// The wire protocol a model server speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -145,8 +147,8 @@ pub enum AiActionState {
     /// Approved, but carrying it out failed (for example out of scope).
     Failed,
     Rejected,
-    /// Not decided in time, or the scope changed after it was proposed. It
-    /// can no longer be approved.
+    /// Not decided in time, or the scope or the request's route changed after
+    /// it was proposed. It can no longer be approved.
     Expired,
 }
 
@@ -172,6 +174,26 @@ pub struct AiFilledSecret {
     pub origin: String,
 }
 
+/// How an approved request travels to its target (ADR-0044). Never holds the
+/// upstream's user name or password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "way")]
+pub enum AiRoute {
+    /// Straight to the target.
+    Direct,
+    /// Through one of the project's upstream proxies.
+    Upstream {
+        /// The operator's name for it.
+        name: String,
+        kind: UpstreamKind,
+        host: String,
+        port: u16,
+        /// The request is plain HTTP, so the upstream can read and change it
+        /// and its answer.
+        readable: bool,
+    },
+}
+
 /// An action Aelo proposed. Nothing happens until the operator approves this
 /// exact content: approval names the digest shown, and a different digest is
 /// refused.
@@ -188,8 +210,12 @@ pub struct AiAction {
     pub detail: String,
     /// Hidden values Aegis fills in on approval, each from the same origin.
     pub filled: Vec<AiFilledSecret>,
+    /// How the request would travel, for a request; absent for other kinds. A
+    /// change of the upstream settings that would send it another way ends
+    /// the action.
+    pub route: Option<AiRoute>,
     /// SHA-256, in hex, of the exact bytes to be sent (hidden values filled
-    /// in), the target, the project, `scope_revision` and `expires_at`.
+    /// in), the target, the route, the project, `scope_revision` and `expires_at`.
     /// Approval must name it.
     pub digest: String,
     /// The scope revision the proposal was checked against. A change to the
