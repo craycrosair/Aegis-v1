@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   crawlCancel,
+  crawlProgress,
   crawlRun,
   historyExchange,
   scanActive,
@@ -29,6 +30,7 @@ import {
   DEFAULT_POINTS,
   ScannerView,
   activeSummary,
+  crawlLine,
   crawlSummary,
   hostRoot,
   evidenceMark,
@@ -42,6 +44,7 @@ import {
 
 vi.mock("../api", () => ({
   crawlCancel: vi.fn(() => Promise.resolve()),
+  crawlProgress: vi.fn(() => Promise.resolve(null)),
   crawlRun: vi.fn(),
   historyExchange: vi.fn(() => new Promise(() => {})),
   scanActive: vi.fn(),
@@ -779,5 +782,58 @@ describe("ScannerView scan this host", () => {
     expect(start.disabled).toBe(true);
     expect(within(panel).getByText("Link depth: Give a whole number from 0 to 10.")).toBeTruthy();
     expect(crawlRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("ScannerView crawl progress", () => {
+  const host = { scheme: "http" as const, host: "lab.test", port: 8080, start: "/" };
+
+  it("words the engine's crawl counts and nothing else", () => {
+    expect(crawlLine("http://a.test/", null)).toBe(
+      "Crawling http://a.test/. Pages are recorded in history as they are fetched. The active scan starts when the crawl ends.",
+    );
+    expect(
+      crawlLine("http://a.test/", {
+        pages_fetched: 3,
+        max_pages: 100,
+        failed: 1,
+        links_found: 9,
+        queued: 6,
+        current: "http://a.test:80/about",
+      }),
+    ).toBe(
+      "Crawling http://a.test/: 3 of at most 100 pages fetched, 6 links waiting, 1 failed or refused by scope. Now fetching http://a.test:80/about. The active scan starts when the crawl ends.",
+    );
+  });
+
+  it("asks for the crawl's progress while it runs, shows it, and stops asking when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let finish: (r: CrawlReport) => void = () => {};
+      vi.mocked(crawlRun).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      vi.mocked(crawlProgress).mockResolvedValue({
+        pages_fetched: 2,
+        max_pages: 100,
+        failed: 0,
+        links_found: 4,
+        queued: 3,
+        current: "http://lab.test:8080/b",
+      });
+      render(<ScannerView projectId="p1" seed={{ host, nonce: 1 }} />);
+      const panel = await screen.findByRole("region", { name: "Host to scan" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Crawl and scan" }));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(
+        await screen.findByText(/2 of at most 100 pages fetched, 3 links waiting\. Now fetching http:\/\/lab\.test:8080\/b\./),
+      ).toBeTruthy();
+      expect(crawlProgress).toHaveBeenCalledWith("p1");
+      finish({ pages_fetched: 2, links_found: 4, truncated: false, findings: [], exchange_ids: [] });
+      await waitFor(() => expect(screen.queryByText(/Now fetching/)).toBeNull());
+      const asked = vi.mocked(crawlProgress).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(vi.mocked(crawlProgress).mock.calls.length).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

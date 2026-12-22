@@ -2430,6 +2430,93 @@ async fn scanning_a_host_crawls_it_then_audits_what_the_crawl_found() {
     assert_eq!(found.exchange_id, Some(crawl.exchange_ids[1]));
 }
 
+/// A site whose root links to a page that answers only after a long wait,
+/// so a crawl can be watched while it waits.
+async fn slow_linked_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("");
+                let body = if target == "/slow" {
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                    "<html><body>late</body></html>".to_string()
+                } else {
+                    "<html><body><a href=\"/slow\">slow</a></body></html>".to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// A running crawl says how far it has got, can be stopped mid-fetch, and
+/// leaves no progress behind once it ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crawl_shows_its_progress_and_stops_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let port = slow_linked_origin().await;
+    let id = aegis.create_project("crawl-progress").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    assert_eq!(aegis.crawl_progress(&id), None);
+
+    let runner = aegis.clone();
+    let crawl_id = id.clone();
+    let crawl = tokio::spawn(async move {
+        runner
+            .crawl_run(&crawl_id, vec![format!("http://lab.test:{port}/")], 20, 3)
+            .await
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let seen = loop {
+        if let Some(p) = aegis.crawl_progress(&id)
+            && p.pages_fetched == 1
+            && p.current.ends_with("/slow")
+        {
+            break p;
+        }
+        assert!(std::time::Instant::now() < deadline, "no progress seen");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(seen.max_pages, 20);
+    assert_eq!(seen.links_found, 1);
+    assert_eq!(seen.failed, 0);
+    assert_eq!(seen.current, format!("http://lab.test:{port}/slow"));
+
+    aegis.crawl_cancel(&id);
+    let report = tokio::time::timeout(std::time::Duration::from_secs(10), crawl)
+        .await
+        .expect("the crawl stopped")
+        .unwrap()
+        .unwrap();
+    // The stop came while /slow waited 20 s: the crawl ended well before
+    // that. The cut-off fetch is recorded like any other, as the history
+    // shows it.
+    assert!(report.pages_fetched <= 2, "{report:?}");
+    assert_eq!(report.exchange_ids.len(), report.pages_fetched as usize);
+    assert_eq!(aegis.crawl_progress(&id), None);
+}
+
 async fn session_origin() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

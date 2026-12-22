@@ -101,21 +101,22 @@ export function buildTree(entries: SiteMapEntry[]): SiteNode[] {
 }
 
 /**
- * Where a host scan's crawl starts: the root when the root is in scope,
- * otherwise the in-scope endpoint nearest the root that the site map knows,
- * GET first, so a scope that admits only a folder still has a start. None
- * when nothing under the host is in scope.
+ * The endpoint a host scan's crawl starts from: the root when the root is in
+ * scope, otherwise the in-scope endpoint nearest the root that the site map
+ * knows, GET first, so a scope that admits only a folder still has a start.
+ * The crawl takes its scheme, host and port from this entry. None when
+ * nothing under the host is in scope.
  */
-export function crawlStart(entries: SiteMapEntry[]): string | null {
+export function crawlStart(entries: SiteMapEntry[]): SiteMapEntry | null {
   const inScope = entries.filter((e) => e.in_scope && e.path.startsWith("/"));
-  if (inScope.some((e) => e.path === "/")) return "/";
   const nearest = (list: SiteMapEntry[]) =>
     [...list].sort(
       (a, b) =>
+        (a.path === "/" ? 0 : 1) - (b.path === "/" ? 0 : 1) ||
         a.path.split("/").length - b.path.split("/").length ||
         a.path.length - b.path.length ||
         a.path.localeCompare(b.path),
-    )[0]?.path ?? null;
+    )[0] ?? null;
   return nearest(inScope.filter((e) => e.method.toUpperCase() === "GET")) ?? nearest(inScope);
 }
 
@@ -483,11 +484,13 @@ export function SiteMapView(props: {
     selectedNode !== null && selectedNode.inScope && tree.some((n) => n.key === selectedNode.key)
       ? endpointsUnder(selectedNode)
       : [];
-  const hostEntry = hostEntries[0];
+  // Scheme, host and port come from the start entry itself. A tree node at
+  // the top is one origin (scheme, host and port), so the same host seen on
+  // http and https is two nodes, each with its own button.
   const hostStart = crawlStart(hostEntries);
   const scanHost =
-    props.onScanHost !== undefined && hostEntry !== undefined && hostStart !== null
-      ? { scheme: hostEntry.scheme, host: hostEntry.host, port: hostEntry.port, start: hostStart }
+    props.onScanHost !== undefined && hostStart !== null
+      ? { scheme: hostStart.scheme, host: hostStart.host, port: hostStart.port, start: hostStart.path }
       : null;
 
   const shown = rows.slice(0, MAX_TABLE_ROWS);
