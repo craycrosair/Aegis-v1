@@ -933,10 +933,15 @@ impl Aegis {
             } else {
                 (Vec::new(), None, None)
             };
-            let mut updated = saved;
-            updated.last_exchange = Some(sent.exchange_id);
-            let tab_id = updated.id;
-            blocking(move || save_tab(&db, updated).map(|_| ())).await?;
+            // Only the exchange: the tab may have been edited or closed while
+            // the answer was awaited (E-11).
+            let (tab_id, exchange_id) = (saved.id, sent.exchange_id);
+            blocking(move || {
+                db.set_repeater_last_exchange(tab_id, exchange_id)
+                    .map(|_| ())
+                    .map_err(from_store)
+            })
+            .await?;
             let (response, error_text) = match sent.response {
                 Ok(r) => (
                     Some(RepeaterResponse {

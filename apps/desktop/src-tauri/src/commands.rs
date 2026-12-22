@@ -466,7 +466,7 @@ pub(crate) async fn repeater_send(
 
 /// Follows the redirect a Repeater response asks for: one hop, checked
 /// against the scope and paced when it is sent.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn repeater_follow(
     aegis: State<'_, Aegis>,
     id: ProjectId,

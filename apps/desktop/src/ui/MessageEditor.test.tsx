@@ -47,6 +47,16 @@ describe("MessageEditor", () => {
     expect(document.activeElement).toBe(text);
   });
 
+  it("finds text after CRLF line ends where it is shown", () => {
+    render(<Harness initial={"POST /a HTTP/1.1\r\nHost: a.test\r\n\r\none\r\ntwo\r\nMARKME\r\n"} />);
+    const text = screen.getByLabelText("Request text") as HTMLTextAreaElement;
+    fireEvent.keyDown(text, { key: "f", ctrlKey: true });
+    const find = screen.getByRole("searchbox", { name: "Find" });
+    fireEvent.change(find, { target: { value: "markme" } });
+    fireEvent.keyDown(find, { key: "Enter" });
+    expect(text.value.slice(text.selectionStart, text.selectionEnd)).toBe("MARKME");
+  });
+
   it("shows Pretty and Hex as read-only text, never as markup", () => {
     render(<Harness initial={'POST / HTTP/1.1\n\n{"a":"<img src=x onerror=alert(1)>"}'} />);
     const views = screen.getByRole("group", { name: "Request text: view" });

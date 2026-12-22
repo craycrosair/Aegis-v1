@@ -168,6 +168,22 @@ function ActionCard(props: {
   );
 }
 
+/**
+ * An action in its place in the conversation: its card once it is decided.
+ * While it waits, the card is pinned under the conversation instead, where
+ * scrolling cannot hide it.
+ */
+function EntryAction(props: { action: AiAction; deciding: boolean; onDecide: (a: AiAction, approve: boolean) => void }) {
+  if (props.action.state === "pending") {
+    return (
+      <p className="aelo-card-pinned muted">
+        {KIND_LABEL[props.action.kind]}: waits for your approval below.
+      </p>
+    );
+  }
+  return <ActionCard action={props.action} disabled={props.deciding} onDecide={props.onDecide} />;
+}
+
 function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAction, approve: boolean) => void }) {
   const { entry } = props;
   if (entry.role === "agent") {
@@ -183,7 +199,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
           </p>
           {entry.text !== "" && <EntryText text={entry.text} />}
           {entry.action !== null && (
-            <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
+            <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
           )}
         </div>
       </li>
@@ -199,7 +215,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
           </div>
         )}
         {entry.action !== null && (
-          <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
+          <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
         )}
       </li>
     );
@@ -216,7 +232,7 @@ function Entry(props: { entry: ChatEntry; deciding: boolean; onDecide: (a: AiAct
         <span className="sr-only">{mine ? "You:" : "Aelo:"}</span>
         {entry.text !== "" && <EntryText text={entry.text} />}
         {entry.action !== null && (
-          <ActionCard action={entry.action} disabled={props.deciding} onDecide={props.onDecide} />
+          <EntryAction action={entry.action} deciding={props.deciding} onDecide={props.onDecide} />
         )}
       </div>
     </li>
@@ -381,7 +397,11 @@ export function AeloPanel(props: {
     }
   };
 
-  const pendingAction = chat?.entries.some((e) => e.action?.state === "pending") === true;
+  // Every action that waits, in the order they were proposed.
+  const waiting = (chat?.entries ?? [])
+    .flatMap((e) => (e.action !== null && e.action.state === "pending" ? [e.action] : []))
+    .sort((a, b) => a.id - b.id);
+  const pendingAction = waiting.length > 0;
   const mood: AeloMood =
     error !== null
       ? "worried"
@@ -596,6 +616,21 @@ export function AeloPanel(props: {
               </li>
             )}
           </ol>
+
+          {waiting.length > 0 && (
+            <section className="aelo-waiting" aria-labelledby={`${ids}-waiting`}>
+              <h3 id={`${ids}-waiting`} className="aelo-waiting-title">
+                {waiting.length === 1 ? "1 action waits for your approval" : `${waiting.length} actions wait for your approval`}
+              </h3>
+              <ol className="aelo-waiting-list">
+                {waiting.map((action) => (
+                  <li key={action.id}>
+                    <ActionCard action={action} disabled={deciding || busy} onDecide={(a, ok) => void decide(a, ok)} />
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
 
           {chat?.preparing != null && (
             <div className="aelo-preparing" role="status">

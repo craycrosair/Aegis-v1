@@ -96,7 +96,9 @@ export function MessageEditor(props: {
   const { value } = props;
   const bytes = useMemo(() => new TextEncoder().encode(value), [value]);
   const lines = value === "" ? 0 : value.split("\n").length;
-  const matches = useMemo(() => findAll(value, needle), [value, needle]);
+  // As the text area counts it: every line end is one character.
+  const shownText = useMemo(() => value.replace(/\r\n?/g, "\n"), [value]);
+  const matches = useMemo(() => findAll(shownText, needle), [shownText, needle]);
   const hidden = useMemo(() => countHidden(value), [value]);
   const marked = view === "raw" && showCodes && hidden > 0 && !editing && !finding;
 
@@ -124,7 +126,7 @@ export function MessageEditor(props: {
     if (el === null) return;
     el.setSelectionRange(start, start + needle.length);
     // Scroll the match into view: the share of the text before it, in lines.
-    const before = value.slice(0, start).split("\n").length - 1;
+    const before = shownText.slice(0, start).split("\n").length - 1;
     const lineHeight = el.scrollHeight / Math.max(1, lines);
     el.scrollTop = Math.max(0, before * lineHeight - el.clientHeight / 2);
   };

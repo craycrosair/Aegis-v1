@@ -9,6 +9,8 @@ import type { Scheme } from "../bindings/Scheme";
 import type { SequencerReport } from "../bindings/SequencerReport";
 import type { TokenSource } from "../bindings/TokenSource";
 import { EmptyState } from "../ui/primitives";
+import { useKept } from "./kept";
+import { restoreLineEndings, visibleText } from "./text";
 import "./workbench.css";
 import { MessageEditor } from "../ui/MessageEditor";
 
@@ -49,9 +51,26 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
   const [pattern, setPattern] = useState("");
   const [group, setGroup] = useState(1);
 
-  const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState<SequencerReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The collection belongs to the project, not to this view: it goes on, and
+  // can be stopped, whatever is shown meanwhile.
+  const [busy, setBusy] = useKept(props.projectId, "sequencer.busy", false);
+  const [report, setReport] = useKept<{ of: string; result: SequencerReport } | null>(props.projectId, "sequencer.report", null);
+  const [error, setError] = useKept<string | null>(props.projectId, "sequencer.error", null);
+  /** The request as it arrived, to restore CRLF line ends in bodies after edits. */
+  const [original, setOriginal] = useState(seed?.request ?? "");
+
+  // A request sent here while the view is open replaces the target and the
+  // request. A collection that is running, and its Stop, stay.
+  const [applied, setApplied] = useState(seed);
+  if (seed !== null && seed !== applied) {
+    setApplied(seed);
+    setScheme(seed.scheme);
+    setHost(seed.host);
+    setPort(seed.port);
+    setHttp2(false);
+    setRequest(seed.request);
+    setOriginal(seed.request);
+  }
 
   const source = useMemo((): TokenSource => {
     switch (sourceKind) {
@@ -78,34 +97,34 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
   }, [host, request, count, sourceKind, cookieName, headerName, after, pattern]);
 
   const run = useCallback(async () => {
-    if (problem !== null) return;
+    if (problem !== null || busy) return;
     setBusy(true);
     setError(null);
     try {
-      setReport(
-        await sequencerRun(props.projectId, {
-          scheme,
-          host: host.trim(),
-          port,
-          http2,
-          request,
-          count: Math.min(count, MAX_SEQUENCER_REQUESTS),
-          source,
-        }),
-      );
+      const result = await sequencerRun(props.projectId, {
+        scheme,
+        host: host.trim(),
+        port,
+        http2,
+        request,
+        count: Math.min(count, MAX_SEQUENCER_REQUESTS),
+        source,
+      });
+      const line = request.split("\n", 1)[0]?.trim() ?? "";
+      setReport({ of: `${line.slice(0, 200)} on ${host.trim()}:${port}`, result });
     } catch (e) {
       setError(formatError(e));
     } finally {
       setBusy(false);
     }
-  }, [problem, props.projectId, scheme, host, port, http2, request, count, source]);
+  }, [problem, busy, props.projectId, scheme, host, port, http2, request, count, source, setBusy, setError, setReport]);
 
   const stop = useCallback(() => {
     sequencerCancel(props.projectId).catch((e) => setError(formatError(e)));
-  }, [props.projectId]);
+  }, [props.projectId, setError]);
 
   const maxBits = useMemo(() => {
-    const bits = report?.analysis?.per_position_bits ?? [];
+    const bits = report?.result.analysis?.per_position_bits ?? [];
     return bits.length > 0 ? Math.max(...bits) : 0;
   }, [report]);
 
@@ -153,7 +172,7 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
             <span className="form-label" aria-hidden="true">
               Base request
             </span>
-            <MessageEditor label="Base request" value={request} onChange={setRequest} minLines={10} />
+            <MessageEditor label="Base request" value={request} onChange={(text) => setRequest(restoreLineEndings(text, original))} minLines={10} />
           </div>
 
           <div className="form-row">
@@ -251,54 +270,55 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
             </EmptyState>
           ) : (
             <>
-              <p className="sequencer-verdict">{report.verdict}</p>
+              <p className="muted mono wrap">{visibleText(report.of)}</p>
+              <p className="sequencer-verdict">{report.result.verdict}</p>
               <dl className="sequencer-stats">
                 <div>
                   <dt>Collected</dt>
-                  <dd>{report.collected}</dd>
+                  <dd>{report.result.collected}</dd>
                 </div>
                 <div>
                   <dt>Misses</dt>
-                  <dd>{report.errors}</dd>
+                  <dd>{report.result.errors}</dd>
                 </div>
-                {report.analysis !== null && (
+                {report.result.analysis !== null && (
                   <>
                     <div>
                       <dt>Distinct</dt>
                       <dd>
-                        {report.analysis.distinct} / {report.analysis.count}
+                        {report.result.analysis.distinct} / {report.result.analysis.count}
                       </dd>
                     </div>
                     <div>
                       <dt>Length</dt>
                       <dd>
-                        {report.analysis.min_len === report.analysis.max_len
-                          ? report.analysis.min_len
-                          : `${report.analysis.min_len}–${report.analysis.max_len}`}
+                        {report.result.analysis.min_len === report.result.analysis.max_len
+                          ? report.result.analysis.min_len
+                          : `${report.result.analysis.min_len}–${report.result.analysis.max_len}`}
                       </dd>
                     </div>
                     <div>
                       <dt>Characters used</dt>
-                      <dd>{report.analysis.charset_size}</dd>
+                      <dd>{report.result.analysis.charset_size}</dd>
                     </div>
                     <div>
                       <dt>Variation by position</dt>
                       <dd title="The sum of each position's entropy. Positions are measured one at a time, so this is an upper bound: a hash of a predictable value scores as high as a random token.">
-                        up to {report.analysis.total_bits.toFixed(1)} bits
+                        up to {report.result.analysis.total_bits.toFixed(1)} bits
                       </dd>
                     </div>
                   </>
                 )}
               </dl>
-              {report.truncated && (
+              {report.result.truncated && (
                 <p className="view-sub">Stopped at the {MAX_SEQUENCER_REQUESTS}-request cap.</p>
               )}
 
-              {report.analysis !== null && report.analysis.per_position_bits.length > 0 && (
+              {report.result.analysis !== null && report.result.analysis.per_position_bits.length > 0 && (
                 <div className="sequencer-entropy">
                   <h2>Entropy by character position</h2>
                   <div className="entropy-bars">
-                    {report.analysis.per_position_bits.map((b, i) => (
+                    {report.result.analysis.per_position_bits.map((b, i) => (
                       <div key={i} className="entropy-bar" title={`Position ${i + 1}: ${b.toFixed(2)} bits`}>
                         <div
                           className="entropy-fill"
@@ -310,10 +330,10 @@ export function SequencerView(props: { projectId: ProjectId; seed?: SequencerSee
                 </div>
               )}
 
-              {report.sample.length > 0 && (
+              {report.result.sample.length > 0 && (
                 <div className="sequencer-sample">
                   <h2>Sample tokens</h2>
-                  <pre className="mono">{report.sample.join("\n")}</pre>
+                  <pre className="mono">{report.result.sample.join("\n")}</pre>
                 </div>
               )}
             </>

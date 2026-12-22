@@ -37,6 +37,8 @@ import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { MessageEditor } from "../ui/MessageEditor";
+import { useKeptRef } from "./kept";
+import { onFlush } from "./pendingSaves";
 
 const SAVE_DELAY_MS = 800;
 
@@ -118,6 +120,11 @@ export function syncHost(request: string, oldAuthority: string, newAuthority: st
 
 let nextLocalId = -1;
 
+/** The project stores a tab only once it names where to send. */
+function canSave(t: RepeaterTabView): boolean {
+  return t.host.trim() !== "" && t.port !== 0;
+}
+
 /** References look like this; the engine checks them properly. */
 const REFERENCE_START = "{{secret:";
 
@@ -181,10 +188,13 @@ function unsetNotice(names: string[]) {
 
 export function RepeaterView(props: {
   projectId: ProjectId;
+  /** False while another tool is shown; the view stays mounted behind it. */
+  visible?: boolean;
   incoming: RepeaterTabView | null;
   onIncomingTaken: () => void;
 }) {
   const { projectId, incoming, onIncomingTaken } = props;
+  const visible = props.visible ?? true;
   const [tabs, setTabs] = useState<RepeaterTabView[] | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const [shown, setShown] = useState<Record<number, Shown>>({});
@@ -198,32 +208,97 @@ export function RepeaterView(props: {
   const [following, setFollowing] = useState<number | null>(null);
   const [redirects, setRedirects] = useState<RepeaterSettings | null>(null);
   const mounted = useRef(true);
+  const sendingNow = useRef(false);
   const saveTimers = useRef(new Map<number, number>());
+  /**
+   * The project's id of each tab. A tab keeps the id it was opened with here
+   * (a negative one when it was made here), so a send or a save that ends
+   * later still finds it.
+   */
+  const storedIds = useRef(new Map<number, number>());
+  /** The last write of each tab; writes of one tab never overtake each other. */
+  const writes = useRef(new Map<number, Promise<number>>());
+  /** Tabs without a host cannot be saved in the project; they stay with the window. */
+  const draftsRef = useKeptRef<RepeaterTabView[]>(projectId, "repeater.drafts", []);
+  const latest = useRef<RepeaterTabView[]>([]);
+  const tabsRead = useRef(false);
+  /** Tabs closed here, which a list read meanwhile may still hold. */
+  const closed = useRef(new Set<number>());
   /** The text as loaded, to restore CRLF line ends in bodies after edits. */
   const originals = useRef(new Map<number, string>());
 
   useEffect(() => {
-    mounted.current = true;
-    const timers = saveTimers.current;
-    return () => {
-      mounted.current = false;
-      timers.forEach((t) => window.clearTimeout(t));
-    };
-  }, []);
+    latest.current = tabs ?? [];
+  }, [tabs]);
+
+  /** Writes a tab as it is now and returns its id in the project. */
+  const store = useCallback(
+    (key: number): Promise<number> => {
+      const before = writes.current.get(key) ?? Promise.resolve(0);
+      const write = before
+        .catch(() => 0)
+        .then(async () => {
+          const now = latest.current.find((t) => t.id === key);
+          if (now === undefined) throw new Error("The tab was closed.");
+          const saved = await repeaterSave(projectId, { ...now, id: storedIds.current.get(key) ?? 0 });
+          storedIds.current.set(key, saved.id);
+          return saved.id;
+        });
+      writes.current.set(key, write);
+      return write;
+    },
+    [projectId],
+  );
+
+  /** Saves every tab whose edit still waits for the typing to stop. */
+  const flush = useCallback((): Promise<unknown> => {
+    const waiting = [...saveTimers.current.entries()];
+    saveTimers.current.clear();
+    return Promise.allSettled(
+      waiting.map(([key, timer]) => {
+        window.clearTimeout(timer);
+        return store(key);
+      }),
+    );
+  }, [store]);
 
   useEffect(() => {
+    mounted.current = true;
+    const forget = onFlush(flush);
+    const inProject = storedIds.current;
+    return () => {
+      mounted.current = false;
+      forget();
+      if (tabsRead.current) draftsRef.current = latest.current.filter((t) => !inProject.has(t.id) && !canSave(t));
+      void flush();
+    };
+  }, [flush, draftsRef]);
+
+  // Read when the project opens and each time Repeater is shown: Aelo and
+  // agents open tabs of their own. What is open here is newer than its saved
+  // copy, so only tabs not seen yet are added.
+  useEffect(() => {
+    if (!visible && tabsRead.current) return;
     repeaterTabs(projectId).then(
       (list) => {
         if (!mounted.current) return;
-        list.forEach((t) => originals.current.set(t.id, t.request));
-        setTabs(list);
-        setActive((a) => a ?? list[0]?.id ?? null);
+        const known = new Set(storedIds.current.values());
+        const fresh = list.filter((t) => !known.has(t.id) && !closed.current.has(t.id));
+        fresh.forEach((t) => {
+          storedIds.current.set(t.id, t.id);
+          originals.current.set(t.id, t.request);
+        });
+        const first = !tabsRead.current;
+        tabsRead.current = true;
+        const kept = first ? draftsRef.current : [];
+        setTabs((open) => [...(open ?? []), ...fresh, ...kept]);
+        setActive((a) => a ?? fresh[0]?.id ?? kept[0]?.id ?? null);
       },
       (err: unknown) => {
         if (mounted.current) setError(formatError(err));
       },
     );
-  }, [projectId]);
+  }, [projectId, visible, draftsRef]);
 
   useEffect(() => {
     envList(projectId).then(
@@ -274,6 +349,7 @@ export function RepeaterView(props: {
   // A request sent here from History arrives already saved as a tab.
   useEffect(() => {
     if (incoming === null || tabs === null) return;
+    storedIds.current.set(incoming.id, incoming.id);
     originals.current.set(incoming.id, incoming.request);
     setTabs((list) => (list === null ? [incoming] : [...list.filter((t) => t.id !== incoming.id), incoming]));
     setActive(incoming.id);
@@ -281,14 +357,22 @@ export function RepeaterView(props: {
   }, [incoming, tabs, onIncomingTaken]);
 
   const tab = tabs?.find((t) => t.id === active) ?? null;
-  useReportFocus({
-    request_text: tab === null ? null : tab.request,
-    target: tab === null || tab.host.trim() === "" ? null : `${tab.scheme}://${authority(tab.host.trim(), tab.port, tab.scheme)}`,
-  });
+  const portProblem = tab !== null && portText[tab.id] !== undefined && parsePort(portText[tab.id] ?? "") === null;
+  useReportFocus(
+    visible
+      ? {
+          request_text: tab === null ? null : tab.request,
+          target:
+            tab === null || tab.host.trim() === ""
+              ? null
+              : `${tab.scheme}://${authority(tab.host.trim(), tab.port, tab.scheme)}`,
+        }
+      : {},
+  );
 
   // Show the last response of a reopened tab from history.
   useEffect(() => {
-    if (tab === null || tab.last_exchange === null || shown[tab.id] !== undefined) return;
+    if (!visible || tab === null || tab.last_exchange === null || shown[tab.id] !== undefined) return;
     const tabId = tab.id;
     historyExchange(projectId, tab.last_exchange).then(
       (view) => {
@@ -305,37 +389,23 @@ export function RepeaterView(props: {
       },
       () => undefined,
     );
-  }, [projectId, tab, shown]);
+  }, [projectId, tab, shown, visible]);
 
   const persist = useCallback(
     (t: RepeaterTabView) => {
-      if (t.host.trim() === "" || t.port === 0) return;
       const existing = saveTimers.current.get(t.id);
       if (existing !== undefined) window.clearTimeout(existing);
+      saveTimers.current.delete(t.id);
+      if (!canSave(t)) return;
       const timer = window.setTimeout(() => {
         saveTimers.current.delete(t.id);
-        const localId = t.id;
-        repeaterSave(projectId, t.id < 0 ? { ...t, id: 0 } : t).then(
-          (saved) => {
-            if (!mounted.current) return;
-            if (localId < 0) {
-              originals.current.set(saved.id, originals.current.get(localId) ?? saved.request);
-              setTabs((list) => list?.map((x) => (x.id === localId ? { ...x, id: saved.id } : x)) ?? null);
-              setActive((a) => (a === localId ? saved.id : a));
-              setShown((s) => {
-                const moved = s[localId];
-                return moved === undefined ? s : { ...s, [saved.id]: moved };
-              });
-            }
-          },
-          (err: unknown) => {
-            if (mounted.current) setError(formatError(err));
-          },
-        );
+        store(t.id).catch((err: unknown) => {
+          if (mounted.current) setError(formatError(err));
+        });
       }, SAVE_DELAY_MS);
       saveTimers.current.set(t.id, timer);
     },
-    [projectId],
+    [store],
   );
 
   const update = (patch: Partial<RepeaterTabView>) => {
@@ -379,7 +449,10 @@ export function RepeaterView(props: {
   };
 
   const openImported = useCallback((opened: RepeaterTabView[]) => {
-    opened.forEach((t) => originals.current.set(t.id, t.request));
+    opened.forEach((t) => {
+      storedIds.current.set(t.id, t.id);
+      originals.current.set(t.id, t.request);
+    });
     setTabs((list) => [...(list ?? []).filter((t) => !opened.some((o) => o.id === t.id)), ...opened]);
     setActive((a) => opened[0]?.id ?? a);
   }, []);
@@ -390,7 +463,13 @@ export function RepeaterView(props: {
       const timer = saveTimers.current.get(id);
       if (timer !== undefined) window.clearTimeout(timer);
       saveTimers.current.delete(id);
-      if (id > 0) await repeaterDelete(projectId, id);
+      // A save on its way finishes first, so it cannot bring the tab back.
+      await writes.current.get(id)?.catch(() => 0);
+      const stored = storedIds.current.get(id);
+      if (stored !== undefined) {
+        await repeaterDelete(projectId, stored);
+        closed.current.add(stored);
+      }
       if (!mounted.current) return;
       const rest = (tabs ?? []).filter((t) => t.id !== id);
       setTabs((list) => list?.filter((t) => t.id !== id) ?? null);
@@ -402,29 +481,31 @@ export function RepeaterView(props: {
   };
 
   const send = async () => {
-    if (tab === null) return;
+    // Ctrl+Enter reaches here while the button is off.
+    if (tab === null || sendingNow.current) return;
     if (tab.host.trim() === "") {
       setError("Enter the host to send to.");
       return;
     }
-    const localId = tab.id;
-    const pending = saveTimers.current.get(localId);
-    if (pending !== undefined) window.clearTimeout(pending);
-    saveTimers.current.delete(localId);
-    setSending(localId);
+    if (portProblem) {
+      setError("Enter a port from 1 to 65535.");
+      return;
+    }
+    const key = tab.id;
+    sendingNow.current = true;
+    setSending(key);
     setError(null);
     try {
-      const result = await repeaterSend(projectId, localId < 0 ? { ...tab, id: 0 } : tab);
+      const waiting = saveTimers.current.get(key);
+      if (waiting !== undefined) window.clearTimeout(waiting);
+      saveTimers.current.delete(key);
+      // A new tab gets its place in the project once, before the send, so a
+      // refused send tried again does not leave a copy each time.
+      if (storedIds.current.get(key) === undefined) await store(key);
+      else await writes.current.get(key)?.catch(() => 0);
+      const result = await repeaterSend(projectId, { ...tab, id: storedIds.current.get(key) ?? 0 });
       if (!mounted.current) return;
-      const realId = result.tab_id;
-      if (localId < 0) originals.current.set(realId, originals.current.get(localId) ?? tab.request);
-      setTabs(
-        (list) =>
-          list?.map((t) =>
-            t.id === localId ? { ...t, id: realId, last_exchange: result.exchange_id } : t,
-          ) ?? null,
-      );
-      setActive((a) => (a === localId ? realId : a));
+      setTabs((list) => list?.map((t) => (t.id === key ? { ...t, last_exchange: result.exchange_id } : t)) ?? null);
       const steps: Step[] = [
         {
           exchangeId: result.exchange_id,
@@ -439,7 +520,7 @@ export function RepeaterView(props: {
       ];
       setShown((s) => ({
         ...s,
-        [realId]: {
+        [key]: {
           kind: "result",
           result,
           steps,
@@ -450,9 +531,10 @@ export function RepeaterView(props: {
       }));
     } catch (err: unknown) {
       if (mounted.current) {
-        setShown((s) => ({ ...s, [localId]: { kind: "error", message: formatError(err) } }));
+        setShown((s) => ({ ...s, [key]: { kind: "error", message: formatError(err) } }));
       }
     } finally {
+      sendingNow.current = false;
       if (mounted.current) setSending(null);
     }
   };
@@ -770,6 +852,8 @@ export function RepeaterView(props: {
                 onChange={(e) => {
                   const scheme = e.target.value as Scheme;
                   const port = tab.port === defaultPort(tab.scheme) ? defaultPort(scheme) : tab.port;
+                  // The field shows the port in use, not what was typed for the other scheme.
+                  setPortText((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== String(tab.id))));
                   setTarget(scheme, tab.host, port, scheme === "http" ? "http1" : tab.version);
                 }}
               >
@@ -792,6 +876,8 @@ export function RepeaterView(props: {
                 className="text-input port-input"
                 inputMode="numeric"
                 value={portText[tab.id] ?? String(tab.port)}
+                aria-invalid={portProblem}
+                aria-describedby={portProblem ? "repeater-port-problem" : undefined}
                 onChange={(e) => {
                   const text = e.target.value;
                   setPortText((p) => ({ ...p, [tab.id]: text }));
@@ -831,14 +917,21 @@ export function RepeaterView(props: {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={sending !== null}
+              disabled={sending !== null || portProblem}
               onClick={() => void send()}
             >
               <Icon name="send" size={13} /> {sending === tab.id ? "Sending…" : "Send"}
             </button>
           </div>
-          {portText[tab.id] !== undefined && parsePort(portText[tab.id] ?? "") === null && (
-            <p className="field-hint ws-alert">The port must be a number from 1 to 65535.</p>
+          {portProblem && (
+            <p className="field-hint ws-alert" id="repeater-port-problem">
+              The port must be a number from 1 to 65535.
+            </p>
+          )}
+          {!canSave(tab) && (
+            <p className="field-hint ws-alert">
+              This tab is kept until Aegis closes. It is saved in the project once it has a host.
+            </p>
           )}
           <SplitPane
             direction="auto"

@@ -16,6 +16,18 @@ export function restoreLineEndings(edited: string, original: string): string {
   return split.head + split.separator + split.body.replace(/\n/g, "\r\n");
 }
 
+/**
+ * Where a position in a text area lies in the text it was given: the area
+ * shows and counts every line end as one character, the text may hold CRLF.
+ */
+export function sourceOffset(source: string, shown: number): number {
+  let at = 0;
+  for (let n = 0; n < shown && at < source.length; n += 1) {
+    at += source[at] === "\r" && source[at + 1] === "\n" ? 2 : 1;
+  }
+  return at;
+}
+
 function splitHead(text: string): { head: string; separator: string; body: string } | null {
   const crlf = text.indexOf("\r\n\r\n");
   const lf = text.indexOf("\n\n");

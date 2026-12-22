@@ -589,6 +589,7 @@ describe("HistoryView", () => {
 describe("RepeaterView", () => {
   it("writes a new request, keeps the Host line in step and shows the response", async () => {
     vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(repeaterSave).mockImplementation((_p, t) => Promise.resolve({ ...t, id: 9 }));
     vi.mocked(repeaterSend).mockResolvedValue({
       tab_id: 9,
       exchange_id: 40,
@@ -612,10 +613,14 @@ describe("RepeaterView", () => {
     expect(editor.value).toContain("Host: shop.example.test\n");
     fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
     await waitFor(() =>
-      expect(repeaterSend).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 0, host: "shop.example.test", port: 443 })),
+      expect(repeaterSend).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 9, host: "shop.example.test", port: 443 })),
     );
     expect((await screen.findByRole("status")).textContent).toContain("HTTP/1.1 404");
     expect(screen.getByLabelText("Response").textContent).toContain("nope");
+
+    // The tab got its place in the project before the send, once.
+    expect(repeaterSave).toHaveBeenCalledWith("p1", expect.objectContaining({ id: 0 }));
+    expect(repeaterSave).toHaveBeenCalledTimes(1);
 
     // Ctrl+Enter in the editor sends again without reaching for the button.
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });

@@ -166,6 +166,31 @@ describe("AeloPanel", () => {
     expect(screen.queryByRole("button", { name: "Approve and send" })).toBeNull();
   });
 
+  it("pins what waits for approval outside the conversation, in the order it came", async () => {
+    const waiting = (id: number, title: string) => ({ ...ACTION, id, title, digest: String(id).repeat(64).slice(0, 64) });
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([
+        { id: 1, role: "aelo", author: null, text: "Two to check.", at: 1, action: waiting(8, "GET https://app.test/second") },
+        { id: 2, role: "aelo", author: null, text: "", at: 2, action: { ...waiting(6, "GET https://app.test/done"), state: "done" } },
+        { id: 3, role: "aelo", author: null, text: "", at: 3, action: waiting(7, "GET https://app.test/first") },
+        { id: 4, role: "aelo", author: null, text: "More to read.", at: 4, action: null },
+      ]),
+    );
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const region = await screen.findByRole("region", { name: "2 actions wait for your approval" });
+    const log = screen.getByRole("list", { name: "Conversation" });
+    expect(log.contains(region)).toBe(false);
+    expect(within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Send request: GET https://app.test/first",
+      "Send request: GET https://app.test/second",
+    ]);
+    // The conversation says where they are, and keeps the card that is decided.
+    expect(within(log).queryByRole("button", { name: "Approve and send" })).toBeNull();
+    expect(within(log).getAllByText("Send request: waits for your approval below.")).toHaveLength(2);
+    expect(within(log).getByRole("group", { name: "Send request: GET https://app.test/done" })).toBeTruthy();
+    expect(keyboardProblems(document.body)).toEqual([]);
+  });
+
   it("rejects an action", async () => {
     vi.mocked(aiChatGet).mockResolvedValue(chat([{ id: 3, role: "notice", author: null, text: "", at: 1, action: ACTION }]));
     vi.mocked(aiActionDecide).mockResolvedValue(

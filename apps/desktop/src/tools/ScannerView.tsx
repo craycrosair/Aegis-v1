@@ -37,6 +37,7 @@ import { HttpView } from "../ui/HttpView";
 import { EmptyState, Tabs } from "../ui/primitives";
 import { SEVERITY_LABEL, SEVERITY_ORDER, SeverityChip } from "../ui/SeverityChip";
 import { messageText } from "./HistoryView";
+import { useKept, useKeptRef } from "./kept";
 import { formatTime, visibleText } from "./text";
 import "./workbench.css";
 
@@ -478,6 +479,8 @@ function FindingEvidence({
   );
 }
 
+const NO_ISSUES: ScanIssue[] = [];
+
 export function ScannerView(props: {
   projectId: ProjectId;
   projectName?: string;
@@ -488,7 +491,7 @@ export function ScannerView(props: {
    */
   oobFindingsSeq?: number;
 }) {
-  const [findings, setFindings] = useState<ScanIssue[]>([]);
+  const [findings, setFindings] = useKept<ScanIssue[]>(props.projectId, "scanner.findings", NO_ISSUES);
   const [selected, setSelected] = useState<number | null>(null);
   // The occurrence whose exchanges the detail shows; the issue's strongest by default.
   const [chosen, setChosen] = useState<{
@@ -498,34 +501,48 @@ export function ScannerView(props: {
     evidenceDeleted: boolean;
     text: string | null;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [active, setActive] = useState(false);
-  const [paused, setPaused] = useState(false);
+  // What a run is doing, how to stop it and what it found belong to the
+  // project, not to this view: the run goes on whatever is shown meanwhile.
+  const [busy, setBusy] = useKept(props.projectId, "scanner.busy", false);
+  const [active, setActive] = useKept(props.projectId, "scanner.active", false);
+  const [paused, setPaused] = useKept(props.projectId, "scanner.paused", false);
   const [points, setPoints] = useState<ScanInsertionPoints>(DEFAULT_POINTS);
   const noPoints = !Object.values(points).some(Boolean);
   const [tier, setTier] = useState<ScanTier>("normal");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useKept<string | null>(props.projectId, "scanner.error", null);
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The kind of scan that last finished, so an empty list says what it means.
-  const [lastScan, setLastScan] = useState<"passive" | "active" | null>(null);
-  const [stopping, setStopping] = useState(false);
-  const [progress, setProgress] = useState<ActiveScanProgress | null>(null);
-  const [report, setReport] = useState<ActiveScanReport | null>(null);
+  const [lastScan, setLastScan] = useKept<"passive" | "active" | null>(props.projectId, "scanner.last", null);
+  const [stopping, setStopping] = useKept(props.projectId, "scanner.stopping", false);
+  const [progress, setProgress] = useKept<ActiveScanProgress | null>(props.projectId, "scanner.progress", null);
+  const [report, setReport] = useKept<ActiveScanReport | null>(props.projectId, "scanner.report", null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [burpDismissed, setBurpDismissed] = useState(false);
-  // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const [queued, setQueued] = useState<HistoryRow | null>(props.seed?.row ?? null);
   // A host from the site map, waiting for Start; the crawl's limits.
   const [hostQueued, setHostQueued] = useState<ScanHost | null>(props.seed?.host ?? null);
   const [hostPages, setHostPages] = useState("100");
   const [hostDepth, setHostDepth] = useState("3");
-  const [crawling, setCrawling] = useState(false);
-  const [crawl, setCrawl] = useState<{ root: string; report: CrawlReport; stopped: boolean } | null>(
+  const [crawling, setCrawling] = useKept(props.projectId, "scanner.crawling", false);
+  const [crawl, setCrawl] = useKept<{ root: string; report: CrawlReport; stopped: boolean } | null>(
+    props.projectId,
+    "scanner.crawl",
     null,
   );
-  const crawlStopped = useRef(false);
+  const crawlStoppedRef = useKeptRef(props.projectId, "scanner.crawlStopped", false);
+  // A request or host sent here while the view is open is offered beside
+  // whatever is running; the run, and its Stop, stay.
+  const seed = props.seed ?? null;
+  const [applied, setApplied] = useState(seed);
+  if (seed !== null && seed !== applied) {
+    setApplied(seed);
+    setQueued(seed.row ?? null);
+    setHostQueued(seed.host ?? null);
+    setHostPages("100");
+    setHostDepth("3");
+  }
   const pagesNumber = /^\d+$/.test(hostPages.trim()) ? Number(hostPages.trim()) : NaN;
   const depthNumber = /^\d+$/.test(hostDepth.trim()) ? Number(hostDepth.trim()) : NaN;
   const pagesProblem =
@@ -542,7 +559,7 @@ export function ScannerView(props: {
       },
       (e: unknown) => setLoadError(formatError(e)),
     );
-  }, [props.projectId]);
+  }, [props.projectId, setFindings]);
 
   useEffect(load, [load]);
 
@@ -572,7 +589,7 @@ export function ScannerView(props: {
         setBusy(false);
       }
     },
-    [props.projectId],
+    [props.projectId, setBusy, setError, setFindings, setLastScan, setReport],
   );
 
   const runActive = useCallback(
@@ -598,7 +615,7 @@ export function ScannerView(props: {
         setProgress(null);
       }
     },
-    [props.projectId, points, tier],
+    [props.projectId, points, tier, setActive, setBusy, setError, setFindings, setLastScan, setPaused, setProgress, setReport, setStopping],
   );
 
   // Whether an active scan would plant Collaborator payloads. Collaborator's
@@ -664,7 +681,7 @@ export function ScannerView(props: {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [active, props.projectId]);
+  }, [active, props.projectId, setProgress]);
 
   // Scan this host: crawl from its root within scope (the crawl keeps to the
   // host and the scope gate checks each request), passive checks on each page,
@@ -672,7 +689,7 @@ export function ScannerView(props: {
   const runHost = useCallback(
     async (h: ScanHost) => {
       const root = hostRoot(h);
-      crawlStopped.current = false;
+      crawlStoppedRef.current = false;
       setBusy(true);
       setCrawling(true);
       setError(null);
@@ -685,8 +702,8 @@ export function ScannerView(props: {
         setLoaded(true);
         setLoadError(null);
         setLastScan("passive");
-        setCrawl({ root, report: c, stopped: crawlStopped.current });
-        if (!crawlStopped.current) ids = c.exchange_ids;
+        setCrawl({ root, report: c, stopped: crawlStoppedRef.current });
+        if (!crawlStoppedRef.current) ids = c.exchange_ids;
       } catch (e) {
         setError(formatError(e));
       } finally {
@@ -696,17 +713,17 @@ export function ScannerView(props: {
       }
       if (ids.length > 0) await runActive(ids);
     },
-    [props.projectId, pagesNumber, depthNumber, runActive],
+    [props.projectId, pagesNumber, depthNumber, runActive, crawlStoppedRef, setBusy, setCrawl, setCrawling, setError, setFindings, setLastScan, setReport, setStopping],
   );
 
   const stopCrawl = useCallback(() => {
-    crawlStopped.current = true;
+    crawlStoppedRef.current = true;
     setStopping(true);
     crawlCancel(props.projectId).catch((e: unknown) => {
       setStopping(false);
       setError(formatError(e));
     });
-  }, [props.projectId]);
+  }, [props.projectId, crawlStoppedRef, setError, setStopping]);
 
   const stopActive = useCallback(() => {
     setStopping(true);
@@ -714,7 +731,7 @@ export function ScannerView(props: {
       setStopping(false);
       setError(formatError(e));
     });
-  }, [props.projectId]);
+  }, [props.projectId, setError, setStopping]);
 
   const togglePause = useCallback(() => {
     const next = !paused;
@@ -724,7 +741,7 @@ export function ScannerView(props: {
       },
       (e: unknown) => setError(formatError(e)),
     );
-  }, [props.projectId, paused]);
+  }, [props.projectId, paused, setError, setPaused]);
 
   const exportReport = useCallback(
     async (format: "html" | "xml" | "burp-issues") => {
@@ -746,7 +763,7 @@ export function ScannerView(props: {
         setBusy(false);
       }
     },
-    [props.projectId, props.projectName, burpDismissed],
+    [props.projectId, props.projectName, burpDismissed, setBusy, setError],
   );
 
   const clear = useCallback(async () => {
@@ -761,7 +778,7 @@ export function ScannerView(props: {
     } finally {
       setBusy(false);
     }
-  }, [props.projectId]);
+  }, [props.projectId, setBusy, setError, setFindings]);
 
   // Dismissed issues are counted apart, so the severity counts are what is open.
   const counts = SEVERITY_ORDER.map(

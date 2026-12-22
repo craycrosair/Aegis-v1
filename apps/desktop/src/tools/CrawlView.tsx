@@ -8,6 +8,7 @@ import type { CrawlReport } from "../bindings/CrawlReport";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanSeverity } from "../bindings/ScanSeverity";
 import { EmptyState } from "../ui/primitives";
+import { useKept } from "./kept";
 import "./workbench.css";
 
 /** The engine's own caps, mirrored so the form can state them. */
@@ -27,9 +28,11 @@ export function CrawlView(props: { projectId: ProjectId }) {
   const [maxPages, setMaxPages] = useState(100);
   const [maxDepth, setMaxDepth] = useState(5);
 
-  const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState<CrawlReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The crawl belongs to the project, not to this view: it goes on, and can
+  // be stopped, whatever is shown meanwhile.
+  const [busy, setBusy] = useKept(props.projectId, "crawl.busy", false);
+  const [report, setReport] = useKept<CrawlReport | null>(props.projectId, "crawl.report", null);
+  const [error, setError] = useKept<string | null>(props.projectId, "crawl.error", null);
 
   const seedList = useMemo(
     () =>
@@ -41,6 +44,7 @@ export function CrawlView(props: { projectId: ProjectId }) {
   );
 
   const run = useCallback(async () => {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -57,11 +61,11 @@ export function CrawlView(props: { projectId: ProjectId }) {
     } finally {
       setBusy(false);
     }
-  }, [props.projectId, seedList, maxPages, maxDepth]);
+  }, [busy, props.projectId, seedList, maxPages, maxDepth, setBusy, setError, setReport]);
 
   const stop = useCallback(() => {
     crawlCancel(props.projectId).catch((e) => setError(formatError(e)));
-  }, [props.projectId]);
+  }, [props.projectId, setError]);
 
   const findings = useMemo(() => {
     const list = report?.findings ?? [];
