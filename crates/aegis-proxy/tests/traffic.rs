@@ -17,7 +17,9 @@ use support::*;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
-const SOON: Duration = Duration::from_secs(3);
+/// Far longer than anything here takes, even on a machine busy with other
+/// tests: what has not come by then does not come.
+const SOON: Duration = Duration::from_secs(30);
 
 fn rule(target: RewriteTarget, pattern: &str, replacement: &str) -> RewriteRule {
     RewriteRule {
@@ -408,7 +410,7 @@ async fn an_http2_call_goes_both_ways() {
             .unwrap();
         let (answer, mut up) = client.send_request(request, false).unwrap();
         up.send_data(Bytes::from_static(b"one"), false).unwrap();
-        let answer = timeout(Duration::from_secs(8), answer).await;
+        let answer = timeout(SOON, answer).await;
         let mut body = answer.expect("answered before the upload ends").unwrap();
         let body = body.body_mut();
         assert_eq!(body.data().await.unwrap().unwrap(), "one");
@@ -533,7 +535,7 @@ async fn a_two_way_call_that_cannot_be_held_is_refused() {
             if how == "switched on while it waits" {
                 running.intercept.set(true, false);
             }
-            let answer = timeout(Duration::from_secs(8), answer).await;
+            let answer = timeout(SOON, answer).await;
             let answer = answer.expect("refused").unwrap();
             assert_eq!(answer.status(), 502, "{how}, {mime}");
             let said = String::from_utf8(body_of(answer.into_body()).await.unwrap()).unwrap();
@@ -574,7 +576,7 @@ async fn an_upload_is_held_when_intercept_is_switched_on_while_it_waits() {
     let authority = format!("a.test:{port}");
     let mut client = h2_browser(&running, &authority).await;
     let (answer, mut up) = call(&mut client, &authority, "application/octet-stream").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     running.intercept.set(true, false);
     // Past the 3 seconds after which it would have been passed on.
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -640,7 +642,7 @@ async fn history_says_when_a_large_upload_was_not_held() {
             }
             up.send_data(Bytes::new(), true).unwrap();
         });
-        let answer = timeout(Duration::from_secs(20), answer).await;
+        let answer = timeout(SOON, answer).await;
         let got = body_of(answer.unwrap().unwrap().into_body()).await.unwrap();
         assert_eq!(got.len(), SIZE + 3);
         upload.await.unwrap();

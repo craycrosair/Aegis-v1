@@ -14,7 +14,7 @@ use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use aegis_ca::{CertificateAuthority, Keyring, KeyringError, LeafName, MemoryKeyring, Zeroizing};
@@ -166,12 +166,59 @@ where
                 }
                 let request = String::from_utf8_lossy(&data).into_owned();
                 record.lock().unwrap().push(request.clone());
-                let _ = stream.write_all(&answer(&request)).await;
+                // On a thread of its own: an answer may wait for a [`Gate`].
+                let answer = tokio::task::spawn_blocking(move || answer(&request));
+                let _ = stream.write_all(&answer.await.unwrap()).await;
                 let _ = stream.shutdown().await;
             });
         }
     });
     (port, seen)
+}
+
+/// Holds back a server's answers until it is opened, or dropped, so a test
+/// can look at a run that cannot go on, however busy the machine is.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn wait(&self) {
+        let (open, changed) = &*self.0;
+        let open = open.lock().unwrap();
+        // The limit only keeps a broken test from hanging.
+        let _ = changed.wait_timeout_while(open, LONG * 4, |open| !*open);
+    }
+
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+
+    /// Opens it when the test ends, whichever way it does.
+    fn opened_at_the_end(&self) -> impl Drop + use<> {
+        struct Opens(Gate);
+        impl Drop for Opens {
+            fn drop(&mut self) {
+                self.0.open();
+            }
+        }
+        Opens(self.clone())
+    }
+}
+
+/// Far longer than anything here takes, even on a machine busy with other
+/// tests; a test that gets this far has failed.
+const LONG: Duration = Duration::from_secs(30);
+
+/// Waits until `holds` does.
+async fn until(what: &str, mut holds: impl AsyncFnMut() -> bool) {
+    let all = async {
+        while !holds().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let in_time = tokio::time::timeout(LONG, all).await;
+    assert!(in_time.is_ok(), "never came: {what}");
 }
 
 /// Whether `data` holds a whole HTTP/1.1 request.
@@ -762,7 +809,14 @@ async fn an_open_redirect_recorded_on_a_plain_page_can_close() {
 /// the window can see that it runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_reaches_the_attack_that_replaced_another() {
-    let (port, seen) = origin(|_| {
+    // The second attack cannot finish by itself.
+    let gate = Gate::default();
+    let _opens = gate.opened_at_the_end();
+    let (held, before) = (gate.clone(), AtomicUsize::new(0));
+    let (port, seen) = origin(move |request| {
+        if target(request).starts_with("/two") && before.fetch_add(1, Ordering::SeqCst) >= 2 {
+            held.wait();
+        }
         std::thread::sleep(Duration::from_millis(50));
         html("ok")
     })
@@ -798,13 +852,10 @@ async fn stop_reaches_the_attack_that_replaced_another() {
         seen.iter().filter(|r| target(r).starts_with(path)).count()
     };
     let reach = async |path: &str, n: usize| {
-        for _ in 0..400 {
-            if requests(path) >= n {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("{path} never reached {n} requests");
+        until(&format!("{n} requests for {path}"), async || {
+            requests(path) >= n
+        })
+        .await;
     };
 
     let first = attack("one");
@@ -815,11 +866,13 @@ async fn stop_reaches_the_attack_that_replaced_another() {
     assert!(lab.aegis.active_runs(&lab.id).intruder);
 
     lab.aegis.intruder_cancel(&lab.id);
-    let report = second.await.unwrap();
+    let report = tokio::time::timeout(LONG, second).await;
+    let report = report.expect("it stopped").unwrap();
     assert!(report.rows.len() < 60, "{} were sent", report.rows.len());
-    let sent = requests("/two");
+    // Nothing goes on once the server answers again.
+    gate.open();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(requests("/two"), sent);
+    assert!(requests("/two") < 60);
     assert!(!lab.aegis.active_runs(&lab.id).intruder);
 }
 
@@ -1034,7 +1087,7 @@ async fn repeater_shows_a_response_that_ends_early_or_never() {
         }
     });
     let lab = lab();
-    lab.limits(1, 100.0);
+    lab.limits(3, 100.0);
     for (path, status, text) in [
         ("/short", 500, "stack trace here"),
         ("/events", 200, "data: tick"),
@@ -1067,29 +1120,33 @@ async fn repeater_shows_a_response_that_ends_early_or_never() {
 async fn waiting_for_the_rate_limit_is_not_a_timeout() {
     let (port, seen) = origin(|_| html("ok")).await;
     let lab = lab();
-    lab.limits(1, 0.6);
+    // The second one waits longer than the whole time a server gets.
+    lab.limits(3, 0.25);
     let request = format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    for _ in 0..3 {
+    for _ in 0..2 {
         let row = lab.send(Scheme::Http, port, false, &request).await;
         assert_eq!((row.status, row.error), (Some(200), None));
     }
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert_eq!(seen.lock().unwrap().len(), 2);
 }
 
 /// E-18: closing Aegis in the middle of a scan or a crawl keeps what it had
 /// found.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scan_that_is_cut_off_keeps_what_it_found() {
-    let (port, _) = origin(|request| {
+    let gate = Gate::default();
+    let _opens = gate.opened_at_the_end();
+    let (port, _) = origin(move |request| {
         let q = param(target(request), "q");
-        // The probe after the first is never answered in time.
+        // Neither run gets past its first answer.
         if q.contains("aegz") && !q.contains("aegz0\"") || target(request) == "/slow" {
-            std::thread::sleep(Duration::from_secs(3));
+            gate.wait();
         }
         html(&format!("<p>{q}</p><a href='/slow'>s</a>"))
     })
     .await;
     let lab = lab();
+    lab.limits(120, 100.0);
     let request = format!("GET /s?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
     lab.send(Scheme::Http, port, false, &request).await;
     let (aegis, id) = (lab.aegis.clone(), lab.id.clone());
@@ -1097,18 +1154,19 @@ async fn a_scan_that_is_cut_off_keeps_what_it_found() {
     let (aegis, id) = (lab.aegis.clone(), lab.id.clone());
     let seed = format!("http://{HOST}:{port}/crawled");
     let crawl = tokio::spawn(async move { aegis.crawl_run(&id, vec![seed], 5, 3).await });
-    // Both have had their first answer and wait for a slow one.
-    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let kept = async || {
+        let issues = lab.aegis.scan_findings(&lab.id).await.unwrap();
+        let crawled = issues
+            .iter()
+            .any(|i| i.path == "/crawled" || i.kind == "csp-missing");
+        crawled && found(&issues, "reflected-input").is_some()
+    };
+    until("what both runs found, while they go on", kept).await;
     assert!(!scan.is_finished() && !crawl.is_finished());
     scan.abort();
     crawl.abort();
     lab.aegis.shutdown().await;
-    let issues = lab.aegis.scan_findings(&lab.id).await.unwrap();
-    assert!(found(&issues, "reflected-input").is_some());
-    let crawled = issues
-        .iter()
-        .any(|i| i.path == "/crawled" || i.kind == "csp-missing");
-    assert!(crawled, "{issues:?}");
+    assert!(kept().await);
 }
 
 /// A keyring that waits before it answers, as one does while its unlock

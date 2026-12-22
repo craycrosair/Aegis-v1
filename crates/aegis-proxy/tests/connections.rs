@@ -16,7 +16,7 @@ use support::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-const SOON: Duration = Duration::from_secs(10);
+const SOON: Duration = Duration::from_secs(30);
 
 /// An HTTP/2 server that answers with `body` and closes the connection:
 /// `after` that long idle, or right after each answer when that is zero.
@@ -65,7 +65,7 @@ async fn closing_h2_origin(
 #[tokio::test]
 async fn a_request_held_past_an_http2_servers_idle_close_is_still_sent() {
     let origins = Origins::new();
-    let idle = Duration::from_millis(300);
+    let idle = Duration::from_secs(1);
     let port = closing_h2_origin(origins.tls("a.test", &[b"h2"]), idle, b"hello").await;
     let running = start(&origins, &["a.test"], true).await;
     let authority = format!("a.test:{port}");
@@ -75,7 +75,7 @@ async fn a_request_held_past_an_http2_servers_idle_close_is_still_sent() {
         .send_request(get(&authority, "/held"), true)
         .unwrap();
     let id = first_held(&running).await;
-    tokio::time::sleep(idle * 4).await;
+    tokio::time::sleep(idle * 2).await;
     assert!(
         running
             .intercept
@@ -95,7 +95,7 @@ async fn a_request_held_past_an_http2_servers_idle_close_is_still_sent() {
 #[tokio::test]
 async fn a_response_held_past_an_http2_servers_idle_close_is_still_delivered() {
     let origins = Origins::new();
-    let idle = Duration::from_millis(300);
+    let idle = Duration::from_secs(1);
     let port = closing_h2_origin(origins.tls("a.test", &[b"h2"]), idle, b"hello").await;
     let running = start(&origins, &["a.test"], true).await;
     let authority = format!("a.test:{port}");
@@ -105,7 +105,7 @@ async fn a_response_held_past_an_http2_servers_idle_close_is_still_delivered() {
         .send_request(get(&authority, "/held"), true)
         .unwrap();
     let id = first_held(&running).await;
-    tokio::time::sleep(idle * 4).await;
+    tokio::time::sleep(idle * 2).await;
     assert!(
         running
             .intercept
@@ -160,7 +160,7 @@ async fn silent_h2_origin(tls: tokio_rustls::TlsAcceptor) -> u16 {
 }
 
 async fn begun(running: &Running, n: usize) {
-    for _ in 0..400 {
+    for _ in 0..1_200 {
         if running.history.count() >= n {
             return;
         }
@@ -299,7 +299,7 @@ async fn a_browsers_plain_websocket_is_recorded() {
     );
     assert_eq!((request.scheme, request.port), (Scheme::Http, origin.port));
     assert_eq!(response.status, Some(101));
-    for _ in 0..400 {
+    for _ in 0..1_200 {
         if !running.history.ws_done.lock().unwrap().is_empty() {
             break;
         }

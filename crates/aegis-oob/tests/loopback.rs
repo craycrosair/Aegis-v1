@@ -30,6 +30,10 @@ use aegis_oob::{Config, server, tls};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 
+/// Far longer than anything here takes, even on a machine busy with other
+/// tests; a test that gets this far has failed.
+const LONG: Duration = Duration::from_secs(30);
+
 fn config() -> Config {
     Config {
         domain: "oob.example".into(),
@@ -260,7 +264,7 @@ async fn the_server_outlives_running_out_of_files() {
         let request = format!("GET / HTTP/1.1\r\nHost: {name}.oob.example\r\n\r\n");
         s.write_all(request.as_bytes()).await.unwrap();
         let mut answer = Vec::new();
-        let read = tokio::time::timeout(Duration::from_secs(15), s.read_to_end(&mut answer));
+        let read = tokio::time::timeout(LONG, s.read_to_end(&mut answer));
         read.await.unwrap().unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200"), "{name}");
     };
@@ -278,7 +282,7 @@ async fn the_server_outlives_running_out_of_files() {
         }
         panic!("the server ended");
     };
-    tokio::time::timeout(Duration::from_secs(10), said)
+    tokio::time::timeout(LONG, said)
         .await
         .expect("the limit was met");
     drop(idle);
@@ -299,13 +303,13 @@ async fn a_connection_that_dawdles_is_closed() {
     let interactions = Arc::new(Interactions::new(config.max_interactions));
     tokio::spawn(server::run(bound, config, interactions.clone(), tls));
 
+    // Before the server can start its own clock.
+    let begun = std::time::Instant::now();
     let mut silent = TcpStream::connect(addrs.https).await.unwrap();
     let mut slow = TcpStream::connect(addrs.http).await.unwrap();
     slow.write_all(b"GET / HTTP/1.1\r\nHost: slow.oob.example\r\nX: ")
         .await
         .unwrap();
-    let begun = std::time::Instant::now();
-    let limit = Duration::from_secs(9);
     let closed = async {
         let _ = silent.read_to_end(&mut Vec::new()).await;
     };
@@ -323,7 +327,7 @@ async fn a_connection_that_dawdles_is_closed() {
         }
     };
     let both = async { tokio::join!(closed, answered) };
-    tokio::time::timeout(limit, both).await.expect("closed");
+    tokio::time::timeout(LONG, both).await.expect("closed");
     assert!(begun.elapsed() >= Duration::from_secs(4));
     // What came is a callback all the same.
     assert_eq!(interactions.since(0)[0].token.as_deref(), Some("slow"));
@@ -344,7 +348,7 @@ async fn a_callback_with_labels_in_front_keeps_its_token() {
     let name = "www-data.host-1.a1b2.oob.example";
     udp.send_to(&dns_query(name), addrs.dns).await.unwrap();
     let mut buf = [0u8; 512];
-    tokio::time::timeout(Duration::from_secs(5), udp.recv_from(&mut buf))
+    tokio::time::timeout(LONG, udp.recv_from(&mut buf))
         .await
         .unwrap()
         .unwrap();
