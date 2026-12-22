@@ -312,6 +312,10 @@
   border-left-color: var(--caution);
 }
 
+.aelo-card[data-state="sending"] {
+  border-left-color: var(--accent);
+}
+
 .aelo-card[data-state="done"] {
   border-left-color: var(--status-ok);
 }

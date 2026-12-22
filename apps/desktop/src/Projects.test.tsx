@@ -38,6 +38,7 @@ import {
   projectSetSettings,
   projectVerify,
   scanActive,
+  scanFindings,
   scopeAddRule,
   scopeCheck,
   scopeRemoveRule,
@@ -522,7 +523,7 @@ describe("Projects and Scope UI", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      "wildcards are not accepted; choose the subdomains rule type (invalid_input)",
+      "wildcards are not accepted; choose the subdomains rule type",
     );
   });
 
@@ -617,6 +618,42 @@ describe("Projects and Scope UI", () => {
     ).toBeTruthy();
   });
 
+  it("takes a verdict down once the rules it was asked with change (U-21)", async () => {
+    const rule = { action: "include" as const, scheme: "https" as const, host_kind: "exact" as const, host: "new.example.com", port: null, path_prefix: null, allow_private: false, note: null };
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    mockScopeCheck.mockResolvedValue({ allowed: false, canonical: "https://new.example.com/", reason: "No include rule covers it." });
+    mockScopeAddRule.mockResolvedValue(makeDetail(PROJECT_A, [{ id: 1, rule }]));
+    render(<App />);
+    await continueWith("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Target" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Scope" }));
+    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://new.example.com/" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check URL" }));
+    expect(await screen.findByText("No include rule covers it.")).toBeTruthy();
+    fireEvent.change(document.getElementById("scope-host") as HTMLElement, { target: { value: "new.example.com" } });
+    fireEvent.submit((document.getElementById("scope-host") as HTMLInputElement).form as HTMLFormElement);
+    await screen.findByText("Included new.example.com.");
+    expect(screen.queryByText("No include rule covers it.")).toBeNull();
+  });
+
+  it("ignores the palette, Aelo and shortcut list on the start screen (U-27)", async () => {
+    localStorage.clear();
+    mockProjectList.mockResolvedValue([PROJECT_A]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail(PROJECT_A));
+    render(<App />);
+    await screen.findByRole("button", { name: "Continue with Alpha" });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    await continueWith("Alpha");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Aelo" })).toBeNull();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("dialog", { name: "Go to" })).toBeTruthy();
+  });
+
   it("keeps permanent delete disabled until the exact project name is typed", async () => {
     mockProjectList.mockResolvedValue([ARCHIVED_PROJECT]);
     mockProjectLastOpened.mockResolvedValue(null);
@@ -702,7 +739,7 @@ describe("Projects and Scope UI", () => {
 
     mockProjectVerify.mockRejectedValueOnce({ code: "internal", message: "database is corrupt" });
     fireEvent.click(screen.getByRole("button", { name: "Verify database" }));
-    await screen.findByText("database is corrupt (internal)");
+    await screen.findByText("database is corrupt");
     expect(screen.queryByText("No damage found.")).toBeNull();
   });
 
@@ -1194,6 +1231,30 @@ describe("Projects and Scope UI", () => {
       fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
       fireEvent.click(await screen.findByRole("button", { name: "Edit scope" }));
       expect(screen.getByRole("tab", { name: "Scope" }).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("leaves dismissed findings out of the Dashboard and shows ports (U-19, U-29)", async () => {
+      const issue = (id: number, over: object) => ({
+        id, kind: "k", severity: "medium", confidence: "certain", title: `Issue ${id}`, detail: "", remediation: "",
+        scheme: "http", host: "127.0.0.1", port: 9009, path: "/x", point: null, exchange_id: null, evidence: null,
+        occurrences: 1, occurrences_dropped: 0, created_at: 1, last_seen_at: 1, retest_clean_at: null, dismissed_at: null,
+        evidence_exchange_id: null, evidence_deleted: false, ...over,
+      });
+      vi.mocked(scanFindings).mockResolvedValue([issue(1, { dismissed_at: 5 }), issue(2, {})] as never);
+      onTestFinished(() => {
+        vi.mocked(scanFindings).mockResolvedValue([]);
+      });
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+      const counts = await screen.findByRole("list", { name: "Findings by severity" });
+      expect(within(counts).getByText("Medium").parentElement?.textContent).toBe("1Medium");
+      const top = screen.getByRole("list", { name: "Most severe first" });
+      expect(within(top).getAllByRole("listitem")).toHaveLength(1);
+      expect(top.textContent).toContain("Issue 2 127.0.0.1:9009/x");
     });
 
     it("keeps a running scan's Stop when another request is sent to Scanner", async () => {

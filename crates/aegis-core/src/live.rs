@@ -803,7 +803,12 @@ impl Aegis {
             .map(|t| t.position)
             .max()
             .map_or(0, |p| p.saturating_add(1));
-        let title: String = format!("{} {}{}", entry.method, entry.host, entry.path)
+        let port = if entry.port == entry.scheme.default_port() {
+            String::new()
+        } else {
+            format!(":{}", entry.port)
+        };
+        let title: String = format!("{} {}{port}{}", entry.method, entry.host, entry.path)
             .chars()
             .take(80)
             .collect();

@@ -7,7 +7,10 @@ import type { ProjectSettings } from "../../bindings/ProjectSettings";
 import { keyboardProblems } from "../../test/keyboardAudit";
 import { SettingsView } from "../SettingsView";
 
-vi.mock("../../api", () => ({ projectVerify: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../api", () => ({
+  projectSummary: vi.fn(() => Promise.resolve({ history_count: 41279 })),
+  projectVerify: vi.fn(() => Promise.resolve()),
+}));
 
 const DETAIL: ProjectDetail = {
   project: { id: "p1", name: "Alpha", created_at: 1765000000000, archived: false },
@@ -149,7 +152,7 @@ describe("Request limits", () => {
     expect(props.onSaveSettings).toHaveBeenCalledWith("p1", { rate_per_sec: 2.5, max_redirects: 3, timeout_secs: 30 });
     vi.mocked(props.onSaveSettings).mockRejectedValueOnce({ code: "invalid", message: "refused" });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await screen.findByText("refused (invalid)");
+    await screen.findByText("refused");
     expect(screen.queryByText("Settings saved.")).toBeNull();
   });
 });
@@ -179,6 +182,18 @@ describe("honesty", () => {
     expect(screen.getByText(/OCSP and CRL.*not checked/i)).toBeTruthy();
     expect(screen.queryByText(/build constant/)).toBeNull();
     expect(screen.queryByText(/Not available yet/)).toBeNull();
+  });
+
+  it("counts the history now and says where the data is (U-23)", async () => {
+    setup();
+    open("Data and storage");
+    // The project was opened with 0 exchanges recorded.
+    expect(await screen.findByText((41279).toLocaleString())).toBeTruthy();
+    expect(screen.getByText("~/.local/share/aegis")).toBeTruthy();
+    expect(screen.queryByText(/Not available yet/)).toBeNull();
+    open("About");
+    expect(screen.queryByText(/Not available yet/)).toBeNull();
+    expect(screen.getByText(/does not look for updates/)).toBeTruthy();
   });
 
   it("summarises scope from the project and links to the Target tab", () => {

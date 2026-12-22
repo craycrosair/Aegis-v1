@@ -15,6 +15,8 @@ interface Step {
   /** How this pane was made from the one above it. */
   made: string | null;
   error: string | null;
+  /** A pane above cannot be read, so this is an older result. */
+  waiting: boolean;
 }
 
 const GROUPS = ["Encode", "Decode", "Hash"] as const;
@@ -38,12 +40,14 @@ function StepPane(props: {
   const ids = useId();
   const [choice, setChoice] = useState<Transform>("url-decode");
   const { step } = props;
+  const usable = step.text !== "" && !step.waiting;
   const bytes = new TextEncoder().encode(step.text).length;
   return (
     <section
       className="decoder-step"
+      data-waiting={step.waiting ? "true" : undefined}
       aria-label={`Pane ${props.index + 1}`}
-      onKeyDown={primaryActionKey(() => props.onApply(choice), step.text !== "")}
+      onKeyDown={primaryActionKey(() => props.onApply(choice), usable)}
     >
       <div className="decoder-step-head">
         <span className="decoder-step-num">{props.index + 1}</span>
@@ -62,9 +66,16 @@ function StepPane(props: {
         className="text-input mono decoder-text"
         spellCheck={false}
         value={step.text}
+        readOnly={step.waiting}
         placeholder={props.index === 0 ? "Paste text to encode, decode or hash" : undefined}
         onChange={(e) => props.onText(e.target.value)}
       />
+      {step.waiting && (
+        <p className="muted decoder-note">
+          Waiting: a pane above cannot be read yet. This is its last result, and it is worked out again once that
+          pane is right.
+        </p>
+      )}
       {step.error !== null && (
         <div className="notice notice-error" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
@@ -90,7 +101,7 @@ function StepPane(props: {
           type="button"
           className="btn btn-primary btn-sm"
           aria-label={`Apply to pane ${props.index + 1}`}
-          disabled={step.text === ""}
+          disabled={!usable}
           onClick={() => props.onApply(choice)}
         >
           Apply
@@ -100,7 +111,7 @@ function StepPane(props: {
           type="button"
           className="btn btn-sm"
           aria-label={`Smart decode pane ${props.index + 1}`}
-          disabled={step.text === ""}
+          disabled={!usable}
           onClick={props.onSmart}
         >
           Smart decode
@@ -123,7 +134,7 @@ function StepPane(props: {
 
 export function DecoderView() {
   const nextKey = useRef(1);
-  const [steps, setSteps] = useState<Step[]>([{ key: 0, text: "", made: null, error: null }]);
+  const [steps, setSteps] = useState<Step[]>([{ key: 0, text: "", made: null, error: null, waiting: false }]);
   const [status, setStatus] = useState("");
   // Each pane's transform, so editing a pane redoes the chain below it.
   const chain = useRef<Array<Transform | null>>([null]);
@@ -135,21 +146,22 @@ export function DecoderView() {
   const rebuild = async (from: number, base: Step[]) => {
     const mine = ++seq.current;
     setSteps(base);
-    const out: Step[] = base.slice(0, from + 1).map((s) => ({ ...s, error: null }));
+    const out: Step[] = base.slice(0, from + 1).map((s) => ({ ...s, error: null, waiting: false }));
     for (let i = from + 1; i < chain.current.length; i += 1) {
       const transform = chain.current[i];
       const prev = out[i - 1];
       if (transform === null || transform === undefined || prev === undefined) break;
       try {
         const text = await apply(transform, prev.text);
-        out.push({ key: base[i]?.key ?? nextKey.current++, text, made: describe(transform), error: null });
+        out.push({ key: base[i]?.key ?? nextKey.current++, text, made: describe(transform), error: null, waiting: false });
       } catch (err: unknown) {
         out[i - 1] = { ...prev, error: err instanceof DecodeError ? err.message : String(err) };
+        // The panes below keep what they last showed, and follow again once this one can be read.
+        out.push(...base.slice(i).map((s) => ({ ...s, error: null, waiting: true })));
         break;
       }
     }
     if (mine !== seq.current) return;
-    chain.current = chain.current.slice(0, out.length);
     setSteps(out);
   };
 
@@ -162,7 +174,7 @@ export function DecoderView() {
       const kept = steps.slice(0, index + 1).map((s, i) => (i === index ? { ...s, error: null } : s));
       chain.current = [...chain.current.slice(0, index + 1), transform];
       focusNext(`[data-pane-text="${index + 1}"]`);
-      setSteps([...kept, { key: nextKey.current++, text, made: describe(transform), error: null }]);
+      setSteps([...kept, { key: nextKey.current++, text, made: describe(transform), error: null, waiting: false }]);
       setStatus(`${describe(transform)} in pane ${index + 2}.`);
     } catch (err: unknown) {
       setSteps((list) =>

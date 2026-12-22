@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 The Aegis Authors
+# SPDX-License-Identifier: Apache-2.0
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Web security testing
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}}
+StartupWMClass={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=System;Security;
+Keywords=security;pentest;proxy;intercept;http;scanner;repeater;

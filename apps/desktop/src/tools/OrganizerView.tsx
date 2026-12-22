@@ -10,6 +10,7 @@ import { DataTable, type Column } from "../ui/DataTable";
 import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState } from "../ui/primitives";
 import { notify } from "../ui/toast";
+import { hostPort } from "./text";
 import "./workbench.css";
 
 const STATES: OrganizerState[] = ["open", "in_progress", "done"];
@@ -21,7 +22,7 @@ const STATE_WORDS: Record<OrganizerState, string> = {
 
 /** Where an item points, in one line. */
 function location(it: OrganizerItem): string {
-  return `${it.method} ${it.scheme}://${it.host}${it.path}`;
+  return `${it.method} ${it.scheme}://${hostPort(it.host, it.port, it.scheme)}${it.path}`;
 }
 
 const COLUMNS: Column<OrganizerItem>[] = [

@@ -383,6 +383,14 @@ async fn proxy_history_intercept_and_repeater_work_through_the_engine() {
     let tab = aegis.repeater_from_exchange(&id, first).unwrap();
     assert!(tab.id > 0);
     assert!(tab.request.starts_with("GET /a HTTP/1.1"));
+    // Two servers on one host are told apart in the tab's title.
+    assert_eq!(tab.title, format!("GET {}:{}/a", tab.host, server.port));
+    let saved = aegis.organizer_add(&id, first, None).await.unwrap();
+    assert_eq!(saved.port, Some(server.port));
+    assert_eq!(
+        aegis.organizer_items(&id).await.unwrap()[0].port,
+        Some(server.port)
+    );
     let before = server.requests().len();
     let result = aegis.repeater_send(&id, tab.clone()).await.unwrap();
     assert_eq!(result.tab_id, tab.id);

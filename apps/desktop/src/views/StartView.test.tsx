@@ -57,7 +57,7 @@ describe("StartView", () => {
     const props = setup([A]);
     props.onOpen.mockRejectedValueOnce({ code: "io", message: "database is locked" });
     fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("database is locked (io)");
+    expect((await screen.findByRole("alert")).textContent).toBe("database is locked");
     expect(props.onStarted).not.toHaveBeenCalled();
   });
 

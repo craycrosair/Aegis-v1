@@ -200,7 +200,8 @@ function isAegisError(value: unknown): value is AegisError {
 
 export function formatError(err: unknown): string {
   if (isAegisError(err)) {
-    return err.code ? `${err.message} (${err.code})` : err.message;
+    // The code is for programs; the message says it in words.
+    return err.message || "Something went wrong inside Aegis.";
   }
   if (err instanceof Error) {
     return err.message || "Unknown error";
@@ -999,6 +1000,8 @@ function AppShell({ initial }: AppProps) {
       const action = matchShortcut(event);
       if (action === null) return;
       event.preventDefault();
+      // These open over the workspace, which the start screen does not show yet.
+      if (!started && ["palette", "aelo", "sheet", "back"].includes(action.id)) return;
       switch (action.id) {
         case "palette":
           setSheetOpen(false);
@@ -1042,7 +1045,7 @@ function AppShell({ initial }: AppProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goBack, toggleAelo]);
+  }, [goBack, toggleAelo, started]);
 
   // One watched chat for the open project: the Aelo button and the status bar
   // show how many actions wait for approval, open panel or not, and change the

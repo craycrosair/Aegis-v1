@@ -49,7 +49,8 @@ import { fitColumns } from "./columnLayout";
 import { INTERCEPT_COLUMNS, InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
 import { RepeaterView, syncHost } from "./RepeaterView";
-import { formatBytes, headerLines, parsePort, restoreLineEndings, visibleText } from "./text";
+import { formatError } from "../App";
+import { formatBytes, headerLines, hostPort, parsePort, restoreLineEndings, visibleText } from "./text";
 import { VirtualTable } from "./VirtualTable";
 import { environmentProblem } from "./EnvironmentsPanel";
 import { scopeLabel, tabFor } from "./ImportPanel";
@@ -340,6 +341,20 @@ describe("VirtualTable after an empty result (U-6)", () => {
     } finally {
       globalThis.ResizeObserver = before;
     }
+  });
+});
+
+describe("hosts and errors in words (U-29)", () => {
+  it("names a port unless it is the usual one", () => {
+    expect(hostPort("a.test", 443, "https")).toBe("a.test");
+    expect(hostPort("a.test", 80, "https")).toBe("a.test:80");
+    expect(hostPort("127.0.0.1", 9009, "http")).toBe("127.0.0.1:9009");
+    expect(hostPort("::1", 8080, "http")).toBe("[::1]:8080");
+    expect(hostPort("a.test", null, "https")).toBe("a.test");
+  });
+
+  it("leaves the code out of an error", () => {
+    expect(formatError({ code: "invalid_input", message: "the port is not valid" })).toBe("the port is not valid");
   });
 });
 
@@ -722,6 +737,29 @@ describe("HistoryView", () => {
     expect(within(listed).getByText("authz, idor")).toBeTruthy();
     expect(within(listed).getByText("Red")).toBeTruthy();
     await waitFor(() => expect(historyTags).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps notes that are not saved yet while another exchange is shown (U-31)", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({ rows: [row(3), row(2)], next: null, total: 2 });
+    vi.mocked(historyExchange).mockImplementation((_p, id) => Promise.resolve({ ...VIEW, row: row(id) }));
+    render(
+      <KeptProvider>
+        <HistoryView projectId="p1" onSendToRepeater={vi.fn()} />
+      </KeptProvider>,
+    );
+    const open = async (path: string) => {
+      fireEvent.click(await screen.findByText(path));
+      fireEvent.click(await screen.findByRole("tab", { name: "Notes" }));
+    };
+    await open("/item/3");
+    fireEvent.change(screen.getByLabelText(/^Comment/), { target: { value: "half a note" } });
+    await open("/item/2");
+    await waitFor(() => expect((screen.getByLabelText(/^Comment/) as HTMLTextAreaElement).value).toBe(""));
+    fireEvent.click(screen.getByText("/item/3"));
+    await waitFor(() => expect(historyExchange).toHaveBeenLastCalledWith("p1", 3));
+    fireEvent.click(await screen.findByRole("tab", { name: "Notes" }));
+    await waitFor(() => expect((screen.getByLabelText(/^Comment/) as HTMLTextAreaElement).value).toBe("half a note"));
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
   });
 
   it("refuses an over-long tag before saving and shows the engine's refusal", async () => {
@@ -1567,6 +1605,23 @@ describe("Match and replace", () => {
     const after = await screen.findByLabelText("Message after the rules");
     expect(after.textContent).toContain("X-A: 1");
     expect(vi.mocked(matchRulesTest).mock.calls[0]?.[1]).toBe("request");
+  });
+
+  it("keeps rules that are not saved yet while other tools are open (U-31)", async () => {
+    vi.mocked(matchRules).mockResolvedValue([]);
+    vi.mocked(matchRulesSet).mockImplementation((_id, rules) => Promise.resolve(rules));
+    const page = (open: boolean) => <KeptProvider>{open && <MatchReplaceView projectId="p1" />}</KeptProvider>;
+    const view = render(page(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Add rule" }));
+    fireEvent.change(screen.getByLabelText("Rule 1 replace"), { target: { value: "X-A: 1" } });
+    view.rerender(page(false));
+    view.rerender(page(true));
+    expect(((await screen.findByLabelText("Rule 1 replace")) as HTMLInputElement).value).toBe("X-A: 1");
+    const save = screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await screen.findByText(/Saved\./);
+    expect(save.disabled).toBe(true);
   });
 
   it("keeps the operator's place when rules are added, moved and removed by keyboard", async () => {

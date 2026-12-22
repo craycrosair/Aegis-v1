@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
 import { formatError, type ViewId } from "../../App";
-import { projectVerify } from "../../api";
+import { projectSummary, projectVerify } from "../../api";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectId } from "../../bindings/ProjectId";
 
@@ -34,6 +34,24 @@ export function DataSection({
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  // Counted now: the number the project was opened with is old by the time
+  // Settings is opened.
+  const [count, setCount] = useState<number | "failed" | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    projectSummary(projectId).then(
+      (now) => {
+        if (!cancelled) setCount(now.history_count);
+      },
+      () => {
+        if (!cancelled) setCount("failed");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   const handleVerify = async () => {
     setVerifyError(null);
@@ -71,13 +89,13 @@ export function DataSection({
       <dl className="kv-list">
         <div className="kv-row">
           <dt>History count</dt>
-          <dd className="mono">{detail.history_count}</dd>
+          <dd className="mono">{count === null ? "Counting…" : count === "failed" ? "Could not be counted" : count.toLocaleString()}</dd>
         </div>
         <div className="kv-row">
           <dt>Data location</dt>
           <dd className="muted">
-            Not available yet. Database path and export/backup are
-            not exposed in this build.
+            <span className="mono">~/.local/share/aegis</span>, or <span className="mono">aegis</span> in the folder{" "}
+            <span className="mono">XDG_DATA_HOME</span> names.
           </dd>
         </div>
       </dl>

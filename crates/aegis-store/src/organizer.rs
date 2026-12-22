@@ -5,6 +5,7 @@
 //! so it still reads if that exchange is later removed from history.
 
 use aegis_model::{OrganizerItem, OrganizerState, Scheme};
+use rusqlite::OptionalExtension;
 
 use crate::{
     ProjectDb,
@@ -93,12 +94,22 @@ impl ProjectDb {
             )
             .map_err(map_sqlite_err)?;
         let id = writer.last_insert_rowid();
+        let port = match item.exchange_id {
+            Some(exchange) => writer
+                .query_row("SELECT port FROM exchange WHERE id = ?1", [exchange], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(map_sqlite_err)?,
+            None => None,
+        };
         Ok(OrganizerItem {
             id,
             exchange_id: item.exchange_id,
             scheme: item.scheme,
             method: item.method.clone(),
             host: item.host.clone(),
+            port,
             path: item.path.clone(),
             status: item.status,
             title: item.title.clone(),
@@ -113,10 +124,11 @@ impl ProjectDb {
         let reader = self.lock_reader()?;
         let mut stmt = reader
             .prepare_cached(
-                "SELECT id, exchange_id, scheme, method, host, path, status, title, note,
-                        state, created_at
-                   FROM organizer_item
-                  ORDER BY id DESC",
+                "SELECT i.id, i.exchange_id, i.scheme, i.method, i.host, i.path, i.status,
+                        i.title, i.note, i.state, i.created_at, e.port
+                   FROM organizer_item i
+                   LEFT JOIN exchange e ON e.id = i.exchange_id
+                  ORDER BY i.id DESC",
             )
             .map_err(map_sqlite_err)?;
         let rows = stmt
@@ -133,12 +145,13 @@ impl ProjectDb {
                     r.get::<_, String>(8)?,
                     r.get::<_, String>(9)?,
                     r.get::<_, i64>(10)?,
+                    r.get::<_, Option<u16>>(11)?,
                 ))
             })
             .map_err(map_sqlite_err)?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, exchange_id, scheme, method, host, path, status, title, note, state, at) =
+            let (id, exchange_id, scheme, method, host, path, status, title, note, state, at, port) =
                 row.map_err(map_sqlite_err)?;
             out.push(OrganizerItem {
                 id,
@@ -146,6 +159,7 @@ impl ProjectDb {
                 scheme: scheme_of(&scheme).ok_or(StoreError::Corrupt)?,
                 method,
                 host,
+                port,
                 path,
                 status,
                 title,

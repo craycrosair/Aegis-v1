@@ -3,7 +3,7 @@
 // What the operator is looking at, kept for Aelo. Tools report what they show;
 // the panel reads it when a message is sent. Nothing here leaves the window
 // unless the operator sends a message.
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 export interface ToolFocus {
   exchange_id: number | null;
@@ -16,17 +16,30 @@ const EMPTY: ToolFocus = { exchange_id: null, request_text: null, target: null }
 interface FocusStore {
   read: () => ToolFocus;
   report: (focus: Partial<ToolFocus>) => void;
+  subscribe: (listener: () => void) => () => void;
 }
+
+const isOpen = (focus: ToolFocus): boolean =>
+  focus.exchange_id !== null || focus.request_text !== null || focus.target !== null;
 
 const FocusContext = createContext<FocusStore | null>(null);
 
 export function AeloFocusProvider({ children }: { children: ReactNode }) {
   const current = useRef<ToolFocus>(EMPTY);
+  const listeners = useRef(new Set<() => void>());
   const store = useMemo<FocusStore>(
     () => ({
       read: () => current.current,
       report: (focus) => {
         current.current = { ...current.current, ...focus };
+        listeners.current.forEach((listener) => listener());
+      },
+      subscribe: (listener) => {
+        const all = listeners.current;
+        all.add(listener);
+        return () => {
+          all.delete(listener);
+        };
       },
     }),
     [],
@@ -38,6 +51,14 @@ export function AeloFocusProvider({ children }: { children: ReactNode }) {
 export function useReadFocus(): () => ToolFocus {
   const store = useContext(FocusContext);
   return store?.read ?? (() => EMPTY);
+}
+
+const NEVER = () => () => undefined;
+
+/** True while a tool shows something Aelo can be told about. */
+export function useHasFocus(): boolean {
+  const store = useContext(FocusContext);
+  return useSyncExternalStore(store?.subscribe ?? NEVER, () => store !== null && isOpen(store.read()));
 }
 
 /**

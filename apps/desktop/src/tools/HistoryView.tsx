@@ -33,7 +33,8 @@ import { HttpView } from "../ui/HttpView";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
-import { formatBytes, formatTime, headerLines, startLine } from "./text";
+import { useKept } from "./kept";
+import { formatBytes, formatTime, headerLines, hostPort, startLine } from "./text";
 import { useReportFocus } from "../aelo/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
@@ -210,10 +211,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     minWidth: 100,
     clip: true,
     essential: true,
-    render: (r) =>
-      r.port === (r.scheme === "https" ? 443 : 80)
-        ? r.host
-        : `${r.host}:${r.port}`,
+    render: (r) => hostPort(r.host, r.port, r.scheme),
   },
   {
     key: "path",
@@ -228,7 +226,7 @@ const COLUMNS: Column<HistoryRow>[] = [
   {
     key: "status",
     header: "Status",
-    width: "64px",
+    width: "80px",
     numeric: true,
     essential: true,
     render: (r) =>
@@ -324,6 +322,23 @@ const LOGGER_COLUMNS: Column<HistoryRow>[] = [
 const rowClass = (r: HistoryRow) =>
   r.highlight === null ? undefined : `hl-row hl-${r.highlight}`;
 
+interface NoteDraft {
+  comment: string;
+  highlight: "" | Highlight;
+  tags: string;
+}
+
+const NO_DRAFTS: Readonly<Record<string, NoteDraft>> = {};
+
+/** Names one exchange for good, should its number ever be used again. */
+const noteKey = (row: HistoryRow): string => `${row.id}@${row.started_at}`;
+
+const noteOf = (row: HistoryRow): NoteDraft => ({
+  comment: row.comment ?? "",
+  highlight: row.highlight ?? "",
+  tags: row.tags.join(", "),
+});
+
 /** The operator's comment, highlight and tags for one exchange. */
 function AnnotationPanel(props: {
   projectId: ProjectId;
@@ -331,11 +346,12 @@ function AnnotationPanel(props: {
   onSaved: (row: HistoryRow) => void;
 }) {
   const { row } = props;
-  const [comment, setComment] = useState(row.comment ?? "");
-  const [highlight, setHighlight] = useState<"" | Highlight>(
-    row.highlight ?? "",
-  );
-  const [tags, setTags] = useState(row.tags.join(", "));
+  // Notes not saved yet stay while other exchanges and tools are shown.
+  const [drafts, setDrafts] = useKept<Readonly<Record<string, NoteDraft>>>(props.projectId, "history.notes", NO_DRAFTS);
+  const key = noteKey(row);
+  const { comment, highlight, tags } = drafts[key] ?? noteOf(row);
+  const change = (patch: Partial<NoteDraft>) =>
+    setDrafts((all) => ({ ...all, [key]: { ...(all[key] ?? noteOf(row)), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -367,8 +383,13 @@ function AnnotationPanel(props: {
         highlight: highlight === "" ? null : highlight,
         tags: parsed,
       });
+      // What was typed while it was being saved is not saved yet.
+      setDrafts((all) =>
+        all[key] === undefined || all[key] === drafts[key]
+          ? Object.fromEntries(Object.entries(all).filter(([other]) => other !== key))
+          : all,
+      );
       if (!mounted.current) return;
-      setTags(updated.tags.join(", "));
       setSaved(true);
       props.onSaved(updated);
     } catch (err: unknown) {
@@ -391,7 +412,7 @@ function AnnotationPanel(props: {
           rows={5}
           value={comment}
           onChange={(e) => {
-            setComment(e.target.value);
+            change({ comment: e.target.value });
             setSaved(false);
           }}
         />
@@ -403,7 +424,7 @@ function AnnotationPanel(props: {
           className="select-input"
           value={highlight}
           onChange={(e) => {
-            setHighlight(e.target.value as "" | Highlight);
+            change({ highlight: e.target.value as "" | Highlight });
             setSaved(false);
           }}
         >
@@ -422,7 +443,7 @@ function AnnotationPanel(props: {
           list="history-known-tags"
           value={tags}
           onChange={(e) => {
-            setTags(e.target.value);
+            change({ tags: e.target.value });
             setSaved(false);
           }}
         />
@@ -437,7 +458,7 @@ function AnnotationPanel(props: {
           {saving ? "Saving…" : "Save notes"}
         </button>
         <span role="status" className="muted">
-          {saved ? "Saved." : ""}
+          {saved ? "Saved." : drafts[key] !== undefined ? "Not saved yet." : ""}
         </span>
       </div>
       {problem !== null && (
@@ -606,7 +627,7 @@ function sendToItems(
       onSelect: () => {
         if (message === null) return;
         toComparer({
-          label: `#${view.row.id} ${part} ${view.row.method} ${view.row.host}${view.row.path}`,
+          label: `#${view.row.id} ${part} ${view.row.method} ${hostPort(view.row.host, view.row.port, view.row.scheme)}${view.row.path}`,
           text: messageText(message),
         });
       },

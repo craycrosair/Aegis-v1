@@ -187,3 +187,30 @@ describe("Comparer", () => {
     expect(screen.getByText("Change 2 of 2")).toBeTruthy();
   });
 });
+
+describe("Decoder while a pane cannot be read (U-20)", () => {
+  it("keeps the panes below as waiting and follows again once it can", async () => {
+    render(<DecoderView />);
+    const pane = (n: number) => screen.getByLabelText(`Text of pane ${n}`) as HTMLTextAreaElement;
+    fireEvent.change(pane(1), { target: { value: "aGVsbG8=" } });
+    fireEvent.change(screen.getByLabelText("Transform for pane 1"), { target: { value: "base64-decode" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply to pane 1" }));
+    await waitFor(() => expect(pane(2).value).toBe("hello"));
+    fireEvent.change(screen.getByLabelText("Transform for pane 2"), { target: { value: "hex-encode" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply to pane 2" }));
+    await waitFor(() => expect(pane(3).value).toBe("68656c6c6f"));
+
+    fireEvent.change(pane(1), { target: { value: "aGVsbG8$" } });
+    await screen.findByRole("alert");
+    expect(pane(2).value).toBe("hello");
+    expect(pane(2).readOnly).toBe(true);
+    expect(pane(3).value).toBe("68656c6c6f");
+    expect(screen.getAllByText(/^Waiting: a pane above/)).toHaveLength(2);
+    expect((screen.getByRole("button", { name: "Apply to pane 2" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(pane(1), { target: { value: "Ynll" } });
+    await waitFor(() => expect(pane(3).value).toBe("627965"));
+    expect(pane(2).value).toBe("bye");
+    expect(screen.queryByText(/^Waiting: a pane above/)).toBeNull();
+  });
+});

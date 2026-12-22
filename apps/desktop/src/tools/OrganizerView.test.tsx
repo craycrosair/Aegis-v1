@@ -21,6 +21,7 @@ function item(over: Partial<OrganizerItem>): OrganizerItem {
     scheme: "https",
     method: "GET",
     host: "lab.test",
+    port: 443,
     path: "/account",
     status: 200,
     title: "Account page",
@@ -52,10 +53,12 @@ describe("OrganizerView", () => {
     vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" })]);
     view.rerender(<OrganizerView projectId="p1" visible />);
     expect(await screen.findByText("Sent from Logger")).toBeTruthy();
-    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" }), item({ id: 2, title: "And another" })]);
+    expect(screen.getByText("GET https://lab.test/account")).toBeTruthy();
+    vi.mocked(organizerItems).mockResolvedValue([item({ title: "Sent from Logger" }), item({ id: 2, title: "And another", port: 8443 })]);
     view.rerender(<OrganizerView projectId="p1" visible={false} />);
     view.rerender(<OrganizerView projectId="p1" visible />);
     expect(await screen.findByText("And another")).toBeTruthy();
+    expect(screen.getByText("GET https://lab.test:8443/account")).toBeTruthy();
   });
 
   it("picks, moves and notes an entry by keyboard", async () => {

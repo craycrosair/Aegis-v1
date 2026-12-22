@@ -50,7 +50,7 @@ function isWebSocket(direction: HeldDirection): boolean {
 /** Which request is held, first: its URL keeps its room and the last two give way. */
 export const INTERCEPT_COLUMNS: Column<HeldItem>[] = [
   { key: "dir", header: "Kind", width: "92px", essential: true, render: (h) => KIND_WORDS[h.direction] },
-  { key: "method", header: "Method", width: "76px", mono: true, essential: true, render: (h) => h.method },
+  { key: "method", header: "Method", width: "84px", mono: true, essential: true, render: (h) => h.method },
   {
     key: "url",
     header: "URL",
@@ -61,7 +61,7 @@ export const INTERCEPT_COLUMNS: Column<HeldItem>[] = [
     // Without the scheme the path is in view sooner; the message's heading has it all.
     render: (h) => <span title={h.url}>{h.url.replace(/^[a-z]+:\/\//i, "")}</span>,
   },
-  { key: "status", header: "Status", width: "60px", numeric: true, priority: 2, render: (h) => h.status ?? "" },
+  { key: "status", header: "Status", width: "80px", numeric: true, priority: 2, render: (h) => h.status ?? "" },
   { key: "at", header: "Held at", width: "100px", priority: 3, render: (h) => formatTime(h.held_at).slice(11, 19) },
 ];
 

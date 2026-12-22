@@ -21,7 +21,7 @@ interface OverviewViewProps {
 }
 
 const SHORTCUTS: Array<{ view: ViewId; icon: IconName; title: string; text: string; needsProject?: boolean }> = [
-  { view: "target", icon: "target", title: "Define scope", text: "Choose which hosts Aegis may ever contact.", needsProject: true },
+  { view: "target", icon: "target", title: "Define scope", text: "Choose the hosts Aegis and its tools send requests to.", needsProject: true },
   { view: "proxy", icon: "proxy", title: "Capture traffic", text: "Open a browser through the proxy.", needsProject: true },
   { view: "repeater", icon: "repeater", title: "Repeat a request", text: "Edit and resend requests by hand.", needsProject: true },
   { view: "decoder", icon: "decoder", title: "Decode", text: "Encode, decode and hash text." },

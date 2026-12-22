@@ -77,12 +77,8 @@ export function AboutSection({ appInfoState }: AboutSectionProps) {
             <dd className="mono">{appInfoState.data.version}</dd>
           </div>
           <div className="kv-row">
-            <dt>Build hash</dt>
-            <dd className="muted">Not available yet.</dd>
-          </div>
-          <div className="kv-row">
-            <dt>Update check</dt>
-            <dd className="muted">Not available yet.</dd>
+            <dt>Updates</dt>
+            <dd className="muted">Aegis does not look for updates. Install a newer package to update it.</dd>
           </div>
         </dl>
       )}

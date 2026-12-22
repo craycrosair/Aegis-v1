@@ -24,6 +24,10 @@
   padding: var(--space-3);
 }
 
+.decoder-step[data-waiting] .decoder-text {
+  color: var(--text-tertiary);
+}
+
 .decoder-step-head,
 .decoder-actions,
 .comparer-bar,
