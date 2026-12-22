@@ -120,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ai_chat_cancel",
         "ai_references_describe",
         "ai_agent_stop",
+        "ai_agent_sandbox_check",
         "ai_chat_watch",
         "ai_preview_exchange",
         "ai_action_decide",

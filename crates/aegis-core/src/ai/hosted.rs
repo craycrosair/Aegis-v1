@@ -20,7 +20,10 @@ use aegis_agenthost::{
     Event, Known, Launch, McpServer, Options, PermissionRequest, Session, StartError, Update,
     catalog,
 };
-use aegis_model::{AiActionKind, ChatEntry, ChatRole, ChatView, ErrorCode, HostedAgent, ProjectId};
+use aegis_model::{
+    AiActionKind, ChatEntry, ChatRole, ChatView, ErrorCode, HostedAgent, ProjectId, SandboxStep,
+    SandboxStepState,
+};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -443,6 +446,48 @@ impl Aegis {
         Ok(state.view(project))
     }
 
+    /// Checks that the sandbox for the operator's own agents works on this
+    /// computer: each step really runs, and none changes a system setting.
+    pub async fn ai_agent_sandbox_check(&self) -> Result<Vec<SandboxStep>> {
+        let state = self.ai()?;
+        let data_dir = state
+            .path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| error(ErrorCode::Internal, "no data folder".to_owned()))?;
+        // One check at a time: they share a folder (review C-1).
+        let _one = SANDBOX_CHECK.lock().await;
+        let scratch = data_dir.join("agent-state").join("check");
+        let _ = aegis_agenthost::sandbox::wipe(&scratch);
+        let steps = aegis_agenthost::check::check(&scratch).await;
+        self.audit(
+            crate::AuditActor::Operator,
+            "agent_sandbox_check",
+            None,
+            if steps
+                .iter()
+                .all(|s| s.state == aegis_agenthost::check::SandboxStepState::Passed)
+            {
+                crate::AuditOutcome::Ok
+            } else {
+                crate::AuditOutcome::Failed
+            },
+        );
+        Ok(steps
+            .into_iter()
+            .map(|s| SandboxStep {
+                label: s.label,
+                state: match s.state {
+                    aegis_agenthost::check::SandboxStepState::Passed => SandboxStepState::Passed,
+                    aegis_agenthost::check::SandboxStepState::Failed => SandboxStepState::Failed,
+                    aegis_agenthost::check::SandboxStepState::NotRun => SandboxStepState::NotRun,
+                },
+                detail: s.detail,
+                fix: s.fix,
+            })
+            .collect())
+    }
+
     /// Ends the project's agent and its sandbox, and puts sharing back.
     pub fn ai_agent_stop(&self, project: &ProjectId) -> Result<ChatView> {
         self.end_hosted(project, None, Ending::Stopped)
@@ -503,6 +548,9 @@ impl Aegis {
         Ok(state.view(project))
     }
 }
+
+/// Runs the sandbox check one at a time.
+static SANDBOX_CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Why a hosted agent's session ended, for the line in the chat.
 #[derive(Debug, Clone, Copy)]

@@ -28,6 +28,7 @@
 use std::{
     ffi::OsString,
     io::Read,
+    os::fd::OwnedFd,
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -86,6 +87,10 @@ pub enum SandboxError {
     NoNetwork,
     #[error("{0}")]
     Refused(String),
+    #[error(
+        "The agent's network could not be set up (pasta: {0}). Aegis does not start agents without their own network."
+    )]
+    NetworkFailed(String),
     #[error("the agent could not be started: {0}")]
     Spawn(String),
     #[error("{0}")]
@@ -512,11 +517,7 @@ pub(crate) async fn spawn(
     if !Path::new(PASTA).is_file() {
         return Err(SandboxError::NoNetwork);
     }
-    // The agent is held on a pipe until its network is ready. The read end is
-    // the one descriptor bubblewrap inherits besides its stdio; bubblewrap
-    // closes it before the agent runs.
-    let (hold, release) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
-        .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))?;
+    let (hold, release) = hold_pipe()?;
     let argv = launch.argv_held(Some(std::os::fd::AsRawFd::as_raw_fd(&hold)))?;
     let env = launch.env()?;
     std::fs::write(
@@ -524,6 +525,40 @@ pub(crate) async fn spawn(
         format!("nameserver {DNS_ADDRESS}\n"),
     )
     .map_err(|e| SandboxError::Spawn(format!("the sandbox's resolver file: {e}")))?;
+    run_held(
+        argv,
+        env,
+        hold,
+        release,
+        &launch.session_dir.join("pasta.pid"),
+        Stdio::piped(),
+    )
+    .await
+}
+
+/// The pipe a sandbox is held on until its network is ready: (read end, for
+/// bubblewrap's `--block-fd`; write end, for the byte that releases it).
+pub(crate) fn hold_pipe() -> Result<(OwnedFd, OwnedFd), SandboxError> {
+    rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+        .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))
+}
+
+/// Starts bubblewrap with `argv` (which holds the sandbox on `hold`), gives
+/// the sandbox its own network with pasta, then releases it. stdin is piped,
+/// stdout as given, stderr discarded. Returns the sandbox and pasta's
+/// process id.
+// ADR-0043: starts bubblewrap and pasta only.
+#[allow(clippy::disallowed_methods)]
+pub(crate) async fn run_held(
+    argv: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    hold: OwnedFd,
+    release: OwnedFd,
+    pid_file: &Path,
+    stdout: Stdio,
+) -> Result<(tokio::process::Child, Option<u32>), SandboxError> {
+    // The read end is the one descriptor bubblewrap inherits besides its
+    // stdio; bubblewrap closes it before the sandboxed program runs.
     rustix::io::fcntl_setfd(&hold, rustix::io::FdFlags::empty())
         .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))?;
     let spawned = tokio::process::Command::new(BWRAP)
@@ -531,7 +566,7 @@ pub(crate) async fn spawn(
         .env_clear()
         .envs(env)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::null())
         .process_group(0)
         .kill_on_drop(true)
@@ -549,9 +584,8 @@ pub(crate) async fn spawn(
         Ok(pid) => pid,
         Err(e) => return Err(fail(&mut child, e)),
     };
-    let pid_file = launch.session_dir.join("pasta.pid");
     let network = tokio::process::Command::new(PASTA)
-        .args(pasta_args(sandbox, &pid_file))
+        .args(pasta_args(sandbox, pid_file))
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -570,29 +604,103 @@ pub(crate) async fn spawn(
                 .chars()
                 .take(200)
                 .collect();
-            return Err(fail(
-                &mut child,
-                SandboxError::Refused(format!(
-                    "The agent's network could not be set up (pasta: {said}). Aegis does not start agents without their own network."
-                )),
-            ));
+            return Err(fail(&mut child, SandboxError::NetworkFailed(said)));
         }
         Err(e) => {
             return Err(fail(&mut child, SandboxError::Spawn(format!("pasta: {e}"))));
         }
     }
-    let pasta = std::fs::read_to_string(&pid_file)
+    let pasta = std::fs::read_to_string(pid_file)
         .ok()
         .and_then(|t| t.trim().parse().ok());
-    // The byte bubblewrap waits for: the agent starts now.
+    // The byte bubblewrap waits for: the sandboxed program starts now.
     let released = std::io::Write::write_all(&mut std::fs::File::from(release), b"\n").is_ok();
     if !released {
+        end_network(pasta);
         return Err(fail(
             &mut child,
             SandboxError::Spawn("the sandbox stopped before the agent started".to_owned()),
         ));
     }
     Ok((child, pasta))
+}
+
+/// Ends pasta, if the process with that id is still pasta.
+pub(crate) fn end_network(pasta: Option<u32>) {
+    let Some(pid) = pasta else { return };
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    if matches!(comm.trim(), "pasta" | "passt" | "pasta.avx2" | "passt.avx2")
+        && let Some(pid) = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    }
+}
+
+/// A program's error output, cut to a sentence or two.
+fn trimmed(stderr: &[u8]) -> String {
+    let text: String = String::from_utf8_lossy(stderr)
+        .trim()
+        .chars()
+        .take(300)
+        .collect();
+    if text.is_empty() {
+        "It ended with no message.".to_owned()
+    } else {
+        text
+    }
+}
+
+/// The parts of a sandbox both steps of the check ([`crate::check`]) use: system folders read-only, own
+/// user, process and network namespaces, nothing from the home folder.
+pub(crate) fn check_base() -> Vec<String> {
+    let mut a: Vec<String> = [
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-net",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for top in ["/bin", "/lib", "/lib64"] {
+        if let Ok(target) = std::fs::read_link(top) {
+            a.push("--symlink".to_owned());
+            a.push(target.to_string_lossy().into_owned());
+            a.push(top.to_owned());
+        }
+    }
+    a
+}
+
+/// Starts a sandbox that runs `/usr/bin/true`.
+// ADR-0043: runs bubblewrap itself, with a fixed trivial command.
+#[allow(clippy::disallowed_methods)]
+pub(crate) async fn sandbox_runs() -> Result<(), String> {
+    let mut argv = check_base();
+    argv.push("/usr/bin/true".to_owned());
+    let run = tokio::process::Command::new(BWRAP)
+        .args(argv)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(10), run).await {
+        Ok(Ok(out)) if out.status.success() => Ok(()),
+        Ok(Ok(out)) => Err(trimmed(&out.stderr)),
+        Ok(Err(e)) => Err(format!("bubblewrap could not be run: {e}")),
+        Err(_) => Err("bubblewrap did not finish within 10 seconds.".to_owned()),
+    }
 }
 
 /// Checks once that bubblewrap can make its namespaces here and that pasta

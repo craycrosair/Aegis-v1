@@ -580,7 +580,7 @@ impl Session {
         }
         let mut told = Vec::new();
         if let Some(cleanup) = sandbox {
-            end_network(cleanup.pasta);
+            crate::sandbox::end_network(cleanup.pasta);
             told.extend(
                 cleanup
                     .sign_ins
@@ -609,22 +609,9 @@ fn kill_group(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
 }
 
-/// Ends pasta, if the process with that id is still pasta.
-fn end_network(pasta: Option<u32>) {
-    let Some(pid) = pasta else { return };
-    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-    if matches!(comm.trim(), "pasta" | "passt" | "pasta.avx2" | "passt.avx2")
-        && let Some(pid) = i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-    {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-    }
-}
-
 fn end(child: &mut tokio::process::Child, pasta: Option<u32>, session_dir: &Path) {
     kill_group(child);
-    end_network(pasta);
+    crate::sandbox::end_network(pasta);
     let _ = crate::sandbox::wipe(session_dir);
 }
 

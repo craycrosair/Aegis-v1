@@ -427,6 +427,7 @@ fn main() -> ExitCode {
             commands::ai_chat_cancel,
             commands::ai_references_describe,
             commands::ai_agent_stop,
+            commands::ai_agent_sandbox_check,
             commands::ai_chat_watch,
             commands::ai_preview_exchange,
             commands::ai_action_decide,

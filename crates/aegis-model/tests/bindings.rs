@@ -24,19 +24,20 @@ use aegis_model::{
     OrganizerState, PayloadRule, PayloadSet, PayloadSource, Project, ProjectDetail, ProjectId,
     ProjectSettings, ProxyStatus, RedirectFollow, RepeaterFollowed, RepeaterHop, RepeaterRedirect,
     RepeaterResponse, RepeaterResult, RepeaterSettings, RepeaterTabView, RepeaterVersion,
-    RuleAction, ScanConfidence, ScanError, ScanInsertionPoints, ScanIssue, ScanIssueType,
-    ScanOccurrence, ScanOobState, ScanPoint, ScanPointKind, ScanSeverity, ScanTier, Scheme,
-    ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
-    SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap, SiteMapEntry,
-    TagCount, TokenAnalysis, TokenSource, UpstreamCredentialChange, UpstreamCredentials,
-    UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput, UpstreamRuleInput,
-    UpstreamSettings, WsMessageKind, WsMessagePage, WsMessageView, WsReplayMessage, WsReplayView,
+    RuleAction, SandboxStep, SandboxStepState, ScanConfidence, ScanError, ScanInsertionPoints,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanPoint, ScanPointKind, ScanSeverity,
+    ScanTier, Scheme, ScopeRule, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport,
+    SessionCookie, SessionMacro, SessionMacroStep, SessionRule, SessionValidityCheck, SiteMap,
+    SiteMapEntry, TagCount, TokenAnalysis, TokenSource, UpstreamCredentialChange,
+    UpstreamCredentials, UpstreamHostMatch, UpstreamKind, UpstreamProxy, UpstreamProxyInput,
+    UpstreamRuleInput, UpstreamSettings, WsMessageKind, WsMessagePage, WsMessageView,
+    WsReplayMessage, WsReplayView,
 };
 use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 135], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 137], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -109,6 +110,11 @@ fn generate_bindings() -> Result<[(&'static str, String); 135], ts_rs::ExportErr
         ("AiSettings.ts", AiSettings::export_to_string(&cfg)?),
         ("HostedAgent.ts", HostedAgent::export_to_string(&cfg)?),
         ("AiPreparing.ts", AiPreparing::export_to_string(&cfg)?),
+        ("SandboxStep.ts", SandboxStep::export_to_string(&cfg)?),
+        (
+            "SandboxStepState.ts",
+            SandboxStepState::export_to_string(&cfg)?,
+        ),
         ("ChatContext.ts", ChatContext::export_to_string(&cfg)?),
         ("ChatEntry.ts", ChatEntry::export_to_string(&cfg)?),
         ("ChatRole.ts", ChatRole::export_to_string(&cfg)?),

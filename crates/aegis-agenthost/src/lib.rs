@@ -11,6 +11,7 @@
 //!   system and no terminal offered to the agent.
 
 pub mod catalog;
+pub mod check;
 mod rpc;
 pub mod sandbox;
 pub mod session;
