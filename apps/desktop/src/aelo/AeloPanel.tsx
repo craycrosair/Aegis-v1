@@ -438,7 +438,7 @@ export function AeloPanel(props: {
               ? `${agent.name} · your agent, in its sandbox`
               : active === null
                 ? "No model chosen"
-                : `${active.name} · ${active.local ? "local" : "cloud"}`}
+                : `${active.name} · ${active.local ? "on this computer" : "cloud"}`}
           </span>
         </div>
         <button
@@ -514,7 +514,7 @@ export function AeloPanel(props: {
             <>
               <Toggle
                 label="Allow cloud models"
-                description="Off by default. When on, Aelo may send this project's data to the cloud model you chose. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
+                description="Off by default. When on, Aelo may send this project's data to the cloud model you chose, and your own agents, such as Claude Code, may run here and send what they read to their provider. Turning it off stops a running agent. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
                 checked={chat?.cloud_allowed === true}
                 disabled={chat === null}
                 onChange={(v) => {
@@ -676,7 +676,7 @@ export function AeloPanel(props: {
                     <optgroup label="Models">
                       {settings.models.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.name} ({m.local ? "local" : "cloud"})
+                          {m.name} ({m.local ? "on this computer" : "cloud"})
                         </option>
                       ))}
                     </optgroup>
@@ -699,6 +699,15 @@ export function AeloPanel(props: {
                 <span>Cloud models are off for this project, so this one will not be asked. Turn on Allow cloud models in Models and access.</span>
               </p>
             )}
+            {agent !== null && chat !== null && !chat.cloud_allowed && (
+              <p className="aelo-warn">
+                <Icon name="alert" size={13} />
+                <span>
+                  {agent.name} sends what it reads to its provider, and cloud models are off for this project, so it will
+                  not start. Turn on Allow cloud models in Models and access.
+                </span>
+              </p>
+            )}
             {agent !== null && !agent.verified && (
               <p className="aelo-warn">
                 <Icon name="alert" size={13} />
@@ -712,7 +721,7 @@ export function AeloPanel(props: {
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  title={`Ends ${running} and its sandbox, and puts project sharing back as it was. Your next message starts it again.`}
+                  title={`Ends ${running}, its sandbox and its access to this project. Your next message starts it again.`}
                   onClick={() => {
                     aiAgentStop(projectId).then((c) => mounted.current && setChat(c), fail);
                   }}

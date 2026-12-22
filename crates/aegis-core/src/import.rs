@@ -113,8 +113,10 @@ impl Base {
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    (s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix))
-        .then(|| &s[prefix.len()..])
+    // `get`, not an index: the cut can fall inside a character (T-14).
+    s.get(..prefix.len())
+        .filter(|start| start.eq_ignore_ascii_case(prefix))
+        .map(|_| &s[prefix.len()..])
 }
 
 /// One request, ready to become a Repeater tab.
@@ -1602,6 +1604,15 @@ mod tests {
             "https://a b",
         ] {
             assert!(Base::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_base_url_outside_ascii_is_refused_or_read_but_never_crashes() {
+        for text in ["http://éxample.test", "httpé://x", "é", "https:/é/x"] {
+            let _ = Base::parse(text);
+            let spec = json!({"openapi": "3.0.0", "servers": [{"url": text}], "paths": {}});
+            let _ = parse(&spec.to_string(), None);
         }
     }
 

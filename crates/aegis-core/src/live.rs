@@ -939,14 +939,29 @@ impl Aegis {
                 (Vec::new(), None, None)
             };
             // Only the exchange: the tab may have been edited or closed while
-            // the answer was awaited (E-11).
+            // the answer was awaited (E-11). The request has gone out: a tab
+            // that cannot be updated is said beside the answer, never in place
+            // of it (T8-1).
             let (tab_id, exchange_id) = (saved.id, sent.exchange_id);
-            blocking(move || {
+            let follow_note = match blocking(move || {
                 db.set_repeater_last_exchange(tab_id, exchange_id)
                     .map(|_| ())
                     .map_err(from_store)
             })
-            .await?;
+            .await
+            {
+                Ok(()) => follow_note,
+                Err(e) => {
+                    tracing::warn!(code = e.code.as_str(), "a sent Repeater tab was not saved");
+                    let note = format!(
+                        "It was sent, but its Repeater tab could not be saved: {}",
+                        e.message
+                    );
+                    Some(
+                        follow_note.map_or_else(|| note.clone(), |first| format!("{first} {note}")),
+                    )
+                }
+            };
             let (response, error_text) = match sent.response {
                 Ok(r) => (
                     Some(RepeaterResponse {

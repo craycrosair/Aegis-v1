@@ -232,6 +232,31 @@ async fn keys_stay_in_the_keyring_and_cloud_models_need_the_project_to_allow_the
     assert!(!view.cloud_allowed);
     assert!(aegis.ai_set_cloud_allowed(&id, true).unwrap().cloud_allowed);
 
+    // A model on the network is not on this machine: the same rule (T-15).
+    let near = aegis
+        .ai_model_save(model(
+            "Near",
+            AiProviderKind::OpenaiCompatible,
+            "http://192.168.77.9:8000/v1".into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let near = near.models.iter().find(|m| m.name == "Near").unwrap();
+    assert!(!near.local);
+    aegis.ai_set_cloud_allowed(&id, false).unwrap();
+    aegis.ai_set_active(&near.id).unwrap();
+    let view = aegis.ai_chat_send(&id, "hello".into(), None).await.unwrap();
+    assert!(
+        view.entries
+            .last()
+            .unwrap()
+            .text
+            .contains("Near is a cloud model")
+    );
+    aegis.ai_model_delete(&near.id).await.unwrap();
+    aegis.ai_set_active(&cloud.id).unwrap();
+
     // Clearing the key removes it from the keyring.
     let mut change = model(
         "Cloud",
@@ -778,6 +803,28 @@ async fn references_are_filled_in_only_for_their_own_origin() {
         .unwrap();
     assert!(target.requests()[1].contains("Cookie: sid=real-session-1\r\n"));
 
+    // In a body, the length on the card is that of what is sent (T7-1).
+    let reply = aegis
+        .agent(None)
+        .propose(
+            target_url.clone(),
+            format!("POST /again HTTP/1.1\nHost: app.test\n\nsid={cookie}"),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let action = card(&aegis, &id, action_number(&reply));
+    assert!(action.detail.contains("Content-Length: 18\r\n"));
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        target.requests()[2],
+        action.detail.replace(&cookie, "real-session-1")
+    );
+
     // Another host in the same scope, and the same host on another port, are refused.
     let other = format!("http://other.test:{}", target.port);
     for wrong in [other, "http://app.test:1".to_owned()] {
@@ -810,7 +857,7 @@ async fn references_are_filled_in_only_for_their_own_origin() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidInput);
-    assert_eq!(target.requests().len(), 2);
+    assert_eq!(target.requests().len(), 3);
 }
 
 /// Review R-1, reproduction B1: Aelo puts a hidden cookie's reference in an
@@ -1798,3 +1845,151 @@ async fn agent_searches_do_not_hold_up_the_engine() {
 }
 
 static TICKS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A target that answers one request with `answer` once told to, and hands
+/// back the request it read, byte for byte.
+async fn one_answer() -> (
+    u16,
+    tokio::sync::oneshot::Receiver<String>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived, on_arrival) = tokio::sync::oneshot::channel();
+    let (answer, on_answer) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = arrived.send(read_request(&mut stream).await);
+        let _ = on_answer.await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    });
+    (port, on_arrival, answer)
+}
+
+async fn proposed(
+    aegis: &Aegis,
+    id: &ProjectId,
+    port: u16,
+    request: &str,
+) -> aegis_model::AiAction {
+    let said = aegis
+        .agent(None)
+        .propose(
+            format!("http://app.test:{port}"),
+            request.to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    action(aegis, id, action_number(&said))
+}
+
+/// T7-1: the card shows the bytes that are sent, the length included, also
+/// where the model wrote a wrong one or none.
+#[tokio::test]
+async fn the_card_shows_exactly_what_is_sent() {
+    for request in [
+        "POST /a HTTP/1.1\r\nHost: app.test\r\nContent-Length: 99\r\n\r\nname=bob\n",
+        "POST /a HTTP/1.1\nHost: app.test\n\nname=bob",
+        "GET /a HTTP/1.1\r\nHost: app.test",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+        let id = project(&aegis);
+        aegis.add_rule(&id, &lab("app.test")).unwrap();
+        aegis.agent_share(Some(id.clone())).unwrap();
+        let (port, on_arrival, answer) = one_answer().await;
+        let card = proposed(&aegis, &id, port, request).await;
+        answer.send(()).unwrap();
+        aegis
+            .ai_action_decide(&id, card.id, &card.digest, true)
+            .await
+            .unwrap();
+        assert_eq!(on_arrival.await.unwrap(), card.detail);
+    }
+}
+
+/// T8-1: once a request has gone out it is reported as sent, also when its
+/// Repeater tab cannot be saved.
+#[tokio::test]
+async fn a_sent_request_is_reported_as_sent_when_its_tab_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let (port, on_arrival, answer) = one_answer().await;
+    let card = proposed(
+        &aegis,
+        &id,
+        port,
+        "GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n",
+    )
+    .await;
+    let deciding = {
+        let (aegis, id, card) = (aegis.clone(), id.clone(), card.clone());
+        tokio::spawn(async move {
+            aegis
+                .ai_action_decide(&id, card.id, &card.digest, true)
+                .await
+        })
+    };
+    on_arrival.await.unwrap();
+    let tab = aegis.repeater_tabs(&id).unwrap().remove(0);
+    aegis.repeater_delete(&id, tab.id).unwrap();
+    answer.send(()).unwrap();
+    deciding.await.unwrap().unwrap();
+    let ended = action(&aegis, &id, card.id);
+    assert_eq!(ended.state, AiActionState::Done, "{:?}", ended.outcome);
+    assert!(ended.exchange_id.is_some());
+    let outcome = ended.outcome.unwrap();
+    assert!(
+        outcome.starts_with("HTTP 200") && outcome.contains("tab could not be saved"),
+        "{outcome}"
+    );
+    let told = aegis.agent(None).action_status(card.id).unwrap();
+    assert!(told.contains("approved and sent"), "{told}");
+}
+
+#[derive(Debug)]
+struct Breaks;
+
+impl Resolver for Breaks {
+    fn resolve<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>> {
+        panic!("a failure inside Aegis")
+    }
+}
+
+/// A failure of Aegis itself while it sends leaves a card that says the
+/// request may have gone out, not one that is being sent for ever.
+#[tokio::test]
+async fn a_send_that_breaks_off_may_have_been_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let egress = Egress::new(Arc::new(Breaks), RootCertStore::empty(), Vec::new()).unwrap();
+    let aegis = Aegis::open_with(
+        dir.path(),
+        Arc::new(MemoryKeyring::default()),
+        Ok(Arc::new(egress)),
+    );
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let card = proposed(&aegis, &id, 80, "GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n").await;
+    aegis
+        .ai_action_decide(&id, card.id, &card.digest, true)
+        .await
+        .unwrap();
+    let ended = action(&aegis, &id, card.id);
+    assert_eq!(ended.state, AiActionState::Failed);
+    let outcome = ended.outcome.unwrap();
+    assert!(outcome.starts_with("It may have been sent"), "{outcome}");
+    let told = aegis.agent(None).action_status(card.id).unwrap();
+    assert!(told.contains("may have been sent"), "{told}");
+}

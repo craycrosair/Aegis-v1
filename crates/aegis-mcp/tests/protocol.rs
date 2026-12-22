@@ -135,7 +135,10 @@ fn fake_app(runtime_dir: &Path) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let request: Request = read_frame(&mut stream).await.unwrap();
+            // A caller that sends nothing and leaves is not the end of the app.
+            let Ok(request) = read_frame::<_, Request>(&mut stream).await else {
+                continue;
+            };
             let reply = match request {
                 Request::Status { .. } => Response::Status {
                     status: AgentStatus {
@@ -328,6 +331,15 @@ async fn refuses_arguments_and_unknown_tools() {
     assert_eq!(error_code(&reply), "invalid_input");
     let reply = client.call("aegis_get_exchange", json!({"id": "x"})).await;
     assert_eq!(error_code(&reply), "invalid_input");
+    // One too long for the channel is refused with the limit (T-20).
+    let reply = client
+        .call(
+            "aegis_propose_request",
+            json!({"target": "https://a.test", "request": "x".repeat(70 * 1024)}),
+        )
+        .await;
+    assert_eq!(error_code(&reply), "limit_exceeded");
+    assert!(reply.to_string().contains("at most 64 KiB"), "{reply}");
     // A proposal travels to the app as a proposal and nothing else.
     let reply = client
         .call(

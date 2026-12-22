@@ -4,9 +4,12 @@
 //!
 //! - The operator adds models in Settings. Model settings live in `ai.json`
 //!   (no secrets); API keys live only in the desktop keyring.
-//! - Local models (an endpoint on this machine or a private address) are the
-//!   default. A cloud model is used for a project only after the operator
-//!   allows it for that project.
+//! - Local models (an endpoint on this machine) are the default. Anything that
+//!   sends project data off this machine counts as cloud: a model elsewhere,
+//!   on a private network too, and every agent Aelo hosts. One is used for a
+//!   project only after the operator allows cloud models for that project
+//!   (T-15). A program on this machine may still pass on what it is sent;
+//!   Aegis cannot tell, and the settings say so.
 //! - Everything a model or an outside agent reads passes the redaction
 //!   boundary (`aegis-redact`, ADR-0042) first, whatever the model: secrets
 //!   become references bound to the origin they came from.
@@ -303,7 +306,7 @@ pub(crate) struct AiState {
     hosted: Mutex<HashMap<ProjectId, hosted::Hosted>>,
     /// Tool calls running at once. Each reads the database and redacts, so
     /// more would only compete with the proxy (T-12).
-    tool_slots: tokio::sync::Semaphore,
+    tool_slots: Arc<tokio::sync::Semaphore>,
     /// Their tool requests waiting on cards.
     permissions: hosted::Permissions,
     /// Where `aegis-mcp` and the agent socket are, once the window knows.
@@ -311,6 +314,8 @@ pub(crate) struct AiState {
     /// Where agents are looked for and whose home they get; the process's
     /// own unless set.
     agent_env: Mutex<Option<hosted::AgentEnv>>,
+    /// Held while this Aegis runs ([`hosted::claim_agent_files`]).
+    _agent_files: Option<std::fs::File>,
 }
 
 impl std::fmt::Debug for AiState {
@@ -340,10 +345,11 @@ impl AiState {
             shared: Mutex::default(),
             changed: tokio::sync::Notify::new(),
             hosted: Mutex::default(),
-            tool_slots: tokio::sync::Semaphore::new(TOOL_SLOTS),
+            tool_slots: Arc::new(tokio::sync::Semaphore::new(TOOL_SLOTS)),
             permissions: Mutex::default(),
             bridge: Mutex::default(),
             agent_env: Mutex::default(),
+            _agent_files: hosted::claim_agent_files(data_dir),
         }
     }
 
@@ -448,9 +454,6 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// The endpoint is this machine or a private address written as a literal.
-/// A name that only resolves to one is still treated as cloud: what a name
-/// resolves to can change.
 /// What the operator is told when a stored key would go to another server.
 const KEY_NOT_KEPT: &str = "the base URL's scheme, host or port, or the provider, changed, so the stored API key is not kept for it: enter the key again, or remove it";
 
@@ -465,17 +468,32 @@ fn same_server(model: &StoredModel, kind: AiProviderKind, base_url: &str) -> boo
     model.kind == kind && at(&model.base_url).is_some() && at(&model.base_url) == at(base_url)
 }
 
+/// The endpoint is on this machine: a loopback address or `localhost`. A model
+/// anywhere else is a cloud model, on a private network too (T-15).
 fn is_local(kind: AiProviderKind, base_url: &str) -> bool {
+    named_class(kind, base_url) == Some(AddressClass::Loopback)
+}
+
+/// Plain `http` is allowed to this machine and to a private address.
+fn may_use_http(kind: AiProviderKind, base_url: &str) -> bool {
+    matches!(
+        named_class(kind, base_url),
+        Some(AddressClass::Loopback | AddressClass::Private)
+    )
+}
+
+/// The kind of address an endpoint names by itself, or `None` for a name: one
+/// that only resolves to such an address counts as elsewhere, since what a
+/// name resolves to can change.
+fn named_class(kind: AiProviderKind, base_url: &str) -> Option<AddressClass> {
     if kind == AiProviderKind::Anthropic {
-        return false;
+        return None;
     }
-    match Destination::parse(base_url).map(|d| d.host().clone()) {
-        Ok(Host::Ip(ip)) => matches!(
-            classify(ip.to_canonical()),
-            AddressClass::Loopback | AddressClass::Private
-        ),
-        Ok(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
-        Err(_) => false,
+    match Destination::parse(base_url).ok()?.host() {
+        Host::Ip(ip) => Some(classify(ip.to_canonical())),
+        Host::Domain(name) => {
+            (name == "localhost" || name.ends_with(".localhost")).then_some(AddressClass::Loopback)
+        }
     }
 }
 
@@ -561,6 +579,52 @@ fn normalise_request(text: &str) -> String {
     out
 }
 
+/// A normalised request as it goes out, for a body of `size` bytes: its
+/// Content-Length set, or added where one is needed, and for HTTP/2 the
+/// headers it has no place for left out. A proposal is put in this form before
+/// its card is shown and then sent as it stands, so the operator approves what
+/// is sent (T7-1).
+fn as_sent(text: &str, http2: bool, size: usize) -> String {
+    let at = body_start(text).unwrap_or(text.len());
+    let mut lines = text[..at].split("\r\n");
+    let mut out = lines.next().unwrap_or_default().to_owned();
+    out.push_str("\r\n");
+    let (mut length, mut chunked) = (false, false);
+    for line in lines.filter(|l| !l.is_empty()) {
+        let Some((name, value)) = line.split_once(':') else {
+            // Not a header; the send refuses it.
+            let _ = write!(out, "{line}\r\n");
+            continue;
+        };
+        let known = name.trim().to_ascii_lowercase();
+        if http2 && known != "host" && aegis_proxy::H2_FORBIDDEN.contains(&known.as_str()) {
+            continue;
+        }
+        chunked |= known == "transfer-encoding";
+        if known == "content-length" {
+            if !(http2 && length) {
+                let _ = write!(out, "{}: {size}\r\n", if http2 { &known } else { name });
+            }
+            length = true;
+        } else if http2 {
+            let _ = write!(out, "{known}: {}\r\n", value.trim());
+        } else {
+            let _ = write!(out, "{line}\r\n");
+        }
+    }
+    if !length && !chunked && size > 0 {
+        let name = if http2 {
+            "content-length"
+        } else {
+            "Content-Length"
+        };
+        let _ = write!(out, "{name}: {size}\r\n");
+    }
+    out.push_str("\r\n");
+    out.push_str(&text[at..]);
+    out
+}
+
 /// What approval is bound to: the exact bytes and target that will be used,
 /// the project, the scope revision it was checked against and its expiry.
 fn digest(
@@ -578,7 +642,7 @@ fn digest(
         hasher.update(u64::try_from(value.len()).unwrap_or(u64::MAX).to_be_bytes());
         hasher.update(value);
     };
-    field("v", b"aegis-action-2");
+    field("v", b"aegis-action-3");
     field("project", project.as_str().as_bytes());
     field("kind", format!("{kind:?}").as_bytes());
     field("title", title.as_bytes());
@@ -589,6 +653,7 @@ fn digest(
             field("port", &tab.port.to_be_bytes());
             field("version", format!("{:?}", tab.version).as_bytes());
             field("request", tab.request.as_bytes());
+            field("update_length", &[u8::from(tab.update_length)]);
         }
         Plan::Rule { rule } => field("rule", format!("{rule:?}").as_bytes()),
         Plan::AgentTool { agent, raw } => {
@@ -997,8 +1062,14 @@ impl Tools {
         let (request, filled) = self
             .vault(|v| resolve_request(&shown, &origin, v))?
             .map_err(|e| error(ErrorCode::InvalidInput, e.to_string()))?;
+        let http2 = arguments.get("http2").and_then(Value::as_bool) == Some(true);
+        // Both the text with references, for the card, and the one with their
+        // values carry the length of what is sent.
+        let size = request.len() - body_start(&request).unwrap_or(request.len());
+        let request = as_sent(&request, http2, size);
+        let shown = as_sent(&shown, http2, size);
         let first = shown.lines().next().unwrap_or_default().to_owned();
-        let version = if arguments.get("http2").and_then(Value::as_bool) == Some(true) {
+        let version = if http2 {
             RepeaterVersion::Http2
         } else {
             RepeaterVersion::Http1
@@ -1017,7 +1088,7 @@ impl Tools {
                 port: destination.port(),
                 version,
                 request,
-                update_length: true,
+                update_length: false,
                 last_exchange: None,
             },
             shown,
@@ -1126,18 +1197,21 @@ impl Tools {
     /// One tool call as a model or agent sees it: its answer, or its error,
     /// through the last pass and cut to `limit`. Database reads and
     /// redaction can take seconds on a large history, so it runs off the
-    /// async threads the proxy answers on, a few at a time (T-12).
+    /// async threads the proxy answers on, a few at a time (T-12). The work
+    /// itself holds its place until it ends, also when nobody waits for the
+    /// answer any more (T12-1).
     async fn run(&self, name: &str, arguments: Value, limit: usize) -> Result<String> {
-        let _slot = self.state()?.tool_slots.acquire().await;
+        let slot = self.state()?.tool_slots.clone().acquire_owned().await;
         let tools = self.clone();
         let name = name.to_owned();
         let runtime = tokio::runtime::Handle::current();
-        crate::live::blocking(
-            move || match runtime.block_on(tools.run_tool(&name, arguments)) {
+        crate::live::blocking(move || {
+            let _slot = slot;
+            match runtime.block_on(tools.run_tool(&name, arguments)) {
                 Ok(text) => Ok(clip(&tools.shown(&text), limit)),
                 Err(e) => Err(tools.shown_error(e)),
-            },
-        )
+            }
+        })
         .await
     }
 
@@ -1182,6 +1256,8 @@ impl Tools {
                 let proposed = self.proposed(&arguments, "Aelo: ")?;
                 let tab = RepeaterTabView {
                     request: proposed.shown,
+                    // The operator may edit it before sending.
+                    update_length: true,
                     ..proposed.tab
                 };
                 let aegis = self.aegis.clone();
@@ -1435,7 +1511,7 @@ impl Aegis {
                 format!("the base URL is not valid: {e}"),
             )
         })?;
-        if url.scheme() == Scheme::Http && !is_local(input.kind, input.base_url.trim()) {
+        if url.scheme() == Scheme::Http && !may_use_http(input.kind, input.base_url.trim()) {
             return Err(error(
                 ErrorCode::InvalidInput,
                 "plain http is only allowed to this machine or a private address; use https",
@@ -1607,7 +1683,7 @@ impl Aegis {
                 format!("the base URL is not valid: {e}"),
             )
         })?;
-        if url.scheme() == Scheme::Http && !is_local(input.kind, input.base_url.trim()) {
+        if url.scheme() == Scheme::Http && !may_use_http(input.kind, input.base_url.trim()) {
             return Err(error(
                 ErrorCode::InvalidInput,
                 "plain http is only allowed to this machine or a private address; use https",
@@ -2171,6 +2247,10 @@ impl Aegis {
             Some(project),
             Ok(()),
         )?;
+        if !allowed {
+            // A running agent sends what it reads to its provider.
+            self.ai_agent_stop(project)?;
+        }
         state.with_chat(project, |_| ());
         Ok(state.view(project))
     }
@@ -2274,6 +2354,12 @@ impl Aegis {
             .as_deref()
             .and_then(hosted::from_active);
         if let Some(known) = agent {
+            // It reads this project and its provider hears what it reads, so
+            // the operator is asked once per project before it starts (T-15).
+            if !state.cloud_allowed(project) {
+                hosted::notice(state, project, hosted::cloud_ask(known));
+                return Ok(state.view(project));
+            }
             return self.converse_hosted(project, known, message).await;
         }
         let (model, cloud_allowed) = {
@@ -2580,6 +2666,13 @@ impl Aegis {
         if !approve {
             return self.decided(project, author).await;
         }
+        // However the rest ends, the card does not stay at "Sending".
+        let _ended = CardEnds {
+            state,
+            project,
+            action_id,
+            sends: matches!(plan, Plan::Send { .. }),
+        };
         let (result_state, outcome, exchange, report) = match plan {
             Plan::Send { tab } => {
                 let origin = origin_of(tab.scheme, &tab.host, tab.port);
@@ -2592,13 +2685,40 @@ impl Aegis {
                     ..tab
                 };
                 // The scope gate runs again inside the send.
-                match self.send_tab(project, tab, false).await {
+                // In a task of its own: if it breaks off, nobody can say
+                // whether the request had gone out.
+                let sending = {
+                    let (aegis, project) = (self.clone(), project.clone());
+                    tokio::spawn(async move { aegis.send_tab(&project, tab, false).await })
+                };
+                let sent = match sending.await {
+                    Ok(sent) => sent.map_err(|e| {
+                        let report = format!(
+                            "[Aegis: action #{action_id} was approved but not sent: {}]",
+                            e.message
+                        );
+                        (e.message, report)
+                    }),
+                    Err(e) => {
+                        tracing::error!(panicked = e.is_panic(), "an approved send broke off");
+                        Err((
+                            MAY_HAVE_BEEN_SENT.to_owned(),
+                            format!(
+                                "[Aegis: action #{action_id} was approved, but Aegis failed while sending it. It may have been sent; do not propose it again unless the operator asks.]"
+                            ),
+                        ))
+                    }
+                };
+                match sent {
                     Ok(result) => match result.response {
                         Some(response) => {
-                            let summary = format!(
+                            let mut summary = format!(
                                 "HTTP {} in {} ms, {} bytes",
                                 response.status, result.duration_ms, response.body_size
                             );
+                            if let Some(note) = &result.follow_note {
+                                let _ = write!(summary, ". {}", note.trim_end_matches('.'));
+                            }
                             self.ai_learn(project);
                             let shown = state.with_vault(project, |v| {
                                 redact_message(&response.text, origin.as_ref(), v)
@@ -2629,13 +2749,7 @@ impl Aegis {
                             )
                         }
                     },
-                    Err(e) => {
-                        let report = format!(
-                            "[Aegis: action #{action_id} was approved but not sent: {}]",
-                            e.message
-                        );
-                        (AiActionState::Failed, e.message, None, report)
-                    }
+                    Err((outcome, report)) => (AiActionState::Failed, outcome, None, report),
                 }
             }
             Plan::AgentTool { .. } => (
@@ -2709,6 +2823,43 @@ impl Aegis {
             return self.converse(project, GO_ON.to_owned()).await;
         }
         Ok(state.view(project))
+    }
+}
+
+const MAY_HAVE_BEEN_SENT: &str = "It may have been sent: Aegis failed while sending it. Look in the history before sending it again";
+
+/// Ends an approved card that is still at "Sending" when what carried it out
+/// is gone, by a failure of Aegis itself: as one that may have happened, never
+/// as one that did not.
+struct CardEnds<'a> {
+    state: &'a AiState,
+    project: &'a ProjectId,
+    action_id: u32,
+    sends: bool,
+}
+
+impl Drop for CardEnds<'_> {
+    fn drop(&mut self) {
+        let open = |chat: &mut Chat| {
+            chat.action_mut(self.action_id)
+                .is_some_and(|a| a.state == AiActionState::Sending)
+        };
+        if !self.state.read_chat_mut(self.project, open) {
+            return;
+        }
+        self.state.with_chat(self.project, |chat| {
+            if let Some(action) = chat.action_mut(self.action_id) {
+                action.state = AiActionState::Failed;
+                action.outcome = Some(
+                    if self.sends {
+                        MAY_HAVE_BEEN_SENT
+                    } else {
+                        "Aegis failed while doing it. Look at the scope to see whether the rule was added"
+                    }
+                    .to_owned(),
+                );
+            }
+        });
     }
 }
 
@@ -2970,6 +3121,9 @@ impl AgentAccess {
                 "approved and being sent; there is no answer yet, so do not propose it again"
             }
             AiActionState::Done => "approved and sent",
+            AiActionState::Failed if action.exchange_id.is_some() => {
+                "approved and sent, but no whole answer came back; do not propose it again unless the operator asks"
+            }
             AiActionState::Failed => "approved but it failed",
             AiActionState::Rejected => "rejected by the operator; nothing was sent",
             AiActionState::Expired => "expired; nothing was sent",
@@ -3089,6 +3243,80 @@ mod tests {
     }
 
     #[test]
+    fn a_card_has_the_length_and_headers_that_are_sent() {
+        let h1 = |text: &str, size| as_sent(&normalise_request(text), false, size);
+        assert_eq!(
+            h1("POST / HTTP/1.1\nHost: a\ncontent-length: 99\n\nabc", 3),
+            "POST / HTTP/1.1\r\nHost: a\r\ncontent-length: 3\r\n\r\nabc"
+        );
+        assert_eq!(
+            h1("POST / HTTP/1.1\nHost: a\n\nabc", 3),
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc"
+        );
+        for kept in [
+            "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        ] {
+            assert_eq!(h1(kept, kept.len() - body_start(kept).unwrap()), kept);
+        }
+        assert_eq!(
+            as_sent(
+                "POST / HTTP/2\r\nHost: a\r\nX-A: b\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\nabc",
+                true,
+                3
+            ),
+            "POST / HTTP/2\r\nhost: a\r\nx-a: b\r\ncontent-length: 3\r\n\r\nabc"
+        );
+    }
+
+    /// T12-1: a tool call nobody waits for any more keeps its place until its
+    /// work has ended.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tool_call_keeps_its_place_until_its_work_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let aegis = Aegis::open_with(
+            dir.path(),
+            Arc::new(aegis_ca::MemoryKeyring::default()),
+            Err("no network in this test".into()),
+        );
+        let project = aegis.create_project("P").unwrap().id;
+        let state = aegis.ai().unwrap();
+        let free = || state.tool_slots.available_permits();
+        // The work waits for the chats, which another thread holds.
+        let (held, holds) = std::sync::mpsc::channel();
+        let (let_go, waits) = std::sync::mpsc::channel::<()>();
+        let holder = {
+            let aegis = aegis.clone();
+            std::thread::spawn(move || {
+                let state = aegis.ai().unwrap();
+                let _chats = state.chats.lock().unwrap();
+                held.send(()).unwrap();
+                let _ = waits.recv();
+            })
+        };
+        holds.recv().unwrap();
+        let tools = Tools {
+            aegis: aegis.clone(),
+            project,
+            author: AiAuthor::Agent,
+            queued: Arc::default(),
+        };
+        let asked = tools.run("get_project", json!({}), 1000);
+        let given_up = tokio::time::timeout(std::time::Duration::from_millis(300), asked).await;
+        assert!(given_up.is_err(), "the work is still waiting");
+        assert_eq!(free(), TOOL_SLOTS - 1);
+        let_go.send(()).unwrap();
+        holder.join().unwrap();
+        for _ in 0..100 {
+            if free() == TOOL_SLOTS {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("its place was not given back");
+    }
+
+    #[test]
     fn the_digest_binds_bytes_project_scope_and_expiry() {
         let tab = RepeaterTabView {
             id: 0,
@@ -3154,7 +3382,7 @@ mod tests {
     }
 
     #[test]
-    fn local_means_this_machine_or_a_private_literal() {
+    fn local_means_this_machine_and_nothing_else() {
         assert!(is_local(
             AiProviderKind::Ollama,
             "http://127.0.0.1:11434/v1"
@@ -3165,7 +3393,25 @@ mod tests {
         ));
         assert!(is_local(
             AiProviderKind::OpenaiCompatible,
-            "http://192.168.1.9:8000/v1"
+            "http://[::1]:8000/v1"
+        ));
+        // Another machine, however near, is not this one (T-15). Plain http to
+        // it stays allowed.
+        for lan in ["http://192.168.1.9:8000/v1", "http://10.0.0.2/v1"] {
+            assert!(!is_local(AiProviderKind::OpenaiCompatible, lan));
+            assert!(may_use_http(AiProviderKind::OpenaiCompatible, lan));
+        }
+        assert!(may_use_http(
+            AiProviderKind::OpenaiCompatible,
+            "http://localhost:1234/v1"
+        ));
+        assert!(!may_use_http(
+            AiProviderKind::OpenaiCompatible,
+            "http://93.184.215.14/v1"
+        ));
+        assert!(!may_use_http(
+            AiProviderKind::OpenaiCompatible,
+            "http://gpu.lan:8000/v1"
         ));
         assert!(!is_local(
             AiProviderKind::OpenaiCompatible,

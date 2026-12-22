@@ -14,7 +14,10 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use aegis_agenthost::{
@@ -99,6 +102,31 @@ impl AgentEnv {
     }
 }
 
+/// Empties what agents of an earlier run left in `agent-state`: after a crash
+/// their private copies are still there, a sign-in among them (T-18). Not while
+/// another Aegis uses the same data folder, whose agents may be running: each
+/// one holds the returned file, locked, until it ends, however it ends.
+pub(super) fn claim_agent_files(data_dir: &std::path::Path) -> Option<std::fs::File> {
+    let claim = || -> std::io::Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data_dir.join("agent-state.lock"))?;
+        if file.try_lock().is_ok() {
+            aegis_agenthost::sandbox::wipe(&data_dir.join("agent-state"))?;
+            file.unlock()?;
+        }
+        file.lock_shared()?;
+        Ok(file)
+    };
+    claim()
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, "agent files from an earlier run may still be on disk");
+        })
+        .ok()
+}
+
 impl AiState {
     pub(crate) fn agent_env(&self) -> AgentEnv {
         self.agent_env
@@ -131,7 +159,15 @@ pub(crate) fn from_active(active: &str) -> Option<&'static Known> {
     active.strip_prefix(PREFIX).and_then(catalog::by_key)
 }
 
-fn notice(state: &AiState, project: &ProjectId, text: String) {
+/// What the operator reads when a project does not allow an agent yet.
+pub(super) fn cloud_ask(known: &Known) -> String {
+    format!(
+        "{} sends what it reads from this project to its provider, so it has not been started. To use it here, turn on Allow cloud models for this project in Models and access, then send your message again.",
+        known.name
+    )
+}
+
+pub(super) fn notice(state: &AiState, project: &ProjectId, text: String) {
     let id = state.id();
     state.with_chat(project, |chat| {
         chat.entries.push(ChatEntry {
@@ -234,9 +270,10 @@ impl Aegis {
         }
         // Another agent, or a dead one: end it first.
         self.ai_agent_stop(project).map_err(|e| e.message)?;
-        aegis_agenthost::preflight()
-            .await
-            .map_err(|e| e.to_string())?;
+        aegis_agenthost::preflight().await.map_err(|e| {
+            log_start_failure(known, &StartError::Sandbox(e.clone()));
+            e.to_string()
+        })?;
         let env = state.agent_env();
         let program = env.find(known.program).ok_or_else(|| {
             format!(
@@ -301,7 +338,8 @@ impl Aegis {
             }),
             client_version: crate::agent_status().app_version,
         };
-        let (session, events) = Session::start(&launch, &options).await.map_err(|e| match e {
+        let started = Session::start(&launch, &options).await;
+        let (session, events) = started.inspect_err(|e| log_start_failure(known, e)).map_err(|e| match e {
             StartError::SignIn => format!("{} is not signed in. {}", known.name, known.setup),
             StartError::Mode(mode) => format!(
                 "{} was not started: it runs in a mode where it decides on its own tool use ({mode}), and Aegis could not switch it to asking first.",
@@ -367,8 +405,12 @@ impl Aegis {
                     streaming: streaming.clone(),
                 },
             );
-        // Archived or deleted while the agent was starting: nothing else
-        // would end it.
+        // No longer allowed, archived or deleted while the agent was
+        // starting: nothing else would end it.
+        if !state.cloud_allowed(project) {
+            let _ = self.ai_agent_stop(project);
+            return Err(cloud_ask(known));
+        }
         if let Err(e) = self.db(project) {
             let _ = self.ai_agent_stop(project);
             return Err(e.message);
@@ -478,6 +520,11 @@ impl Aegis {
         let scratch = data_dir.join("agent-state").join("check");
         let _ = aegis_agenthost::sandbox::wipe(&scratch);
         let steps = aegis_agenthost::check::check(&scratch).await;
+        for step in &steps {
+            if step.state == aegis_agenthost::check::SandboxStepState::Failed {
+                tracing::warn!(step = %step.label, detail = ?step.detail, "a sandbox check step failed");
+            }
+        }
         self.audit(
             crate::AuditActor::Operator,
             "agent_sandbox_check",
@@ -586,6 +633,20 @@ impl Aegis {
     }
 }
 
+/// A hosted agent that did not start, in Aegis's log: the sandbox's own error,
+/// or only the kind of failure where the text comes from the agent, which may
+/// quote anything.
+fn log_start_failure(known: &Known, error: &StartError) {
+    let reason = match error {
+        StartError::Sandbox(e) => e.to_string(),
+        StartError::SignIn => "it is not signed in".to_owned(),
+        StartError::Version(_) => "it speaks another protocol version".to_owned(),
+        StartError::Protocol(_) => "it did not open a session".to_owned(),
+        StartError::Mode(_) => "it could not be set to ask first".to_owned(),
+    };
+    tracing::warn!(agent = known.key, reason = %reason, "a hosted agent did not start");
+}
+
 /// Runs the sandbox check one at a time.
 static SANDBOX_CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -625,6 +686,8 @@ async fn pump(
     streaming: Arc<Mutex<Option<u32>>>,
 ) {
     let Ok(state) = aegis.ai() else { return };
+    // Changes of mode not answered yet.
+    let changes = Arc::new(AtomicUsize::new(0));
     while let Some(event) = events.recv().await {
         match event {
             Event::Update(Update::Text(text)) => {
@@ -674,31 +737,33 @@ async fn pump(
                     ),
                 );
             }
-            Event::Update(Update::Mode(mode)) if !aegis_agenthost::asks(&mode) => {
-                // The agent moved itself to a mode where it decides on its own
-                // tool use. Put it back, or end it.
-                let restored = session.restore_asking().await.is_ok();
-                if restored {
-                    notice(
-                        state,
-                        &project,
-                        format!(
-                            "{} switched to deciding on its own tool use; Aegis switched it back to asking first.",
-                            known.name
-                        ),
-                    );
-                } else {
-                    notice(
-                        state,
-                        &project,
-                        format!(
-                            "{} switched to deciding on its own tool use and could not be switched back, so Aegis ended it.",
-                            known.name
-                        ),
-                    );
-                    let _ = aegis.end_hosted(&project, Some(&session), Ending::ByAegis);
-                    return;
+            Event::Update(Update::Mode(mode))
+                if session.has_modes() && !aegis_agenthost::asks(&mode) =>
+            {
+                // Put it back, in a task of its own: the agent's answer comes
+                // after whatever else it is saying, which this loop must keep
+                // reading (T-16).
+                if changes.fetch_add(1, Ordering::SeqCst) == 0 {
+                    tokio::spawn(ask_again(
+                        aegis.clone(),
+                        project.clone(),
+                        known,
+                        session.clone(),
+                        changes.clone(),
+                    ));
                 }
+            }
+            // It named no modes when it started, so there is none to put it
+            // back to; what that means is already in the chat.
+            Event::Update(Update::Mode(mode)) if !aegis_agenthost::asks(&mode) => {
+                notice(
+                    state,
+                    &project,
+                    format!(
+                        "{} says it now decides on its own tool use. Aegis cannot change that; its tools still run only inside its sandbox.",
+                        known.name
+                    ),
+                );
             }
             Event::Update(Update::Plan(steps)) if !steps.is_empty() => {
                 notice(
@@ -713,6 +778,47 @@ async fn pump(
     }
     // The agent's output ended: it exited, or was stopped.
     aegis.ai_agent_ended(&project, &session);
+}
+
+/// The agent moved itself to a mode where it decides on its own tool use. Puts
+/// it back, or ends it.
+async fn ask_again(
+    aegis: Aegis,
+    project: ProjectId,
+    known: &'static Known,
+    session: Arc<Session>,
+    changes: Arc<AtomicUsize>,
+) {
+    let Ok(state) = aegis.ai() else { return };
+    loop {
+        let seen = changes.load(Ordering::SeqCst);
+        if session.restore_asking().await.is_err() {
+            if !session.is_closed() {
+                notice(
+                    state,
+                    &project,
+                    format!(
+                        "{} switched to deciding on its own tool use and could not be switched back, so Aegis ended it.",
+                        known.name
+                    ),
+                );
+                let _ = aegis.end_hosted(&project, Some(&session), Ending::ByAegis);
+            }
+            return;
+        }
+        notice(
+            state,
+            &project,
+            format!(
+                "{} switched to deciding on its own tool use; Aegis switched it back to asking first.",
+                known.name
+            ),
+        );
+        // It changed again meanwhile: once more.
+        if changes.fetch_sub(seen, Ordering::SeqCst) == seen {
+            return;
+        }
+    }
 }
 
 /// Largest tool title and input, together, that a card shows. Larger ones
@@ -837,3 +943,29 @@ fn permission(
 
 /// Map of waiting permission requests, by project and card.
 pub(crate) type Permissions = Mutex<HashMap<(ProjectId, u32), Waiting>>;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_a_crash_left_go_at_the_next_start_but_not_a_running_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        let sign_in = dir.path().join("agent-state/p1/claude-code/home/x.json");
+        let leave = || {
+            std::fs::create_dir_all(sign_in.parent().unwrap()).unwrap();
+            std::fs::write(&sign_in, "{}").unwrap();
+        };
+        leave();
+        let first = claim_agent_files(dir.path()).unwrap();
+        assert!(!sign_in.exists(), "left by a crash, so removed");
+        // Its own agent runs now, and a second Aegis opens the same folder.
+        leave();
+        let second = claim_agent_files(dir.path()).unwrap();
+        assert!(sign_in.exists(), "another Aegis may be using it");
+        drop((first, second));
+        let _third = claim_agent_files(dir.path()).unwrap();
+        assert!(!sign_in.exists());
+    }
+}

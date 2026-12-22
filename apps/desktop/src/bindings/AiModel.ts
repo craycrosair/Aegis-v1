@@ -19,7 +19,8 @@ base_url: string,
  */
 model: string, has_key: boolean, 
 /**
- * The endpoint is on this machine or a private network address, written
- * as a literal. Anything else is treated as a cloud service (D10).
+ * The endpoint is on this machine: a loopback address or `localhost`.
+ * Anything else is treated as a cloud service (D10, T-15). A program on
+ * this machine may still pass on what it is sent.
  */
 local: boolean, };

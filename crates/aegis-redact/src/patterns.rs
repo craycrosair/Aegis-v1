@@ -70,8 +70,9 @@ const TOKENS: &[(&str, usize, &str)] = &[
 /// The separator stays on one line, so a YAML key with nothing after its
 /// colon is not paired with the key on the next line. A value may be quoted,
 /// quoted with escaped quotes (a pair inside a JSON string, such as a GraphQL
-/// argument), or bare.
-const PAIR: &str = r#"(["']?)([A-Za-z0-9_.\-\[\]$@]{1,80})(["']?)([ \t]*(?:=|:)[ \t]*)(\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?|"(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s&;,"'<>(){}\[\]\\]+)"#;
+/// argument), or bare. A bare one may hold brackets: [`bare_end`] says where
+/// it ends.
+const PAIR: &str = r#"(["']?)([A-Za-z0-9_.\-\[\]$@]{1,80})(["']?)([ \t]*(?:=|:)[ \t]*)(\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?|"(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s&;,"'<>){}\[\]\\][^\s&;,"'<>\\]*)"#;
 
 fn shapes() -> Option<&'static Shapes> {
     static SHAPES: OnceLock<Option<Shapes>> = OnceLock::new();
@@ -156,6 +157,41 @@ pub(crate) fn scrub(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> S
     pairs(&text, &shapes.pair, origin, vault)
 }
 
+/// Where a bare value ends. A password may hold brackets (`Sup3r(Secret)99`),
+/// so one is not an end by itself; a closing bracket that nothing in the value
+/// opened belongs to the text around it when it comes last (`f(token=a)`) or,
+/// after a colon, closes an object (`{token:a}`).
+fn bare_end(value: &str, colon: bool) -> usize {
+    let mut open: Vec<char> = Vec::new();
+    // Where the closing brackets that end the value begin.
+    let mut tail = None;
+    for (at, c) in value.char_indices() {
+        let opened = match c {
+            '(' | '[' | '{' => {
+                open.push(c);
+                tail = None;
+                continue;
+            }
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => {
+                tail = None;
+                continue;
+            }
+        };
+        if open.last() == Some(&opened) {
+            open.pop();
+            continue;
+        }
+        if colon && c != ')' && at > 0 {
+            return tail.unwrap_or(at);
+        }
+        tail = tail.or((at > 0).then_some(at));
+    }
+    tail.unwrap_or(value.len())
+}
+
 /// Hides the value of every `secret_name = value` pair. A pair whose name is
 /// not secret does not hide what follows it: the search starts again at its
 /// value, so `"body":"user=a&password=x"` still finds `password`.
@@ -178,12 +214,19 @@ fn pairs(text: &str, pair: &Regex, origin: Option<&Origin>, vault: &mut Vault) -
         let open = caps.get(1).map_or("", |m| m.as_str());
         let close = caps.get(3).map_or("", |m| m.as_str());
         let secret = open == close && keys::is_secret_name(name.as_str());
+        let bare = !value.as_str().starts_with(['"', '\'', '\\']);
+        // A bare value ends where a hidden one begins.
+        let limit = spans
+            .iter()
+            .map(|&(from, _)| from)
+            .find(|&from| bare && from >= value.start() && from < value.end())
+            .unwrap_or(value.end());
         // `name=` right before a reference is a pair already hidden
         // (`Cookie: sid={{secret:…}}`), not a value of its own.
-        if !secret
-            || overlaps(whole.start(), whole.end())
-            || text[value.end()..].starts_with(crate::REFERENCE_START)
-        {
+        let hidden = limit == value.start()
+            || (text[limit..].starts_with(crate::REFERENCE_START)
+                && text[..limit].ends_with(['=', ':']));
+        if !secret || overlaps(whole.start(), limit) || hidden {
             at = next(value.start());
             continue;
         }
@@ -196,7 +239,12 @@ fn pairs(text: &str, pair: &Regex, origin: Option<&Origin>, vault: &mut Vault) -
         };
         let closed = quote > 0 && raw.len() >= 2 * quote && raw.ends_with(&raw[..quote]);
         let start = value.start() + quote;
-        let end = value.end() - if closed { quote } else { 0 };
+        let end = if bare {
+            let colon = caps.get(4).is_some_and(|m| m.as_str().contains(':'));
+            start + bare_end(&text[start..limit], colon)
+        } else {
+            value.end() - if closed { quote } else { 0 }
+        };
         if start < last || end <= start {
             at = next(value.end());
             continue;
@@ -208,7 +256,7 @@ fn pairs(text: &str, pair: &Regex, origin: Option<&Origin>, vault: &mut Vault) -
             Field::Text(name.as_str().to_owned()),
         ));
         last = end;
-        at = next(value.end());
+        at = next(if bare { end } else { value.end() });
     }
     out.push_str(&text[last..]);
     out
@@ -286,6 +334,41 @@ mod tests {
             assert!(!out.contains(&secret), "{text} -> {out}");
             assert!(out.contains("{{secret:"), "{out}");
         }
+    }
+
+    #[test]
+    fn a_bare_value_with_brackets_is_hidden_whole() {
+        for value in [
+            "Sup3r(Secret)99",
+            "a[1]b{2}c",
+            "x)y]z}w",
+            "(Lead)ing",
+            "open(ended",
+        ] {
+            let out = scrubbed(&format!("user=bob&password={value}&page=2"));
+            assert!(out.contains("password={{secret:"), "{out}");
+            assert!(out.ends_with("}}&page=2"), "{value}: {out}");
+        }
+        // Brackets of the text around a value stay.
+        for (text, end) in [
+            ("login(password=hunter2)", "}})"),
+            ("[password=hunter2(x)]", "}}]"),
+            (
+                "{password:hunter2}function next(){}",
+                "}}}function next(){}",
+            ),
+            ("f({a:{token:hunter2}})", "}}}})"),
+        ] {
+            let out = scrubbed(text);
+            assert!(!out.contains("hunter2"), "{out}");
+            assert!(out.ends_with(end), "{text}: {out}");
+        }
+        // A value before one that is already hidden is a value too.
+        let mut vault = Vault::new();
+        let known = vault.hide("abc", None, Field::Text("x".into()));
+        let out = scrub(&format!("password=hunter2({known}"), None, &mut vault);
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains(&known), "{out}");
     }
 
     #[test]

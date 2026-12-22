@@ -11,7 +11,8 @@ export type ChatView = { entries: Array<ChatEntry>,
  */
 busy: boolean, 
 /**
- * Cloud models may be used for this project (D10: off unless enabled).
+ * Cloud models and hosted agents may be used for this project (D10,
+ * T-15: off unless enabled).
  */
 cloud_allowed: boolean, 
 /**

@@ -286,6 +286,56 @@ async fn the_check_passes_where_an_agent_starts() {
     }
 }
 
+/// T-17: an agent that ends before it answers says why.
+#[tokio::test]
+async fn an_agent_that_cannot_start_says_why() {
+    if !sandbox_or_skip().await {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(dir.path()).unwrap().join("op");
+    let data = home.join(".local/share/aegis");
+    let program = home.join("bin/agent");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nfor i in 1 2 3 4; do head -c 60000 /dev/zero | tr '\\0' x >&2; done\nprintf '\\n\\033[31mError\\033[0m: Cannot find module zod\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let workdir = aegis_agenthost::session::workdir(&data, "p1").unwrap();
+    let session_dir = aegis_agenthost::sandbox::session_dir(&data, "p1", "agent").unwrap();
+    let launch = Launch {
+        program,
+        args: vec![],
+        home,
+        data,
+        session_dir,
+        private: vec![],
+        sign_ins: vec![],
+        workdir: workdir.clone(),
+        read_only: vec![],
+        socket_dir: None,
+        env_keys: vec![],
+        env_set: vec![],
+        search_path: "/usr/bin:/bin".into(),
+    };
+    let options = Options {
+        cwd: workdir,
+        mcp: None,
+        client_version: "test".into(),
+    };
+    let refused = Session::start(&launch, &options)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.ends_with("Error: Cannot find module zod"),
+        "{refused}"
+    );
+    assert!(refused.chars().count() < 800);
+}
+
 #[tokio::test]
 async fn an_agent_starts_for_a_normal_user() {
     if !rustix::process::geteuid().is_root() || !sandbox_or_skip().await {

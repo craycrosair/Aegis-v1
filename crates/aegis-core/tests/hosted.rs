@@ -50,6 +50,9 @@ async fn setup() -> Option<Setup> {
     let id = aegis.create_project("Hosted").unwrap().id;
     let other = aegis.create_project("Other").unwrap().id;
     aegis.agent_share(Some(other.clone())).unwrap();
+    for project in [&id, &other] {
+        aegis.ai_set_cloud_allowed(project, true).unwrap();
+    }
 
     // A home with the agent's own folder and a file it must not see, and the
     // stand-in agent under the catalogue name for Claude Code.
@@ -314,6 +317,66 @@ async fn agents_in_two_projects_do_not_see_each_others() {
     assert_eq!(reads(a, &second).await.as_deref(), Ok("Other"));
     a.ai_agent_stop(&s.other).unwrap();
     assert_eq!(a.agent_shared(), None);
+}
+
+/// T-15: an agent sends what it reads to its provider, so it starts only in a
+/// project that allows cloud models, and ends when that is taken back.
+#[tokio::test]
+async fn an_agent_waits_for_the_project_to_allow_cloud_models() {
+    let Some(s) = setup().await else { return };
+    let a = &s.aegis;
+    let id = a.create_project("Quiet").unwrap().id;
+    // Started, it would wait for a card.
+    let asked = a.ai_chat_send(&id, "hello".into(), None);
+    let view = tokio::time::timeout(Duration::from_secs(10), asked)
+        .await
+        .expect("the agent was started")
+        .unwrap();
+    assert!(view.agent.is_none() && !view.busy);
+    let last = view.entries.last().unwrap();
+    assert_eq!(last.role, ChatRole::Notice);
+    assert!(
+        last.text
+            .contains("Claude Code sends what it reads from this project to its provider")
+            && last.text.contains("turn on Allow cloud models"),
+        "{}",
+        last.text
+    );
+    assert!(!s.data().join("agent-state").join(id.as_str()).exists());
+
+    a.ai_set_cloud_allowed(&id, true).unwrap();
+    s.turn(&id).await;
+    assert!(a.ai_chat(&id).unwrap().agent.is_some());
+    let grant = grant_of(&s, &id);
+    assert_eq!(reads(a, &grant).await.as_deref(), Ok("Quiet"));
+    let view = a.ai_set_cloud_allowed(&id, false).unwrap();
+    assert!(view.agent.is_none() && !view.cloud_allowed);
+    assert!(reads(a, &grant).await.is_err());
+}
+
+/// T-16: an agent that leaves the asking mode while it is talking is put back
+/// at once, not ended after a minute of silence.
+#[tokio::test]
+async fn an_agent_that_changes_mode_while_talking_is_put_back() {
+    let Some(s) = setup().await else { return };
+    let (a, id) = (&s.aegis, &s.id);
+    let work = s.data().join("agent-work").join(id.as_str());
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("modes"), "").unwrap();
+    tokio::time::timeout(Duration::from_secs(30), send(&s, "change mode"))
+        .await
+        .expect("the turn ends without waiting for the mode")
+        .unwrap()
+        .unwrap();
+    wait_for("the mode", || {
+        said(a, id, "Aegis switched it back to asking first").then_some(())
+    })
+    .await;
+    assert!(a.ai_chat(id).unwrap().agent.is_some(), "it still runs");
+    wait_for("all it said", || {
+        (agent_text(a, id).matches('.').count() >= 2000).then_some(())
+    })
+    .await;
 }
 
 /// T-9: an archived project's agent ends and it is no longer shared; a

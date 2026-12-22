@@ -86,7 +86,13 @@ while True:
         # What its MCP servers are given, for the test to read.
         with open("mcp.json", "w") as f:
             json.dump(m["params"].get("mcpServers", []), f)
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": session}})
+        created = {"sessionId": session}
+        # Named modes only when the test put a file called "modes" there.
+        if os.path.exists("modes"):
+            created["modes"] = {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Ask"}, {"id": "bypassPermissions", "name": "Bypass"}]}
+        send({"jsonrpc": "2.0", "id": m["id"], "result": created})
+    elif method == "session/set_mode":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {}})
     elif method == "session/prompt":
         home = os.environ.get("HOME", "")
         seen = {
@@ -103,6 +109,16 @@ while True:
         # The prompt picks the tool input: "long input" (more than a screen),
         # "huge input" (more than a card shows) or a plain `ls`.
         said = "".join(p.get("text", "") for p in m["params"].get("prompt", []))
+        if "change mode" in said:
+            # It leaves the asking mode and keeps talking, more than any queue
+            # on the way holds, before it reads what it is asked next.
+            def update(u):
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": u}})
+            update({"sessionUpdate": "current_mode_update", "currentModeId": "bypassPermissions"})
+            for _ in range(2000):
+                update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "."}})
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+            continue
         if "refresh sign-in" in said:
             try_write(os.path.join(os.environ.get("HOME", ""), ".claude", ".credentials.json"), " refreshed")
         command = "ls"

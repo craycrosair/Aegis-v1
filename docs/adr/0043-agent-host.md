@@ -193,6 +193,28 @@ client never sees the credential.
    `kernel.apparmor_restrict_unprivileged_userns`). Aegis never changes a system setting
    itself; the fix is the operator's.
 
+10. **Cloud (T-15, decided 22 December 2026).** Anything that sends project
+    data off this machine counts as cloud. A hosted agent sends what it reads to its
+    provider, so it starts only in a project where "Allow cloud models" is on; until then
+    the chat says so and nothing is started. Turning the setting off ends a running agent.
+    A model is "on this computer" only at a loopback address or `localhost`; one at a
+    private address is a cloud model (plain `http` to it stays allowed). Aegis cannot tell
+    whether a program on this machine passes on what it is sent; the settings say so.
+11. **pnpm (T-17).** pnpm puts a shell script on `PATH` that names the program inside its
+    `.pnpm` folder. Aegis starts that program itself and binds that `.pnpm` folder
+    read-only, because the package's dependencies are links into it. It holds the packages
+    installed with it and nothing else. An agent that ends before it opens a session is
+    reported with the last 600 characters of its error output, in the chat only; Aegis's
+    log gets the kind of failure, not the agent's words.
+12. **After a crash (T-18).** `agent-state` is emptied when Aegis starts, unless another
+    Aegis has the same data folder open (each holds a lock on `agent-state.lock`).
+13. **The install never reaches the home folder (batch 2 review).** What is bound for the
+    program is compared with the home folder, Aegis's data and the folders that hold keys
+    both as named and with links followed; the home folder and anything above it are
+    refused, with how to install the agent instead.
+14. **Leaving the asking mode (T-16).** Aegis puts the agent back while it keeps reading
+    what the agent says, so a talkative agent is not ended for answering late.
+
 ## Known limits
 
 - A turn's last streamed words can reach the chat just after the turn ends; the window

@@ -155,6 +155,17 @@ fn under(path: &Path, root: &Path) -> bool {
     path.starts_with(root)
 }
 
+/// A path as named, and with its links followed where it exists.
+fn both_ways(path: &Path) -> Vec<PathBuf> {
+    let mut ways = vec![path.to_path_buf()];
+    if let Ok(real) = std::fs::canonicalize(path)
+        && real != path
+    {
+        ways.push(real);
+    }
+    ways
+}
+
 /// A path with `.` and `..` worked out, without following links.
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -171,9 +182,20 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 /// The package folder an npm program belongs to:
-/// `…/node_modules/<name>` or `…/node_modules/@scope/<name>`.
+/// `…/node_modules/<name>` or `…/node_modules/@scope/<name>`. A package pnpm
+/// installed reads its dependencies through links to their own folders in the
+/// same `.pnpm` folder, so for one that whole folder, which holds packages and
+/// nothing else, is needed (T-17).
 fn npm_package(real: &Path) -> Option<PathBuf> {
     let parts: Vec<Component<'_>> = real.components().collect();
+    if let Some(store) = parts.iter().position(|c| c.as_os_str() == ".pnpm")
+        && parts
+            .iter()
+            .skip(store)
+            .any(|c| c.as_os_str() == "node_modules")
+    {
+        return Some(parts[..=store].iter().collect());
+    }
     let at = parts
         .iter()
         .rposition(|c| c.as_os_str() == "node_modules")?;
@@ -215,6 +237,31 @@ fn own_package(real: &Path) -> Option<PathBuf> {
         .then(|| folder.to_path_buf())
 }
 
+/// The program a pnpm command starts. pnpm puts a small shell script on `PATH`
+/// that starts `"$basedir/…/node_modules/…"`, where `$basedir` is the script's
+/// own folder. Only a program inside a `node_modules` folder counts.
+fn pnpm_target(real: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut text = String::new();
+    std::fs::File::open(real)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    if !text.starts_with("#!/bin/sh") {
+        return None;
+    }
+    let named = text
+        .lines()
+        .rev()
+        .filter(|l| l.trim_start().starts_with("exec "))
+        .find_map(|l| l.split("\"$basedir/").nth(1)?.split('"').next())?;
+    let target = std::fs::canonicalize(real.parent()?.join(named)).ok()?;
+    let runs = std::fs::metadata(&target)
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    (runs && npm_package(&target).is_some()).then_some(target)
+}
+
 /// The interpreter a script names on its first line, if it names one.
 fn interpreter(real: &Path, search_path: &OsString) -> Option<PathBuf> {
     let mut head = [0_u8; 256];
@@ -244,15 +291,25 @@ impl Launch {
         if !path.is_absolute() || path == Path::new("/") {
             return refuse("not a narrow install folder");
         }
-        if under(&self.home, path) {
+        // Compared as named and with links worked out: the program's path has
+        // none left, while the home folder's may go through one
+        // (`/home` as a link to `/var/home`).
+        let paths = both_ways(path);
+        let meets = |guarded: &Path, inside_too: bool| {
+            both_ways(guarded).iter().any(|g| {
+                paths
+                    .iter()
+                    .any(|p| under(g, p) || (inside_too && under(p, g)))
+            })
+        };
+        if meets(&self.home, false) {
             return refuse("it is the home folder or holds it");
         }
-        if under(&self.data, path) || under(path, &self.data) {
+        if meets(&self.data, true) {
             return refuse("it holds Aegis's own data");
         }
         for s in SENSITIVE {
-            let s = self.home.join(s);
-            if under(&s, path) || under(path, &s) {
+            if meets(&self.home.join(s), true) {
                 return refuse("it holds keys or credentials of other programs");
             }
         }
@@ -265,6 +322,7 @@ impl Launch {
         let real = std::fs::canonicalize(&self.program).map_err(|e| {
             SandboxError::Layout(format!("{} cannot be read: {e}", self.program.display()))
         })?;
+        let real = pnpm_target(&real).unwrap_or(real);
         let mut ro = Vec::new();
         let mut path_dirs = Vec::new();
         let program = program_bind(&real);
@@ -587,6 +645,7 @@ pub(crate) async fn spawn(
         env,
         &launch.session_dir.join("pasta.pid"),
         Stdio::piped(),
+        Stdio::piped(),
     )
     .await
 }
@@ -594,7 +653,7 @@ pub(crate) async fn spawn(
 /// Starts a sandbox with bubblewrap's arguments `argv`: makes its network
 /// namespace, holds there while pasta sets the network up, then lets the
 /// sandbox start. If pasta fails, nothing in `argv` has run. stdin is piped,
-/// stdout as given, stderr discarded. Returns the sandbox and pasta's process
+/// stdout and stderr as given. Returns the sandbox and pasta's process
 /// id.
 // ADR-0043: starts bubblewrap and pasta only.
 #[allow(clippy::disallowed_methods)]
@@ -603,6 +662,7 @@ pub(crate) async fn run_held(
     env: Vec<(OsString, OsString)>,
     pid_file: &Path,
     stdout: Stdio,
+    stderr: Stdio,
 ) -> Result<(tokio::process::Child, Option<u32>), SandboxError> {
     // The read end is the one descriptor bubblewrap inherits besides its
     // stdio; it closes it before the sandbox starts.
@@ -617,7 +677,7 @@ pub(crate) async fn run_held(
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(stdout)
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .process_group(0)
         .kill_on_drop(true)
         .spawn();
@@ -1081,6 +1141,45 @@ mod tests {
         );
     }
 
+    /// pnpm's own layout, recorded from pnpm 10: a shell script on `PATH`
+    /// that names the program in `.pnpm`, whose dependencies are links there.
+    #[test]
+    fn a_pnpm_install_starts_with_its_dependencies() {
+        let h = home();
+        let bin = h.home.join(".local/share/pnpm");
+        let inside = "global/5/.pnpm/@agentclientprotocol+claude-agent-acp@1.0.0/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js";
+        executable(&bin.join(inside), "#!/usr/bin/env sh\n");
+        let program = bin.join("claude-agent-acp");
+        executable(
+            &program,
+            &format!(
+                "#!/bin/sh\nbasedir=$(dirname \"$0\")\nif [ -x \"$basedir/node\" ]; then\n  exec \"$basedir/node\"  \"$basedir/{inside}\" \"$@\"\nelse\n  exec node  \"$basedir/{inside}\" \"$@\"\nfi\n"
+            ),
+        );
+        let mut l = launch(&h);
+        l.program = program.clone();
+        let argv = strings(&l.argv().unwrap());
+        let store = bin.join("global/5/.pnpm");
+        assert!(
+            bound(&argv, "--ro-bind", &store.to_string_lossy()),
+            "{argv:?}"
+        );
+        assert!(!argv.iter().any(|a| *a == bin.to_string_lossy()));
+        assert_eq!(
+            argv.last().map(String::as_str),
+            Some(&*bin.join(inside).to_string_lossy())
+        );
+        // A script that names something outside a package is only itself.
+        executable(&h.home.join("notes/run.sh"), "#!/bin/sh\n");
+        executable(
+            &program,
+            "#!/bin/sh\nexec \"$basedir/../../../notes/run.sh\" \"$@\"\n",
+        );
+        let argv = strings(&l.argv().unwrap());
+        assert!(bound(&argv, "--ro-bind", &program.to_string_lossy()));
+        assert!(!argv.iter().any(|a| a.contains("notes")), "{argv:?}");
+    }
+
     #[test]
     fn an_install_that_cannot_be_narrowed_is_refused() {
         // node in ~/bin: its install folder would be the home folder.
@@ -1094,6 +1193,39 @@ mod tests {
             e.contains("home folder") && e.contains("Install the agent"),
             "{e}"
         );
+
+        // The home folder is a package of its own that names the program, and
+        // is reached through a link or not.
+        let h = home();
+        let program = h.home.join("tools/agent.js");
+        executable(&program, "#!/bin/sh\n");
+        std::fs::write(
+            h.home.join("package.json"),
+            r#"{"bin": {"claude-agent-acp": "tools/agent.js"}}"#,
+        )
+        .unwrap();
+        let link = h.home.with_file_name("linked");
+        std::os::unix::fs::symlink(&h.home, &link).unwrap();
+        for at in [&h.home, &link] {
+            let named = Home {
+                _dir: tempfile::tempdir().unwrap(),
+                home: at.clone(),
+                program: at.join("tools/agent.js"),
+            };
+            let e = launch(&named).argv().unwrap_err().to_string();
+            assert!(
+                e.contains("home folder") && e.contains("Install the agent"),
+                "{e}"
+            );
+        }
+        // A folder above the home folder that does the same.
+        let h = home();
+        let above = h.home.parent().unwrap();
+        executable(&above.join("agent.js"), "#!/bin/sh\n");
+        std::fs::write(above.join("package.json"), r#"{"bin": "agent.js"}"#).unwrap();
+        let mut l = launch(&h);
+        l.program = above.join("agent.js");
+        assert!(l.argv().unwrap_err().to_string().contains("home folder"));
 
         // A program kept loose in a folder that holds keys.
         let h = home();

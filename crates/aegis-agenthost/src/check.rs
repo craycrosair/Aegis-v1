@@ -177,13 +177,18 @@ async fn own_network(scratch: &Path) -> Result<(), String> {
         .map_err(|e| format!("Aegis could not make its check folder: {e}"))?;
     let mut argv = crate::sandbox::system_layout();
     argv.extend(["/usr/bin/cat", "/proc/net/route"].map(Into::into));
-    let (child, pasta) =
-        crate::sandbox::run_held(argv, Vec::new(), &scratch.join("pasta.pid"), Stdio::piped())
-            .await
-            .map_err(|e| match e {
-                SandboxError::NetworkFailed(said) => format!("pasta: {said}"),
-                other => other.to_string(),
-            })?;
+    let (child, pasta) = crate::sandbox::run_held(
+        argv,
+        Vec::new(),
+        &scratch.join("pasta.pid"),
+        Stdio::piped(),
+        Stdio::null(),
+    )
+    .await
+    .map_err(|e| match e {
+        SandboxError::NetworkFailed(said) => format!("pasta: {said}"),
+        other => other.to_string(),
+    })?;
     let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await;
     crate::sandbox::end_network(pasta);
     let out = match out {

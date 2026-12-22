@@ -33,8 +33,9 @@ pub struct AiModel {
     /// The provider's model name, such as `qwen3:14b`.
     pub model: String,
     pub has_key: bool,
-    /// The endpoint is on this machine or a private network address, written
-    /// as a literal. Anything else is treated as a cloud service (D10).
+    /// The endpoint is on this machine: a loopback address or `localhost`.
+    /// Anything else is treated as a cloud service (D10, T-15). A program on
+    /// this machine may still pass on what it is sent.
     pub local: bool,
 }
 
@@ -240,7 +241,8 @@ pub struct ChatView {
     pub entries: Vec<ChatEntry>,
     /// Aelo is waiting for the model.
     pub busy: bool,
-    /// Cloud models may be used for this project (D10: off unless enabled).
+    /// Cloud models and hosted agents may be used for this project (D10,
+    /// T-15: off unless enabled).
     pub cloud_allowed: bool,
     /// Grows with every change, so the window can wait for the next one.
     pub revision: u32,
