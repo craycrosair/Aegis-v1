@@ -65,17 +65,30 @@ export const INTERCEPT_COLUMNS: Column<HeldItem>[] = [
   { key: "at", header: "Held at", width: "100px", priority: 3, render: (h) => formatTime(h.held_at).slice(11, 19) },
 ];
 
-const NO_EDITS: Readonly<Record<number, string>> = {};
+/**
+ * Names one held message for good. The engine numbers messages from 1 again
+ * each time a proxy starts, so the number alone can come to mean another one;
+ * the moment it was held does not come back.
+ */
+const keyOf = (item: HeldItem): string => `${item.id}@${item.held_at}`;
+
+/** What was typed for a held message, and the message it was typed over. */
+interface Edit {
+  from: string;
+  text: string;
+}
+
+const NO_EDITS: Readonly<Record<string, Edit>> = {};
 
 export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => void }) {
   const { projectId } = props;
   const [status, setStatus] = useState<ProxyStatus | null>(null);
   const [held, setHeld] = useState<HeldItem[]>([]);
-  const [chosen, setChosen] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<HeldDetail | null>(null);
   // Edits by held message, kept while other messages, tools or projects are
   // shown: the message waits for a decision, and so does what was typed.
-  const [edits, setEdits] = useKept<Readonly<Record<number, string>>>(projectId, "intercept.edits", NO_EDITS);
+  const [edits, setEdits] = useKept<Readonly<Record<string, Edit>>>(projectId, "intercept.edits", NO_EDITS);
   const [updateLength, setUpdateLength] = useState(true);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -101,6 +114,14 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
         const list = s.running ? await interceptList(projectId) : [];
         if (cancelled) return;
         setHeld(list);
+        // An edit lives as long as its message: decided, timed out or gone with
+        // its proxy, it has nothing left to belong to.
+        const here = new Set(list.map(keyOf));
+        setEdits((all) =>
+          Object.keys(all).every((key) => here.has(key))
+            ? all
+            : Object.fromEntries(Object.entries(all).filter(([key]) => here.has(key))),
+        );
       } catch (err: unknown) {
         if (!cancelled) setError(formatError(err));
       }
@@ -111,28 +132,31 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [projectId]);
+  }, [projectId, setEdits]);
 
   // The oldest held message is shown when nothing is chosen, or when the
   // chosen one is no longer held (decided elsewhere or timed out).
-  const selected =
-    chosen !== null && held.some((h) => h.id === chosen) ? chosen : (held[0]?.id ?? null);
-  const detail = loaded !== null && loaded.item.id === selected ? loaded : null;
+  const shown = held.find((h) => keyOf(h) === chosen) ?? held[0] ?? null;
+  const selected = shown === null ? null : keyOf(shown);
+  const selectedId = shown?.id ?? null;
+  const detail = loaded !== null && keyOf(loaded.item) === selected ? loaded : null;
   const setSelected = setChosen;
-  const text = detail === null ? "" : (edits[detail.item.id] ?? detail.text);
-  const forget = (id: number) =>
-    setEdits((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== String(id))));
+  const edit = detail === null ? undefined : edits[keyOf(detail.item)];
+  // Never over any other text than the one it was typed over.
+  const text = detail === null ? "" : edit !== undefined && edit.from === detail.text ? edit.text : detail.text;
+  const forget = (gone: string) =>
+    setEdits((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== gone)));
   const setText = (next: string) => {
     if (detail === null) return;
-    const id = detail.item.id;
-    if (next === detail.text) forget(id);
-    else setEdits((all) => ({ ...all, [id]: next }));
+    const key = keyOf(detail.item);
+    if (next === detail.text) forget(key);
+    else setEdits((all) => ({ ...all, [key]: { from: detail.text, text: next } }));
   };
 
   useEffect(() => {
     const seq = ++detailSeq.current;
-    if (selected === null) return;
-    interceptGet(projectId, selected).then(
+    if (selected === null || selectedId === null) return;
+    interceptGet(projectId, selectedId).then(
       (d) => {
         if (!mounted.current || seq !== detailSeq.current) return;
         setLoaded(d);
@@ -141,7 +165,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
         if (mounted.current && seq === detailSeq.current) setError(formatError(err));
       },
     );
-  }, [projectId, selected]);
+  }, [projectId, selected, selectedId]);
 
   // Start the listener from here, so holding traffic is one click away.
   const startProxy = async () => {
@@ -184,10 +208,18 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
     setBusy(true);
     setError(null);
     try {
+      const key = keyOf(detail.item);
+      // The list is read twice a second; a proxy started again in between can
+      // hold another message under this number.
+      const now = await interceptGet(projectId, detail.item.id);
+      if (keyOf(now.item) !== key) {
+        if (mounted.current) setError("This message is no longer held, so nothing was sent. The list shows what is held now.");
+        return;
+      }
       await interceptDecide(projectId, detail.item.id, decision);
       if (!mounted.current) return;
-      setHeld((list) => list.filter((h) => h.id !== detail.item.id));
-      forget(detail.item.id);
+      setHeld((list) => list.filter((h) => keyOf(h) !== key));
+      forget(key);
       setSelected(null);
     } catch (err: unknown) {
       if (mounted.current) setError(formatError(err));
@@ -369,9 +401,9 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
                   label="Held messages"
                   layoutId="intercept"
                   rows={held}
-                  rowId={(h) => String(h.id)}
-                  selectedId={selected === null ? null : String(selected)}
-                  onSelect={(id) => setSelected(Number(id))}
+                  rowId={keyOf}
+                  selectedId={selected}
+                  onSelect={setSelected}
                   columns={INTERCEPT_COLUMNS}
                   empty={<p className="muted panel-pad">Held messages are listed here.</p>}
                 />

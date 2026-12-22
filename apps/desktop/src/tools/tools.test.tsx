@@ -432,6 +432,48 @@ describe("InterceptView", () => {
     );
   });
 
+  it("never puts an edit on another message with the same number (IN-1)", async () => {
+    // Each proxy start numbers held messages from 1 again.
+    const list = (item: HeldItem, text: string) => {
+      vi.mocked(interceptList).mockResolvedValue([item]);
+      vi.mocked(interceptGet).mockResolvedValue({ item, text });
+    };
+    vi.mocked(interceptDecide).mockResolvedValue();
+    const page = (open: boolean) => (
+      <KeptProvider>{open && <InterceptView projectId="p1" onOpenProxy={vi.fn()} />}</KeptProvider>
+    );
+    const later = { ...ITEM, held_at: ITEM.held_at + 60_000, url: "https://shop.example.test/new-one" };
+    const other = "GET /new-one HTTP/1.1\r\nHost: shop.example.test\r\n\r\n";
+
+    list(ITEM, TEXT);
+    const view = render(page(true));
+    const editor = () => screen.findByRole("textbox", { name: "Held message" }) as Promise<HTMLTextAreaElement>;
+    fireEvent.change(await editor(), { target: { value: "GET /old HTTP/1.1\nCookie: s=old\n\n" } });
+    view.rerender(page(false));
+    list(later, other);
+    view.rerender(page(true));
+    expect((await editor()).value).toBe(other.replace(/\r\n/g, "\n"));
+    expect(screen.queryByRole("button", { name: "Forward edited" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() => expect(interceptDecide).toHaveBeenCalledWith("p1", 7, { kind: "forward" }));
+
+    // Its message is gone, so the edit is gone too, even if the first one came back.
+    view.rerender(page(false));
+    list(ITEM, TEXT);
+    view.rerender(page(true));
+    expect((await editor()).value).toBe(TEXT.replace(/\r\n/g, "\n"));
+  });
+
+  it("sends nothing when the number has come to mean another message while one was open", async () => {
+    setup();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Held message" }), { target: { value: "GET /old HTTP/1.1\n\n" } });
+    vi.mocked(interceptGet).mockResolvedValue({ item: { ...ITEM, held_at: ITEM.held_at + 1 }, text: "GET /new HTTP/1.1\r\n\r\n" });
+    vi.mocked(interceptDecide).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Forward edited" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("no longer held");
+    expect(interceptDecide).not.toHaveBeenCalled();
+  });
+
   it("does not offer to edit a binary body", async () => {
     setup({ ...ITEM, binary_body: true });
     const editor = await screen.findByRole("textbox", { name: "Held message" });

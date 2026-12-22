@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { keyboardProblems } from "../test/keyboardAudit";
-import { Markdown } from "./Markdown";
+import { Markdown, parseBlocks } from "./Markdown";
 
 afterEach(cleanup);
 
@@ -85,12 +85,50 @@ describe("Markdown in answers", () => {
     expect(show("line one\nline two").querySelector("p")?.textContent).toBe("line one\nline two");
   });
 
+  it("reads a list item with more lines than a call takes arguments (MD-1)", () => {
+    const list = parseBlocks("- a\n" + "   b\n".repeat(250_000))[0];
+    expect(list?.kind).toBe("list");
+    // In the window an answer that long is plain text.
+    const box = show("- a\n" + "   b\n".repeat(250_000));
+    expect(box.querySelector("ul")).toBeNull();
+    expect(box.querySelector("p")?.textContent?.startsWith("- a\n   b")).toBe(true);
+  });
+
+  it("shows an answer as plain text when formatting it fails", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const flat = vi.spyOn(String.prototype, "trimStart").mockImplementation(() => {
+      throw new RangeError("Maximum call stack size exceeded");
+    });
+    let box: HTMLElement;
+    try {
+      box = render(
+        <div>
+          <Markdown text={"- **a**\n   b"} />
+          <p id="rest">still here</p>
+        </div>,
+      ).container;
+    } finally {
+      flat.mockRestore();
+      quiet.mockRestore();
+    }
+    expect(box.querySelector(".aelo-text")?.textContent).toBe("- **a**\n   b");
+    expect(box.querySelector("#rest")).not.toBeNull();
+  });
+
+  it("closes a heading's marks", () => {
+    expect(show("## Title ##").querySelector("p")?.textContent).toBe("Title");
+    cleanup();
+    expect(show("# C#").querySelector("p")?.textContent).toBe("C#");
+  });
+
   it("stays quick on text made to be slow", () => {
     const started = performance.now();
     for (const piece of ["**a ", "[", "`", "_x_ ", "> ", "[a](", "| - ", "![", "* ", "``a "]) {
       show(piece.repeat(5_000));
       cleanup();
     }
+    parseBlocks(`- a\n${"\n".repeat(150_000)}   b`);
+    parseBlocks(`# a${" ".repeat(150_000)}b`);
     show(Array.from({ length: 400 }, (_, i) => `${" ".repeat(i)}- x`).join("\n"));
     expect(performance.now() - started).toBeLessThan(5_000);
   });

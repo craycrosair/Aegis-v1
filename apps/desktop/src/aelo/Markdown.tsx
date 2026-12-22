@@ -6,11 +6,13 @@
 // so nothing in it becomes markup or leaves the window: HTML is shown as text,
 // a link shows its address beside its words and is not one to press, and an
 // image is named, never loaded. Every piece of text goes through visibleText.
-import { memo, type ReactNode } from "react";
+import { Component, memo, type ReactNode } from "react";
 import { visibleText } from "../tools/text";
 
 /** Lists and quotes inside each other, and emphasis inside emphasis, stop nesting here. */
 const MAX_DEPTH = 6;
+/** An answer is formatted again each time it grows; one longer than this is shown as plain text. */
+const MAX_FORMATTED = 200_000;
 
 type Item = { text: string; children: Block[] };
 
@@ -43,6 +45,14 @@ function cells(line: string): string[] {
   if (out[0]?.trim() === "") out.shift();
   if (out.length > 0 && out[out.length - 1]?.trim() === "") out.pop();
   return out.map((c) => c.trim());
+}
+
+/** A heading without the `##` that may close it. Worked out from the end, so a long line stays quick. */
+function headText(line: string): string {
+  const text = line.trimEnd();
+  let end = text.length;
+  while (end > 0 && text.charAt(end - 1) === "#") end--;
+  return end < text.length && /\s/.test(text.charAt(end - 1)) ? text.slice(0, end).trimEnd() : text;
 }
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
@@ -82,7 +92,7 @@ export function parseBlocks(source: string, depth = 0): Block[] {
     const head = HEAD.exec(line);
     if (head !== null) {
       flush();
-      blocks.push({ kind: "head", text: (head[1] ?? "").replace(/[ \t]+#+[ \t]*$/, "") });
+      blocks.push({ kind: "head", text: headText(head[1] ?? "") });
       i++;
       continue;
     }
@@ -134,11 +144,15 @@ export function parseBlocks(source: string, depth = 0): Block[] {
             let j = i + 1;
             while (j < lines.length && (lines[j] ?? "").trim() === "") j++;
             if (j >= lines.length || indentOf(lines[j] ?? "") <= base + 1) break;
+            while (i < j) inner.push(lines[i++] ?? "");
+            continue;
           } else if (indentOf(next) <= base + 1) break;
           inner.push(next);
           i++;
         }
-        const cut = Math.min(...inner.filter((l) => l.trim() !== "").map(indentOf), Infinity);
+        // A loop: an answer can hold more lines than a call takes arguments.
+        let cut = Infinity;
+        for (const l of inner) if (l.trim() !== "") cut = Math.min(cut, indentOf(l));
         items.push({
           text: m[3] ?? "",
           children: inner.length === 0 ? [] : nested(inner.map((l) => l.slice(Math.min(cut, indentOf(l))))),
@@ -346,7 +360,44 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   );
 }
 
+function Plain({ text }: { text: string }) {
+  return <p className="aelo-text">{visibleText(text)}</p>;
+}
+
+function Formatted({ text }: { text: string }) {
+  return <Blocks blocks={parseBlocks(text)} />;
+}
+
+/**
+ * Shows an answer as plain text when formatting it fails, so nothing a model or
+ * an agent says can take the window down with it.
+ */
+class PlainOnError extends Component<{ text: string; children: ReactNode }, { text: string; failed: boolean }> {
+  override state = { text: this.props.text, failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  /** An answer that grew gets another try. */
+  static getDerivedStateFromProps(
+    props: { text: string },
+    state: { text: string },
+  ): { text: string; failed: boolean } | null {
+    return props.text === state.text ? null : { text: props.text, failed: false };
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? <Plain text={this.props.text} /> : this.props.children;
+  }
+}
+
 /** What Aelo or an agent said, formatted. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <Blocks blocks={parseBlocks(text)} />;
+  if (text.length > MAX_FORMATTED) return <Plain text={text} />;
+  return (
+    <PlainOnError text={text}>
+      <Formatted text={text} />
+    </PlainOnError>
+  );
 });
