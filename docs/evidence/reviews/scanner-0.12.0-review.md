@@ -219,3 +219,38 @@ active phase are exactly as reviewed above.
   endpoint chosen as the start. On a host seen on both http and https with only one in
   scope, the crawl can start on the other and be refused. Taking them from the chosen
   start entry would fix it.
+
+## Live crawl progress (`f912927` on `claude/project-thread-48re2n`)
+
+Reviewed 21 Dec 2026, read-only. **Releasable** (for 0.12.1).
+
+- **Read-only command.** `crawl_progress` returns a clone of the project's entry in
+  `crawl_progress`, or `None`; it sends nothing and changes nothing. Declared, registered
+  and granted: 129 of each, the same set (script at `f912927`).
+- **Rendered as text.** The progress line, including the URL being fetched, goes through
+  `crawlLine` and `visibleText` into React text; no HTML sink. The window asks every
+  500 ms only while a crawl runs and clears the timer when it ends or the view goes.
+- **The guard.** The cancel handle and the progress entry are inserted together while
+  both locks are held (progress, then cancels), and the `CrawlRun` guard's `Drop` takes
+  them in the same order, so no deadlock, and removes both only when the progress entry
+  still carries its own run number. A crawl replaced by a newer one therefore leaves the
+  newer one's handle and progress alone, and every way out of a crawl (error, cancel, end)
+  clears its own. Nothing can fail between the insert and the guard's creation. Before
+  this, an early error left the cancel handle behind; that is fixed.
+- Tests run here: `crawl.rs` unit test, `live.rs` crawl tests (3, including progress seen
+  mid-crawl and Stop), `ScannerView.test.tsx` 44; all pass.
+- Info: the progress line shows the path as fetched, query included, without the
+  `mask_target` hiding the reports use. The crawl only follows links found in pages, and
+  history shows the same URL, so nothing new is exposed.
+
+## Follow-up: `8c9be69` (host scan origin from its start entry)
+
+Reviewed 21 Dec 2026, read-only. **Releasable** (for 0.12.1). UI only: no file under
+`crates/` changed since `f912927`, so the crawl's scope gate is as reviewed.
+
+- `crawlStart` now returns the entry, and the scan takes scheme, host, port and path from
+  it, so the start is always an endpoint the site map saw in scope. The site map's top
+  nodes are origins, so http and https of one host are two nodes with a button each; a
+  test pins this. My earlier Info item is closed.
+- The Collaborator focus test now waits for the first poll; a test-only change.
+- Tests run here: `ScannerView`, `tools` and `CollaboratorView`, 125, pass.

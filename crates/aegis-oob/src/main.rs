@@ -41,6 +41,7 @@ OPTIONS:
                             paste there is printed when the server starts.
     --max-interactions <N>  Callbacks kept in memory (default 10000).
     -h, --help              Show this help.
+    -V, --version           Print the version and exit.
 
 Deploy this on a host whose domain's authoritative name server is this
 server (an NS record delegating <DOMAIN> here), so a target's lookup of any
@@ -57,6 +58,10 @@ async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if asks_for_version(&args) {
+        println!("{}", version_line());
         return ExitCode::SUCCESS;
     }
 
@@ -128,5 +133,41 @@ async fn main() -> ExitCode {
             eprintln!("aegis-oob: stopped: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `-V` or `--version` anywhere on the line answers with the version only,
+/// before any option is checked or any port is opened.
+fn asks_for_version(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-V" || a == "--version")
+}
+
+fn version_line() -> String {
+    format!("aegis-oob {}", env!("CARGO_PKG_VERSION"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn version_is_answered_without_starting_the_server() {
+        assert!(asks_for_version(&args(&["--version"])));
+        assert!(asks_for_version(&args(&["-V"])));
+        assert!(asks_for_version(&args(&[
+            "--domain",
+            "oob.example",
+            "--version"
+        ])));
+        assert!(!asks_for_version(&args(&["--domain", "oob.example"])));
+        assert_eq!(
+            version_line(),
+            format!("aegis-oob {}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(USAGE.contains("--version"));
     }
 }

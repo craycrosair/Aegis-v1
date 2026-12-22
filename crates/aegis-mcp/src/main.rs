@@ -13,8 +13,54 @@ use std::process::ExitCode;
 use rmcp::{ServiceExt, transport::stdio};
 use tracing::{Level, error};
 
+const HELP: &str = "aegis-mcp: Model Context Protocol bridge to a running Aegis window
+
+USAGE:
+    aegis-mcp              Speak MCP on standard input and output.
+    aegis-mcp --version    Print the version and exit.
+    aegis-mcp --help       Show this help.
+
+An MCP client such as Claude Code starts aegis-mcp with no arguments. Calls
+go to the running Aegis window over $XDG_RUNTIME_DIR/aegis/agent.sock.";
+
+/// What the command line asks for. Any argument other than these is refused,
+/// so a typo is never taken as the start of an MCP session.
+#[derive(Debug, PartialEq, Eq)]
+enum Cli {
+    Serve,
+    Version,
+    Help,
+    Unknown(String),
+}
+
+fn cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
+    let mut args = args.into_iter();
+    match (args.next(), args.next()) {
+        (None, _) => Cli::Serve,
+        (Some(a), None) if a == "-V" || a == "--version" => Cli::Version,
+        (Some(a), None) if a == "-h" || a == "--help" => Cli::Help,
+        (Some(a), _) => Cli::Unknown(a),
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    match cli(std::env::args().skip(1)) {
+        Cli::Serve => {}
+        Cli::Version => {
+            println!("aegis-mcp {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Cli::Help => {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        Cli::Unknown(arg) => {
+            eprintln!("aegis-mcp: unknown argument {arg}\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    }
+
     // Fixed level: dependency debug logs could echo protocol messages.
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -35,5 +81,29 @@ async fn main() -> ExitCode {
             error!("MCP session could not start");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cli_of(list: &[&str]) -> Cli {
+        cli(list.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn version_and_help_are_answered_without_an_mcp_session() {
+        assert_eq!(cli_of(&[]), Cli::Serve);
+        assert_eq!(cli_of(&["--version"]), Cli::Version);
+        assert_eq!(cli_of(&["-V"]), Cli::Version);
+        assert_eq!(cli_of(&["--help"]), Cli::Help);
+        assert_eq!(cli_of(&["-h"]), Cli::Help);
+        assert_eq!(cli_of(&["--verison"]), Cli::Unknown("--verison".into()));
+        assert_eq!(
+            cli_of(&["--version", "extra"]),
+            Cli::Unknown("--version".into())
+        );
+        assert!(HELP.contains("--version"));
     }
 }

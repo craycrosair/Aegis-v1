@@ -168,3 +168,39 @@ Reviewed 21 Dec 2026, read-only. **Fixed; releasable.**
 - Test `a_stored_key_does_not_follow_a_changed_base_url` covers another host, another
   port and another provider for both calls; it passes here, with the model form's UI
   tests.
+
+## The 0.12.0 package (`Aegis_0.12.0_amd64.deb`)
+
+Checked 22 Dec 2026, read-only. **Safe to install and run; nothing found.**
+
+- **Identity.** sha256 `0f94529fe9b80413ab1c2b120c6e55fe71986a02c4cde6842d9a98d41c3765ed`,
+  as given. `md5sums` matches every file. Built from `2b59aba`, which is on
+  `claude/project-thread-765j5h` and contains every fix this review series passed for
+  0.12.0 (`8240dd8`, `02f4277`, `f7a824a`, `6fdf688`, `79817bd`, `b9a650e`, `c316982`,
+  `4b4085d`, `11880ef`, `c9b4afc`, `80d9487`, `b1df85c`) and none of the 0.12.1 queue
+  (`f912927`, `8c9be69`, `58591a3`, `3ac0954`). The binary carries `repeater_follow` and
+  `scan_oob_state` and not `crawl_progress` or `ai_agent_sandbox_check`, which agrees.
+- **Control.** `Version: 0.12.0`. Depends from `dpkg-shlibdeps` plus `libnss3-tools`,
+  `bubblewrap` and `passt`; Recommends `firefox-esr, chromium`. `libc6 (>= 2.39)`, so
+  Debian 13 and Kali rolling, not Debian 12 (unchanged from 0.11.0). The control archive
+  holds only `control` and `md5sums`: no maintainer scripts, no conffiles.
+- **Files.** All `root:root`; the three binaries 0755, everything else 0644; no setuid or
+  setgid file and no symlink. Contents as in 0.11.0 plus the three manual pages. All three
+  binaries are PIE with `BIND_NOW` and a non-executable stack, no RPATH or RUNPATH. The
+  `.desktop` entry runs `aegis-desktop` with no field codes.
+- **Source at `2b59aba`.** Version 0.12.0 in `Cargo.toml`, `tauri.conf.json` and
+  `package.json` (B-2 closed). 133 commands declared, registered and granted, the same set,
+  no core or plugin permission. Release CSP as reviewed (no `unsafe-inline`; the dev CSP
+  string is embedded by Tauri but is used only by the dev server). Migrations 17 to 20
+  with no gap. `cargo deny --locked check`: advisories, bans, licenses and sources ok.
+  `cargo audit`: 544 crates, nothing found. Archive import's A-1 fix is in, so B-1 is
+  closed.
+- Info: `aegis-mcp` and `aegis-oob` do not answer `--version` yet (`aegis-mcp` treats
+  it as an MCP session; `aegis-oob` says "unknown argument"). Already on the 0.12.1 list.
+
+## Trust `c20b54d` (for 0.12.1)
+
+Text only (`check.rs`): the AppArmor advice now says that any program can still get a user
+namespace by running bubblewrap, so the profile is narrower than lifting the restriction
+but not limited to bubblewrap's own use. This closes my Info item on `3ac0954`.
+`aegis-agenthost` lib tests 20 pass. **Releasable.**
