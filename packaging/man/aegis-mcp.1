@@ -46,6 +46,10 @@ An MCP client starts it with no arguments. Any other argument is refused.
 Where the socket is looked for, as
 .IR $XDG_RUNTIME_DIR/aegis/agent.sock .
 Without it the bridge cannot reach Aegis.
+.TP
+.B AEGIS_AGENT_GRANT
+Set by Aegis for an agent that Aelo runs itself: the bridge then reaches the
+project that agent was started in, and no other. Not needed otherwise.
 .SH EXIT STATUS
 0 when the client closes the session or after
 .B \-\-version

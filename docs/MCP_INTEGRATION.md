@@ -160,12 +160,16 @@ review shell commands during engagements.
 | `aegis_get_exchange` | one exchange, bodies cut, secrets replaced with placeholders |
 | `aegis_check_scope` | whether a URL is in scope; sends nothing |
 | `aegis_propose_request` | queues a request as a card in the Aelo panel; sends nothing |
-| `aegis_action_status` | waiting, approved and sent (with exchange id), failed or rejected |
+| `aegis_action_status` | waiting, approved and being sent, sent (with exchange id), failed, rejected or expired |
 
 - **Sharing.** Agents see one project, and only after the operator chooses
   **Share with agents** in the Aelo panel. Sharing is held in memory and ends
   when the app closes. With nothing shared every read answers
-  `no_shared_project`.
+  `no_shared_project`. An agent that Aelo runs itself (ADR-0043) sees the project
+  it was started in, whatever is shared: its bridge sends a token with every
+  request (`granted`), valid while that session runs. It gets a socket of its own
+  (`aegis/hosted/aegis/agent.sock`) that refuses requests without the token; the
+  outside agents' socket is not in its sandbox and takes no token.
 - **Redaction (ADR-0042).** Everything an agent reads passes one boundary:
   secrets in headers, cookies, URLs, form, JSON, multipart and XML bodies, and
   known token shapes, become references such as `{{secret:k3f9a2c1mp}}`, bound
@@ -182,4 +186,7 @@ review shell commands during engagements.
   cards wait at once per project. No socket message can approve, send, change scope or share a project.
 - **Audit.** Every call is recorded (actor `agent`, action, outcome, time),
   without its content.
-- Answers are cut to fit one 64 KiB frame.
+- Answers are cut to fit one 64 KiB frame. The app answers within 25 seconds, or
+  says that it is still working; the bridge waits 35. While a project's older
+  traffic is prepared for redaction a read waits 10 seconds, then says how far
+  that is.

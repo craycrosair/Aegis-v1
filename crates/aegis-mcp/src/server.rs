@@ -5,7 +5,7 @@
 
 use std::{borrow::Cow, ffi::OsString, sync::Arc};
 
-use aegis_ipc::Request;
+use aegis_ipc::{Grant, Request};
 use aegis_model::{AGENT_CONTRACT_VERSION, AegisError, ErrorCode};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -45,11 +45,25 @@ const VERSIONS: &[ProtocolVersion] =
 #[derive(Debug)]
 pub(crate) struct AegisMcp {
     runtime_dir: Option<OsString>,
+    /// Set when Aegis hosts the agent: which session it is.
+    grant: Option<Grant>,
 }
 
 impl AegisMcp {
-    pub(crate) fn new(runtime_dir: Option<OsString>) -> Self {
-        Self { runtime_dir }
+    pub(crate) fn new(runtime_dir: Option<OsString>, grant: Option<Grant>) -> Self {
+        Self { runtime_dir, grant }
+    }
+
+    /// The request as this agent sends it: with its grant, if it has one.
+    fn as_this_agent(&self, request: Request) -> Request {
+        match &self.grant {
+            Some(grant) => Request::Granted {
+                contract_version: AGENT_CONTRACT_VERSION,
+                grant: grant.clone(),
+                request: Box::new(request),
+            },
+            None => request,
+        }
     }
 }
 
@@ -275,7 +289,7 @@ impl ServerHandler for AegisMcp {
         if request.name != TOOL_STATUS {
             let args = request.arguments.unwrap_or_default();
             let agent_request = match request_for(&request.name, &args) {
-                Ok(r) => r,
+                Ok(r) => self.as_this_agent(r),
                 Err("unknown tool") => {
                     return Err(ErrorData::invalid_params("unknown tool", None));
                 }
@@ -295,7 +309,14 @@ impl ServerHandler for AegisMcp {
             })
             .into());
         }
-        let result = match bridge::query_status(self.runtime_dir.as_deref()).await {
+        let result = match bridge::query_status(
+            self.runtime_dir.as_deref(),
+            &self.as_this_agent(Request::Status {
+                contract_version: AGENT_CONTRACT_VERSION,
+            }),
+        )
+        .await
+        {
             Ok(status) => match serde_json::to_value(status) {
                 Ok(value) => CallToolResult::structured(value),
                 Err(_) => failure(&AegisError {

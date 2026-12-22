@@ -22,35 +22,36 @@ use aegis_core::Aegis;
 use aegis_model::{AppInfo, BridgeState, BridgeStatus};
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
 
-/// The agent channel as it started: either a live socket or the reason why
-/// not, and the task that accepts connections.
+/// The agent channel as it started: either the live sockets (for agents
+/// started outside Aegis, and for the ones Aelo hosts) or the reason why not,
+/// and the tasks that accept connections.
 #[derive(Debug)]
 struct AgentChannel {
-    state: Mutex<Result<agent_socket::SocketGuard, String>>,
-    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    state: Mutex<Result<[agent_socket::SocketGuard; 2], String>>,
+    tasks: Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl AgentChannel {
     fn disabled(reason: String) -> Self {
         Self {
             state: Mutex::new(Err(reason)),
-            task: Mutex::new(None),
+            tasks: Mutex::default(),
         }
     }
 
-    /// Stops accepting and removes the socket file.
+    /// Stops accepting and removes the socket files.
     fn close(&self) {
-        if let Some(task) = self
-            .task
+        for task in self
+            .tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
+            .drain(..)
         {
             task.abort();
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.is_ok() {
-            // Dropping the guard removes the socket file.
+            // Dropping the guards removes the socket files.
             *state = Err("shutting down".to_owned());
             tracing::info!("agent socket closed and removed");
         }
@@ -88,10 +89,12 @@ fn agent_bridge_status(channel: State<'_, AgentChannel>) -> BridgeStatus {
         detail: Some(detail.to_owned()),
     };
     match channel.state.lock().as_deref() {
-        Ok(Ok(guard)) if guard.is_present() => BridgeStatus {
-            state: BridgeState::Listening,
-            detail: None,
-        },
+        Ok(Ok(guards)) if guards.iter().all(agent_socket::SocketGuard::is_present) => {
+            BridgeStatus {
+                state: BridgeState::Listening,
+                detail: None,
+            }
+        }
         Ok(Ok(_)) => disabled("the agent socket was removed; restart Aegis"),
         Ok(Err(reason)) => disabled(reason),
         Err(_) => disabled("internal error"),
@@ -118,26 +121,32 @@ fn aegis_mcp_program() -> Option<std::path::PathBuf> {
 /// A failure here disables the agent channel only; the app stays usable.
 fn start_agent_channel(aegis: Aegis) -> AgentChannel {
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
-    let started = agent_socket::bind(runtime_dir.as_deref()).and_then(|(listener, guard)| {
+    let open = |runtime_dir: Option<&std::ffi::OsStr>, audience| {
+        let (listener, guard) = agent_socket::bind(runtime_dir)?;
         let listener = tauri::async_runtime::block_on(async { agent_socket::register(listener) })?;
-        // Agents that Aelo hosts reach the project through this socket, by
-        // way of aegis-mcp started inside their sandbox (ADR-0043).
-        if let (Some(runtime_dir), Some(socket_dir), Some(mcp)) = (
-            runtime_dir.clone(),
-            aegis_ipc::socket_dir(runtime_dir.as_deref()),
-            aegis_mcp_program(),
-        ) {
-            aegis.set_agent_bridge(mcp, runtime_dir, socket_dir);
-        }
-        let task = tauri::async_runtime::spawn(agent_socket::run(listener, aegis));
-        Ok((guard, task))
-    });
+        let serving = agent_socket::run(listener, aegis.clone(), audience);
+        Ok::<_, agent_socket::StartError>((guard, tauri::async_runtime::spawn(serving)))
+    };
+    let started =
+        open(runtime_dir.as_deref(), agent_socket::Audience::Outside).and_then(|outside| {
+            // The agents Aelo hosts are shown a socket of their own, by way of
+            // aegis-mcp started inside their sandbox (ADR-0043, review G-1).
+            let runtime = agent_socket::hosted_runtime(runtime_dir.as_deref())?;
+            let hosted = open(Some(runtime.as_os_str()), agent_socket::Audience::Hosted)?;
+            if let (Some(socket_dir), Some(mcp)) = (
+                aegis_ipc::socket_dir(Some(runtime.as_os_str())),
+                aegis_mcp_program(),
+            ) {
+                aegis.set_agent_bridge(mcp, runtime.into_os_string(), socket_dir);
+            }
+            Ok((outside, hosted))
+        });
     match started {
-        Ok((guard, task)) => {
+        Ok(((outside, task), (hosted, hosted_task))) => {
             tracing::info!("agent socket listening");
             AgentChannel {
-                state: Mutex::new(Ok(guard)),
-                task: Mutex::new(Some(task)),
+                state: Mutex::new(Ok([outside, hosted])),
+                tasks: Mutex::new(vec![task, hosted_task]),
             }
         }
         Err(e) => {

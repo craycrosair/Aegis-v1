@@ -281,7 +281,6 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
             "propose_request",
             &json!({"target": target_url, "request": request, "why": "Check whether /admin is open"}),
         ),
-        text("I queued a request to /admin for you to approve."),
         text("The /admin page answered 200 without a login: access control is missing."),
     ])
     .await;
@@ -308,8 +307,9 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
         .unwrap();
     assert!(!view.busy);
     // The model got the project through its tool, and the editor's request.
+    // It is not asked again while the card waits (UR-2).
     let bodies = model_server.bodies();
-    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies.len(), 2);
     assert_eq!(bodies[0]["model"], "test-model");
     let tools: Vec<&str> = bodies[0]["tools"]
         .as_array()
@@ -339,7 +339,7 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
     );
     assert_eq!(
         view.entries.last().unwrap().text,
-        "I queued a request to /admin for you to approve."
+        "Aelo is waiting for your decision on the card above, then goes on."
     );
 
     // An approval naming other content is refused and sends nothing.
@@ -367,7 +367,7 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
     assert!(done.outcome.unwrap().starts_with("HTTP 200"));
     let exchange = done.exchange_id.unwrap();
     assert_eq!(aegis.exchange(&id, exchange).unwrap().row.status, Some(200));
-    assert!(model_server.bodies()[3].to_string().contains("admin panel"));
+    assert!(model_server.bodies()[2].to_string().contains("admin panel"));
     assert!(view.entries.last().unwrap().text.contains("access control"));
 
     // Deciding twice does nothing.
@@ -376,6 +376,86 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
         .await
         .unwrap_err();
     assert_eq!(again.code, ErrorCode::InvalidInput);
+    assert_eq!(target.requests().len(), 1);
+}
+
+/// UR-2: Aelo queues requests, waits, and goes on when the last card is
+/// decided, with every decision; waiting uses no steps and holds nothing up.
+#[tokio::test]
+async fn aelo_waits_for_every_card_and_then_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let target = scripted(vec![
+        (200, "first page".to_owned(), "text/plain"),
+        (200, "second page".to_owned(), "text/plain"),
+    ])
+    .await;
+    let propose = |call: &str, path: &str| {
+        tool(
+            call,
+            "propose_request",
+            &json!({"target": format!("http://app.test:{}", target.port),
+                    "request": format!("GET {path} HTTP/1.1\nHost: app.test\n")}),
+        )
+    };
+    // More rounds than the step limit: each decision starts a fresh count.
+    let mut answers: Vec<_> = (0..9).map(|n| propose(&format!("c{n}"), "/a")).collect();
+    answers.push(text("Finished."));
+    let model_server = scripted(answers).await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    let pending = || {
+        let view = aegis.ai_chat(&id).unwrap();
+        view.entries
+            .iter()
+            .filter_map(|e| e.action.clone())
+            .filter(|a| a.state == AiActionState::Pending)
+            .collect::<Vec<_>>()
+    };
+    let view = aegis.ai_chat_send(&id, "try".into(), None).await.unwrap();
+    assert!(!view.busy, "the operator can write while Aelo waits");
+    assert_eq!(model_server.bodies().len(), 1);
+    assert!(target.requests().is_empty(), "nothing is sent unasked");
+    // A question meanwhile brings a second card; the first still waits.
+    aegis.ai_chat_send(&id, "and?".into(), None).await.unwrap();
+    let cards = pending();
+    assert_eq!(cards.len(), 2);
+    let view = aegis
+        .ai_action_decide(&id, cards[0].id, &cards[0].digest, true)
+        .await
+        .unwrap();
+    assert_eq!(model_server.bodies().len(), 2, "one card is still open");
+    assert_eq!(target.requests().len(), 1);
+    assert!(!view.busy);
+    // The last decision, a rejection, lets it go on with both results.
+    aegis
+        .ai_action_decide(&id, cards[1].id, &cards[1].digest, false)
+        .await
+        .unwrap();
+    let bodies = model_server.bodies();
+    assert_eq!(bodies.len(), 3);
+    let told = bodies[2].to_string();
+    assert!(told.contains("first page"), "{told}");
+    assert!(told.contains("the operator rejected action"), "{told}");
+    for _ in 0..7 {
+        let card = pending().remove(0);
+        aegis
+            .ai_action_decide(&id, card.id, &card.digest, false)
+            .await
+            .unwrap();
+    }
+    let view = aegis.ai_chat(&id).unwrap();
+    assert_eq!(view.entries.last().unwrap().text, "Finished.");
+    assert!(!view.entries.iter().any(|e| e.text.contains("steps")));
     assert_eq!(target.requests().len(), 1);
 }
 
@@ -442,19 +522,27 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
     let target_url = format!("http://app.test:{}", target.port);
 
     // Nothing is shared yet.
-    let none = aegis.agent_project().await.unwrap_err();
+    let none = aegis.agent(None).project().await.unwrap_err();
     assert_eq!(none.code, ErrorCode::NoSharedProject);
-    assert_eq!(aegis.agent_status().shared_project, None);
+    assert_eq!(aegis.agent(None).status().shared_project, None);
 
     aegis.agent_share(Some(id.clone())).unwrap();
     assert_eq!(
-        aegis.agent_status().shared_project.as_deref(),
+        aegis.agent(None).status().shared_project.as_deref(),
         Some("Aelo test")
     );
-    assert!(aegis.agent_project().await.unwrap().contains("app.test"));
     assert!(
         aegis
-            .agent_check_scope(format!("{target_url}/x"))
+            .agent(None)
+            .project()
+            .await
+            .unwrap()
+            .contains("app.test")
+    );
+    assert!(
+        aegis
+            .agent(None)
+            .check_scope(format!("{target_url}/x"))
             .await
             .unwrap()
             .starts_with("In scope")
@@ -463,7 +551,8 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
     // A proposal is a card; nothing is sent until the operator approves.
     let request = "GET /p HTTP/1.1\nHost: app.test\nCookie: sid=agent\n";
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url.clone(),
             request.into(),
             Some("probe".into()),
@@ -483,13 +572,15 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
     assert!(card.title.starts_with("Agent request:"));
     assert!(
         aegis
-            .agent_action_status(card.id)
+            .agent(None)
+            .action_status(card.id)
             .unwrap()
             .contains("waiting")
     );
     // Out of scope proposals are refused outright.
     let refused = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             "http://elsewhere.test".into(),
             "GET / HTTP/1.1\nHost: elsewhere.test\n".into(),
             None,
@@ -504,12 +595,13 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
         .await
         .unwrap();
     assert_eq!(target.requests().len(), 1);
-    let status = aegis.agent_action_status(card.id).unwrap();
+    let status = aegis.agent(None).action_status(card.id).unwrap();
     assert!(status.contains("approved and sent"), "{status}");
 
     // History reads mask secret header values.
     let history = aegis
-        .agent_history(None, None, None, None, None)
+        .agent(None)
+        .history(None, None, None, None, None)
         .await
         .unwrap();
     assert!(history.contains("/p"));
@@ -522,17 +614,18 @@ async fn agents_see_only_the_shared_project_redacted_and_can_only_propose() {
         .unwrap()
         .parse()
         .unwrap();
-    let exchange = aegis.agent_exchange(exchange_id).await.unwrap();
+    let exchange = aegis.agent(None).exchange(exchange_id).await.unwrap();
     assert!(exchange.contains("Cookie: sid={{secret:"), "{exchange}");
     assert!(!exchange.contains("sid=agent"));
 
     // Sharing another project moves the agent there; unsharing ends access.
     aegis.agent_share(Some(other)).unwrap();
-    assert!(aegis.agent_action_status(card.id).is_err());
+    assert!(aegis.agent(None).action_status(card.id).is_err());
     aegis.agent_share(None).unwrap();
     assert_eq!(
         aegis
-            .agent_history(None, None, None, None, None)
+            .agent(None)
+            .history(None, None, None, None, None)
             .await
             .unwrap_err()
             .code,
@@ -594,7 +687,8 @@ async fn shared_with_target(
     let target_url = format!("http://app.test:{}", target.port);
     aegis.agent_share(Some(id.clone())).unwrap();
     let reply = aegis
-        .agent_propose(target_url.clone(), request.into(), None, false)
+        .agent(None)
+        .propose(target_url.clone(), request.into(), None, false)
         .await
         .unwrap();
     let action = card(&aegis, &id, action_number(&reply));
@@ -614,7 +708,7 @@ async fn request_bodies_and_response_secrets_never_reach_the_agent() {
     )
     .await;
     assert!(target.requests()[0].ends_with("user=admin&pass=password123"));
-    let shown = aegis.agent_exchange(exchange).await.unwrap();
+    let shown = aegis.agent(None).exchange(exchange).await.unwrap();
     for secret in ["password123", "q-key-555", "resp-tok-777"] {
         assert!(!shown.contains(secret), "{secret} leaked:\n{shown}");
     }
@@ -625,19 +719,22 @@ async fn request_bodies_and_response_secrets_never_reach_the_agent() {
 
     // Search cannot be used to confirm a hidden value.
     let history = aegis
-        .agent_history(None, None, None, None, None)
+        .agent(None)
+        .history(None, None, None, None, None)
         .await
         .unwrap();
     assert!(!history.contains("q-key-555"), "{history}");
     for probe in ["password123", "q-key-555", "resp-tok-777"] {
         let found = aegis
-            .agent_history(Some(probe.into()), None, None, None, None)
+            .agent(None)
+            .history(Some(probe.into()), None, None, None, None)
             .await
             .unwrap();
         assert_eq!(found, "No exchanges match.", "{probe}");
     }
     let found = aegis
-        .agent_history(Some("admin".into()), None, None, None, None)
+        .agent(None)
+        .history(Some("admin".into()), None, None, None, None)
         .await
         .unwrap();
     assert!(found.contains("/login"), "{found}");
@@ -655,13 +752,14 @@ async fn references_are_filled_in_only_for_their_own_origin() {
     let (_dir, aegis, id, target, target_url, exchange) =
         shared_with_one_exchange("GET /me HTTP/1.1\nHost: app.test\nCookie: sid=real-session-1\n")
             .await;
-    let shown = aegis.agent_exchange(exchange).await.unwrap();
+    let shown = aegis.agent(None).exchange(exchange).await.unwrap();
     let cookie = reference(&shown);
 
     // Same origin: the card shows the reference and what fills it; the
     // target gets the real cookie.
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url.clone(),
             format!("GET /again HTTP/1.1\nHost: app.test\nCookie: sid={cookie}\n"),
             Some("Replay with the session".into()),
@@ -684,7 +782,8 @@ async fn references_are_filled_in_only_for_their_own_origin() {
     let other = format!("http://other.test:{}", target.port);
     for wrong in [other, "http://app.test:1".to_owned()] {
         let refused = aegis
-            .agent_propose(
+            .agent(None)
+            .propose(
                 wrong.clone(),
                 format!("GET / HTTP/1.1\nHost: x\nCookie: sid={cookie}\n"),
                 None,
@@ -701,7 +800,8 @@ async fn references_are_filled_in_only_for_their_own_origin() {
     }
     // Nor in the path or the Host header.
     let refused = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url.clone(),
             format!("GET /{cookie} HTTP/1.1\nHost: app.test\n"),
             None,
@@ -727,7 +827,7 @@ async fn a_hidden_value_moved_into_repeater_cannot_be_read_back() {
         ],
     )
     .await;
-    let cookie = reference(&aegis.agent_exchange(exchange).await.unwrap());
+    let cookie = reference(&aegis.agent(None).exchange(exchange).await.unwrap());
     let model_server = scripted(vec![
         tool(
             "c1",
@@ -772,14 +872,19 @@ async fn a_hidden_value_moved_into_repeater_cannot_be_read_back() {
         target.requests()[1]
     );
     // Read back from where it now sits, the value is still hidden.
-    let shown = aegis.agent_exchange(result.exchange_id).await.unwrap();
+    let shown = aegis
+        .agent(None)
+        .exchange(result.exchange_id)
+        .await
+        .unwrap();
     assert!(!shown.contains("real-session-1"), "{shown}");
     assert!(
         shown.contains(&format!("GET /search?q={cookie}")),
         "{shown}"
     );
     let found = aegis
-        .agent_history(Some("search".into()), None, None, None, None)
+        .agent(None)
+        .history(Some("search".into()), None, None, None, None)
         .await
         .unwrap();
     assert!(!found.contains("real-session-1"), "{found}");
@@ -812,7 +917,7 @@ async fn a_secret_first_seen_encoded_stays_hidden_when_echoed_decoded() {
         ],
     )
     .await;
-    let pass = reference(&aegis.agent_exchange(exchange).await.unwrap());
+    let pass = reference(&aegis.agent(None).exchange(exchange).await.unwrap());
     let model_server = scripted(vec![
         tool(
             "c1",
@@ -847,7 +952,11 @@ async fn a_secret_first_seen_encoded_stays_hidden_when_echoed_decoded() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].field, "form field pass");
     let result = aegis.repeater_send(&id, tab).await.unwrap();
-    let read = aegis.agent_exchange(result.exchange_id).await.unwrap();
+    let read = aegis
+        .agent(None)
+        .exchange(result.exchange_id)
+        .await
+        .unwrap();
     for leak in ["p@ss&W0rd<9>", "p%40ss%26W0rd%3C9%3E", "W0rd"] {
         assert!(!read.contains(leak), "{leak}: {read}");
     }
@@ -876,9 +985,10 @@ async fn many_new_values_do_not_bring_an_old_one_back() {
         ],
     )
     .await;
-    let _ = aegis.agent_exchange(first).await.unwrap();
+    let _ = aegis.agent(None).exchange(first).await.unwrap();
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url,
             "GET /hello HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -892,7 +1002,7 @@ async fn many_new_values_do_not_bring_an_old_one_back() {
         .await
         .unwrap();
     let second = card(&aegis, &id, action.id).exchange_id.unwrap();
-    let read = aegis.agent_exchange(second).await.unwrap();
+    let read = aegis.agent(None).exchange(second).await.unwrap();
     assert!(!read.contains("real-session-1"), "{read}");
 }
 
@@ -915,16 +1025,17 @@ async fn one_oversized_response_is_withheld_alone_and_survives_a_restart() {
         ],
     )
     .await;
-    let read = aegis.agent_exchange(first).await.unwrap();
+    let read = aegis.agent(None).exchange(first).await.unwrap();
     assert!(read.contains(aegis_redact::WITHHELD_LARGE), "{read}");
     assert!(!read.contains("t000001x") && !read.contains(aegis_redact::WITHHELD_FULL));
     assert!(!read.contains("session-cookie-9911"), "{read}");
     // The project is not withheld: its other exchanges still read, with their
     // secrets hidden.
-    let project = aegis.agent_project().await.unwrap();
+    let project = aegis.agent(None).project().await.unwrap();
     assert_ne!(project, aegis_redact::WITHHELD_FULL);
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url,
             "GET /echo HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -938,7 +1049,7 @@ async fn one_oversized_response_is_withheld_alone_and_survives_a_restart() {
         .await
         .unwrap();
     let second = card(&aegis, &id, action.id).exchange_id.unwrap();
-    let echo = aegis.agent_exchange(second).await.unwrap();
+    let echo = aegis.agent(None).exchange(second).await.unwrap();
     assert!(echo.contains("echo {{secret:"), "{echo}");
     assert!(!echo.contains("session-cookie-9911"));
     let chat = aegis.ai_chat(&id).unwrap();
@@ -956,13 +1067,13 @@ async fn one_oversized_response_is_withheld_alone_and_survives_a_restart() {
     drop(aegis);
     let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
     aegis.agent_share(Some(id.clone())).unwrap();
-    let again = aegis.agent_exchange(first).await.unwrap();
+    let again = aegis.agent(None).exchange(first).await.unwrap();
     assert!(again.contains(aegis_redact::WITHHELD_LARGE), "{again}");
     assert_ne!(
-        aegis.agent_project().await.unwrap(),
+        aegis.agent(None).project().await.unwrap(),
         aegis_redact::WITHHELD_FULL
     );
-    let echo = aegis.agent_exchange(second).await.unwrap();
+    let echo = aegis.agent(None).exchange(second).await.unwrap();
     assert!(echo.contains("echo {{secret:") && !echo.contains("session-cookie-9911"));
 }
 
@@ -985,7 +1096,8 @@ async fn an_echoed_secret_is_hidden_even_from_an_exchange_never_read() {
     )
     .await;
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url,
             "GET /debug HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -999,7 +1111,7 @@ async fn an_echoed_secret_is_hidden_even_from_an_exchange_never_read() {
         .await
         .unwrap();
     let second = card(&aegis, &id, action.id).exchange_id.unwrap();
-    let shown = aegis.agent_exchange(second).await.unwrap();
+    let shown = aegis.agent(None).exchange(second).await.unwrap();
     for leak in ["live-bearer-4242", "bGl2ZS1iZWFyZXItNDI0Mg"] {
         assert!(!shown.contains(leak), "{leak}: {shown}");
     }
@@ -1019,7 +1131,7 @@ async fn a_search_limit_does_not_confirm_a_hidden_value() {
     let (_dir, aegis, id, _t, url, _) =
         shared_with_one_exchange("GET /hello?animal=yak HTTP/1.1\nHost: app.test\n").await;
     let reply = aegis
-        .agent_propose(
+        .agent(None).propose(
             url,
             "POST /login HTTP/1.1\nHost: app.test\nContent-Type: application/x-www-form-urlencoded\n\nuser=bob&pass=yak"
                 .into(),
@@ -1034,11 +1146,13 @@ async fn a_search_limit_does_not_confirm_a_hidden_value() {
         .await
         .unwrap();
     let one = aegis
-        .agent_history(Some("yak".into()), None, None, None, Some(1))
+        .agent(None)
+        .history(Some("yak".into()), None, None, None, Some(1))
         .await
         .unwrap();
     let many = aegis
-        .agent_history(Some("yak".into()), None, None, None, Some(50))
+        .agent(None)
+        .history(Some("yak".into()), None, None, None, Some(50))
         .await
         .unwrap();
     assert!(one.contains("/hello?animal=yak"), "{one}");
@@ -1053,9 +1167,10 @@ async fn errors_for_agents_hide_known_values() {
         "GET /me HTTP/1.1\nHost: app.test\nCookie: sid=hostlike-secret-91\n",
     )
     .await;
-    let _ = aegis.agent_exchange(exchange).await.unwrap();
+    let _ = aegis.agent(None).exchange(exchange).await.unwrap();
     let refused = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             "http://hostlike-secret-91.example".into(),
             "GET / HTTP/1.1\nHost: hostlike-secret-91.example\n".into(),
             None,
@@ -1083,7 +1198,8 @@ async fn the_card_limit_holds_under_concurrent_proposals() {
         let url = target_url.clone();
         tasks.push(tokio::spawn(async move {
             aegis
-                .agent_propose(
+                .agent(None)
+                .propose(
                     url,
                     format!("GET /{i} HTTP/1.1\nHost: app.test\n"),
                     None,
@@ -1109,7 +1225,8 @@ async fn a_scope_change_or_a_mismatch_expires_a_card_and_sends_nothing() {
     let (_dir, aegis, id, target, target_url, _) =
         shared_with_one_exchange("GET / HTTP/1.1\nHost: app.test\n").await;
     let reply = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url.clone(),
             "GET /x HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -1133,7 +1250,8 @@ async fn a_scope_change_or_a_mismatch_expires_a_card_and_sends_nothing() {
     assert_eq!(refused.code, ErrorCode::ApprovalRequired);
     assert!(
         aegis
-            .agent_action_status(action.id)
+            .agent(None)
+            .action_status(action.id)
             .unwrap()
             .contains("expired")
     );
@@ -1146,7 +1264,8 @@ async fn at_most_ten_cards_wait_at_once() {
         shared_with_one_exchange("GET / HTTP/1.1\nHost: app.test\n").await;
     for i in 0..aegis_core::MAX_PENDING_ACTIONS {
         aegis
-            .agent_propose(
+            .agent(None)
+            .propose(
                 target_url.clone(),
                 format!("GET /{i} HTTP/1.1\nHost: app.test\n"),
                 None,
@@ -1156,7 +1275,8 @@ async fn at_most_ten_cards_wait_at_once() {
             .unwrap();
     }
     let refused = aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url.clone(),
             "GET /one-more HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -1181,7 +1301,8 @@ async fn the_window_hears_of_a_new_card_at_once() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let started = std::time::Instant::now();
     aegis
-        .agent_propose(
+        .agent(None)
+        .propose(
             target_url,
             "GET /new HTTP/1.1\nHost: app.test\n".into(),
             None,
@@ -1316,10 +1437,64 @@ async fn older_history_is_learned_in_the_background() {
     // The very first read waits until the older history is learned (re-check
     // W-2): the cookie never reaches the agent, not even in the moments after
     // the newest exchanges are primed.
-    let read = aegis.agent_exchange(newest).await.unwrap();
+    let read = aegis.agent(None).exchange(newest).await.unwrap();
     assert!(read.contains("echo {{secret:"), "{read}");
     assert!(!read.contains("old-session-cookie-7788"), "{read}");
     // Finished: the panel no longer shows the preparation.
+    assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
+}
+
+fn har_entry(n: usize, headers: &str, body: &str) -> String {
+    format!(
+        r#"{{"startedDateTime":"2026-12-15T10:00:00.000Z","time":1,
+        "request":{{"method":"GET","url":"https://app.test/p{n}","httpVersion":"HTTP/1.1","headers":[{headers}]}},
+        "response":{{"status":200,"statusText":"OK","httpVersion":"HTTP/1.1",
+          "headers":[{{"name":"Content-Type","value":"text/plain"}}],
+          "content":{{"size":{},"mimeType":"text/plain","text":"{body}"}}}}}}"#,
+        body.len()
+    )
+}
+
+fn har_of(entries: &[String]) -> String {
+    format!(
+        r#"{{"log":{{"version":"1.2","creator":{{"name":"test","version":"1"}},"entries":[{}]}}}}"#,
+        entries.join(",")
+    )
+}
+
+/// T-2: more exchanges than one priming learns arrive between two reads. The
+/// oldest of them holds the only sight of a secret; it is still learned
+/// before the agent reads the page that echoes it.
+#[tokio::test]
+async fn a_burst_between_two_reads_is_learned_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let first = har_of(&[har_entry(0, "", "ok")]);
+    aegis.history_import(&id, None, first).await.unwrap();
+    aegis.agent(None).project().await.unwrap();
+
+    let mut burst = vec![har_entry(
+        1,
+        r#"{"name":"Cookie","value":"sid=burst-session-cookie-7788"}"#,
+        "ok",
+    )];
+    burst.extend((2..=700).map(|n| har_entry(n, "", "ok")));
+    burst.push(har_entry(701, "", "echo burst-session-cookie-7788"));
+    aegis
+        .history_import(&id, None, har_of(&burst))
+        .await
+        .unwrap();
+    let newest = aegis
+        .history(&id, aegis_model::HistoryQuery::default(), None, 1)
+        .unwrap()
+        .rows[0]
+        .id;
+    let read = aegis.agent(None).exchange(newest).await.unwrap();
+    assert!(read.contains("echo {{secret:"), "{read}");
+    assert!(!read.contains("burst-session-cookie-7788"), "{read}");
     assert!(aegis.ai_chat(&id).unwrap().preparing.is_none());
 }
 
@@ -1370,7 +1545,7 @@ async fn first_reads_arriving_together_all_wait_for_the_older_history() {
     let reads: Vec<_> = (0..8)
         .map(|_| {
             let aegis = aegis.clone();
-            tokio::spawn(async move { aegis.agent_exchange(newest).await })
+            tokio::spawn(async move { aegis.agent(None).exchange(newest).await })
         })
         .collect();
     for read in reads {
@@ -1460,3 +1635,166 @@ async fn a_stored_key_does_not_follow_a_changed_base_url() {
     let cleared = aegis.ai_model_save(clear).await.unwrap();
     assert!(!cleared.models[0].has_key);
 }
+
+fn action(aegis: &Aegis, id: &ProjectId, number: u32) -> aegis_model::AiAction {
+    let view = aegis.ai_chat(id).unwrap();
+    view.entries
+        .iter()
+        .find_map(|e| e.action.clone().filter(|a| a.id == number))
+        .unwrap()
+}
+
+/// T-6: scope is decided on the request's path, for an agent's proposals and
+/// for imported traffic.
+#[tokio::test]
+async fn a_scope_limited_to_a_path_covers_requests_under_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    let mut shop = lab("app.test");
+    shop.path_prefix = Some("/shop".into());
+    aegis.add_rule(&id, &shop).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let agent = aegis.agent(None);
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: app.test\r\n\r\n");
+    let ask = |path: &str| agent.propose("https://app.test".into(), get(path), None, false);
+    assert!(ask("/shop/cart?x=1").await.unwrap().contains("waiting"));
+    for outside in ["/", "/admin", "/shop/../admin", "/?next=/shop/"] {
+        let refused = ask(outside).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::OutOfScope, "{outside}");
+    }
+
+    // Imported traffic: under the path in, elsewhere out, and an excluded
+    // path out although its host is in.
+    let entry = |path: &str| har_entry(0, "", "ok").replace("/p0", path);
+    let har = har_of(&[entry("/shop/cart"), entry("/admin/x")]);
+    let report = aegis.history_import(&id, None, har.clone()).await.unwrap();
+    assert_eq!((report.imported, report.in_scope), (2, 1));
+    let other = aegis.create_project("Excluding").unwrap().id;
+    aegis.add_rule(&other, &lab("app.test")).unwrap();
+    let mut admin = lab("app.test");
+    admin.action = aegis_model::RuleAction::Exclude;
+    admin.allow_private = false;
+    admin.path_prefix = Some("/admin".into());
+    aegis.add_rule(&other, &admin).unwrap();
+    let report = aegis.history_import(&other, None, har).await.unwrap();
+    assert_eq!((report.imported, report.in_scope), (2, 1));
+
+    // And an API description's requests, a path variable included.
+    let spec = json!({"openapi": "3.0.0", "info": {"title": "t"},
+        "servers": [{"url": "https://app.test"}],
+        "paths": {"/shop/{id}": {"get": {}}, "/admin": {"get": {}}}});
+    let preview = aegis.import_parse(&id, &spec.to_string(), None).unwrap();
+    let marks: Vec<_> = preview.requests.iter().map(|r| r.in_scope).collect();
+    assert_eq!(marks.iter().filter(|m| **m == Some(true)).count(), 1);
+    assert_eq!(marks.iter().filter(|m| **m == Some(false)).count(), 1);
+}
+
+/// T-8: from the approval on, a request is being sent: a scope change does
+/// not make its card, or the agent, say that nothing was sent.
+#[tokio::test]
+async fn a_request_being_sent_is_not_reported_as_expired() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let agent = aegis.agent(None);
+    // Answers only when told to.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived, on_arrival) = tokio::sync::oneshot::channel();
+    let (answer, on_answer) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_request(&mut stream).await;
+        arrived.send(()).unwrap();
+        on_answer.await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let said = agent
+        .propose(
+            format!("http://app.test:{port}"),
+            "POST /transfer HTTP/1.1\r\nHost: app.test\r\n\r\n".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let number = action_number(&said);
+    let digest = action(&aegis, &id, number).digest;
+    let deciding = {
+        let (aegis, id) = (aegis.clone(), id.clone());
+        tokio::spawn(async move { aegis.ai_action_decide(&id, number, &digest, true).await })
+    };
+    on_arrival.await.unwrap();
+    aegis.add_rule(&id, &lab("other.test")).unwrap();
+    let told = agent.action_status(number).unwrap();
+    assert!(told.contains("being sent"), "{told}");
+    assert_eq!(action(&aegis, &id, number).state, AiActionState::Sending);
+    answer.send(()).unwrap();
+    // The scope change ends the wait for the answer or not; either way the
+    // card ends as what happened to it, never as undecided.
+    deciding.await.unwrap().unwrap();
+    let ended = action(&aegis, &id, number).state;
+    assert!(
+        matches!(ended, AiActionState::Done | AiActionState::Failed),
+        "{ended:?}"
+    );
+}
+
+/// T-12: while agents search a large history, the async threads stay free
+/// for the proxy. With one such thread, a search on it would stop the ticks
+/// for as long as it takes.
+#[tokio::test]
+async fn agent_searches_do_not_hold_up_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let body = "lorem ipsum dolor sit amet ".repeat(1500);
+    let entries: Vec<_> = (0..150).map(|n| har_entry(n, "", &body)).collect();
+    aegis
+        .history_import(&id, None, har_of(&entries))
+        .await
+        .unwrap();
+    aegis.agent(None).project().await.unwrap();
+    let ticker = tokio::spawn(async {
+        let mut longest = std::time::Duration::ZERO;
+        let mut last = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            longest = longest.max(last.elapsed());
+            last = std::time::Instant::now();
+            if TICKS_DONE.load(std::sync::atomic::Ordering::Relaxed) {
+                return longest;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let searches: Vec<_> = (0..2)
+        .map(|_| {
+            let agent = aegis.agent(None);
+            tokio::spawn(async move {
+                agent
+                    .history(Some("lorem".into()), None, None, None, Some(50))
+                    .await
+            })
+        })
+        .collect();
+    for search in searches {
+        search.await.unwrap().unwrap();
+    }
+    let took = started.elapsed();
+    TICKS_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest = ticker.await.unwrap();
+    assert!(
+        longest < took / 4,
+        "nothing else ran for {longest:?} of {took:?}"
+    );
+}
+
+static TICKS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

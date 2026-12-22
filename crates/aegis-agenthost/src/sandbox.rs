@@ -21,14 +21,20 @@
 //! It has its own network namespace (review M-2): `pasta`, from the `passt`
 //! package, gives it outbound connections and DNS through the host, but not
 //! the host's loopback interface or abstract Unix sockets (Aegis's proxy
-//! listener, the X server, local databases). The agent is held until the
-//! network is ready: bubblewrap waits for one byte on the agent's stdin.
-//! Without bubblewrap or pasta, no agent starts.
+//! listener, the X server, local databases). Without bubblewrap or pasta, no
+//! agent starts.
+//!
+//! bubblewrap runs twice, one inside the other. The outer one only makes a
+//! user and a network namespace, and holds there until pasta has set the
+//! network up; the inner one is the sandbox. In one step this fails for a
+//! normal user: to give the sandbox its own `/dev/pts` bubblewrap moves on
+//! into a second user namespace, which does not own the network namespace, so
+//! pasta may not join it ("Couldn't switch to pasta namespaces: Operation not
+//! permitted", owner test 0.12.0 F2).
 
 use std::{
     ffi::OsString,
     io::Read,
-    os::fd::OwnedFd,
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -180,17 +186,33 @@ fn npm_package(real: &Path) -> Option<PathBuf> {
     (take <= parts.len()).then(|| parts[..take].iter().collect())
 }
 
-/// The folder a program needs: its npm package, its own folder, or, when it
-/// sits in a shared `bin` folder, the file alone.
+/// What is bound for the program: its npm package folder, or the file by
+/// itself. Never the folder a loose program happens to be in, which may hold
+/// anything, such as `~/Downloads` (T-10).
 fn program_bind(real: &Path) -> PathBuf {
-    if let Some(package) = npm_package(real) {
-        return package;
-    }
-    match real.parent() {
-        Some(parent) if parent.file_name().is_some_and(|n| n == "bin") => real.to_path_buf(),
-        Some(parent) => parent.to_path_buf(),
-        None => real.to_path_buf(),
-    }
+    npm_package(real)
+        .or_else(|| own_package(real))
+        .unwrap_or_else(|| real.to_path_buf())
+}
+
+/// The folder of an npm package outside `node_modules` (a checkout installed
+/// with `npm link`): the nearest one whose `package.json` names this program
+/// in its `bin`.
+fn own_package(real: &Path) -> Option<PathBuf> {
+    let folder = real
+        .ancestors()
+        .skip(1)
+        .take(6)
+        .find(|dir| dir.join("package.json").is_file())?;
+    let text = std::fs::read(folder.join("package.json")).ok()?;
+    let package: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    let named = |path: &serde_json::Value| {
+        path.as_str()
+            .is_some_and(|p| lexical(&folder.join(p)) == real)
+    };
+    let bin = package.get("bin")?;
+    (named(bin) || bin.as_object().is_some_and(|all| all.values().any(named)))
+        .then(|| folder.to_path_buf())
 }
 
 /// The interpreter a script names on its first line, if it names one.
@@ -289,14 +311,10 @@ impl Launch {
         std::env::join_paths(dirs).unwrap_or_else(|_| OsString::from("/usr/bin:/bin"))
     }
 
-    /// The bubblewrap arguments, then `--` and the program with its arguments.
+    /// The sandbox's bubblewrap arguments, then `--` and the program with its
+    /// arguments. Its network namespace comes from [`network_layer`], which
+    /// [`run_held`] and [`sandbox_runs`] always put in front.
     pub fn argv(&self) -> Result<Vec<OsString>, SandboxError> {
-        self.argv_held(None)
-    }
-
-    /// As [`Launch::argv`], with the agent held until one byte arrives on
-    /// file descriptor `hold` (bubblewrap's `--block-fd`).
-    fn argv_held(&self, hold: Option<i32>) -> Result<Vec<OsString>, SandboxError> {
         for p in [
             &self.program,
             &self.home,
@@ -339,44 +357,7 @@ impl Launch {
             }
         }
         let install = self.install()?;
-        let mut a: Vec<OsString> = Vec::new();
-        let mut push = |items: &[&str]| a.extend(items.iter().map(OsString::from));
-        push(&[
-            "--die-with-parent",
-            "--new-session",
-            "--unshare-user",
-            "--unshare-pid",
-            "--unshare-ipc",
-            "--unshare-uts",
-            "--unshare-cgroup-try",
-            "--unshare-net",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--ro-bind",
-            "/etc",
-            "/etc",
-        ]);
-        // /bin, /lib and friends are links into /usr on merged-/usr systems.
-        for top in ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"] {
-            match std::fs::read_link(top) {
-                Ok(target) => {
-                    a.push("--symlink".into());
-                    a.push(target.into_os_string());
-                    a.push(top.into());
-                }
-                Err(_) if Path::new(top).is_dir() => {
-                    a.extend(["--ro-bind", top, top].map(OsString::from));
-                }
-                Err(_) => {}
-            }
-        }
-        a.extend(
-            [
-                "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
-            ]
-            .map(OsString::from),
-        );
+        let mut a = system_layout();
         // DNS goes to pasta's address; /etc/resolv.conf may be a link into /run.
         let resolv_place = match std::fs::read_link("/etc/resolv.conf") {
             Ok(target) => lexical(&Path::new("/etc").join(target)),
@@ -415,11 +396,6 @@ impl Launch {
         }
         a.push("--chdir".into());
         a.push(self.workdir.clone().into_os_string());
-        // Held until pasta has set up the network.
-        if let Some(fd) = hold {
-            a.push("--block-fd".into());
-            a.push(fd.to_string().into());
-        }
         a.push("--".into());
         a.push(install.exec.into_os_string());
         a.extend(self.args.iter().map(OsString::from));
@@ -451,13 +427,95 @@ impl Launch {
     }
 }
 
-/// The sandbox's own process: the child bubblewrap made, whose network
-/// namespace pasta joins.
+/// The outer bubblewrap: makes the user and network namespaces and starts the
+/// sandbox in them. It must not ask for a new `/dev` (`--dev`): that is what
+/// makes bubblewrap add the second user namespace that pasta cannot join
+/// through. `hold` is the descriptor it waits on for one byte before it
+/// starts the sandbox.
+fn network_layer(hold: Option<i32>) -> Vec<OsString> {
+    let mut a: Vec<OsString> = [
+        "--die-with-parent",
+        "--unshare-user",
+        "--unshare-net",
+        "--dev-bind",
+        "/",
+        "/",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    if let Some(fd) = hold {
+        a.push("--block-fd".into());
+        a.push(fd.to_string().into());
+    }
+    a.extend(["--", BWRAP].map(OsString::from));
+    a
+}
+
+/// What every sandbox starts from, the check's included: own namespaces, the
+/// system folders read-only, and fresh `/proc`, `/dev`, `/tmp` and `/run`.
+pub(crate) fn system_layout() -> Vec<OsString> {
+    let mut a: Vec<OsString> = [
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind",
+        "/etc",
+        "/etc",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    // /bin, /lib and friends are links into /usr on merged-/usr systems.
+    for top in ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"] {
+        match std::fs::read_link(top) {
+            Ok(target) => {
+                a.push("--symlink".into());
+                a.push(target.into_os_string());
+                a.push(top.into());
+            }
+            Err(_) if Path::new(top).is_dir() => {
+                a.extend(["--ro-bind", top, top].map(OsString::from));
+            }
+            Err(_) => {}
+        }
+    }
+    a.extend(
+        [
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+        ]
+        .map(OsString::from),
+    );
+    a
+}
+
+/// Whether bubblewrap has finished with this process's new namespaces: its
+/// user is mapped and its loopback interface is up. pasta joins only then,
+/// since both set up the loopback interface.
+fn namespaces_ready(pid: u32) -> bool {
+    let mapped =
+        std::fs::read_to_string(format!("/proc/{pid}/uid_map")).is_ok_and(|t| !t.trim().is_empty());
+    let loopback = match std::fs::read_to_string(format!("/proc/{pid}/net/fib_trie")) {
+        Ok(table) => table.contains("127.0.0.1"),
+        // Not every kernel has the file; it is not worth refusing to start.
+        Err(_) => true,
+    };
+    mapped && loopback
+}
+
+/// The held process: the child the outer bubblewrap made, whose user and
+/// network namespaces pasta joins.
 async fn sandbox_pid(bwrap: u32) -> Result<u32, SandboxError> {
     let file = format!("/proc/{bwrap}/task/{bwrap}/children");
     for _ in 0..250 {
         if let Ok(text) = std::fs::read_to_string(&file)
             && let Some(pid) = text.split_whitespace().next().and_then(|p| p.parse().ok())
+            && namespaces_ready(pid)
         {
             return Ok(pid);
         }
@@ -517,8 +575,7 @@ pub(crate) async fn spawn(
     if !Path::new(PASTA).is_file() {
         return Err(SandboxError::NoNetwork);
     }
-    let (hold, release) = hold_pipe()?;
-    let argv = launch.argv_held(Some(std::os::fd::AsRawFd::as_raw_fd(&hold)))?;
+    let argv = launch.argv()?;
     let env = launch.env()?;
     std::fs::write(
         launch.session_dir.join("resolv.conf"),
@@ -528,40 +585,33 @@ pub(crate) async fn spawn(
     run_held(
         argv,
         env,
-        hold,
-        release,
         &launch.session_dir.join("pasta.pid"),
         Stdio::piped(),
     )
     .await
 }
 
-/// The pipe a sandbox is held on until its network is ready: (read end, for
-/// bubblewrap's `--block-fd`; write end, for the byte that releases it).
-pub(crate) fn hold_pipe() -> Result<(OwnedFd, OwnedFd), SandboxError> {
-    rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
-        .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))
-}
-
-/// Starts bubblewrap with `argv` (which holds the sandbox on `hold`), gives
-/// the sandbox its own network with pasta, then releases it. stdin is piped,
-/// stdout as given, stderr discarded. Returns the sandbox and pasta's
-/// process id.
+/// Starts a sandbox with bubblewrap's arguments `argv`: makes its network
+/// namespace, holds there while pasta sets the network up, then lets the
+/// sandbox start. If pasta fails, nothing in `argv` has run. stdin is piped,
+/// stdout as given, stderr discarded. Returns the sandbox and pasta's process
+/// id.
 // ADR-0043: starts bubblewrap and pasta only.
 #[allow(clippy::disallowed_methods)]
 pub(crate) async fn run_held(
     argv: Vec<OsString>,
     env: Vec<(OsString, OsString)>,
-    hold: OwnedFd,
-    release: OwnedFd,
     pid_file: &Path,
     stdout: Stdio,
 ) -> Result<(tokio::process::Child, Option<u32>), SandboxError> {
     // The read end is the one descriptor bubblewrap inherits besides its
-    // stdio; bubblewrap closes it before the sandboxed program runs.
+    // stdio; it closes it before the sandbox starts.
+    let (hold, release) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+        .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))?;
     rustix::io::fcntl_setfd(&hold, rustix::io::FdFlags::empty())
         .map_err(|e| SandboxError::Spawn(format!("a pipe: {e}")))?;
     let spawned = tokio::process::Command::new(BWRAP)
+        .args(network_layer(Some(std::os::fd::AsRawFd::as_raw_fd(&hold))))
         .args(argv)
         .env_clear()
         .envs(env)
@@ -652,42 +702,15 @@ fn trimmed(stderr: &[u8]) -> String {
     }
 }
 
-/// The parts of a sandbox both steps of the check ([`crate::check`]) use: system folders read-only, own
-/// user, process and network namespaces, nothing from the home folder.
-pub(crate) fn check_base() -> Vec<String> {
-    let mut a: Vec<String> = [
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-user",
-        "--unshare-pid",
-        "--unshare-net",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    for top in ["/bin", "/lib", "/lib64"] {
-        if let Ok(target) = std::fs::read_link(top) {
-            a.push("--symlink".to_owned());
-            a.push(target.to_string_lossy().into_owned());
-            a.push(top.to_owned());
-        }
-    }
-    a
-}
-
-/// Starts a sandbox that runs `/usr/bin/true`.
+/// Starts a sandbox that runs `/usr/bin/true`, with no network but its own
+/// empty one.
 // ADR-0043: runs bubblewrap itself, with a fixed trivial command.
 #[allow(clippy::disallowed_methods)]
 pub(crate) async fn sandbox_runs() -> Result<(), String> {
-    let mut argv = check_base();
-    argv.push("/usr/bin/true".to_owned());
+    let mut argv = system_layout();
+    argv.push("/usr/bin/true".into());
     let run = tokio::process::Command::new(BWRAP)
+        .args(network_layer(None))
         .args(argv)
         .env_clear()
         .stdin(Stdio::null())
@@ -705,8 +728,6 @@ pub(crate) async fn sandbox_runs() -> Result<(), String> {
 
 /// Checks once that bubblewrap can make its namespaces here and that pasta
 /// is installed, so a refusal is explained before any agent is started.
-// ADR-0043: runs bubblewrap itself with `/usr/bin/true`, nothing else.
-#[allow(clippy::disallowed_methods)]
 pub async fn preflight() -> Result<(), SandboxError> {
     if !Path::new(BWRAP).is_file() {
         return Err(SandboxError::Missing);
@@ -714,44 +735,9 @@ pub async fn preflight() -> Result<(), SandboxError> {
     if !Path::new(PASTA).is_file() {
         return Err(SandboxError::NoNetwork);
     }
-    let output = tokio::process::Command::new(BWRAP)
-        .args([
-            "--die-with-parent",
-            "--unshare-user",
-            "--unshare-pid",
-            "--unshare-net",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib64",
-            "/lib64",
-            "--symlink",
-            "usr/bin",
-            "/bin",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "/usr/bin/true",
-        ])
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .output()
+    sandbox_runs()
         .await
-        .map_err(|e| SandboxError::Spawn(e.to_string()))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(SandboxError::Refused(explain(&String::from_utf8_lossy(
-        &output.stderr,
-    ))))
+        .map_err(|said| SandboxError::Refused(explain(&said)))
 }
 
 /// Largest settings file copied into the private folders.
@@ -967,7 +953,7 @@ mod tests {
     fn the_home_folder_is_empty_but_for_what_the_agent_needs() {
         let h = home();
         let l = launch(&h);
-        let argv = strings(&l.argv_held(Some(7)).unwrap());
+        let argv = strings(&l.argv().unwrap());
         let home = h.home.to_string_lossy().into_owned();
         let tmpfs_home = argv
             .windows(2)
@@ -982,15 +968,11 @@ mod tests {
         for flag in [
             "--unshare-user",
             "--unshare-pid",
-            "--unshare-net",
             "--die-with-parent",
             "--new-session",
         ] {
             assert!(argv.contains(&flag.to_owned()), "{flag}");
         }
-        // Held until its network is ready (review M-2).
-        assert!(argv.windows(2).any(|w| w == ["--block-fd", "7"]));
-        assert!(!argv.contains(&"--share-net".to_owned()));
         // The program's real path and its fixed arguments come last.
         let dash = argv.iter().position(|a| a == "--").unwrap();
         assert!(argv[dash + 1].ends_with("claude-agent-acp/dist/index.js"));
@@ -1008,6 +990,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_network_layer_is_one_pasta_can_join() {
+        // Held until its network is ready (review M-2).
+        let argv = strings(&network_layer(Some(7)));
+        assert!(argv.windows(2).any(|w| w == ["--block-fd", "7"]));
+        assert!(argv.contains(&"--unshare-net".to_owned()));
+        // `--dev` and another user inside each make bubblewrap add a second
+        // user namespace (owner test 0.12.0, F2).
+        for flag in ["--dev", "--uid", "--gid", "--disable-userns"] {
+            assert!(!argv.contains(&flag.to_owned()), "{flag}");
+        }
+        assert_eq!(argv[argv.len() - 2..], ["--", BWRAP]);
     }
 
     #[test]
@@ -1118,6 +1114,39 @@ mod tests {
                 .to_string()
                 .contains("Aegis's own data")
         );
+    }
+
+    #[test]
+    fn a_loose_program_is_bound_without_its_folder() {
+        let h = home();
+        let mut l = launch(&h);
+        // ~/.local/bin/codex-acp -> ~/Downloads/codex-acp, beside a report.
+        let real = h.home.join("Downloads/codex-acp");
+        executable(&real, "\u{7f}ELF");
+        std::fs::write(h.home.join("Downloads/client-report.pdf"), "x").unwrap();
+        // Another program's package.json does not make the folder an install.
+        std::fs::write(
+            h.home.join("Downloads/package.json"),
+            r#"{"bin":{"other":"other.js"}}"#,
+        )
+        .unwrap();
+        let link = h.home.join(".local/bin/codex-acp");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        l.program = link;
+        assert_eq!(l.install().unwrap().ro, vec![real]);
+
+        // A checkout installed with `npm link` is bound whole.
+        let checkout = h.home.join("src/claude-agent-acp");
+        let script = checkout.join("dist/index.js");
+        executable(&script, "#!/usr/bin/env sh\n");
+        std::fs::write(
+            checkout.join("package.json"),
+            r#"{"bin":{"claude-agent-acp":"./dist/index.js"}}"#,
+        )
+        .unwrap();
+        l.program = script;
+        assert_eq!(l.install().unwrap().ro, vec![checkout]);
     }
 
     #[test]

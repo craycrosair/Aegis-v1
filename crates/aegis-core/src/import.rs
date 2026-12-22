@@ -106,9 +106,9 @@ impl Base {
     }
 
     /// The URL scope checks are made against, when the host is known.
-    pub(crate) fn url(&self) -> Option<String> {
+    pub(crate) fn url(&self, path: &str) -> Option<String> {
         (!self.host.contains("{{"))
-            .then(|| format!("{}://{}/", self.scheme.as_str(), self.authority()))
+            .then(|| format!("{}://{}{path}", self.scheme.as_str(), self.authority()))
     }
 }
 
@@ -366,112 +366,184 @@ fn resolve<'a>(root: &'a Value, value: &'a Value) -> &'a Value {
     &Value::Null
 }
 
-/// An example value for a schema: its own example, default or first enum
-/// value, or one built from its type.
-fn sample(root: &Value, schema: &Value, depth: usize, seen: &mut Vec<String>) -> Value {
-    if depth > MAX_SCHEMA_DEPTH {
-        return Value::Null;
-    }
-    let reference = schema
-        .get("$ref")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if let Some(r) = &reference {
-        if seen.contains(r) {
-            return Value::Null;
-        }
-        seen.push(r.clone());
-    }
-    let s = resolve(root, schema);
-    let value = sample_resolved(root, s, depth, seen);
-    if reference.is_some() {
-        seen.pop();
-    }
-    value
+/// Values built for one example body, and for all of an import's. Schemas that
+/// refer to each other would otherwise multiply into gigabytes (T-13).
+const MAX_SAMPLE_VALUES: usize = 2_000;
+const MAX_IMPORT_VALUES: usize = 200_000;
+
+/// Builds example values from an API description's schemas, within the limits.
+struct Sampler<'a> {
+    root: &'a Value,
+    /// References being followed, so a schema does not contain itself.
+    seen: Vec<String>,
+    /// Left for this body.
+    body: usize,
+    /// Left for the import.
+    import: usize,
+    /// Something was left out because a limit was reached.
+    cut: bool,
 }
 
-fn sample_resolved(root: &Value, s: &Value, depth: usize, seen: &mut Vec<String>) -> Value {
-    for key in ["example", "default", "const"] {
-        if let Some(v) = s.get(key) {
-            return v.clone();
+/// What a copied value counts for: its parts, and its text.
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::String(s) => 1 + s.len() / 64,
+        Value::Array(a) => a.iter().map(weight).fold(1, usize::saturating_add),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| k.len() / 64 + weight(v))
+            .fold(1, usize::saturating_add),
+        _ => 1,
+    }
+}
+
+impl<'a> Sampler<'a> {
+    fn new(root: &'a Value) -> Self {
+        Self {
+            root,
+            seen: Vec::new(),
+            body: 0,
+            import: MAX_IMPORT_VALUES,
+            cut: false,
         }
     }
-    if let Some(v) = s
-        .get("examples")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-    {
-        return v.clone();
+
+    /// The example value for one body.
+    fn example(&mut self, schema: &Value) -> Value {
+        self.body = MAX_SAMPLE_VALUES.min(self.import);
+        self.seen.clear();
+        let given = self.body;
+        let value = self.sample(schema, 0);
+        self.import -= given - self.body;
+        value
     }
-    if let Some(v) = s
-        .get("enum")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-    {
-        return v.clone();
+
+    /// Whether another value may be built.
+    fn spent(&mut self) -> bool {
+        self.cut |= self.body == 0;
+        self.body == 0
     }
-    if let Some(all) = s.get("allOf").and_then(Value::as_array) {
-        let mut merged = Map::new();
-        for part in all {
-            if let Value::Object(o) = sample(root, part, depth + 1, seen) {
-                merged.extend(o);
+
+    fn copy(&mut self, value: &Value) -> Value {
+        self.body = self.body.saturating_sub(weight(value));
+        value.clone()
+    }
+
+    /// An example value for a schema: its own example, default or first enum
+    /// value, or one built from its type.
+    fn sample(&mut self, schema: &Value, depth: usize) -> Value {
+        if self.spent() {
+            return Value::Null;
+        }
+        // Counted even when it stays empty: its name is written too.
+        self.body -= 1;
+        if depth > MAX_SCHEMA_DEPTH {
+            return Value::Null;
+        }
+        let reference = schema
+            .get("$ref")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(r) = &reference {
+            if self.seen.contains(r) {
+                return Value::Null;
+            }
+            self.seen.push(r.clone());
+        }
+        let s = resolve(self.root, schema);
+        let value = self.sample_resolved(s, depth);
+        if reference.is_some() {
+            self.seen.pop();
+        }
+        value
+    }
+
+    fn sample_resolved(&mut self, s: &Value, depth: usize) -> Value {
+        for key in ["example", "default", "const"] {
+            if let Some(v) = s.get(key) {
+                return self.copy(v);
             }
         }
-        return Value::Object(merged);
-    }
-    for key in ["oneOf", "anyOf"] {
-        if let Some(first) = s.get(key).and_then(Value::as_array).and_then(|a| a.first()) {
-            return sample(root, first, depth + 1, seen);
+        if let Some(v) = s
+            .get("examples")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        {
+            return self.copy(v);
         }
-    }
-    let kind = match s.get("type") {
-        Some(Value::String(t)) => t.as_str(),
-        Some(Value::Array(types)) => types
-            .iter()
-            .filter_map(Value::as_str)
-            .find(|t| *t != "null")
-            .unwrap_or("null"),
-        _ if s.get("properties").is_some() => "object",
-        _ if s.get("items").is_some() => "array",
-        _ => "",
-    };
-    match kind {
-        "object" => {
-            let mut out = Map::new();
-            if let Some(props) = s.get("properties").and_then(Value::as_object) {
-                for (name, prop) in props {
-                    if resolve(root, prop).get("readOnly") == Some(&Value::Bool(true)) {
-                        continue;
-                    }
-                    out.insert(name.clone(), sample(root, prop, depth + 1, seen));
+        if let Some(v) = s
+            .get("enum")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        {
+            return self.copy(v);
+        }
+        if let Some(all) = s.get("allOf").and_then(Value::as_array) {
+            let mut merged = Map::new();
+            for part in all {
+                if let Value::Object(o) = self.sample(part, depth + 1) {
+                    merged.extend(o);
                 }
             }
-            Value::Object(out)
+            return Value::Object(merged);
         }
-        "array" => match s.get("items") {
-            Some(items) => {
-                let item = sample(root, items, depth + 1, seen);
-                Value::Array(if item.is_null() {
-                    Vec::new()
-                } else {
-                    vec![item]
-                })
+        for key in ["oneOf", "anyOf"] {
+            if let Some(first) = s.get(key).and_then(Value::as_array).and_then(|a| a.first()) {
+                return self.sample(first, depth + 1);
             }
-            None => json!([]),
-        },
-        "integer" | "number" => json!(0),
-        "boolean" => json!(false),
-        "string" => json!(match s.get("format").and_then(Value::as_str) {
-            Some("date-time") => "2026-01-01T00:00:00Z",
-            Some("date") => "2026-01-01",
-            Some("email") => "user@example.com",
-            Some("uuid") => "00000000-0000-0000-0000-000000000000",
-            Some("uri" | "url") => "https://example.com/",
-            Some("ipv4") => "192.0.2.1",
-            Some("byte") => "",
-            _ => "string",
-        }),
-        _ => Value::Null,
+        }
+        let kind = match s.get("type") {
+            Some(Value::String(t)) => t.as_str(),
+            Some(Value::Array(types)) => types
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|t| *t != "null")
+                .unwrap_or("null"),
+            _ if s.get("properties").is_some() => "object",
+            _ if s.get("items").is_some() => "array",
+            _ => "",
+        };
+        match kind {
+            "object" => {
+                let mut out = Map::new();
+                if let Some(props) = s.get("properties").and_then(Value::as_object) {
+                    for (name, prop) in props {
+                        if self.spent() {
+                            break;
+                        }
+                        if resolve(self.root, prop).get("readOnly") == Some(&Value::Bool(true)) {
+                            continue;
+                        }
+                        out.insert(name.clone(), self.sample(prop, depth + 1));
+                    }
+                }
+                Value::Object(out)
+            }
+            "array" => match s.get("items") {
+                Some(items) => {
+                    let item = self.sample(items, depth + 1);
+                    Value::Array(if item.is_null() {
+                        Vec::new()
+                    } else {
+                        vec![item]
+                    })
+                }
+                None => json!([]),
+            },
+            "integer" | "number" => json!(0),
+            "boolean" => json!(false),
+            "string" => json!(match s.get("format").and_then(Value::as_str) {
+                Some("date-time") => "2026-01-01T00:00:00Z",
+                Some("date") => "2026-01-01",
+                Some("email") => "user@example.com",
+                Some("uuid") => "00000000-0000-0000-0000-000000000000",
+                Some("uri" | "url") => "https://example.com/",
+                Some("ipv4") => "192.0.2.1",
+                Some("byte") => "",
+                _ => "string",
+            }),
+            _ => Value::Null,
+        }
     }
 }
 
@@ -741,6 +813,7 @@ fn openapi3(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
         .get("paths")
         .and_then(Value::as_object)
         .ok_or("the description has no paths")?;
+    let mut sampler = Sampler::new(root);
     'paths: for (path, item) in paths {
         let item = resolve(root, item);
         let item_servers = item.get("servers").and_then(|s| server_base(Some(s)));
@@ -813,7 +886,7 @@ fn openapi3(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
                     .unwrap_or_else(|| {
                         media
                             .get("schema")
-                            .map_or(Value::Null, |s| sample(root, s, 0, &mut Vec::new()))
+                            .map_or(Value::Null, |s| sampler.example(s))
                     });
                 if let Some((content_type, body)) =
                     body_text(media_type, &example, &mut parsed, &name)
@@ -834,6 +907,11 @@ fn openapi3(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
                 break 'paths;
             }
         }
+    }
+    if sampler.cut {
+        parsed.warn(
+            "Some example bodies were cut short, because their schemas describe too many values.",
+        );
     }
     Ok(parsed)
 }
@@ -889,6 +967,7 @@ fn swagger2(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
         .get("paths")
         .and_then(Value::as_object)
         .ok_or("the description has no paths")?;
+    let mut sampler = Sampler::new(root);
     'paths: for (path, item) in paths {
         let item = resolve(root, item);
         for method in METHODS {
@@ -947,7 +1026,7 @@ fn swagger2(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
             {
                 let example = body
                     .get("schema")
-                    .map_or(Value::Null, |s| sample(root, s, 0, &mut Vec::new()));
+                    .map_or(Value::Null, |s| sampler.example(s));
                 let media = consumes
                     .iter()
                     .find(|c| c.contains("json"))
@@ -993,6 +1072,11 @@ fn swagger2(root: &Value, base: Option<Base>) -> Result<Parsed, String> {
                 break 'paths;
             }
         }
+    }
+    if sampler.cut {
+        parsed.warn(
+            "Some example bodies were cut short, because their schemas describe too many values.",
+        );
     }
     Ok(parsed)
 }
@@ -1448,20 +1532,14 @@ impl Aegis {
         // The project must be open; its scope decides what is marked.
         self.db(id)?;
         let parsed = parse(text, base_url).map_err(|m| error(ErrorCode::InvalidInput, m))?;
-        let mut verdicts: BTreeMap<String, Option<bool>> = BTreeMap::new();
+        let mut allowed = self.scope_checker(id)?;
         let mut requests = Vec::with_capacity(parsed.requests.len());
         for draft in parsed.requests {
-            let in_scope = match draft.base.url() {
-                Some(url) => match verdicts.get(&url) {
-                    Some(v) => *v,
-                    None => {
-                        let v = Some(self.check_scope(id, &url)?.allowed);
-                        verdicts.insert(url, v);
-                        v
-                    }
-                },
-                None => None,
-            };
+            // Decided on the path too, a variable in it standing for its name.
+            let path = crate::request_path(&draft.text)
+                .replace("{{", "")
+                .replace("}}", "");
+            let in_scope = draft.base.url(&path).map(&mut allowed);
             requests.push(ImportedRequest {
                 name: draft.name,
                 method: draft.method,
@@ -1548,16 +1626,45 @@ mod tests {
                 "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
             }}
         }}});
-        let v = sample(
-            &root,
-            &json!({"$ref": "#/components/schemas/Node"}),
-            0,
-            &mut Vec::new(),
-        );
+        let v = Sampler::new(&root).example(&json!({"$ref": "#/components/schemas/Node"}));
         assert_eq!(
             v,
             json!({"name": "string", "when": "2026-01-01T00:00:00Z", "next": null, "tags": ["a"]})
         );
+    }
+
+    /// T-13: schemas that all refer to each other would build a body that
+    /// grows with every one added; what is built stays within its limit.
+    #[test]
+    fn schemas_that_refer_to_each_other_stay_small() {
+        let n = 14;
+        let mut schemas = Map::new();
+        for i in 0..n {
+            let props: Map<String, Value> = (0..n)
+                .filter(|j| *j != i)
+                .map(|j| {
+                    let to = json!({"$ref": format!("#/components/schemas/S{j}")});
+                    (format!("p{j}"), to)
+                })
+                .collect();
+            schemas.insert(
+                format!("S{i}"),
+                json!({"type": "object", "properties": props}),
+            );
+        }
+        let post = json!({"post": {"requestBody": {"content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/S0"}}}}}});
+        let paths: Map<String, Value> =
+            (0..300).map(|i| (format!("/x{i}"), post.clone())).collect();
+        let spec = json!({"openapi": "3.0.0", "info": {"title": "t"},
+            "servers": [{"url": "https://a.test"}],
+            "components": {"schemas": schemas}, "paths": paths});
+        let p = parse(&spec.to_string(), None).unwrap();
+        assert_eq!(p.requests.len(), 300);
+        let total: usize = p.requests.iter().map(|r| r.text.len()).sum();
+        assert!(total < 8 * 1024 * 1024, "{total}");
+        assert!(p.requests[0].text.len() > 1_000, "the first body is built");
+        assert!(p.warnings.iter().any(|w| w.contains("cut short")));
     }
 
     #[test]
@@ -1673,7 +1780,7 @@ mod tests {
             r.text
                 .starts_with("DELETE /api/pets/{{petId}} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n")
         );
-        assert_eq!(r.base.url().as_deref(), Some("http://127.0.0.1:8080/"));
+        assert_eq!(r.base.url("/").as_deref(), Some("http://127.0.0.1:8080/"));
     }
 
     #[test]
@@ -1753,7 +1860,7 @@ mod tests {
         assert!(login.text.ends_with("\r\n\r\na=x%20y"));
         let upload = &p.requests[2];
         assert_eq!(upload.base.host, "{{host}}");
-        assert_eq!(upload.base.url(), None);
+        assert_eq!(upload.base.url("/"), None);
         assert!(upload.text.contains("name=\"t\"\r\n\r\nv\r\n"));
         assert!(p.warnings.iter().any(|w| w.contains("\"f\" was left out")));
     }

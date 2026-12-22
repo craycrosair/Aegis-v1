@@ -7,6 +7,11 @@
 //! - the directory must be a real directory, ours, mode 0700;
 //! - a lock file stops a second instance replacing a live socket;
 //! - every connection is checked with `SO_PEERCRED`.
+//!
+//! There are two sockets. Agents the operator starts elsewhere use the first
+//! and see the project shared with them. The agents Aelo hosts are shown only
+//! the second, which answers nothing without the token of a running session
+//! (review G-1): leaving the token out gets them no other project.
 
 use std::{
     ffi::OsStr,
@@ -22,7 +27,9 @@ use std::{
 };
 
 use aegis_core::Aegis;
-use aegis_ipc::{LOCK_NAME, Request, Response, SOCKET_NAME, read_frame, socket_dir, write_frame};
+use aegis_ipc::{
+    ANSWER_DEADLINE, LOCK_NAME, Request, Response, SOCKET_NAME, read_frame, socket_dir, write_frame,
+};
 use aegis_model::{AGENT_CONTRACT_VERSION, AegisError, ErrorCode};
 use rustix::fs::OFlags;
 use tokio::{
@@ -31,7 +38,20 @@ use tokio::{
 };
 
 const MAX_CONNECTIONS: usize = 8;
-const CONNECTION_DEADLINE: Duration = Duration::from_secs(5);
+/// For the agent to send its one request, so an idle connection holds no slot.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
+// The engine's own wait while it prepares a project's redaction ends well
+// before the answer is due, so the agent hears that and why (T-11).
+const _: () = assert!(aegis_core::PREPARE_WAIT.as_secs() * 2 < ANSWER_DEADLINE.as_secs());
+
+/// Who a socket answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    /// Agents started outside Aegis: requests without a grant.
+    Outside,
+    /// Agents Aelo hosts: requests with a grant.
+    Hosted,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StartError {
@@ -89,6 +109,16 @@ fn prepare_dir(dir: &Path) -> Result<(), StartError> {
     Ok(())
 }
 
+/// The runtime folder given to the agents Aelo hosts, made if need be: their
+/// own socket's folder is inside it, and it holds nothing else.
+pub(crate) fn hosted_runtime(runtime_dir: Option<&OsStr>) -> Result<PathBuf, StartError> {
+    let dir = socket_dir(runtime_dir).ok_or(StartError::NoRuntimeDir)?;
+    prepare_dir(&dir)?;
+    let hosted = dir.join("hosted");
+    prepare_dir(&hosted)?;
+    Ok(hosted)
+}
+
 /// Create the socket. Returns the listener and the guard that cleans it up.
 pub(crate) fn bind(
     runtime_dir: Option<&OsStr>,
@@ -129,7 +159,7 @@ pub(crate) fn bind(
 
 /// Accept loop. `expected_uid` is a parameter only so tests can prove that the
 /// peer check is enforced; the application always passes its own UID.
-async fn serve(listener: UnixListener, expected_uid: u32, aegis: Aegis) {
+async fn serve(listener: UnixListener, expected_uid: u32, aegis: Aegis, audience: Audience) {
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -148,12 +178,7 @@ async fn serve(listener: UnixListener, expected_uid: u32, aegis: Aegis) {
         let aegis = aegis.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if tokio::time::timeout(CONNECTION_DEADLINE, handle(stream, aegis))
-                .await
-                .is_err()
-            {
-                tracing::warn!("agent connection timed out");
-            }
+            handle(stream, aegis, audience).await;
         });
     }
 }
@@ -164,37 +189,70 @@ pub(crate) fn register(listener: StdUnixListener) -> io::Result<UnixListener> {
 }
 
 /// Serve the socket for the lifetime of the application.
-pub(crate) async fn run(listener: UnixListener, aegis: Aegis) {
-    serve(listener, current_uid(), aegis).await;
+pub(crate) async fn run(listener: UnixListener, aegis: Aegis, audience: Audience) {
+    serve(listener, current_uid(), aegis, audience).await;
 }
 
 /// One request, one response, close.
-async fn handle(mut stream: UnixStream, aegis: Aegis) {
-    let response = match read_frame::<_, Request>(&mut stream).await {
+async fn handle(mut stream: UnixStream, aegis: Aegis, audience: Audience) {
+    let Ok(read) =
+        tokio::time::timeout(REQUEST_DEADLINE, read_frame::<_, Request>(&mut stream)).await
+    else {
+        tracing::warn!("an agent connection sent no request in time");
+        return;
+    };
+    let response = match read {
         Ok(request) if request.contract_version() != AGENT_CONTRACT_VERSION => {
             invalid("bridge and app versions do not match")
         }
-        Ok(request) => answer(request, aegis).await,
+        Ok(request) => tokio::time::timeout(ANSWER_DEADLINE, answer(request, aegis, audience))
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!("an agent request took too long");
+                Response::Error {
+                    error: AegisError {
+                        code: ErrorCode::LimitExceeded,
+                        message: "Aegis is still working on this request; ask again in a moment, or for less at once".to_owned(),
+                    },
+                }
+            }),
         Err(_) => invalid("unsupported request"),
     };
-    if write_frame(&mut stream, &response).await.is_err() {
+    let written = tokio::time::timeout(REQUEST_DEADLINE, write_frame(&mut stream, &response)).await;
+    if !matches!(written, Ok(Ok(()))) {
         tracing::warn!("could not answer the agent");
     }
 }
 
-/// Every request reads the shared project or queues a proposal for the
-/// operator; none can approve or send. The engine records each call.
-async fn answer(request: Request, aegis: Aegis) -> Response {
+/// Every request reads the project this agent may see or queues a proposal
+/// for the operator; none can approve or send. The engine records each call.
+async fn answer(request: Request, aegis: Aegis, audience: Audience) -> Response {
+    let (request, agent) = match (audience, request) {
+        (Audience::Hosted, Request::Granted { grant, request, .. }) => {
+            (*request, aegis.agent(Some(grant.0)))
+        }
+        (Audience::Outside, Request::Granted { .. }) => return invalid("unsupported request"),
+        (Audience::Outside, request) => (request, aegis.agent(None)),
+        (Audience::Hosted, _) => {
+            tracing::warn!("a hosted agent asked without its session's token; refused");
+            return Response::Error {
+                error: AegisError {
+                    code: ErrorCode::PermissionDenied,
+                    message: "this channel answers only the agent session Aegis started".to_owned(),
+                },
+            };
+        }
+    };
     let text = match request {
         Request::Status { .. } => {
             tracing::info!("agent requested status");
             // Recording the call writes to disk.
-            return match tokio::task::spawn_blocking(move || aegis.agent_status()).await {
+            return match tokio::task::spawn_blocking(move || agent.status()).await {
                 Ok(status) => Response::Status { status },
                 Err(_) => invalid("internal error"),
             };
         }
-        Request::Project { .. } => aegis.agent_project().await,
+        Request::Project { .. } => agent.project().await,
         Request::History {
             text,
             host,
@@ -202,22 +260,24 @@ async fn answer(request: Request, aegis: Aegis) -> Response {
             status,
             limit,
             ..
-        } => aegis.agent_history(text, host, method, status, limit).await,
-        Request::Exchange { id, .. } => aegis.agent_exchange(id).await,
-        Request::CheckScope { url, .. } => aegis.agent_check_scope(url).await,
+        } => agent.history(text, host, method, status, limit).await,
+        Request::Exchange { id, .. } => agent.exchange(id).await,
+        Request::CheckScope { url, .. } => agent.check_scope(url).await,
         Request::ProposeRequest {
             target,
             request,
             why,
             http2,
             ..
-        } => aegis.agent_propose(target, request, why, http2).await,
+        } => agent.propose(target, request, why, http2).await,
         Request::ActionStatus { action_id, .. } => {
-            match tokio::task::spawn_blocking(move || aegis.agent_action_status(action_id)).await {
+            match tokio::task::spawn_blocking(move || agent.action_status(action_id)).await {
                 Ok(result) => result,
                 Err(_) => return invalid("internal error"),
             }
         }
+        // A grant names one request, not another grant.
+        Request::Granted { .. } => return invalid("unsupported request"),
     };
     match text {
         Ok(text) => Response::Text { text },
@@ -256,6 +316,7 @@ mod tests {
             UnixListener::from_std(listener).unwrap(),
             expected_uid,
             Aegis::unavailable("no storage in this test"),
+            Audience::Outside,
         ));
         (runtime.join("aegis").join(SOCKET_NAME), guard)
     }
@@ -297,6 +358,7 @@ mod tests {
             UnixListener::from_std(listener).unwrap(),
             current_uid(),
             Aegis::open(data.path()),
+            Audience::Outside,
         ));
         let path = rt.path().join("aegis").join(SOCKET_NAME);
         let mut stream = UnixStream::connect(&path).await.unwrap();
@@ -314,6 +376,64 @@ mod tests {
             panic!("expected an error, got {reply:?}");
         };
         assert_eq!(error.code, ErrorCode::NoSharedProject);
+    }
+
+    /// T-1 and review G-1: the hosted agents' socket answers nothing about
+    /// the project shared with other agents, whether the token is made up or
+    /// left out; the outside agents' socket takes no token.
+    #[tokio::test]
+    async fn each_socket_answers_only_its_own_agents() {
+        let rt = runtime();
+        let data = runtime();
+        let aegis = Aegis::open(data.path());
+        let shared = aegis.create_project("Shared").unwrap().id;
+        aegis.agent_share(Some(shared)).unwrap();
+        let hosted = hosted_runtime(Some(rt.path().as_os_str())).unwrap();
+        assert_eq!(mode(&hosted), 0o700);
+        let mut guards = Vec::new();
+        for (dir, audience) in [
+            (rt.path(), Audience::Outside),
+            (hosted.as_path(), Audience::Hosted),
+        ] {
+            let (listener, guard) = bind(Some(dir.as_os_str())).unwrap();
+            guards.push(guard);
+            tokio::spawn(serve(
+                UnixListener::from_std(listener).unwrap(),
+                current_uid(),
+                aegis.clone(),
+                audience,
+            ));
+        }
+        let contract_version = AGENT_CONTRACT_VERSION;
+        let project = Request::Project { contract_version };
+        let status = Request::Status { contract_version };
+        let granted = |request: &Request| Request::Granted {
+            contract_version,
+            grant: aegis_ipc::Grant("made-up".to_owned()),
+            request: Box::new(request.clone()),
+        };
+        for (dir, request, code) in [
+            (rt.path(), project.clone(), None),
+            (rt.path(), granted(&project), Some(ErrorCode::InvalidInput)),
+            (&hosted, project.clone(), Some(ErrorCode::PermissionDenied)),
+            (&hosted, status, Some(ErrorCode::PermissionDenied)),
+            (&hosted, granted(&project), Some(ErrorCode::NoSharedProject)),
+            (
+                &hosted,
+                granted(&granted(&project)),
+                Some(ErrorCode::InvalidInput),
+            ),
+        ] {
+            let path = dir.join("aegis").join(SOCKET_NAME);
+            let mut stream = UnixStream::connect(&path).await.unwrap();
+            write_frame(&mut stream, &request).await.unwrap();
+            let reply: Response = read_frame(&mut stream).await.unwrap();
+            match (reply, code) {
+                (Response::Text { text }, None) => assert!(text.contains("Shared"), "{text}"),
+                (Response::Error { error }, Some(code)) => assert_eq!(error.code, code),
+                (reply, code) => panic!("{reply:?}, expected {code:?}"),
+            }
+        }
     }
 
     /// AC-07: a real connection is refused when the peer UID does not match.

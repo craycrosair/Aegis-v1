@@ -8,6 +8,10 @@ use ts_rs::TS;
 /// Current version of the local agent IPC contract.
 pub const AGENT_CONTRACT_VERSION: u32 = 1;
 
+/// The variable that gives `aegis-mcp` the token of the agent session Aegis
+/// hosts, so it reaches that session's project and no other.
+pub const AGENT_GRANT_VARIABLE: &str = "AEGIS_AGENT_GRANT";
+
 /// Basic application identity exposed to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

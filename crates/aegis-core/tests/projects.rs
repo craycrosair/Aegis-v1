@@ -130,5 +130,5 @@ fn unavailable_storage_reports_and_authorises_nothing() {
     assert_eq!(aegis.projects().unwrap_err().message, "disk is read only");
     let id = ProjectId::parse("00000000-0000-4000-8000-000000000000").unwrap();
     assert!(aegis.policy(&id).is_err());
-    assert_eq!(aegis.agent_status().shared_project, None);
+    assert_eq!(aegis.agent(None).status().shared_project, None);
 }

@@ -1319,21 +1319,17 @@ impl Aegis {
                 .map_err(|m| error(ErrorCode::InvalidInput, m))
             })
             .await?;
-            // Decide scope once per origin.
-            let mut verdicts: BTreeMap<String, bool> = BTreeMap::new();
-            let mut scoped = Vec::with_capacity(parsed.entries.len());
-            for e in parsed.entries {
-                let origin = url_of(e.scheme, &e.host, e.port, "/");
-                let v = match verdicts.get(&origin) {
-                    Some(v) => *v,
-                    None => {
-                        let v = this.check_scope(&owned, &origin)?.allowed;
-                        verdicts.insert(origin, v);
-                        v
-                    }
-                };
-                scoped.push((e, v));
-            }
+            // Decided on the path too: a rule can include or exclude one (T-6).
+            let mut in_scope = this.scope_checker(&owned)?;
+            let scoped: Vec<_> = parsed
+                .entries
+                .into_iter()
+                .map(|e| {
+                    let url = url_of(e.scheme, &e.host, e.port, crate::path_only(&e.path));
+                    let allowed = in_scope(url);
+                    (e, allowed)
+                })
+                .collect();
             let db = this.db(&owned)?;
             let imported_at = now_ms();
             let skipped = parsed.skipped;

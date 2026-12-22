@@ -238,3 +238,62 @@ async fn the_agent_sees_only_what_it_needs() {
     );
     assert!(program.exists());
 }
+
+/// Runs the named tests of this file again as a normal user (`nobody`), when
+/// the tests run as root. As root one user namespace is enough; as a normal
+/// user bubblewrap needs a second one for `/dev/pts`, which is where pasta
+/// failed on Kali (owner test 0.12.0, F2).
+#[allow(clippy::disallowed_methods)]
+fn as_a_normal_user(tests: &[&str]) {
+    let tun = std::fs::metadata("/dev/net/tun").map(|m| m.permissions().mode() & 0o006);
+    if !matches!(tun, Ok(0o006)) {
+        eprintln!("SKIPPED: /dev/net/tun is not open to normal users here, as it is on Debian.");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let exe = dir.path().join("sandbox-tests");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    for test in tests {
+        let out = std::process::Command::new("/usr/bin/setpriv")
+            .args(["--reuid=65534", "--regid=65534", "--clear-groups"])
+            .arg(&exe)
+            .args(["--exact", test, "--nocapture"])
+            .current_dir("/")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{test} as a normal user:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_check_passes_where_an_agent_starts() {
+    if !sandbox_or_skip().await {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for step in aegis_agenthost::check::check(&dir.path().join("check")).await {
+        assert_eq!(
+            step.state,
+            aegis_agenthost::check::SandboxStepState::Passed,
+            "{step:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_starts_for_a_normal_user() {
+    if !rustix::process::geteuid().is_root() || !sandbox_or_skip().await {
+        // The other tests already run as a normal user.
+        return;
+    }
+    as_a_normal_user(&[
+        "the_check_passes_where_an_agent_starts",
+        "the_agent_sees_only_what_it_needs",
+    ]);
+}

@@ -83,6 +83,9 @@ while True:
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
     elif method == "session/new":
+        # What its MCP servers are given, for the test to read.
+        with open("mcp.json", "w") as f:
+            json.dump(m["params"].get("mcpServers", []), f)
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": session}})
     elif method == "session/prompt":
         home = os.environ.get("HOME", "")
