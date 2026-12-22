@@ -41,8 +41,11 @@ mod markup;
 mod message;
 mod patterns;
 mod resolve;
+mod wire;
 
 use std::{collections::HashMap, fmt, hash::BuildHasher};
+
+use wire::Wire;
 
 pub use keys::{is_secret_header, is_secret_name};
 pub use known::{MIN_ENCODED_LEN, MIN_KNOWN_LEN};
@@ -200,10 +203,15 @@ impl fmt::Display for Field {
 /// One hidden value.
 #[derive(Clone)]
 struct Secret {
+    /// The bytes as captured, written as `wire`.
     value: String,
+    wire: Wire,
     origin: Option<Origin>,
     field: Field,
 }
+
+/// What makes two captured values the same one: origin, writing, bytes.
+type Key = (Option<Origin>, Wire, String);
 
 /// The real values behind references, for one project.
 ///
@@ -213,7 +221,7 @@ struct Secret {
 /// predictable.
 pub struct Vault {
     by_handle: HashMap<String, Secret>,
-    by_value: HashMap<(Option<Origin>, String), String>,
+    by_value: HashMap<Key, String>,
     /// A value arrived after [`MAX_SECRETS`]: every redaction now withholds.
     full: bool,
     /// Values added by the message being redacted, not yet looked for
@@ -303,7 +311,10 @@ impl Vault {
         if value.is_empty() || is_reference(value) {
             return value.to_owned();
         }
-        let key = (origin.cloned(), value.to_owned());
+        // The same bytes mean different values in a form and in a cookie, and
+        // are written differently elsewhere, so they are two values.
+        let wire = Wire::of(&field, value);
+        let key = (origin.cloned(), wire, value.to_owned());
         if let Some(handle) = self.by_value.get(&key) {
             return reference(handle);
         }
@@ -324,6 +335,7 @@ impl Vault {
             handle.clone(),
             Secret {
                 value: value.to_owned(),
+                wire,
                 origin: origin.cloned(),
                 field,
             },
@@ -351,7 +363,8 @@ impl Vault {
         if std::mem::take(&mut self.over) {
             for handle in added {
                 if let Some(secret) = self.by_handle.remove(&handle) {
-                    self.by_value.remove(&(secret.origin, secret.value));
+                    self.by_value
+                        .remove(&(secret.origin, secret.wire, secret.value));
                 }
             }
             return None;
@@ -393,20 +406,23 @@ impl Vault {
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         for hit in hits {
+            let here = |o: &&known::Owner| {
+                self.get(&o.handle)
+                    .is_some_and(|s| s.origin.as_ref() == origin)
+            };
+            let as_is = |o: &&known::Owner| self.stands_for_itself(o);
             let owner = hit
                 .owners
                 .iter()
-                .find(|o| {
-                    self.get(&o.handle)
-                        .is_some_and(|s| s.origin.as_ref() == origin)
-                })
+                .find(|o| here(o) && as_is(o))
+                .or_else(|| hit.owners.iter().find(here))
                 .or_else(|| hit.owners.first());
             let Some(owner) = owner else { continue };
             let Some(secret) = self.get(&owner.handle).cloned() else {
                 continue;
             };
             out.push_str(&text[last..hit.start]);
-            if owner.raw {
+            if self.stands_for_itself(owner) {
                 out.push_str(&reference(&owner.handle));
             } else {
                 out.push_str(&self.hide(
@@ -422,6 +438,16 @@ impl Vault {
         }
         out.push_str(&text[last..]);
         out
+    }
+
+    /// Whether a match is the value as captured and those bytes are the value
+    /// itself. Only then may the match be shown as the value's own reference:
+    /// a form's `a%3D` found in a header is those four characters there.
+    fn stands_for_itself(&self, owner: &known::Owner) -> bool {
+        owner.raw
+            && self
+                .get(&owner.handle)
+                .is_some_and(|s| s.wire == Wire::Plain)
     }
 
     fn get(&self, handle: &str) -> Option<&Secret> {

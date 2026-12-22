@@ -307,6 +307,127 @@ fn looks_like_form(body: &str) -> bool {
         })
 }
 
+/// Text servers put before JSON so that a page cannot load it as a script.
+const GUARDS: &[&str] = &[
+    ")]}',",
+    ")]}'",
+    "while(1);",
+    "while (1);",
+    "for(;;);",
+    "{}&&",
+];
+
+/// Where the JSON document in `body` starts and ends: the whole body, or what
+/// a guard prefix or a callback (`name({…});`) leaves. `None` when no JSON
+/// object or array starts there.
+fn json_span(body: &str) -> Option<(usize, usize)> {
+    let trimmed = body.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let mut start = body.len() - trimmed.len();
+    let mut end = body.len();
+    if let Some(guard) = GUARDS.iter().find(|g| trimmed.starts_with(**g)) {
+        start += guard.len();
+    } else if let Some((name, _)) = trimmed.split_once('(')
+        && !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_$.[]\"'/* ".contains(&b))
+        && let Some(close) = body.rfind(')')
+        && close > start + name.len()
+    {
+        start += name.len() + 1;
+        end = close;
+    }
+    let inner = &body[start..end];
+    start += inner.len() - inner.trim_start().len();
+    body[start..end]
+        .starts_with(['{', '['])
+        .then_some((start, end))
+}
+
+/// The JSON document in `body` redacted, whatever its type says it is (T-3).
+/// `None` when there is none that can be followed to its end.
+fn json_document(body: &str, origin: Option<&Origin>, vault: &mut Vault) -> Option<String> {
+    let (start, end) = json_span(body)?;
+    let redacted = json::redact(&body[start..end], origin, vault)?;
+    Some(format!("{}{redacted}{}", &body[..start], &body[end..]))
+}
+
+/// A server-sent event stream: the JSON on each `data:` line redacted.
+fn event_stream(body: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
+    body.split_inclusive('\n')
+        .map(|line| {
+            let (content, end) = ending(line);
+            content
+                .strip_prefix("data:")
+                .and_then(|data| json_document(data, origin, vault))
+                .map_or_else(|| line.to_owned(), |data| format!("data:{data}{end}"))
+        })
+        .collect()
+}
+
+fn looks_like_event_stream(body: &str) -> bool {
+    ["data:", "event:", "id:", "retry:", ":"]
+        .iter()
+        .any(|p| body.starts_with(p))
+        && (body.starts_with("data:") || body.contains("\ndata:"))
+}
+
+/// How the values in a request body are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyKind {
+    Form,
+    Json,
+    Markup,
+    Other,
+}
+
+pub(crate) fn body_kind(body: &str, content_type: Option<&str>) -> BodyKind {
+    let media = content_type.map(media_type).unwrap_or_default();
+    let unnamed = media.is_empty() || media.starts_with("text/plain");
+    if media.starts_with("multipart/") {
+        BodyKind::Other
+    } else if media.contains("json") || json_span(body).is_some() {
+        BodyKind::Json
+    } else if media == "application/x-www-form-urlencoded" || unnamed && looks_like_form(body) {
+        BodyKind::Form
+    } else if media.contains("xml") || media.contains("html") || body.trim_start().starts_with('<')
+    {
+        BodyKind::Markup
+    } else {
+        BodyKind::Other
+    }
+}
+
+/// A message's head and body.
+pub(crate) fn split(text: &str) -> (&str, &str) {
+    let (head, _, body) = split_gap(text);
+    (head, body)
+}
+
+/// A message's head, the blank line, and its body.
+fn split_gap(text: &str) -> (&str, &str, &str) {
+    match (text.find("\r\n\r\n"), text.find("\n\n")) {
+        (Some(a), Some(b)) if b < a => (&text[..b], &text[b..b + 2], &text[b + 2..]),
+        (Some(a), _) => (&text[..a], &text[a..a + 4], &text[a + 4..]),
+        (None, Some(b)) => (&text[..b], &text[b..b + 2], &text[b + 2..]),
+        (None, None) => (text, "", ""),
+    }
+}
+
+/// The last `Content-Type` value in a head.
+pub(crate) fn content_type(head: &str) -> Option<&str> {
+    header_in(head, "content-type").last()
+}
+
+/// The values of a header in a head or a multipart part's head.
+fn header_in<'a>(head: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    head.lines().filter_map(move |line| {
+        let (n, v) = line.split_once(':')?;
+        n.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+    })
+}
+
 fn multipart(body: &str, boundary: &str, origin: Option<&Origin>, vault: &mut Vault) -> String {
     let delimiter = format!("--{boundary}");
     let parts: Vec<&str> = body.split(delimiter.as_str()).collect();
@@ -327,11 +448,7 @@ fn multipart(body: &str, boundary: &str, origin: Option<&Origin>, vault: &mut Va
         };
         let head = &part[..at];
         let content = &part[at + gap..];
-        let name = head.lines().find_map(|line| {
-            let (n, v) = line.split_once(':')?;
-            if !n.trim().eq_ignore_ascii_case("content-disposition") {
-                return None;
-            }
+        let name = header_in(head, "content-disposition").find_map(|v| {
             v.split(';').find_map(|p| {
                 let (k, v) = p.split_once('=')?;
                 (k.trim().eq_ignore_ascii_case("name"))
@@ -353,7 +470,8 @@ fn multipart(body: &str, boundary: &str, origin: Option<&Origin>, vault: &mut Va
                 )
             }
             _ if !is_text(content) => format!("{}{tail}", crate::WITHHELD_BINARY),
-            _ => patterns::scrub(content, origin, vault),
+            // A part is a body of its own, by its own type.
+            _ => text_body(content, content_type(head), origin, vault, false),
         };
         out.push(format!("{}{}{content}", head, &part[at..at + gap]));
     }
@@ -373,13 +491,28 @@ fn body(
     if !is_text(body) {
         return crate::WITHHELD_BINARY.to_owned();
     }
+    text_body(body, content_type, origin, vault, true)
+}
+
+/// As [`body`], for a body known to be text. A multipart part is not opened
+/// as a multipart body again, so nesting stops at one level.
+fn text_body(
+    body: &str,
+    content_type: Option<&str>,
+    origin: Option<&Origin>,
+    vault: &mut Vault,
+    parts: bool,
+) -> String {
     let media = content_type.map(media_type).unwrap_or_default();
     let trimmed = body.trim_start();
-    let structured = if media.contains("json")
-        || (media.is_empty() || media.starts_with("text/plain"))
-            && (trimmed.starts_with('{') || trimmed.starts_with('['))
-    {
+    // What a body is labelled as does not say what it holds: a script that
+    // echoes JSON often leaves the server's default type on it.
+    let structured = if let Some(json) = json_document(body, origin, vault) {
+        Some(json)
+    } else if media.contains("json") {
         json::redact(body, origin, vault)
+    } else if media == "text/event-stream" || looks_like_event_stream(body) {
+        Some(event_stream(body, origin, vault))
     } else if media == "application/x-www-form-urlencoded"
         || (media.is_empty() || media.starts_with("text/plain")) && looks_like_form(body)
     {
@@ -387,7 +520,7 @@ fn body(
             redact_pairs(body.trim_end(), origin, vault, Field::Form, true)
                 + &body[body.trim_end().len()..],
         )
-    } else if media.starts_with("multipart/") || sniffed_boundary(body).is_some() {
+    } else if parts && (media.starts_with("multipart/") || sniffed_boundary(body).is_some()) {
         // The boundary the body uses wins over one the header names.
         content_type
             .and_then(boundary)
@@ -428,12 +561,7 @@ fn message_pass(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> Strin
     if !patterns::available() {
         return crate::WITHHELD_UNAVAILABLE.to_owned();
     }
-    let (head, gap, rest) = match (text.find("\r\n\r\n"), text.find("\n\n")) {
-        (Some(a), Some(b)) if b < a => (&text[..b], &text[b..b + 2], &text[b + 2..]),
-        (Some(a), _) => (&text[..a], &text[a..a + 4], &text[a + 4..]),
-        (None, Some(b)) => (&text[..b], &text[b..b + 2], &text[b + 2..]),
-        (None, None) => (text, "", ""),
-    };
+    let (head, gap, rest) = split_gap(text);
     let mut out = String::with_capacity(text.len());
     let mut content_type: Option<String> = None;
     // A folded continuation line belongs to the header before it.
@@ -572,6 +700,75 @@ mod tests {
         let xml =
             run("POST / HTTP/1.1\r\nContent-Type: text/xml\r\n\r\n<a><secret>p-3</secret></a>");
         assert!(!xml.contains("p-3"), "{xml}");
+    }
+
+    /// T-3: JSON is read as JSON whatever the body is labelled as, behind a
+    /// guard or in a callback, on event-stream lines and in multipart parts.
+    #[test]
+    fn json_is_read_as_json_whatever_its_label() {
+        let json = r#"{"user":"ann","tokens":["Q1w2E3r4T5"],"credentials":{"value":"hunter2hunter2"},"f":{"name":"password","value":"Sw0rdfish77"}}"#;
+        let labelled = |media: &str, body: &str| {
+            format!("HTTP/1.1 200 OK\r\nContent-Type: {media}\r\n\r\n{body}")
+        };
+        for text in [
+            labelled("text/html; charset=UTF-8", json),
+            labelled("application/octet-stream", json),
+            labelled("application/x-www-form-urlencoded", json),
+            labelled("text/javascript", &format!("cb({json});")),
+            labelled("application/json", &format!(")]}}'\n{json}")),
+            labelled("application/json", &format!(")]}}',\n{json}")),
+            labelled("text/plain", &format!("for(;;);{json}")),
+            labelled("text/html", &format!("\u{feff}{json}")),
+            labelled(
+                "text/event-stream",
+                &format!("event: a\ndata: {json}\n\ndata: {json}\n\n"),
+            ),
+            labelled("application/x-ndjson", &format!("{json}\n{json}\n")),
+            labelled(
+                "multipart/form-data; boundary=B",
+                &format!(
+                    "--B\r\nContent-Disposition: form-data; name=\"payload\"\r\nContent-Type: application/json\r\n\r\n{json}\r\n--B--\r\n"
+                ),
+            ),
+        ] {
+            let out = run(&text);
+            for secret in ["Q1w2E3r4T5", "hunter2hunter2", "Sw0rdfish77"] {
+                assert!(!out.contains(secret), "{secret} in {out}");
+            }
+            assert!(out.contains(r#""user":"ann""#), "{out}");
+        }
+        // A page is still read as a page.
+        let out = run(&labelled("text/html", "[1] <password>p-7</password>"));
+        assert!(!out.contains("p-7"), "{out}");
+    }
+
+    /// T-4: a value first seen escaped is hidden where it stands plain.
+    #[test]
+    fn a_value_seen_with_escapes_is_hidden_without_them() {
+        for (first, echo) in [
+            (
+                "Content-Type: application/json\r\n\r\n{\"access_token\":\"Zm9v\\/YmFyMTIz\\u003d\\u003d\"}",
+                "Zm9v/YmFyMTIz==",
+            ),
+            (
+                "Content-Type: text/html\r\n\r\n<input type=\"password\" value=\"Pa&amp;ss&quot;word99\">",
+                "Pa&ss\"word99",
+            ),
+        ] {
+            let mut vault = Vault::new();
+            let _ = redact_message(
+                &format!("HTTP/1.1 200 OK\r\n{first}"),
+                Some(&origin()),
+                &mut vault,
+            );
+            let out = redact_message(
+                &format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\ndebug {echo} end"),
+                Some(&origin()),
+                &mut vault,
+            );
+            assert!(!out.contains(echo), "{out}");
+            assert!(out.ends_with(" end"), "{out}");
+        }
     }
 
     #[test]

@@ -281,7 +281,6 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
             "propose_request",
             &json!({"target": target_url, "request": request, "why": "Check whether /admin is open"}),
         ),
-        text("I queued a request to /admin for you to approve."),
         text("The /admin page answered 200 without a login: access control is missing."),
     ])
     .await;
@@ -308,8 +307,9 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
         .unwrap();
     assert!(!view.busy);
     // The model got the project through its tool, and the editor's request.
+    // It is not asked again while the card waits (UR-2).
     let bodies = model_server.bodies();
-    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies.len(), 2);
     assert_eq!(bodies[0]["model"], "test-model");
     let tools: Vec<&str> = bodies[0]["tools"]
         .as_array()
@@ -339,7 +339,7 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
     );
     assert_eq!(
         view.entries.last().unwrap().text,
-        "I queued a request to /admin for you to approve."
+        "Aelo is waiting for your decision on the card above, then goes on."
     );
 
     // An approval naming other content is refused and sends nothing.
@@ -367,7 +367,7 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
     assert!(done.outcome.unwrap().starts_with("HTTP 200"));
     let exchange = done.exchange_id.unwrap();
     assert_eq!(aegis.exchange(&id, exchange).unwrap().row.status, Some(200));
-    assert!(model_server.bodies()[3].to_string().contains("admin panel"));
+    assert!(model_server.bodies()[2].to_string().contains("admin panel"));
     assert!(view.entries.last().unwrap().text.contains("access control"));
 
     // Deciding twice does nothing.
@@ -376,6 +376,86 @@ async fn aelo_reads_the_project_and_sends_only_what_the_operator_approves() {
         .await
         .unwrap_err();
     assert_eq!(again.code, ErrorCode::InvalidInput);
+    assert_eq!(target.requests().len(), 1);
+}
+
+/// UR-2: Aelo queues requests, waits, and goes on when the last card is
+/// decided, with every decision; waiting uses no steps and holds nothing up.
+#[tokio::test]
+async fn aelo_waits_for_every_card_and_then_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let target = scripted(vec![
+        (200, "first page".to_owned(), "text/plain"),
+        (200, "second page".to_owned(), "text/plain"),
+    ])
+    .await;
+    let propose = |call: &str, path: &str| {
+        tool(
+            call,
+            "propose_request",
+            &json!({"target": format!("http://app.test:{}", target.port),
+                    "request": format!("GET {path} HTTP/1.1\nHost: app.test\n")}),
+        )
+    };
+    // More rounds than the step limit: each decision starts a fresh count.
+    let mut answers: Vec<_> = (0..9).map(|n| propose(&format!("c{n}"), "/a")).collect();
+    answers.push(text("Finished."));
+    let model_server = scripted(answers).await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    let pending = || {
+        let view = aegis.ai_chat(&id).unwrap();
+        view.entries
+            .iter()
+            .filter_map(|e| e.action.clone())
+            .filter(|a| a.state == AiActionState::Pending)
+            .collect::<Vec<_>>()
+    };
+    let view = aegis.ai_chat_send(&id, "try".into(), None).await.unwrap();
+    assert!(!view.busy, "the operator can write while Aelo waits");
+    assert_eq!(model_server.bodies().len(), 1);
+    assert!(target.requests().is_empty(), "nothing is sent unasked");
+    // A question meanwhile brings a second card; the first still waits.
+    aegis.ai_chat_send(&id, "and?".into(), None).await.unwrap();
+    let cards = pending();
+    assert_eq!(cards.len(), 2);
+    let view = aegis
+        .ai_action_decide(&id, cards[0].id, &cards[0].digest, true)
+        .await
+        .unwrap();
+    assert_eq!(model_server.bodies().len(), 2, "one card is still open");
+    assert_eq!(target.requests().len(), 1);
+    assert!(!view.busy);
+    // The last decision, a rejection, lets it go on with both results.
+    aegis
+        .ai_action_decide(&id, cards[1].id, &cards[1].digest, false)
+        .await
+        .unwrap();
+    let bodies = model_server.bodies();
+    assert_eq!(bodies.len(), 3);
+    let told = bodies[2].to_string();
+    assert!(told.contains("first page"), "{told}");
+    assert!(told.contains("the operator rejected action"), "{told}");
+    for _ in 0..7 {
+        let card = pending().remove(0);
+        aegis
+            .ai_action_decide(&id, card.id, &card.digest, false)
+            .await
+            .unwrap();
+    }
+    let view = aegis.ai_chat(&id).unwrap();
+    assert_eq!(view.entries.last().unwrap().text, "Finished.");
+    assert!(!view.entries.iter().any(|e| e.text.contains("steps")));
     assert_eq!(target.requests().len(), 1);
 }
 

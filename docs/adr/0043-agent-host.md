@@ -50,8 +50,12 @@ client never sees the credential.
 4. **The agent reaches Aegis only through `aegis-mcp`**, passed in `session/new` as a stdio
    MCP server (the installed `/usr/bin/aegis-mcp`). Everything it reads passes the
    redaction boundary (ADR-0042); everything that would touch a target is a card approved
-   in the window (ADR-0006). Starting a session for a project shares that project with
-   agents for the session, and says so.
+   in the window (ADR-0006). The agent reads the project its session was started in and
+   no other: Aegis gives its `aegis-mcp` a random token (`AEGIS_AGENT_GRANT`) that every
+   request carries, and the token ends with the session (T-1, since 0.12.1; before, the
+   session changed the one shared project of the whole app). What the operator shares
+   with other agents is separate and unchanged. Archiving a project ends its session;
+   deleting it also removes the agent's working and private folders (T-9).
 5. **No file system or terminal from Aegis.** The client advertises neither the `fs` nor
    the `terminal` capability, so the agent cannot ask Aegis to read or write files or run
    commands.
@@ -173,7 +177,7 @@ client never sees the credential.
    rather than shown in part. At most 1 MiB per message and 32 waiting messages are
    accepted from an agent, and one reply keeps at most 256 KiB in the chat, then says
    the rest was dropped. An agent that ends on its own is tidied up as a Stop would:
-   its sandbox, network helper and private folder are ended and sharing goes back. The
+   its sandbox, network helper, private folder and access to the project are ended. The
    real-sandbox tests are skipped, with a printed reason, only where `bwrap` or `pasta`
    is not installed; where they are installed but cannot run, the tests fail.
 
@@ -204,5 +208,8 @@ client never sees the credential.
 - Settings changed inside Aegis (a model choice in the agent's own `/config`, say) last
   for that session only, because they are made in the private copy.
 - The agent can reach any internet address; DNS goes through the host's resolver.
+- The token keeps agents apart; it is not a lock on the socket. A hosted agent that talks
+  to the socket itself, without its token, is treated as an outside agent: it sees the
+  project the operator shares with every agent, if one is shared, and nothing otherwise.
 - Sign-in from inside Aegis, `session/load` and collapsible tool-call rows are planned
   for after 0.12.0.

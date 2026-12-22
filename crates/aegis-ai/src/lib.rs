@@ -84,6 +84,23 @@ pub struct ToolSpec {
 pub trait Toolbox: Send + Sync {
     fn specs(&self) -> Vec<ToolSpec>;
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, String>;
+
+    /// Whether what was just called waits for the operator. Asked once after
+    /// each step: when it does, the run pauses instead of asking the model
+    /// again, which could only wait or repeat itself.
+    fn waits(&self) -> bool {
+        false
+    }
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The model's last words; can be empty when it paused.
+    pub text: String,
+    /// It waits for the operator ([`Toolbox::waits`]). The conversation is
+    /// whole, so another run goes on from it with the operator's decision.
+    pub paused: bool,
 }
 
 /// One tool call the model asked for.
@@ -253,7 +270,7 @@ pub async fn run(
     turns: &mut Vec<Turn>,
     toolbox: &dyn Toolbox,
     transport: &dyn Transport,
-) -> Result<String, AiError> {
+) -> Result<Answer, AiError> {
     let specs = toolbox.specs();
     for _ in 0..MAX_STEPS {
         let call = build_request(provider, system, turns, &specs);
@@ -271,7 +288,10 @@ pub async fn run(
             calls: reply.calls.clone(),
         });
         if reply.calls.is_empty() {
-            return Ok(reply.text);
+            return Ok(Answer {
+                text: reply.text,
+                paused: false,
+            });
         }
         for call in reply.calls {
             let content = toolbox.call(&call.name, call.arguments).await;
@@ -279,6 +299,12 @@ pub async fn run(
                 call_id: call.id,
                 name: call.name,
                 content,
+            });
+        }
+        if toolbox.waits() {
+            return Ok(Answer {
+                text: reply.text,
+                paused: true,
             });
         }
     }
@@ -368,7 +394,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(answer, "It is in scope.");
+        assert_eq!(answer.text, "It is in scope.");
+        assert!(!answer.paused);
         assert_eq!(turns.len(), 4);
         let second = &transport.seen.lock().unwrap()[1];
         let messages = second["messages"].as_array().unwrap();
@@ -413,7 +440,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(answer, "Done.");
+        assert_eq!(answer.text, "Done.");
         let second = &transport.seen.lock().unwrap()[1];
         assert_eq!(second["system"], "sys");
         let messages = second["messages"].as_array().unwrap();
@@ -423,6 +450,54 @@ mod tests {
         let results = messages[2]["content"].as_array().unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[1]["tool_use_id"], "t2");
+    }
+
+    /// UR-2: after a step that waits for the operator, the model is not asked
+    /// again, and the next run goes on from the same conversation.
+    #[tokio::test]
+    async fn a_step_that_waits_for_the_operator_pauses_the_run() {
+        struct Waits;
+        impl Toolbox for Waits {
+            fn specs(&self) -> Vec<ToolSpec> {
+                Echo.specs()
+            }
+            fn call<'a>(&'a self, _: &'a str, _: Value) -> BoxFuture<'a, String> {
+                Box::pin(async { "queued".to_owned() })
+            }
+            fn waits(&self) -> bool {
+                true
+            }
+        }
+        let transport = Scripted {
+            answers: Mutex::new(vec![
+                (
+                    200,
+                    json!({"content": [
+                        {"type": "text", "text": "Trying it."},
+                        {"type": "tool_use", "id": "t1", "name": "check_scope", "input": {}}
+                    ]}),
+                ),
+                (
+                    200,
+                    json!({"content": [{"type": "text", "text": "It works."}]}),
+                ),
+            ]),
+            seen: Mutex::new(Vec::new()),
+        };
+        let provider = provider(AiProviderKind::Anthropic);
+        let mut turns = vec![Turn::User("try".to_owned())];
+        let answer = run(&provider, "sys", &mut turns, &Waits, &transport)
+            .await
+            .unwrap();
+        assert!(answer.paused);
+        assert_eq!(answer.text, "Trying it.");
+        assert_eq!(transport.seen.lock().unwrap().len(), 1);
+        turns.push(Turn::User("approved".to_owned()));
+        let answer = run(&provider, "sys", &mut turns, &Waits, &transport)
+            .await
+            .unwrap();
+        assert_eq!(answer.text, "It works.");
+        assert!(!answer.paused);
     }
 
     #[test]

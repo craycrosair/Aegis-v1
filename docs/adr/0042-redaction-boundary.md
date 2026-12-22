@@ -38,7 +38,9 @@ design; this ADR records how it is built.
    fragments, URL-encoded form fields, multipart fields, JSON keys at any depth
    (and every value under a secret key), XML and HTML elements and attributes, and HTML
    inputs whose name is secret or whose type is `password`, all judged by name after
-   decoding `%XX`, `+` and JSON `\u` escapes. By shape anywhere: JWTs, bearer and
+   decoding `%XX`, `+` and JSON `\u` escapes. A body is read as JSON when it is JSON,
+   whatever its `Content-Type` says, behind a guard prefix (`)]}'`), in a callback, on the
+   `data:` lines of an event stream and in a multipart part (T-3, 0.12.1). By shape anywhere: JWTs, bearer and
    basic credentials, PEM private keys, URL passwords, and AWS, GitHub, GitLab, Slack,
    Google, Stripe, npm and `sk-` style API keys. A body that is not text is withheld
    whole. If the patterns cannot be compiled, the text is withheld whole.
@@ -86,18 +88,29 @@ design; this ADR records how it is built.
    and without `\/`, and with `\u` escapes for `<`, `>` and `&` or for every
    non-ASCII character, as Go and Python write them), and base64 (standard and URL
    alphabets, on its own and at each alignment inside a longer run). A value written
-   percent-encoded (a form field, a query value, a cookie) is also looked for decoded,
-   with `+` as a space or not, and in all of the forms above of its decoded text,
-   because the server sees and echoes it decoded (re-review N-1). An encoded or decoded
+   percent-encoded (a form field, a query value, a cookie), with JSON escapes or with
+   HTML entities is also looked for decoded, percent escapes with `+` as a space or not,
+   and in all of the forms above of its decoded text, because the server sees and echoes
+   it decoded (re-review N-1; JSON and HTML since T-4, 0.12.1). An encoded or decoded
    copy gets a reference of its own that fills in the bytes as they were found. Values
    of fewer than 4 characters, and a few common words (`true`, `null`, …), are not
    looked for; values of 4 to 7 characters only as written (or decoded) and only as a
    whole word. Before any answer leaves, the vault learns the secrets of the project's
-   newest 500 exchanges, then of each newer one, so a value is hidden even in an
+   newest 500 exchanges, then of each newer one (when more than 500 arrive between two
+   reads, the rest are learned in the background while reads wait; T-2, 0.12.1), so a value is hidden even in an
    exchange read before the one it came from.
    **Repeater keeps references.** `open_in_repeater` saves the tab as the model wrote
    it; references are filled in only when the operator sends the tab, for the tab's own
    origin, under the same rules as item 5.
+   **Written for where it goes** (T-5, 0.12.1). The vault keeps the bytes as captured
+   and knows how the place they came from writes values. A reference moved to another
+   kind of place is decoded and written for it: a JSON token's `Zm9v\/` goes into a
+   header as `Zm9v/`, a form's `p%40ss` into a JSON string as `p@ss`. Moved to the same
+   kind of place, the captured bytes are used unchanged. A cookie's value is its bytes,
+   percent escapes included. A value found only by its shape or as an encoded copy is
+   used as it was found, because how it was written is not known. The checks for line
+   breaks and delimiters apply to the value as written in the new place, and the
+   approval covers those bytes.
 9. **Names, formats and nesting** (review R-2). Names are judged after trailing digits
    are dropped (`pass1`, `pin2`), with `pw`, `passcode` and `passw…`/`passc…`/`pwd…`
    prefixes added; any header whose name ends in `key` or `signature` is secret

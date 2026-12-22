@@ -6,7 +6,10 @@
 //! cannot follow (cut, or not JSON) returns `None`, and the caller falls back
 //! to pattern matching.
 
-use crate::{Field, Origin, Vault, keys};
+use crate::{
+    Field, Origin, Vault, keys,
+    wire::{json_decoded, json_encoded},
+};
 
 enum Frame {
     Object {
@@ -94,55 +97,6 @@ fn string_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// Decodes a JSON string's contents as a value, with every escape.
-fn unescape_value(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            Some('b') => out.push('\u{8}'),
-            Some('f') => out.push('\u{c}'),
-            Some('u') => {
-                let hex: String = chars.by_ref().take(4).collect();
-                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    Some(decoded) => out.push(decoded),
-                    None => {
-                        out.push_str("\\u");
-                        out.push_str(&hex);
-                    }
-                }
-            }
-            Some(other) => out.push(other),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-/// Writes text as the contents of a JSON string.
-fn escape_value(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 /// A string value under an ordinary key that holds a document of its own
 /// (JSON, a form, markup or `name: value` text), redacted one level deep.
 /// `None` when nothing in it was hidden, so the original bytes are kept.
@@ -150,9 +104,9 @@ fn nested_string(raw: &str, origin: Option<&Origin>, vault: &mut Vault) -> Optio
     if !raw.contains(['{', '=', ':', '<']) {
         return None;
     }
-    let decoded = unescape_value(raw);
+    let decoded = json_decoded(raw);
     let redacted = crate::message::embedded(&decoded, origin, vault);
-    (redacted != decoded).then(|| escape_value(&redacted))
+    (redacted != decoded).then(|| json_encoded(&redacted))
 }
 
 pub(crate) fn redact(text: &str, origin: Option<&Origin>, vault: &mut Vault) -> Option<String> {

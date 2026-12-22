@@ -165,7 +165,9 @@ review shell commands during engagements.
 - **Sharing.** Agents see one project, and only after the operator chooses
   **Share with agents** in the Aelo panel. Sharing is held in memory and ends
   when the app closes. With nothing shared every read answers
-  `no_shared_project`.
+  `no_shared_project`. An agent that Aelo runs itself (ADR-0043) sees the project
+  it was started in, whatever is shared: its bridge sends a token with every
+  request (`granted`), valid while that session runs.
 - **Redaction (ADR-0042).** Everything an agent reads passes one boundary:
   secrets in headers, cookies, URLs, form, JSON, multipart and XML bodies, and
   known token shapes, become references such as `{{secret:k3f9a2c1mp}}`, bound

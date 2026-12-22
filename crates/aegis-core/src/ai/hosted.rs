@@ -795,6 +795,7 @@ fn permission(
         aegis: aegis.clone(),
         project: project.clone(),
         author: aegis_model::AiAuthor::Agent,
+        queued: std::sync::atomic::AtomicBool::new(false),
     };
     let proposed = tools.propose_with(
         AiActionKind::AgentTool,

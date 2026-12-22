@@ -12,8 +12,9 @@
 //! decimal and hex entities), JSON-escaped (also with `\u` escapes, as Go and
 //! Python write them) and base64 (at any of the three alignments inside a
 //! longer base64 run). A value written percent-encoded (a form field, a query
-//! value, a cookie) is also looked for decoded, with the same encodings,
-//! because that is what the server sees and echoes (re-review N-1).
+//! value, a cookie), with JSON escapes (`\/`, `\u003d`) or with HTML entities
+//! is also looked for decoded, with the same encodings, because that is what
+//! the server sees and echoes (re-review N-1, T-4).
 //!
 //! A value shorter than [`MIN_KNOWN_LEN`] is too common to look for. One
 //! shorter than [`MIN_ENCODED_LEN`] is looked for only as written and only as
@@ -22,6 +23,8 @@
 use std::collections::HashMap;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind, MatchKind};
+
+use crate::wire;
 
 /// Values shorter than this are hidden in their place only.
 pub const MIN_KNOWN_LEN: usize = 4;
@@ -167,40 +170,6 @@ fn json_unicode(value: &str, markup: bool, non_ascii: bool) -> String {
     out
 }
 
-/// Percent-decoded, with `+` as a space when `plus` is set. Invalid escapes
-/// stay as written. `None` when nothing was decoded.
-fn percent_decoded(value: &str, plus: bool) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut changed = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' if plus => {
-                out.push(b' ');
-                changed = true;
-            }
-            b'%' => {
-                let hex = bytes
-                    .get(i + 1..i + 3)
-                    .and_then(|h| std::str::from_utf8(h).ok())
-                    .and_then(|h| u8::from_str_radix(h, 16).ok());
-                match hex {
-                    Some(b) => {
-                        out.push(b);
-                        changed = true;
-                        i += 2;
-                    }
-                    None => out.push(b'%'),
-                }
-            }
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    changed.then(|| String::from_utf8_lossy(&out).into_owned())
-}
-
 fn json(value: &str, slash: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
@@ -277,11 +246,19 @@ impl Known {
     }
 
     /// Starts looking for a value, under the handle that stands for it, and
-    /// for its decoded form when it was written percent-encoded.
+    /// for its decoded form when it was written percent-encoded, with JSON
+    /// escapes or with HTML entities.
     pub(crate) fn add(&mut self, handle: &str, value: &str) {
         self.add_forms(handle, value, true);
-        for plus in [false, true] {
-            if let Some(decoded) = percent_decoded(value, plus) {
+        let percent =
+            |plus| String::from_utf8_lossy(&wire::percent_decoded(value, plus)).into_owned();
+        for decoded in [
+            percent(false),
+            percent(true),
+            wire::json_decoded(value),
+            wire::html_decoded(value),
+        ] {
+            if decoded != value {
                 self.add_forms(handle, &decoded, false);
             }
         }
