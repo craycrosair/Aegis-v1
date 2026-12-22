@@ -13,6 +13,33 @@ const sheets = import.meta.glob(["../**/*.css"], { query: "?raw", import: "defau
   string
 >;
 
+/** The declarations of the first rule whose selector is exactly `selector`. */
+function rule(selector: string): string {
+  const css = Object.values(sheets).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]?.trim() === selector);
+  if (found === undefined) throw new Error(`no rule for ${selector}`);
+  return found[2] ?? "";
+}
+
+describe("scrolling stays inside", () => {
+  // Text for screen readers is positioned absolutely. In a list that is not
+  // itself a positioned box it is measured from the window, so a long chat
+  // made the whole window scroll and left it blank (owner test, 0.12.0).
+  it("clips the shell, so neither the wheel, focus nor script can move it", () => {
+    expect(rule(".app-shell")).toMatch(/overflow: clip/);
+    expect(rule(".app-shell")).toMatch(/position: relative/);
+    expect(rule('.main-pane[data-ws="true"]')).toMatch(/overflow: clip/);
+  });
+
+  it("measures hidden labels from the box that scrolls them", () => {
+    for (const scroller of [".main-pane", ".aelo-log", ".aelo-options", ".aelo-waiting-list"]) {
+      expect(rule(scroller), scroller).toMatch(/overflow(-y)?: auto/);
+      expect(rule(scroller), scroller).toMatch(/position: relative/);
+    }
+    for (const chat of [".aelo-log", ".aelo-waiting-list"]) expect(rule(chat)).toMatch(/overscroll-behavior: contain/);
+  });
+});
+
 describe("responsive grammar", () => {
   it("uses only the breakpoints in layout.ts", () => {
     const allowed = new Set<number>();

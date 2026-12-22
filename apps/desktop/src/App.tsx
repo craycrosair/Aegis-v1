@@ -83,6 +83,8 @@ import { ProxyView } from "./tools/ProxyView";
 import { RepeaterView } from "./tools/RepeaterView";
 import { SessionView } from "./tools/SessionView";
 import { AeloFocusProvider } from "./aelo/context";
+import { KeptProvider } from "./tools/kept";
+import { flushPendingSaves } from "./tools/pendingSaves";
 import { AeloMascot } from "./aelo/AeloMascot";
 import { AeloPanel } from "./aelo/AeloPanel";
 import { AeloChatProvider, useWatchedChat } from "./aelo/useAeloChat";
@@ -261,9 +263,11 @@ interface AppProps {
 
 export default function App(props: AppProps) {
   return (
-    <AeloFocusProvider>
-      <AppShell {...props} />
-    </AeloFocusProvider>
+    <KeptProvider>
+      <AeloFocusProvider>
+        <AppShell {...props} />
+      </AeloFocusProvider>
+    </KeptProvider>
   );
 }
 
@@ -321,7 +325,6 @@ function AppShell({ initial }: AppProps) {
   const [intruderSeed, setIntruderSeed] = useState<{
     projectId: ProjectId;
     seed: IntruderSeed;
-    nonce: number;
   } | null>(null);
   const [scannerSeed, setScannerSeed] = useState<(ScannerSeed & { projectId: ProjectId }) | null>(
     null,
@@ -329,7 +332,6 @@ function AppShell({ initial }: AppProps) {
   const [sequencerSeed, setSequencerSeed] = useState<{
     projectId: ProjectId;
     seed: SequencerSeed;
-    nonce: number;
   } | null>(null);
   const [appInfoState, setAppInfoState] = useState<LoadState<AppInfo>>(
     initial ? { status: "ready", data: initial.info } : { status: "loading" },
@@ -764,7 +766,6 @@ function AppShell({ initial }: AppProps) {
         (view) => {
           setIntruderSeed({
             projectId: currentProjectId,
-            nonce: Date.now(),
             seed: {
               scheme: row.scheme,
               host: row.host,
@@ -806,7 +807,6 @@ function AppShell({ initial }: AppProps) {
         (view) => {
           setSequencerSeed({
             projectId: currentProjectId,
-            nonce: Date.now(),
             seed: {
               scheme: row.scheme,
               host: row.host,
@@ -967,7 +967,8 @@ function AppShell({ initial }: AppProps) {
           goBack();
           break;
         case "quit":
-          void appQuit();
+          // Saves what was typed in the last moments first.
+          void flushPendingSaves().finally(() => void appQuit());
           break;
         case "bigger":
         case "smaller":
@@ -1435,14 +1436,8 @@ function AppShell({ initial }: AppProps) {
           />
         );
       case "repeater":
-        return (
-          <RepeaterView
-            key={projectId}
-            projectId={projectId}
-            incoming={repeaterIncoming}
-            onIncomingTaken={handleIncomingTaken}
-          />
-        );
+        // Rendered below and kept mounted, so an edit, a tab without a host yet and a send in flight stay while other tools are open.
+        return null;
       case "settings":
         return (
           <SettingsView
@@ -1789,6 +1784,17 @@ function AppShell({ initial }: AppProps) {
             />
           )}
         {renderMainView()}
+        {currentProject !== null && (
+          <div className="ws-keep" hidden={activeView !== "repeater"}>
+            <RepeaterView
+              key={currentProject.id}
+              projectId={currentProject.id}
+              visible={activeView === "repeater"}
+              incoming={repeaterIncoming}
+              onIncomingTaken={handleIncomingTaken}
+            />
+          </div>
+        )}
         <div hidden={activeView !== "decoder"}>
           <DecoderView />
         </div>
@@ -1819,11 +1825,7 @@ function AppShell({ initial }: AppProps) {
         {currentProject !== null && (
           <div hidden={activeView !== "intruder"}>
             <IntruderView
-              key={`${currentProject.id}:${
-                intruderSeed !== null && intruderSeed.projectId === currentProject.id
-                  ? intruderSeed.nonce
-                  : "base"
-              }`}
+              key={currentProject.id}
               projectId={currentProject.id}
               seed={
                 intruderSeed !== null && intruderSeed.projectId === currentProject.id
@@ -1836,11 +1838,7 @@ function AppShell({ initial }: AppProps) {
         {currentProject !== null && (
           <div hidden={activeView !== "scanner"}>
             <ScannerView
-              key={`${currentProject.id}:${
-                scannerSeed !== null && scannerSeed.projectId === currentProject.id
-                  ? scannerSeed.nonce
-                  : 0
-              }`}
+              key={currentProject.id}
               projectId={currentProject.id}
               projectName={currentProject.name}
               oobFindingsSeq={collaborator.state.findingsSeq}
@@ -1860,11 +1858,7 @@ function AppShell({ initial }: AppProps) {
         {currentProject !== null && (
           <div hidden={activeView !== "sequencer"}>
             <SequencerView
-              key={`${currentProject.id}:${
-                sequencerSeed !== null && sequencerSeed.projectId === currentProject.id
-                  ? sequencerSeed.nonce
-                  : "base"
-              }`}
+              key={currentProject.id}
               projectId={currentProject.id}
               seed={
                 sequencerSeed !== null && sequencerSeed.projectId === currentProject.id

@@ -13,7 +13,8 @@ import type { PayloadSource } from "../bindings/PayloadSource";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { Scheme } from "../bindings/Scheme";
 import { EmptyState } from "../ui/primitives";
-import { formatBytes } from "./text";
+import { useKept } from "./kept";
+import { formatBytes, restoreLineEndings, sourceOffset, visibleText } from "./text";
 import "./workbench.css";
 import { MessageEditor } from "../ui/MessageEditor";
 
@@ -110,11 +111,16 @@ export function configProblem(cfg: IntruderConfig): string | null {
   return null;
 }
 
+/** The attacked request in a few words, so results name what they are of. */
+function attackName(cfg: IntruderConfig): string {
+  const line = cfg.template.split("\n", 1)[0]?.trim() ?? "";
+  return `${line.slice(0, 200)} on ${cfg.host}:${cfg.port}`;
+}
+
 export function IntruderView(props: {
   projectId: ProjectId;
   seed: IntruderSeed | null;
 }) {
-  // The seed is read once at mount; the parent remounts (by key) to apply a new one.
   const seed = props.seed;
   const [scheme, setScheme] = useState<Scheme>(seed?.scheme ?? "https");
   const [host, setHost] = useState(seed?.host ?? "");
@@ -129,10 +135,28 @@ export function IntruderView(props: {
   const [reflected, setReflected] = useState(false);
   const [updateLength, setUpdateLength] = useState(true);
 
-  const [report, setReport] = useState<IntruderReport | null>(null);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The attack belongs to the project, not to this view: it goes on, and can
+  // be stopped, whatever is shown meanwhile.
+  const [report, setReport] = useKept<{ of: string; result: IntruderReport } | null>(props.projectId, "intruder.report", null);
+  const [running, setRunning] = useKept(props.projectId, "intruder.running", false);
+  const [error, setError] = useKept<string | null>(props.projectId, "intruder.error", null);
   const [preview, setPreview] = useState<string | null>(null);
+  /** The template as it arrived, to restore CRLF line ends in bodies after edits. */
+  const [original, setOriginal] = useState(seed?.template ?? "");
+
+  // A request sent here while the view is open replaces the target and the
+  // template. An attack that is running, and its Cancel, stay.
+  const [applied, setApplied] = useState(seed);
+  if (seed !== null && seed !== applied) {
+    setApplied(seed);
+    setScheme(seed.scheme);
+    setHost(seed.host);
+    setPort(seed.port);
+    setHttp2(false);
+    setTemplate(seed.template);
+    setOriginal(seed.template);
+    setPreview(null);
+  }
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
   const setTemplateEl = useCallback((el: HTMLTextAreaElement | null) => {
     templateRef.current = el;
@@ -179,8 +203,9 @@ export function IntruderView(props: {
   const markSelection = useCallback(() => {
     const el = templateRef.current;
     if (el === null) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    // The text area counts a CRLF as one character; the template holds two.
+    const start = sourceOffset(template, el.selectionStart);
+    const end = sourceOffset(template, el.selectionEnd);
     if (start === end) return;
     const next = `${template.slice(0, start)}${MARKER}${template.slice(start, end)}${MARKER}${template.slice(end)}`;
     setTemplate(next);
@@ -203,9 +228,10 @@ export function IntruderView(props: {
       setError(formatError(e));
       setPreview(null);
     }
-  }, [buildConfig]);
+  }, [buildConfig, setError]);
 
   const onRun = useCallback(async () => {
+    if (running) return;
     const cfg = buildConfig();
     const problem = configProblem(cfg);
     if (problem !== null) {
@@ -216,13 +242,14 @@ export function IntruderView(props: {
     setPreview(null);
     setRunning(true);
     try {
-      setReport(await intruderRun(props.projectId, cfg));
+      const result = await intruderRun(props.projectId, cfg);
+      setReport({ of: attackName(cfg), result });
     } catch (e) {
       setError(formatError(e));
     } finally {
       setRunning(false);
     }
-  }, [buildConfig, props.projectId]);
+  }, [buildConfig, props.projectId, running, setError, setReport, setRunning]);
 
   const onCancel = useCallback(() => {
     intruderCancel(props.projectId).catch(() => {});
@@ -286,7 +313,7 @@ export function IntruderView(props: {
               label="Request template"
               textareaRef={setTemplateEl}
               value={template}
-              onChange={setTemplate}
+              onChange={(text) => setTemplate(restoreLineEndings(text, original))}
               minLines={12}
             />
             <p className="field-hint">
@@ -370,7 +397,7 @@ export function IntruderView(props: {
         </div>
       )}
 
-      {report !== null && <Results report={report} />}
+      {report !== null && <Results report={report.result} of={report.of} />}
     </div>
   );
 }
@@ -522,7 +549,7 @@ function RuleList(props: { rules: PayloadRule[]; onChange: (rules: PayloadRule[]
   );
 }
 
-function Results(props: { report: IntruderReport }) {
+function Results(props: { report: IntruderReport; of: string }) {
   const { report } = props;
   if (report.rows.length === 0) {
     return (
@@ -536,6 +563,7 @@ function Results(props: { report: IntruderReport }) {
       <h2>
         Results{report.truncated ? ` (first ${report.total})` : ""}
       </h2>
+      <p className="muted mono wrap">{visibleText(props.of)}</p>
       <div className="table-wrap">
         <table className="data-table">
           <thead>

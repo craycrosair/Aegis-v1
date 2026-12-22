@@ -647,6 +647,20 @@ impl ProjectDb {
         }
     }
 
+    /// Notes the exchange a tab last sent and nothing else, so an edit saved
+    /// while the send waited stays. A tab closed meanwhile is left closed;
+    /// returns whether it was still there.
+    pub fn set_repeater_last_exchange(&self, id: i64, exchange: i64) -> Result<bool, StoreError> {
+        let updated = self
+            .lock_writer()?
+            .execute(
+                "UPDATE repeater_tab SET last_exchange = ?1 WHERE id = ?2",
+                [exchange, id],
+            )
+            .map_err(map_sqlite_err)?;
+        Ok(updated > 0)
+    }
+
     pub fn delete_repeater_tab(&self, id: i64) -> Result<(), StoreError> {
         let writer = self.lock_writer()?;
         let deleted = writer

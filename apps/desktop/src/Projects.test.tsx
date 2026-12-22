@@ -34,6 +34,7 @@ import {
   projectSetArchived,
   projectSetSettings,
   projectVerify,
+  scanActive,
   scopeAddRule,
   scopeCheck,
   scopeRemoveRule,
@@ -1028,6 +1029,52 @@ describe("Projects and Scope UI", () => {
       fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
       fireEvent.click(await screen.findByRole("button", { name: "Edit scope" }));
       expect(screen.getByRole("tab", { name: "Scope" }).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("keeps a running scan's Stop when another request is sent to Scanner", async () => {
+      const row = {
+        id: 9,
+        source: "proxy" as const,
+        started_at: 0,
+        duration_ms: 3,
+        hold_ms: null,
+        scheme: "https" as const,
+        host: "alpha.example.com",
+        port: 443,
+        remote_ip: null,
+        upstream: null,
+        http_version: "HTTP/1.1",
+        method: "GET",
+        path: "/first",
+        status: 200,
+        mime: "html",
+        request_size: 1,
+        response_size: 1,
+        in_scope: true,
+        error: null,
+        note: null,
+        edited: false,
+        comment: null,
+        highlight: null,
+        tags: [],
+      };
+      vi.mocked(historyQuery).mockResolvedValue({ rows: [row], next: null, total: 1 });
+      vi.mocked(scanActive).mockReturnValue(new Promise(() => undefined));
+      mockProjectList.mockResolvedValue([PROJECT_A]);
+      mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+      mockProjectOpen.mockResolvedValue(withTarget());
+      render(<App />);
+      await continueWith("Alpha");
+      const sendToScanner = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Logger" }));
+        fireEvent.contextMenu(await screen.findByText("/first", { selector: "td, td *" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: /Send to Scanner/ }));
+      };
+      await sendToScanner();
+      fireEvent.click(await screen.findByRole("button", { name: "Active scan this request" }));
+      await screen.findByRole("button", { name: "Stop" });
+      await sendToScanner();
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     });
 
     it("offers an optional setup that resumes from real state and can be left at any step", async () => {

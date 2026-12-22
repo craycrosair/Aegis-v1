@@ -79,6 +79,11 @@ body {
   height: calc(100 * var(--vh));
   min-height: 0;
   overflow: hidden;
+  /* Nothing scrolls the shell, not even focus or script (`hidden` still lets
+     them), and what is placed inside it is measured from it, so a hidden
+     label far down a list cannot make the window itself scroll. */
+  overflow: clip;
+  position: relative;
 }
 
 /* Icons only: chosen in the rail, or forced below the standard width (layout.ts). */
@@ -308,6 +313,7 @@ body {
   min-width: 0;
   overflow: auto;
   padding: var(--space-5) var(--space-6);
+  position: relative;
 }
 
 .status-bar {
@@ -1501,8 +1507,12 @@ input[type="radio"]:focus-visible {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow: clip;
   padding: 0;
 }
+
+/* A tool kept mounted behind the others: it lays out as if it stood alone. */
+.ws-keep:not([hidden]) { display: contents; }
 
 .ws-alert {
   flex-shrink: 0;

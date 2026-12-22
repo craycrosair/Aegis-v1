@@ -463,6 +463,79 @@ fn variable(name: &str, value: &str, secret: bool) -> EnvVariable {
     }
 }
 
+/// E-11: the answer of a slow send notes its exchange on the tab and leaves
+/// what was typed meanwhile, and a tab closed meanwhile stays closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_saved_during_a_send_stays() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
+    let answer = Arc::new(tokio::sync::Semaphore::new(0));
+    let gate = answer.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (arrived, gate) = (arrived.clone(), gate.clone());
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                arrived.send(()).unwrap();
+                gate.acquire().await.unwrap().forget();
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow",
+                    )
+                    .await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path());
+    let id = aegis.create_project("Lab").unwrap().id;
+    aegis.add_rule(&id, &lab("lab.test")).unwrap();
+    let text = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: lab.test:{port}\r\n\r\n");
+    let tab = aegis
+        .repeater_save(
+            &id,
+            RepeaterTabView {
+                id: 0,
+                position: 0,
+                title: "slow".to_owned(),
+                scheme: Scheme::Http,
+                host: "lab.test".to_owned(),
+                port,
+                version: RepeaterVersion::Http1,
+                request: text("/old"),
+                update_length: true,
+                last_exchange: None,
+            },
+        )
+        .unwrap();
+    let send = || {
+        let (aegis, id, tab) = (aegis.clone(), id.clone(), tab.clone());
+        tokio::spawn(async move { aegis.repeater_send(&id, tab).await })
+    };
+
+    let sent = send();
+    arrivals.recv().await.unwrap();
+    let mut edited = tab.clone();
+    edited.request = text("/edited");
+    aegis.repeater_save(&id, edited.clone()).unwrap();
+    answer.add_permits(1);
+    let result = sent.await.unwrap().unwrap();
+    let saved = aegis.repeater_tabs(&id).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].request, edited.request);
+    assert_eq!(saved[0].last_exchange, Some(result.exchange_id));
+
+    let sent = send();
+    arrivals.recv().await.unwrap();
+    aegis.repeater_delete(&id, tab.id).unwrap();
+    answer.add_permits(1);
+    let result = sent.await.unwrap().unwrap();
+    assert_eq!(result.response.unwrap().status, 200);
+    assert!(aegis.repeater_tabs(&id).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn repeater_writes_the_active_environment_into_what_it_sends() {
     let dir = tempfile::tempdir().unwrap();
