@@ -1254,7 +1254,14 @@ export function ScannerView(props: {
                         <>
                           {" "}
                           The last scan did not re-test it: {visibleText(open.retest_note)}. Check it by hand,
-                          and dismiss it if it is gone.
+                          then mark it as fixed if it is gone.
+                        </>
+                      )}
+                      {open.retest_unproven && (
+                        <>
+                          {" "}
+                          The last scan can&apos;t show whether this is gone. Check it by hand, then mark it as
+                          fixed.
                         </>
                       )}
                     </>

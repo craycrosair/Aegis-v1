@@ -347,6 +347,7 @@ async fn proxy_history_intercept_and_repeater_work_through_the_engine() {
         .intercept_decide(
             &id,
             held,
+            detail.item.held_at,
             HeldDecision::Edit {
                 text: edited,
                 update_length: false,
@@ -365,13 +366,19 @@ async fn proxy_history_intercept_and_repeater_work_through_the_engine() {
     let before = server.requests().len();
     let pending = tokio::spawn(through(proxy, get(server.port, "/dropped")));
     let held = wait_held(&aegis, &id).await;
+    let since = aegis.intercept_get(&id, held).unwrap().item.held_at;
+    // A decision made on another message, held before under this number.
+    let stale = aegis
+        .intercept_decide(&id, held, since - 1, HeldDecision::Forward)
+        .unwrap_err();
+    assert_eq!(stale.code, ErrorCode::NotFound);
     aegis
-        .intercept_decide(&id, held, HeldDecision::Drop)
+        .intercept_decide(&id, held, since, HeldDecision::Drop)
         .unwrap();
     assert!(pending.await.unwrap().starts_with("HTTP/1.1 502"));
     assert_eq!(server.requests().len(), before);
     let gone = aegis
-        .intercept_decide(&id, held, HeldDecision::Forward)
+        .intercept_decide(&id, held, since, HeldDecision::Forward)
         .unwrap_err();
     assert_eq!(gone.code, ErrorCode::NotFound);
     aegis.intercept_set(&id, false, false).unwrap();

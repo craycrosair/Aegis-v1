@@ -76,7 +76,12 @@ async fn a_request_held_past_an_http2_servers_idle_close_is_still_sent() {
         .unwrap();
     let id = first_held(&running).await;
     tokio::time::sleep(idle * 4).await;
-    assert!(running.intercept.decide(id, Decision::Forward).is_ok());
+    assert!(
+        running
+            .intercept
+            .decide(id, held_since(&running, id), Decision::Forward)
+            .is_ok()
+    );
     let response = tokio::time::timeout(SOON, response).await.unwrap().unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(body_of(response.into_body()).await.unwrap(), b"hello");
@@ -101,7 +106,12 @@ async fn a_response_held_past_an_http2_servers_idle_close_is_still_delivered() {
         .unwrap();
     let id = first_held(&running).await;
     tokio::time::sleep(idle * 4).await;
-    assert!(running.intercept.decide(id, Decision::Forward).is_ok());
+    assert!(
+        running
+            .intercept
+            .decide(id, held_since(&running, id), Decision::Forward)
+            .is_ok()
+    );
     let response = tokio::time::timeout(SOON, response).await.unwrap().unwrap();
     assert_eq!(body_of(response.into_body()).await.unwrap(), b"hello");
     assert_eq!(running.history.completed(1).await[0].1.status, Some(200));
@@ -317,7 +327,12 @@ async fn a_browsers_plain_websocket_message_is_held_and_edited() {
         text: b"changed".to_vec(),
         update_length: false,
     };
-    assert!(running.intercept.decide(id, decision).is_ok());
+    assert!(
+        running
+            .intercept
+            .decide(id, held_since(&running, id), decision)
+            .is_ok()
+    );
     // The test server echoes the bytes it got, still masked. A server never
     // masks, so that is not a message Aegis can hold, and it is passed on.
     let mut echoed = [0u8; 2 + 4 + 7];

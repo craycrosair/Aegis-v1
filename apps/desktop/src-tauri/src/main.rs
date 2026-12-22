@@ -390,6 +390,7 @@ fn main() -> ExitCode {
             commands::scan_cancel,
             commands::scan_pause,
             commands::scan_issue_dismiss,
+            commands::scan_issue_mark_fixed,
             commands::scan_progress,
             commands::active_runs,
             commands::scan_issue_types,

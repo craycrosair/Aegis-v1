@@ -244,6 +244,7 @@ impl Aegis {
                         exchange_id: Some(ex),
                         evidence: f.evidence.as_deref().map(visible),
                         evidence_exchange_id: None,
+                        observed_at: Some(entry.started_at),
                     });
                 }
             }
@@ -682,6 +683,7 @@ impl Aegis {
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
                         evidence_exchange_id: Some(got.exchange_id),
+                        observed_at: None,
                     };
                     // Stored as it is raised, so closing Aegis in the middle
                     // of a scan loses nothing already found (E-18).
@@ -769,8 +771,24 @@ impl Aegis {
         Ok(occurrences)
     }
 
-    /// Dismisses an issue (dismissed true) or reopens it; reopening also
-    /// clears "not found in last scan". The issue and its occurrences stay.
+    /// Marks an issue as fixed: the tester checked that it is gone. A later
+    /// scan that finds it again opens it, which it never does to a dismissed
+    /// one. `scan_issue_dismiss` with dismissed false takes it back.
+    pub async fn scan_issue_mark_fixed(&self, id: &ProjectId, issue_id: i64) -> Result<()> {
+        let this = self.clone();
+        let owned = id.clone();
+        let result = blocking(move || {
+            this.db(&owned)?
+                .scan_issue_mark_fixed(issue_id)
+                .map_err(from_store)
+        })
+        .await;
+        self.audited("scan_issue_mark_fixed", Some(id), result)
+    }
+
+    /// Dismisses an issue (dismissed true), as no real one, or reopens it;
+    /// reopening also clears "marked as fixed" and "not found in last scan".
+    /// The issue and its occurrences stay.
     pub async fn scan_issue_dismiss(
         &self,
         id: &ProjectId,

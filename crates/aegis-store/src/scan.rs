@@ -58,6 +58,10 @@ pub struct NewFinding {
     /// The probe exchange whose response holds the evidence (active
     /// findings), when it is not `exchange_id`.
     pub evidence_exchange_id: Option<i64>,
+    /// When the answer it was seen in was got, for one read from history:
+    /// looking at old traffic again says nothing of what the target does now.
+    /// None when it was just got.
+    pub observed_at: Option<i64>,
 }
 
 /// How much of a location an issue covers.
@@ -82,6 +86,9 @@ pub enum RetestOutcome {
     /// The probes were answered and showed nothing either way, for this
     /// reason. That is nothing against a request that never showed the issue.
     Silent(String),
+    /// The probes were answered and did not show the issue, and the check has
+    /// no answer that proves it gone. That is for the tester to settle.
+    Unproven,
     /// This is no re-test, for this reason.
     Not(String),
 }
@@ -93,7 +100,8 @@ impl RetestOutcome {
         match self {
             Self::Clean => 0,
             Self::Silent(_) => 1,
-            Self::Not(_) => 2,
+            Self::Unproven => 2,
+            Self::Not(_) => 3,
         }
     }
 }
@@ -106,16 +114,25 @@ pub struct ScanRetest {
     pub requests: Vec<(i64, RetestOutcome)>,
 }
 
+/// What a scan showed of an issue it did not see again.
+enum Verdict<'a> {
+    Gone,
+    Unproven,
+    NotRetested(&'a str),
+}
+
 impl ScanRetest {
-    /// Why this does not show that an issue is gone, or `None` when it does:
-    /// at least one request came back clean, none was no re-test, and every
-    /// request in `raised`, those that showed the issue before, was clean.
-    fn reason(&self, raised: &std::collections::HashSet<i64>) -> Option<&str> {
+    /// Gone when at least one request came back clean, none was no re-test or
+    /// proves nothing, and every request in `raised`, those that showed the
+    /// issue before, was clean.
+    fn verdict(&self, raised: &std::collections::HashSet<i64>) -> Verdict<'_> {
         let mut silent = None;
         let mut clean = false;
+        let mut unproven = false;
         for (exchange, outcome) in &self.requests {
             match outcome {
-                RetestOutcome::Not(why) => return Some(why),
+                RetestOutcome::Not(why) => return Verdict::NotRetested(why),
+                RetestOutcome::Unproven => unproven = true,
                 RetestOutcome::Clean => clean = true,
                 RetestOutcome::Silent(why) if raised.contains(exchange) => silent = Some(why),
                 RetestOutcome::Silent(_) => {}
@@ -126,9 +143,10 @@ impl ScanRetest {
             _ => "nothing was sent to it",
         };
         match silent {
-            Some(why) => Some(why),
-            None if clean => None,
-            None => Some(first()),
+            _ if unproven => Verdict::Unproven,
+            Some(why) => Verdict::NotRetested(why),
+            None if clean => Verdict::Gone,
+            None => Verdict::NotRetested(first()),
         }
     }
 }
@@ -440,6 +458,12 @@ fn upsert_legacy(
 /// Adds one finding to its issue and occurrence.
 fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Result<(), StoreError> {
     let key = identity(f);
+    // An issue marked as fixed is seen again only in an answer got since: the
+    // same old traffic read once more does not undo what the tester checked.
+    let again = format!(
+        "({} AND (scan_issue.fixed_at IS NULL OR ?18 IS NULL OR ?18 > scan_issue.fixed_at))",
+        as_bad_sql("excluded", "scan_issue")
+    );
     let sql = format!(
         "INSERT INTO scan_issue
            (identity, kind, severity, confidence, title, detail, remediation,
@@ -447,9 +471,11 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             created_at, last_seen_at, evidence_exchange_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17)
          ON CONFLICT (identity) DO UPDATE SET
-            last_seen_at    = CASE WHEN {as_bad} THEN excluded.last_seen_at ELSE scan_issue.last_seen_at END,
-            retest_clean_at = CASE WHEN {as_bad} THEN NULL ELSE scan_issue.retest_clean_at END,
-            retest_note     = CASE WHEN {as_bad} THEN NULL ELSE scan_issue.retest_note END,
+            last_seen_at    = CASE WHEN {again} THEN excluded.last_seen_at ELSE scan_issue.last_seen_at END,
+            retest_clean_at = CASE WHEN {again} THEN NULL ELSE scan_issue.retest_clean_at END,
+            retest_note     = CASE WHEN {again} THEN NULL ELSE scan_issue.retest_note END,
+            retest_unproven = CASE WHEN {again} THEN 0 ELSE scan_issue.retest_unproven END,
+            fixed_at        = CASE WHEN {again} THEN NULL ELSE scan_issue.fixed_at END,
             severity    = CASE WHEN {new} >= {old} THEN excluded.severity    ELSE scan_issue.severity END,
             confidence  = CASE WHEN {new} >= {old} THEN excluded.confidence  ELSE scan_issue.confidence END,
             title       = CASE WHEN {new} >= {old} THEN excluded.title       ELSE scan_issue.title END,
@@ -460,7 +486,6 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             evidence_exchange_id = CASE WHEN {new} >= {old} THEN excluded.evidence_exchange_id
                                         ELSE scan_issue.evidence_exchange_id END,
             evidence_gone = CASE WHEN {new} >= {old} THEN 0 ELSE scan_issue.evidence_gone END",
-        as_bad = as_bad_sql("excluded", "scan_issue"),
         new = rank_sql("excluded"),
         old = rank_sql("scan_issue"),
     );
@@ -485,6 +510,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             f.evidence,
             at,
             f.evidence_exchange_id,
+            f.observed_at,
         ])
         .map_err(map_sqlite_err)?;
     let issue_id: i64 = tx
@@ -566,7 +592,8 @@ pub(crate) fn upsert_in(
 
 /// Marks each existing issue at a re-tested place that none of `findings`
 /// raised again: "not found in last scan" when the scan showed it is gone,
-/// and otherwise the reason it did not (RX-2).
+/// and otherwise the reason it did not (RX-2), or that no answer to this check
+/// can show it (RX-4, RX-5).
 fn mark_retested(
     tx: &rusqlite::Transaction<'_>,
     findings: &[NewFinding],
@@ -605,24 +632,29 @@ fn mark_retested(
             .map_err(map_sqlite_err)?
             .collect::<Result<_, _>>()
             .map_err(map_sqlite_err)?;
-        match retest.reason(&raised) {
-            None => tx
-                .prepare_cached(
-                    "UPDATE scan_issue SET retest_clean_at = ?2, retest_note = NULL WHERE id = ?1",
+        let (unproven, note) = match retest.verdict(&raised) {
+            Verdict::Gone => {
+                tx.prepare_cached(
+                    "UPDATE scan_issue SET retest_clean_at = ?2, retest_note = NULL,
+                            retest_unproven = 0 WHERE id = ?1",
                 )
                 .map_err(map_sqlite_err)?
                 .execute(rusqlite::params![id, at])
-                .map_err(map_sqlite_err)?,
-            // An issue an earlier scan showed to be gone stays as it is.
-            Some(reason) => tx
-                .prepare_cached(
-                    "UPDATE scan_issue SET retest_note = ?2
-                      WHERE id = ?1 AND retest_clean_at IS NULL",
-                )
-                .map_err(map_sqlite_err)?
-                .execute(rusqlite::params![id, reason])
-                .map_err(map_sqlite_err)?,
+                .map_err(map_sqlite_err)?;
+                continue;
+            }
+            Verdict::Unproven => (true, None),
+            Verdict::NotRetested(why) => (false, Some(why)),
         };
+        // An issue an earlier scan showed to be gone, or the tester marked as
+        // fixed, stays as it is.
+        tx.prepare_cached(
+            "UPDATE scan_issue SET retest_note = ?2, retest_unproven = ?3
+              WHERE id = ?1 AND retest_clean_at IS NULL AND fixed_at IS NULL",
+        )
+        .map_err(map_sqlite_err)?
+        .execute(rusqlite::params![id, note, unproven])
+        .map_err(map_sqlite_err)?;
     }
     Ok(())
 }
@@ -747,6 +779,7 @@ pub(crate) fn import_legacy(conn: &mut rusqlite::Connection) -> Result<(), Store
             exchange_id: ex,
             evidence,
             evidence_exchange_id: None,
+            observed_at: None,
         };
         // Keep the old row's time as when the issue was first seen.
         upsert_issue(&tx, &f, at)?;
@@ -761,7 +794,7 @@ const ISSUE_COLUMNS: &str = "i.id, i.kind, i.severity, i.confidence, i.title, i.
     i.exchange_id, i.evidence, i.dropped, i.created_at, i.last_seen_at,
     (SELECT COUNT(*) FROM scan_occurrence o WHERE o.issue_id = i.id),
     i.retest_clean_at, i.dismissed_at, i.evidence_exchange_id, i.evidence_gone,
-    i.retest_note";
+    i.retest_note, i.retest_unproven, i.fixed_at";
 
 fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreError>> {
     let severity: String = r.get(2)?;
@@ -807,6 +840,8 @@ fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreE
             evidence_exchange_id: r.get(21).map_err(map_sqlite_err)?,
             evidence_deleted: r.get::<_, i64>(22).map_err(map_sqlite_err)? != 0,
             retest_note: r.get(23).map_err(map_sqlite_err)?,
+            retest_unproven: r.get(24).map_err(map_sqlite_err)?,
+            fixed_at: r.get(25).map_err(map_sqlite_err)?,
         })
     };
     Ok(build())
@@ -845,9 +880,10 @@ impl ProjectDb {
         tx.commit().map_err(map_sqlite_err)
     }
 
-    /// Dismisses an issue (dismissed is true) or reopens it, which also
-    /// clears "not found in last scan". The issue and its occurrences stay
-    /// either way. `NotFound` when there is no such issue.
+    /// Dismisses an issue (dismissed is true), which says that it is no real
+    /// issue and so is no longer "marked as fixed", or reopens it, which
+    /// clears every mark. The issue and its occurrences stay either way.
+    /// `NotFound` when there is no such issue.
     pub fn scan_issue_set_dismissed(
         &self,
         issue_id: i64,
@@ -857,7 +893,7 @@ impl ProjectDb {
         let changed = if dismissed {
             writer
                 .execute(
-                    "UPDATE scan_issue SET dismissed_at = ?1 WHERE id = ?2",
+                    "UPDATE scan_issue SET dismissed_at = ?1, fixed_at = NULL WHERE id = ?2",
                     rusqlite::params![now_millis()?, issue_id],
                 )
                 .map_err(map_sqlite_err)?
@@ -865,11 +901,30 @@ impl ProjectDb {
             writer
                 .execute(
                     "UPDATE scan_issue SET dismissed_at = NULL, retest_clean_at = NULL,
-                            retest_note = NULL WHERE id = ?1",
+                            retest_note = NULL, retest_unproven = 0, fixed_at = NULL
+                      WHERE id = ?1",
                     [issue_id],
                 )
                 .map_err(map_sqlite_err)?
         };
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Marks an issue as fixed: the tester checked that it is gone. Unlike a
+    /// dismissal, which this takes back, a later sighting as bad as the issue
+    /// opens it again. `NotFound` when there is no such issue.
+    pub fn scan_issue_mark_fixed(&self, issue_id: i64) -> Result<(), StoreError> {
+        let changed = self
+            .lock_writer()?
+            .execute(
+                "UPDATE scan_issue SET fixed_at = ?1, dismissed_at = NULL, retest_note = NULL,
+                        retest_unproven = 0 WHERE id = ?2",
+                rusqlite::params![now_millis()?, issue_id],
+            )
+            .map_err(map_sqlite_err)?;
         if changed == 0 {
             return Err(StoreError::NotFound);
         }
@@ -1011,6 +1066,7 @@ mod tests {
             exchange_id: Some(1),
             evidence: None,
             evidence_exchange_id: None,
+            observed_at: None,
         }
     }
 

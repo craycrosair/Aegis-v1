@@ -64,3 +64,10 @@ callbacks measured as the JSON it sends, each detail cut at 16 KiB. A client of 
 On 21 December 2026 (0.12.0, F-05) `--poll-addr` takes `host:port`, `[::1]:port`,
 `localhost:port` or `http://host:port`, the same forms Aegis's Collaborator screen takes, and
 the server prints the poll address to paste into Aegis each time it starts.
+
+On 22 December 2026 (0.12.1, owner test of 0.12.0) `--bind <IP>` keeps the DNS, HTTP and HTTPS
+listeners to one address, IPv4 or IPv6. The default stays every IPv4 address: a target's callback
+arrives at whichever address the domain points to, and behind NAT or in a container that is not an
+address of the machine itself. On a machine with a private network as well, `--bind` with the
+public address keeps the callback ports off the private one. The polling API is apart from this and
+stays on loopback by default (`--poll-addr`).

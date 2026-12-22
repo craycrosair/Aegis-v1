@@ -1002,11 +1002,23 @@ pub struct ScanIssue {
     /// issue is seen again or reopened.
     #[ts(type = "number | null")]
     pub retest_clean_at: Option<i64>,
+    /// The last active scan re-tested this open issue's place and did not see
+    /// it, and no answer to this check can prove that it is gone, so it is for
+    /// the tester to check by hand and mark as fixed. `retest_note` is None
+    /// then.
+    pub retest_unproven: bool,
     /// Why the last active scan of an open issue's place did not show whether
     /// it is gone, as a clause: "the value did not come back". None when it
-    /// was not re-tested, was seen again, or has `retest_clean_at`.
+    /// was not re-tested, was seen again, or has `retest_unproven`,
+    /// `retest_clean_at` or `fixed_at`.
     pub retest_note: Option<String>,
-    /// When the operator dismissed the issue; cleared when they reopen it.
+    /// When the operator marked the issue as fixed. Cleared when it is seen
+    /// again in an answer got since, dismissed or reopened: without it (and
+    /// without `retest_clean_at` and `dismissed_at`) the issue is open.
+    #[ts(type = "number | null")]
+    pub fixed_at: Option<i64>,
+    /// When the operator dismissed the issue as no real one; cleared when they
+    /// reopen it or mark it as fixed, and kept when it is seen again.
     #[ts(type = "number | null")]
     pub dismissed_at: Option<i64>,
     /// The probe exchange whose response holds the evidence, for an active

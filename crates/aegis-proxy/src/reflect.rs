@@ -327,6 +327,21 @@ pub(crate) fn worst(body: &str, marker: &str) -> Option<(Reflection, Risk)> {
     worst
 }
 
+/// Whether `value` stands in the page's text and nowhere else, so that nothing
+/// in the page can act on it.
+pub(crate) fn only_in_text(body: &str, value: &str) -> bool {
+    let mut reader = Reader::default();
+    let mut found = false;
+    for (at, _) in body.match_indices(value) {
+        reader.read_to(body.as_bytes(), at);
+        if reader.place(body.as_bytes()) != Place::Text {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum State {
     #[default]

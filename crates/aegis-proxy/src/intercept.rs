@@ -143,6 +143,14 @@ impl WantedBy {
             }
         }
     }
+
+    /// Said in history first of a request over 32 MiB, which is passed on.
+    pub(crate) const fn passed_by(self) -> &'static str {
+        match self {
+            Self::Operator => "not held in Intercept, because it is over 32 MiB; ",
+            Self::Rule => "not changed by match and replace, because it is over 32 MiB; ",
+        }
+    }
 }
 
 /// Checks edited text and turns it into what will be sent.
@@ -360,11 +368,17 @@ impl Intercept {
         self.lock().held.get(&id).map(|e| e.message.clone())
     }
 
-    /// Applies the operator's decision. An edit that cannot be sent is
-    /// refused and the message stays held.
-    pub fn decide(&self, id: u64, decision: Decision) -> Result<(), DecideError> {
+    /// Applies the operator's decision to the message held as `id` since
+    /// `held_at`. Numbers start again when the proxy does, so a number alone
+    /// could name a message the operator has not seen. An edit that cannot be
+    /// sent is refused and the message stays held.
+    pub fn decide(&self, id: u64, held_at: i64, decision: Decision) -> Result<(), DecideError> {
         let mut state = self.lock();
-        let entry = state.held.get(&id).ok_or(DecideError::NotHeld)?;
+        let entry = state
+            .held
+            .get(&id)
+            .filter(|e| e.message.summary.held_at == held_at)
+            .ok_or(DecideError::NotHeld)?;
         let outcome = match decision {
             Decision::Forward => Outcome::Forward,
             Decision::Drop => Outcome::Drop,
@@ -530,6 +544,7 @@ mod tests {
         assert_eq!(
             queue.decide(
                 id,
+                0,
                 Decision::Edited {
                     text: Vec::new(),
                     update_length: false
@@ -541,6 +556,7 @@ mod tests {
         queue
             .decide(
                 id,
+                0,
                 Decision::Edited {
                     text: b"post".to_vec(),
                     update_length: true,
@@ -549,7 +565,52 @@ mod tests {
             .unwrap();
         assert_eq!(waiter.await.unwrap(), Outcome::Edited(b"POST".to_vec()));
         assert!(queue.list().is_empty());
-        assert_eq!(queue.decide(id, Decision::Drop), Err(DecideError::NotHeld));
+        assert_eq!(
+            queue.decide(id, 0, Decision::Drop),
+            Err(DecideError::NotHeld)
+        );
+    }
+
+    /// Numbers start again when the proxy does: a decision on a message from
+    /// before must not reach the one that has its number now.
+    #[tokio::test]
+    async fn a_decision_reaches_only_the_message_it_was_made_on() {
+        let mut held = Vec::new();
+        for held_at in [1_000, 1_003] {
+            let queue = Arc::new(Intercept::default());
+            queue.set(true, false);
+            let mut changes = queue.subscribe();
+            let q = queue.clone();
+            let waiter = tokio::spawn(async move {
+                let message = HeldSummary {
+                    held_at,
+                    ..summary(Direction::Request)
+                };
+                let cancel = CancellationToken::new();
+                q.hold(message, b"get".to_vec(), upper(), &cancel).await
+            });
+            while queue.list().is_empty() {
+                changes.changed().await.unwrap();
+            }
+            held.push((queue, waiter));
+        }
+        let (now, waiter) = held.pop().unwrap();
+        let before = held[0].0.list()[0].clone();
+        assert_eq!(now.list()[0].id, before.id, "the same number again");
+        let edit = Decision::Edited {
+            text: b"other".to_vec(),
+            update_length: false,
+        };
+        for decision in [Decision::Forward, Decision::Drop, edit] {
+            assert_eq!(
+                now.decide(before.id, before.held_at, decision),
+                Err(DecideError::NotHeld)
+            );
+        }
+        assert_eq!(now.list().len(), 1, "it stays held");
+        now.decide(before.id, now.list()[0].held_at, Decision::Forward)
+            .unwrap();
+        assert_eq!(waiter.await.unwrap(), Outcome::Forward);
     }
 
     #[tokio::test]

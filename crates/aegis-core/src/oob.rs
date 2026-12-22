@@ -687,6 +687,7 @@ fn scanner_finding(db: &ProjectDb, callback: &OobInteraction) -> Result<Option<N
             &callback.detail.chars().take(500).collect::<String>(),
         )),
         evidence_exchange_id: None,
+        observed_at: None,
     }))
 }
 

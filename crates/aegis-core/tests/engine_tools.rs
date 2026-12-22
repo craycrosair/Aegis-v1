@@ -585,8 +585,8 @@ async fn a_rescan_that_shows_nothing_closes_nothing() {
     let another = Some("it got a sign-in page, not the recorded page");
     let missing = Some("the value did not come back");
     let address = Some("the value came back only inside the tested address");
-    let unproven =
-        Some("its sign did not show, and an answer without it does not prove that it is gone");
+    // Re-tested, and no answer could show more.
+    let unproven = Some("unproven");
     let dropped = [missing, missing, unproven, unproven];
     for (now, notes) in [
         ("vulnerable", [None; 4]),
@@ -613,10 +613,148 @@ async fn a_rescan_that_shows_nothing_closes_nothing() {
         for (kind, note) in kinds.iter().zip(notes) {
             let issue = found(&report.findings, kind).unwrap();
             assert_eq!(issue.severity, ScanSeverity::High, "{now}: {kind}");
-            assert_eq!(issue.retest_note.as_deref(), note, "{now}: {kind}");
+            let said = if issue.retest_unproven {
+                assert_eq!(issue.retest_note, None, "{now}: {kind}");
+                unproven
+            } else {
+                issue.retest_note.as_deref()
+            };
+            assert_eq!(said, note, "{now}: {kind}");
             let closed = now == "fixed" && note.is_none();
             assert_eq!(issue.retest_clean_at.is_some(), closed, "{now}: {kind}");
         }
+    }
+}
+
+/// RX-5: what only the tester can settle, the tester marks as fixed. The issue
+/// stays closed while scans see nothing, opens when one finds it again, and
+/// every report says which it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_issue_marked_as_fixed_opens_when_a_scan_finds_it_again() {
+    let fixed = Arc::new(AtomicBool::new(false));
+    let read = fixed.clone();
+    let (port, _) = origin(move |request| {
+        let file = param(target(request), "file");
+        if file.contains("etc/passwd") && !read.load(Ordering::SeqCst) {
+            html("\nroot:x:0:0:root:/root:/bin/sh\n")
+        } else {
+            html("no such file")
+        }
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /read?file=a.txt HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let scan = async || {
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        let report = report.unwrap();
+        assert_eq!(report.failed, 0);
+        found(&report.findings, "path-traversal").unwrap().clone()
+    };
+    let reports = async |said: &str, xml: &str, shown: bool| {
+        for format in ["html", "xml", "burp-issues"] {
+            let made = lab
+                .aegis
+                .scan_report(&lab.id, "lab".into(), format.into(), false);
+            let text = made.await.unwrap().replace("&#39;", "'");
+            let text = text.replace("&apos;", "'");
+            let what = if format == "xml" { xml } else { said };
+            assert_eq!(text.contains(what), shown, "{format}, {what}: {text}");
+        }
+    };
+    const HAND: &str =
+        "The last scan can't show whether this is gone. Check it by hand, then mark it as fixed.";
+    const FIXED: &str = "Marked as fixed by the tester ";
+
+    let issue = scan().await;
+    assert!(!issue.retest_unproven);
+    reports(HAND, HAND, false).await;
+
+    fixed.store(true, Ordering::SeqCst);
+    assert!(scan().await.retest_unproven);
+    reports(HAND, HAND, true).await;
+
+    lab.aegis
+        .scan_issue_mark_fixed(&lab.id, issue.id)
+        .await
+        .unwrap();
+    let still = scan().await;
+    assert!(still.fixed_at.is_some());
+    assert!(!still.retest_unproven);
+    assert_eq!(still.dismissed_at, None);
+    reports(FIXED, "<marked_as_fixed at=\"", true).await;
+    reports(HAND, HAND, false).await;
+
+    fixed.store(false, Ordering::SeqCst);
+    let again = scan().await;
+    assert_eq!(again.id, issue.id);
+    assert_eq!((again.fixed_at, again.dismissed_at), (None, None));
+    assert_eq!(again.severity, ScanSeverity::High);
+    reports(FIXED, "<marked_as_fixed at=\"", false).await;
+
+    let missing = lab.aegis.scan_issue_mark_fixed(&lab.id, 9_999).await;
+    assert_eq!(missing.unwrap_err().code, aegis_model::ErrorCode::NotFound);
+}
+
+/// RX-5: a passive scan reads history again, old answers included. One from
+/// before the issue was marked as fixed does not open it; a new one does.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_traffic_does_not_open_an_issue_marked_as_fixed() {
+    let (port, _) = origin(|_| html("ok")).await;
+    let lab = lab();
+    let request = format!("GET / HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let scan = async || {
+        let issues = lab.aegis.scan_passive(&lab.id, None).await.unwrap();
+        found(&issues, "csp-missing").unwrap().clone()
+    };
+    let issue = scan().await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    lab.aegis
+        .scan_issue_mark_fixed(&lab.id, issue.id)
+        .await
+        .unwrap();
+    assert!(scan().await.fixed_at.is_some());
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    lab.send(Scheme::Http, port, false, &request).await;
+    let again = scan().await;
+    assert_eq!((again.id, again.fixed_at), (issue.id, None));
+}
+
+/// RX-4: an open redirect recorded on a page that sends nobody anywhere can
+/// be shown to be gone, and until it is, the issue says that it cannot be.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_redirect_recorded_on_a_plain_page_can_close() {
+    let page = Arc::new(Mutex::new("open"));
+    let read = page.clone();
+    let (port, _) = origin(move |request| {
+        let to = param(target(request), "redirect");
+        match *read.lock().unwrap() {
+            "open" if to.starts_with("https://") => {
+                format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n")
+                    .into_bytes()
+            }
+            "names it" => html(&format!("<p>{} is not on this site</p>", encoded(&to))),
+            _ => html("<p>nowhere to go</p>"),
+        }
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /go?redirect=no HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    for (now, unproven, closed) in [
+        ("open", false, false),
+        ("silent", true, false),
+        ("names it", false, true),
+        ("open", false, false),
+    ] {
+        *page.lock().unwrap() = now;
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        let report = report.unwrap();
+        let issue = found(&report.findings, "open-redirect").unwrap();
+        assert_eq!(issue.retest_note, None, "{now}");
+        assert_eq!(issue.retest_unproven, unproven, "{now}");
+        assert_eq!(issue.retest_clean_at.is_some(), closed, "{now}");
     }
 }
 

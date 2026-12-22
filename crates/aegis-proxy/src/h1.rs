@@ -17,7 +17,7 @@ use aegis_scope::Destination;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::edit;
-use crate::intercept::{Direction, HeldSummary, Outcome};
+use crate::intercept::{Direction, HeldSummary, Outcome, WantedBy};
 use crate::io::{Prefixed, error_response, reply, without_header};
 use crate::record::{
     BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
@@ -391,8 +391,10 @@ impl<'a> Exchange<'a> {
         record.note = note;
         if streamed {
             if let Framing::Length(n) = framing {
+                let wanted = self.shared.intercept.wanted_whole(&wire[..used]);
                 record.note = Some(format!(
-                    "request body of {n} bytes forwarded but not stored (over 32 MiB)"
+                    "{}request body of {n} bytes forwarded but not stored (over 32 MiB)",
+                    wanted.map_or("", WantedBy::passed_by)
                 ));
             }
         } else {

@@ -110,6 +110,8 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     last_seen_at: 0,
     retest_clean_at: null,
     retest_note: null,
+    retest_unproven: false,
+    fixed_at: null,
     dismissed_at: null,
     evidence_exchange_id: null,
     evidence_deleted: false,
@@ -394,9 +396,22 @@ describe("ScannerView issue state", () => {
     const state = screen.getByRole("group", { name: "What became of this issue" });
     expect(state.textContent).toContain(
       "Open Found and not set aside. The last scan did not re-test it: the value did not come back. " +
-        "Check it by hand, and dismiss it if it is gone.",
+        "Check it by hand, then mark it as fixed if it is gone.",
     );
     expect(within(state).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  });
+
+  it("says when no scan can show that an issue is gone", async () => {
+    vi.mocked(scanFindings).mockResolvedValueOnce([
+      issue({ id: 5, title: "Database error in response", retest_unproven: true }),
+    ]);
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(await screen.findByText("Database error in response"));
+    const state = screen.getByRole("group", { name: "What became of this issue" });
+    expect(state.textContent).toContain(
+      "The last scan can't show whether this is gone. Check it by hand, then mark it as fixed.",
+    );
+    expect(state.textContent).not.toContain("did not re-test");
   });
 
   it("counts dismissed issues apart and lists them last", () => {

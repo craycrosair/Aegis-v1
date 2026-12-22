@@ -31,6 +31,11 @@ OPTIONS:
                             a random one is made and printed once to standard
                             output (never to the log). It is never sent over
                             the connection: clients answer a challenge.
+    --bind <IP>             The one address the DNS, HTTP and HTTPS ports
+                            listen on, without a port. By default they listen
+                            on every IPv4 address of this machine, private
+                            networks included. Not the polling API, which has
+                            --poll-addr.
     --dns-port <PORT>       UDP DNS port (default 53).
     --http-port <PORT>      TCP HTTP port (default 80).
     --https-port <PORT>     TCP HTTPS port (default 443).

@@ -33,8 +33,8 @@ servers through the real engine; nothing here has been checked on Kali or in a r
 - **An Info reflection finding** is Firm when the answer shows the value held where it stands, and
   Tentative when the answer does not show it either way.
 - **A rescan closes fewer issues.** Where the site now refuses or drops the value, the issue stays
-  open with the reason, for the tester to check by hand and dismiss. SQL error and path traversal
-  issues always do.
+  open with the reason, for the tester to check by hand. SQL error and path traversal issues always
+  do. Batch 3 lets the tester mark such an issue as fixed.
 - **Stopping the proxy** waits up to 2 seconds for open exchanges to write their history row.
 
 ### Migration
@@ -87,3 +87,44 @@ The medium bugs. E-22 to E-27 are low ones in the same code, fixed with them.
 - **A two-way or paused HTTP/2 upload** is stored only as far as it had come when it was passed on,
   marked as cut short. With Intercept on, or a request rule that applies, uploads are read whole,
   as before, and a two-way gRPC call is refused.
+
+## Batch 3
+
+The last low bugs, two findings of the review of batch 1, and two requests.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| E-28 | `Set-Cookie` with `Domain=localhost` was dropped, so a local lab's login could be missing from the jar | A host that is itself a public suffix may name itself. The cookie is kept for that host alone, as browsers do | `a_cookie_for_localhost_is_kept_for_localhost` |
+| E-29 | Passive checks read only the first version banner and the first Content-Security-Policy | Each header that names a version is its own issue, with every value of it. Framing protection counts in any of the policies sent | `every_version_banner_is_reported`, `framing_protection_is_found_in_any_policy` |
+| RX-4 | An open redirect recorded on a page that sends nobody anywhere could never close | It closes when the page names the probe's address in its text, and in no link, form, script, refresh or header that could still go there. Otherwise the issue says that the last scan cannot show it | `an_open_redirect_recorded_on_a_plain_page_can_close`, `a_redirect_that_became_a_page_is_gone_when_the_page_names_the_address` |
+| RX-5 | An issue no scan can close could only be dismissed, and a dismissed issue stays dismissed when a later scan finds it again | The tester can mark an issue as fixed. It opens again, and counts as open, when it is seen as bad as it was in an answer got since; old traffic that a passive scan reads again does not open it. Dismiss is unchanged and stays for "not a real issue" | `an_issue_marked_as_fixed_opens_when_a_scan_finds_it_again`, `old_traffic_does_not_open_an_issue_marked_as_fixed`, `an_issue_marked_as_fixed_opens_when_it_is_seen_again` |
+| Intercept | A decision named a held message by its number alone. The numbers start again with the proxy, so a restart could put another message under it | The decision carries since when the message was held, and is refused when that is not the message held now | `a_decision_reaches_only_the_message_it_was_made_on`, `aegis-core/tests/live.rs` |
+| Intercept | An upload over 32 MiB passes Intercept and match and replace unheld and unchanged, and history said only that it was forwarded | It still passes, since refusing it would break large uploads. History now says first that it was not held, or not changed, and why | `history_says_when_a_large_upload_was_not_held` |
+| Owner test | `aegis-oob` listened on every address of the machine | `--bind <IP>` keeps the DNS, HTTP and HTTPS ports to one address, IPv4 or IPv6. Without it they listen on every IPv4 address, as before | `the_callback_ports_keep_to_the_address_they_are_given`, `the_callback_ports_can_be_kept_to_one_address` |
+
+### For the window
+
+- **`scan_issue_mark_fixed(id, issue_id)`** marks an issue as fixed and returns nothing; `not_found`
+  when there is no such issue. In `api.ts` it is `scanIssueMarkFixed(id, issueId)`. It takes back a
+  dismissal, as dismissing takes back this. `scan_issue_dismiss` with `dismissed: false` reopens
+  either.
+- **`ScanIssue.fixed_at`** is when that was, or null. An issue is open when `fixed_at`,
+  `retest_clean_at` and `dismissed_at` are all null.
+- **`ScanIssue.retest_unproven`** is true on an open issue that the last scan re-tested and did not
+  see, when no answer to its check proves that it is gone: SQL errors, path traversal, and an open
+  redirect whose page says nothing. `retest_note` is null then, and keeps saying why an issue was
+  not re-tested at all.
+- **`intercept_decide`** takes `heldAt`, the held message's `held_at`.
+
+### Reports
+
+A fixed issue is listed in every report, marked "Marked as fixed by the tester"
+(`<marked_as_fixed at="..."/>` in XML). An issue with `retest_unproven` says "The last scan can't
+show whether this is gone. Check it by hand, then mark it as fixed."
+(`<last_scan_cannot_show>` in XML).
+
+### Migration
+
+`project_0023` adds `scan_issue.fixed_at` and `scan_issue.retest_unproven`. The marks that were
+there could not say this truthfully: `retest_clean_at` is what a scan saw, and `dismissed_at` must
+outlast a new sighting. `migrations/down/project_0023.sql` removes both.
