@@ -44,6 +44,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(),
   scanFindings: vi.fn(),
   scanIssueDismiss: vi.fn(),
+  scanIssueMarkFixed: vi.fn(),
   scanIssueTypes: vi.fn(),
   scanOccurrences: vi.fn(),
   scanOobState: vi.fn(),

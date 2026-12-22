@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   crawlCancel,
@@ -10,6 +10,7 @@ import {
   scanActive,
   scanFindings,
   scanIssueDismiss,
+  scanIssueMarkFixed,
   scanIssueTypes,
   scanOccurrences,
   scanOobState,
@@ -36,11 +37,11 @@ import {
   evidenceMark,
   issueOrigin,
   issuePlace,
-  issueState,
   oobLine,
   progressLine,
   seenText,
 } from "./ScannerView";
+import { isOpen, issueState } from "./issueState";
 
 vi.mock("../api", () => ({
   crawlCancel: vi.fn(() => Promise.resolve()),
@@ -52,6 +53,7 @@ vi.mock("../api", () => ({
   scanClear: vi.fn(() => Promise.resolve()),
   scanFindings: vi.fn(() => Promise.resolve([])),
   scanIssueDismiss: vi.fn(() => Promise.resolve()),
+  scanIssueMarkFixed: vi.fn(() => Promise.resolve()),
   scanIssueTypes: vi.fn(() => Promise.resolve([])),
   scanOobState: vi.fn(() => Promise.resolve({ on: false, payload_domain: null, reason: "off" })),
   scanProgress: vi.fn(() => Promise.resolve(null)),
@@ -414,10 +416,82 @@ describe("ScannerView issue state", () => {
     expect(state.textContent).not.toContain("did not re-test");
   });
 
+  it("lets the tester mark an open issue as fixed, as their own word, and reopen it", async () => {
+    const open = issue({ id: 5, title: "Database error in response", retest_unproven: true });
+    const fixed = { ...open, retest_unproven: false, fixed_at: 1_700_000_000_000 };
+    const other = issue({ id: 6, title: "Other", severity: "low" });
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([open, other])
+      .mockResolvedValueOnce([fixed, other])
+      .mockResolvedValueOnce([{ ...open, retest_unproven: false }, other]);
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(await screen.findByText("Database error in response"));
+    const state = () => screen.getByRole("group", { name: "What became of this issue" });
+    expect(within(state()).queryByRole("button", { name: "Reopen" })).toBeNull();
+    fireEvent.click(within(state()).getByRole("button", { name: "Mark as fixed" }));
+    await waitFor(() => expect(scanIssueMarkFixed).toHaveBeenCalledWith("p1", 5));
+    await waitFor(() => expect(state().textContent).toContain("Marked as fixed"));
+    expect(state().textContent).toContain("Your word, not a scan's result. A scan that finds it again opens it.");
+    expect(within(state()).queryByRole("button", { name: "Mark as fixed" })).toBeNull();
+    expect(document.activeElement).toBe(state());
+    // Not counted as open, and below what is.
+    const counts = screen.getByRole("group", { name: "Findings by severity" });
+    expect(counts.textContent).toContain("High 0");
+    expect(counts.textContent).toContain("Low 1");
+    expect(counts.textContent).toContain("Marked as fixed 1");
+    const rows = within(screen.getByRole("region", { name: "Findings" })).getAllByRole("row");
+    expect(rows[1]?.textContent).toContain("Other");
+    expect(rows[2]?.textContent).toContain("Marked as fixed");
+    // Taken back by the tester: open, and nothing was found again.
+    fireEvent.click(within(state()).getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(scanIssueDismiss).toHaveBeenLastCalledWith("p1", 5, false));
+    await waitFor(() => expect(counts.textContent).toContain("High 1"));
+    expect(screen.queryByText(/found again|Open again/)).toBeNull();
+  });
+
+  it("says when a scan finds an issue again that was marked as fixed", async () => {
+    const fixed = issue({ id: 5, title: "Input reflected", fixed_at: 1_700_000_000_000 });
+    vi.mocked(scanFindings).mockResolvedValueOnce([fixed]);
+    vi.mocked(scanPassive).mockResolvedValueOnce([{ ...fixed, fixed_at: null, last_seen_at: 1_700_000_600_000 }]);
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(await screen.findByText("Input reflected"));
+    expect(screen.queryByText(/found again/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Scan history" }));
+    expect(await screen.findByText("1 issue you marked as fixed was found again, so it is open.")).toBeTruthy();
+    const state = screen.getByRole("group", { name: "What became of this issue" });
+    expect(state.textContent).toMatch(/Open again You marked it as fixed .*, and it was found again /);
+    expect(within(screen.getByRole("region", { name: "Findings" })).getByText("Open again")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Findings by severity" }).textContent).toContain("High 1");
+  });
+
+  it("does not let a late read bring back a mark that was taken back", async () => {
+    const fixed = issue({ id: 5, title: "Input reflected", fixed_at: 1_700_000_000_000 });
+    let late: (f: ScanIssue[]) => void = () => undefined;
+    vi.mocked(scanFindings)
+      .mockResolvedValueOnce([fixed])
+      .mockImplementationOnce(() => new Promise((done) => (late = done)))
+      .mockResolvedValue([{ ...fixed, fixed_at: null }]);
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(await screen.findByText("Input reflected"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    await screen.findByRole("button", { name: "Mark as fixed" });
+    await act(async () => late([fixed]));
+    expect(screen.queryByText(/found again|Marked as fixed/)).toBeNull();
+  });
+
   it("counts dismissed issues apart and lists them last", () => {
     expect(issueState(issue({ dismissed_at: 1, retest_clean_at: 1 }))).toBe("Dismissed");
     expect(issueState(issue({ retest_clean_at: 1 }))).toBe("Not found in last scan");
+    expect(issueState(issue({ fixed_at: 1, retest_clean_at: 1 }))).toBe("Marked as fixed");
     expect(issueState(issue({}))).toBeNull();
+    // Open means none of the three.
+    expect([{}, { fixed_at: 1 }, { retest_clean_at: 1 }, { dismissed_at: 1 }].map((o) => isOpen(issue(o)))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("keeps a dismissed issue out of the severity counts", async () => {
