@@ -1190,9 +1190,12 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         if let Some(at) = f.retest_clean_at {
             let _ = writeln!(
                 detail,
-                "Not found in last scan ({}): an active scan sent this check to this place again and every probe was answered without a sign of it.",
+                "Not found in last scan ({}): an active scan sent this check to this place again and its answers showed it is gone.",
                 crate::report::format_utc(at)
             );
+        }
+        if let Some(why) = &f.retest_note {
+            let _ = writeln!(detail, "Not re-tested by the last scan: {why}.");
         }
         if about.is_some() {
             let _ = writeln!(detail, "{}", f.detail);
@@ -1833,6 +1836,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             retest_clean_at: None,
+            retest_note: None,
             dismissed_at: None,
             evidence_exchange_id: None,
             evidence_deleted: false,

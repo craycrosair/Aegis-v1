@@ -21,6 +21,7 @@ mod organizer;
 mod policy;
 mod redirect;
 mod report;
+mod retest;
 mod runs;
 mod scan;
 mod sequencer;

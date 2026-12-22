@@ -19,6 +19,7 @@ servers through the real engine; nothing here has been checked on Kali or in a r
 | E-5 | A reflection was High only when all of `"'<>` came back, and "encoded" otherwise | Each reflection is judged for where it stands (text, attribute, comment, script) and by the characters that matter there; the finding names the ones that came back | `reflect.rs` unit tests |
 | E-19 | Template and command injection were missed beside non-Latin text | The text beside the marker is cut at whole characters | `evaluated_input_is_found_beside_any_script` |
 | RX-1 (review of batch 1) | A value in a script outside any string, or in an attribute without quotes, was graded Info when `"'<>` were encoded, and a rescan could then close an issue that still ran | Script outside a string always counts as breaking out. The probe also sends a space, which decides an attribute without quotes, and a backslash, which decides a string whose quote comes back escaped. Places that run their value (`onclick`, `srcdoc`, the start of a link, a template string) are at least Medium, Tentative. A rescan closes an issue only when every request that reaches it was answered as before, was read whole, and shows every reflection held where it stands | `reflect.rs` unit tests, `a_reflection_that_may_still_run_keeps_its_issue_open`, `an_issue_closes_only_when_every_request_that_reaches_it_is_clean` |
+| RX-2 (review of RX-1) | A rescan that got a sign-in page, an error page or a page without the value, sent with status 200, closed the issue | An answer closes an issue only when it shows that the probe reached what it tests: for reflected input, the value came back held; for template, command and header injection, the value came back as sent; for open redirect, the answer goes where the recorded one went; for SQL errors and path traversal, the page is the recorded one. A sign-in page, another title, another kind of content or another redirect counts for none of them. An issue left open for this says why, in the window and in the HTML, XML and Burp reports | `retest.rs` unit tests, `a_rescan_that_shows_nothing_closes_nothing`, `an_issue_closes_only_on_what_the_requests_that_showed_it_answered` |
 
 ### Behaviour that changes
 
@@ -31,6 +32,10 @@ servers through the real engine; nothing here has been checked on Kali or in a r
   sends `"'<>`, a space and a backslash.
 - **An Info reflection finding** is Firm when the answer shows the value held where it stands, and
   Tentative when the answer does not show it either way.
+- **A rescan closes fewer issues.** Where the site now refuses or drops the value, or answers with
+  a page unlike the recorded one, the issue stays open with the reason, for the tester to check by
+  hand and dismiss. The words that mark a sign-in or an error page are English; a page in another
+  language is told apart by its title, a password field, its redirect or its other words.
 - **Stopping the proxy** waits up to 2 seconds for open exchanges to write their history row.
 
 ### Migration
@@ -38,6 +43,9 @@ servers through the real engine; nothing here has been checked on Kali or in a r
 `project_0021` changes no table. It repairs rows that 0.12.0 and earlier wrote: the path of
 CONNECT rows, and rows left open by E-2, which now say that no response was recorded.
 `migrations/down/project_0021.sql` takes a project back to schema 20.
+
+`project_0022` adds `scan_issue.retest_note`, the reason of RX-2.
+`migrations/down/project_0022.sql` removes it.
 
 ### Tests' own dependencies
 

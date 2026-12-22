@@ -533,6 +533,82 @@ async fn an_issue_closes_only_when_every_request_that_reaches_it_is_clean() {
     }
 }
 
+/// RX-2: a page that is not the one tested, or that no longer takes the
+/// value, closes no issue of any check, and the issue says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rescan_that_shows_nothing_closes_nothing() {
+    const FRAME: &str = "<nav>home shoes hats coats bags belts socks shirts gloves scarves \
+        sale gifts help cart orders delivery returns contact about stores careers press \
+        terms privacy cookies newsletter</nav>";
+    const VULNERABLE: usize = 0;
+    let state = Arc::new(AtomicUsize::new(VULNERABLE));
+    let read = state.clone();
+    let (port, _) = origin(move |request| {
+        let q = param(target(request), "q");
+        let shown = match read.load(Ordering::SeqCst) {
+            VULNERABLE if q == "aegis'\"" => "You have an error in your SQL syntax".to_owned(),
+            VULNERABLE if q.contains("etc/passwd") => {
+                "\nroot:x:0:0:root:/root:/bin/sh\n".to_owned()
+            }
+            VULNERABLE => ["${73*137}", "{{73*137}}", "#{73*137}"]
+                .iter()
+                .fold(q, |page, sum| page.replace(sum, "10001")),
+            1 => return html("Please sign in"),
+            2 => return html("Something went wrong"),
+            3 => format!(
+                "Please sign in <a href=\"/in?to={}\">here</a>",
+                encoded(target(request))
+            ),
+            4 => "Something went wrong".to_owned(),
+            5 => String::new(),
+            _ => encoded(&q),
+        };
+        html(&format!("{FRAME}<p>{shown}</p>"))
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /search?q=shoes HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let kinds = [
+        "reflected-input",
+        "template-injection",
+        "sql-error",
+        "path-traversal",
+    ];
+    let another = "it got a sign-in page, not the recorded page";
+    let missing = "the value did not come back";
+    let other = "it did not get the recorded page";
+    for (step, notes) in [
+        (VULNERABLE, [None; 4]),
+        (1, [Some(another); 4]),
+        (2, [Some(missing), Some(missing), Some(other), Some(other)]),
+        (3, [Some(another); 4]),
+        (4, [Some(missing), Some(missing), Some(other), Some(other)]),
+    ] {
+        state.store(step, Ordering::SeqCst);
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        let report = report.unwrap();
+        for (kind, note) in kinds.iter().zip(notes) {
+            let issue = found(&report.findings, kind).unwrap();
+            assert_eq!(issue.severity, ScanSeverity::High, "{step} {kind}");
+            assert!(issue.retest_clean_at.is_none(), "{step} {kind}");
+            assert_eq!(issue.retest_note.as_deref(), note, "{step} {kind}");
+        }
+    }
+    // The page as recorded, without the value: enough for the two checks
+    // that look for something in the page, and not for the others.
+    for (step, closed) in [(5, [false, false, true, true]), (6, [true; 4])] {
+        state.store(step, Ordering::SeqCst);
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        let report = report.unwrap();
+        for (kind, closed) in kinds.iter().zip(closed) {
+            let issue = found(&report.findings, kind).unwrap();
+            assert_eq!(issue.retest_clean_at.is_some(), closed, "{step} {kind}");
+            assert_eq!(issue.retest_note.is_none(), closed, "{step} {kind}");
+        }
+    }
+}
+
 /// E-15, U-2: an attack started while another was ending can be stopped, and
 /// the window can see that it runs.
 #[tokio::test(flavor = "multi_thread")]

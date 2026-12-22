@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use aegis_model::{ScanConfidence, ScanPoint, ScanPointKind, ScanSeverity, Scheme};
-use aegis_store::{MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, Store};
+use aegis_store::{
+    MAX_OCCURRENCES_PER_ISSUE, NewFinding, ProjectDb, RetestOutcome, ScanRetest, Store,
+};
 use rusqlite::Connection;
 
 /// A migration file of this crate, read when the test runs, so the tests
@@ -457,6 +459,105 @@ fn an_issue_keeps_its_id_when_its_exchanges_go_and_it_is_seen_again() {
     assert_eq!(back[0].occurrences, 2);
 }
 
+/// What a scan showed of the place of `f` by the request `f` was found in.
+fn retest(f: &NewFinding, outcome: RetestOutcome) -> ScanRetest {
+    ScanRetest {
+        place: place_of(f),
+        requests: vec![(f.exchange_id.unwrap(), outcome)],
+    }
+}
+
+/// RX-2: an issue stays open, with the reason, unless the request that showed
+/// it was re-tested clean and no other request was no re-test.
+#[test]
+fn an_issue_closes_only_on_what_the_requests_that_showed_it_answered() {
+    use RetestOutcome::{Clean, Not, Silent};
+    let fx = fixture();
+    let db = fx.db();
+    let (showed, other) = (
+        fx.exchange("http", "127.0.0.1", 8080, "/s?q=1"),
+        fx.exchange("http", "127.0.0.1", 8080, "/s?q=1&view=2"),
+    );
+    let q = reflected("/s?q=1", showed, "q");
+    let not = || Not("it got no answer".to_owned());
+    let silent = || Silent("the value did not come back".to_owned());
+    for (by_showed, by_other, note) in [
+        (Some(Clean), Some(Clean), None),
+        (Some(Clean), Some(silent()), None),
+        (Some(Clean), Some(not()), Some("it got no answer")),
+        (
+            Some(silent()),
+            Some(Clean),
+            Some("the value did not come back"),
+        ),
+        (Some(not()), Some(silent()), Some("it got no answer")),
+        (None, Some(silent()), Some("the value did not come back")),
+        (None, Some(Clean), None),
+    ] {
+        // Seen again: no mark and no note.
+        db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+        let issue = &db.scan_findings().unwrap()[0];
+        assert_eq!((issue.retest_clean_at, &issue.retest_note), (None, &None));
+
+        let requests = [(showed, by_showed), (other, by_other)];
+        let scan = ScanRetest {
+            place: place_of(&q),
+            requests: requests
+                .into_iter()
+                .filter_map(|(id, outcome)| Some((id, outcome?)))
+                .collect(),
+        };
+        db.scan_record_active(&[], std::slice::from_ref(&scan))
+            .unwrap();
+        let issue = &db.scan_findings().unwrap()[0];
+        assert_eq!(issue.retest_note.as_deref(), note, "{scan:?}");
+        assert_eq!(issue.retest_clean_at.is_some(), note.is_none(), "{scan:?}");
+    }
+    // Shown to be gone once, it stays so when a later scan is cut off.
+    db.scan_record_active(&[], &[retest(&q, not())]).unwrap();
+    let issue = &db.scan_findings().unwrap()[0];
+    assert!(issue.retest_clean_at.is_some());
+    assert_eq!(issue.retest_note, None);
+}
+
+/// Schema 22 adds only the note; going back keeps the issues.
+#[test]
+fn schema_22_goes_back_and_keeps_every_issue() {
+    let fx = fixture();
+    let ex = fx.exchange("http", "127.0.0.1", 8080, "/s?q=1");
+    let q = reflected("/s?q=1", ex, "q");
+    let db = fx.db();
+    db.scan_upsert(std::slice::from_ref(&q)).unwrap();
+    db.scan_record_active(
+        &[],
+        &[retest(
+            &q,
+            RetestOutcome::Not("it got no answer".to_owned()),
+        )],
+    )
+    .unwrap();
+    drop(db);
+    let raw = Connection::open(&fx.path).unwrap();
+    raw.execute_batch(include_str!("../migrations/down/project_0022.sql"))
+        .unwrap();
+    let version: i32 = raw
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 21);
+    let columns: i64 = raw
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('scan_issue') WHERE name = 'retest_note'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(columns, 0);
+    let kept: i64 = raw
+        .query_row("SELECT count(*) FROM scan_issue", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 1);
+}
+
 fn place_of(f: &NewFinding) -> aegis_store::ScanPlace {
     aegis_store::ScanPlace {
         kind: f.kind.clone(),
@@ -484,11 +585,15 @@ fn a_clean_retest_marks_not_found_and_a_new_sighting_clears_it() {
 
     // q re-tested clean; r re-tested and found again in the same scan; a
     // place with no issue is listed too and changes nothing.
-    let mut nothing_here = place_of(&q);
+    let mut nothing_here = q.clone();
     nothing_here.path = "/elsewhere".into();
     db.scan_record_active(
         std::slice::from_ref(&r),
-        &[place_of(&q), place_of(&r), nothing_here],
+        &[
+            retest(&q, RetestOutcome::Clean),
+            retest(&r, RetestOutcome::Clean),
+            retest(&nothing_here, RetestOutcome::Clean),
+        ],
     )
     .unwrap();
     let after = db.scan_findings().unwrap();
@@ -533,7 +638,8 @@ fn dismissing_and_reopening_keep_the_issue() {
     db.scan_upsert(std::slice::from_ref(&q)).unwrap();
     assert!(db.scan_findings().unwrap()[0].dismissed_at.is_some());
 
-    db.scan_record_active(&[], &[place_of(&q)]).unwrap();
+    db.scan_record_active(&[], &[retest(&q, RetestOutcome::Clean)])
+        .unwrap();
     assert!(db.scan_findings().unwrap()[0].retest_clean_at.is_some());
     db.scan_issue_set_dismissed(id, false).unwrap();
     let reopened = db.scan_findings().unwrap();

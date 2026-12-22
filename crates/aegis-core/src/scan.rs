@@ -14,11 +14,12 @@ use aegis_proxy::{
     ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
     insertion_points_for, oob_values, passive_scan, with_value,
 };
-use aegis_store::{HistoryFilter, NewFinding, ScanPlace, place_identity};
+use aegis_store::{HistoryFilter, NewFinding, RetestOutcome, ScanPlace};
 
 use crate::capture::{StoreRecorder, header};
 use crate::live::{blocking, recorded_protocol, request_text};
 use crate::oob::visible;
+use crate::retest::{self, Answer, Retests};
 use crate::session::SessionTool;
 use crate::{Aegis, Result, error, from_store};
 
@@ -49,33 +50,12 @@ struct Base {
     /// The recorded response's status, so a probe's answer can be compared
     /// with it before it counts as a re-test.
     status: Option<u16>,
+    /// The recorded response's head, to tell whether a probe got the same
+    /// page.
+    response_head: Vec<u8>,
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
-}
-
-/// Statuses that say a probe was stopped before the code it tests, unless the
-/// recorded request got the same one.
-const BLOCK_STATUSES: &[u16] = &[401, 403, 407, 429];
-
-/// Why a probe's answer does not count as a re-test of its place, or `None`
-/// when it does: it must be in the same status class as the recorded answer,
-/// and not a block, rate limit or server error the recorded answer did not
-/// have. With no recorded status nothing counts.
-fn retest_refusal(recorded: Option<u16>, got: u16) -> Option<String> {
-    let Some(recorded) = recorded else {
-        return Some(
-            "not counted as a re-test: the recorded request has no response to compare with"
-                .to_owned(),
-        );
-    };
-    let blocked = (BLOCK_STATUSES.contains(&got) || got >= 500) && got != recorded;
-    if blocked || got / 100 != recorded / 100 {
-        return Some(format!(
-            "not counted as a re-test: answered {got} where the recorded request got {recorded}"
-        ));
-    }
-    None
 }
 
 /// The first word of a request: its method.
@@ -145,13 +125,6 @@ pub(crate) fn mask_request_line(request: &[u8]) -> Vec<u8> {
 pub(crate) struct ScanState {
     pause: tokio::sync::watch::Sender<bool>,
     progress: ActiveScanProgress,
-}
-
-/// One place and check an active scan re-tests.
-struct Retest {
-    place: ScanPlace,
-    probes: u32,
-    answered: u32,
 }
 
 /// The place and check a probe re-tests.
@@ -440,6 +413,7 @@ impl Aegis {
                         path: entry.path,
                         protocol: recorded_protocol(&entry.http_version),
                         status: entry.status,
+                        response_head: detail.response_head.unwrap_or_default(),
                         request,
                         baseline,
                     });
@@ -499,12 +473,8 @@ impl Aegis {
         // hosts; a callback to one later becomes a finding (ADR-0038).
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
-        // Each issue's place this scan re-tests, with how many of its probes
-        // there are, over every request that reaches it, and how many were
-        // answered: a place is clean only when every one was answered and
-        // none raised a finding there.
-        let mut retests: std::collections::HashMap<String, Retest> =
-            std::collections::HashMap::new();
+        // What this scan shows of the issues it may find gone.
+        let mut retests = Retests::default();
         'outer: for (n, base) in bases.iter().enumerate() {
             let target = format!(
                 "{} {}://{}:{}{}",
@@ -539,15 +509,7 @@ impl Aegis {
                 if matches!(probe.check, ActiveCheck::OobSsrf | ActiveCheck::OobCommand) {
                     continue;
                 }
-                let place = retest_place(base, probe);
-                retests
-                    .entry(place_identity(&place))
-                    .or_insert_with(|| Retest {
-                        place,
-                        probes: 0,
-                        answered: 0,
-                    })
-                    .probes += 1;
+                retests.plan(retest_place(base, probe), base.exchange_id);
             }
             if let Some(domain) = &oob_domain {
                 for point in &points {
@@ -610,6 +572,10 @@ impl Aegis {
                     update_length: true,
                     note: Some(format!("Scanner {} at {}", probe.check.kind(), probe.point)),
                 };
+                let mut unanswered = |why: &str| {
+                    let outcome = RetestOutcome::Not(why.to_owned());
+                    retests.record(&retest_place(base, &probe), base.exchange_id, outcome);
+                };
                 let got = match self
                     .send_with_session(
                         id,
@@ -627,11 +593,13 @@ impl Aegis {
                         break 'outer;
                     }
                     Err(RepeaterError::OutOfScope(reason)) => {
+                        unanswered("the scope refused it");
                         tally.refused += 1;
                         tally.error(format!("refused by scope: {reason}"));
                         continue;
                     }
                     Err(e) => {
+                        unanswered("it got no answer");
                         tally.failed += 1;
                         tally.error(e.to_string());
                         continue;
@@ -640,6 +608,7 @@ impl Aegis {
                 let response = match got.response {
                     Ok(response) => response,
                     Err(e) => {
+                        unanswered("it got no answer");
                         tally.failed += 1;
                         tally.error(e);
                         continue;
@@ -652,27 +621,43 @@ impl Aegis {
                 let whole = decoded.is_ok() && !response.body_truncated;
                 let decoded = decoded.ok().flatten();
                 let body = decoded.as_deref().unwrap_or(raw_body);
-                let place = retest_place(base, &probe);
-                if let Some(r) = retests.get_mut(&place_identity(&place)) {
-                    // Only an answer like the recorded one shows the check
-                    // reached the code it tests; a block, a rate limit or an
-                    // outage does not. Nor does one that was not read whole.
-                    match retest_refusal(base.status, response.status) {
-                        None if whole => r.answered += 1,
-                        None => tally.note(
-                            "not counted as a re-test: the response could not be read whole"
-                                .to_owned(),
-                        ),
-                        Some(why) => tally.note(why),
-                    }
-                }
-                if let Some(hit) = active_detect_against(
+                let hit = active_detect_against(
                     &probe,
                     Some(response.status),
                     head,
                     body,
                     base.baseline.as_deref(),
-                ) {
+                );
+                // Only an answer like the recorded one, read whole, can show
+                // that an issue is gone; a block, a rate limit, an outage or
+                // another page does not.
+                let refused = retest::refusal(base.status, response.status).or_else(|| {
+                    (!whole).then(|| "the response could not be read whole".to_owned())
+                });
+                let outcome = match refused {
+                    Some(why) => {
+                        tally.note(format!("not counted as a re-test: {why}"));
+                        RetestOutcome::Not(if why.starts_with("answered") {
+                            format!("it was {why}")
+                        } else {
+                            why
+                        })
+                    }
+                    None => retest::outcome(
+                        &probe,
+                        &Answer {
+                            head: &base.response_head,
+                            body: base.baseline.as_deref().unwrap_or_default(),
+                        },
+                        &Answer {
+                            head,
+                            body: &body[..body.len().min(BASELINE_LIMIT)],
+                        },
+                        hit.as_ref(),
+                    ),
+                };
+                retests.record(&retest_place(base, &probe), base.exchange_id, outcome);
+                if let Some(hit) = hit {
                     findings.push(NewFinding {
                         kind: probe.check.kind().to_string(),
                         severity: hit.severity,
@@ -696,13 +681,9 @@ impl Aegis {
         drop(run);
 
         let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
-        let clean: Vec<ScanPlace> = retests
-            .into_values()
-            .filter(|r| r.probes > 0 && r.answered == r.probes)
-            .map(|r| r.place)
-            .collect();
+        let retests = retests.finish();
         let findings = blocking(move || {
-            db.scan_record_active(&findings, &clean)
+            db.scan_record_active(&findings, &retests)
                 .map_err(from_store)?;
             db.scan_findings().map_err(from_store)
         })
@@ -874,25 +855,6 @@ mod tally_tests {
             t.error(format!("reason {i}"));
         }
         assert_eq!(t.errors.len(), MAX_SCAN_ERRORS);
-    }
-
-    #[test]
-    fn only_an_answer_like_the_recorded_one_is_a_retest() {
-        // Like the recorded answer: counts.
-        assert_eq!(retest_refusal(Some(200), 200), None);
-        assert_eq!(retest_refusal(Some(200), 204), None);
-        assert_eq!(retest_refusal(Some(302), 301), None);
-        assert_eq!(retest_refusal(Some(404), 404), None);
-        // A block the recorded request got too is the page's normal answer.
-        assert_eq!(retest_refusal(Some(403), 403), None);
-        // A block, rate limit, outage or other class the original did not have: not.
-        for got in [401, 403, 407, 429, 500, 502, 503, 404, 302] {
-            assert!(retest_refusal(Some(200), got).is_some(), "{got}");
-        }
-        assert!(retest_refusal(Some(500), 503).is_some());
-        assert!(retest_refusal(Some(404), 429).is_some());
-        // Nothing recorded to compare with: never a re-test.
-        assert!(retest_refusal(None, 200).is_some());
     }
 
     /// Review P-5: every way out of an active scan, an error included, takes

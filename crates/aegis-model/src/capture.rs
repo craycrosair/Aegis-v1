@@ -993,12 +993,16 @@ pub struct ScanIssue {
     /// When the issue was last seen.
     #[ts(type = "number")]
     pub last_seen_at: i64,
-    /// When an active scan last re-tested this exact place with this check,
-    /// had every probe answered, and found nothing: "Not found in last scan".
+    /// When an active scan last re-tested this exact place with this check
+    /// and its answers showed the issue is gone: "Not found in last scan".
     /// Never set by a passive scan or an out-of-band check; cleared when the
     /// issue is seen again or reopened.
     #[ts(type = "number | null")]
     pub retest_clean_at: Option<i64>,
+    /// Why the last active scan of an open issue's place did not show whether
+    /// it is gone, as a clause: "the value did not come back". None when it
+    /// was not re-tested, was seen again, or has `retest_clean_at`.
+    pub retest_note: Option<String>,
     /// When the operator dismissed the issue; cleared when they reopen it.
     #[ts(type = "number | null")]
     pub dismissed_at: Option<i64>,

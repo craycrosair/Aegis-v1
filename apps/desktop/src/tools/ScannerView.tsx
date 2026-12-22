@@ -1227,12 +1227,19 @@ export function ScannerView(props: {
                     <>
                       <IssueStateTag issue={open} />{" "}
                       <span className="muted">{formatTime(open.retest_clean_at).slice(0, 16)}.</span> An active
-                      scan sent this check to this place again, every probe was answered, and none showed it.
+                      scan sent this check to this place again, and its answers showed it is gone.
                       That scan&apos;s view only; the issue and its sightings are kept.
                     </>
                   ) : (
                     <>
                       <span className="issue-state-tag is-open">Open</span> Found and not set aside.
+                      {open.retest_note !== null && (
+                        <>
+                          {" "}
+                          The last scan did not re-test it: {visibleText(open.retest_note)}. Check it by hand,
+                          and dismiss it if it is gone.
+                        </>
+                      )}
                     </>
                   )}
                 </p>

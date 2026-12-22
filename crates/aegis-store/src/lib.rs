@@ -52,8 +52,8 @@ pub use project_db::{
     ExchangeSource, HistoryCursor, HistoryEntry, HistoryFilter, HistoryPage, NewExchange, ProjectDb,
 };
 pub use scan::{
-    Breadth, MAX_OCCURRENCES_PER_ISSUE, NewFinding, ScanPlace, breadth, identity, normalise_path,
-    place_identity,
+    Breadth, MAX_OCCURRENCES_PER_ISSUE, NewFinding, RetestOutcome, ScanPlace, ScanRetest, breadth,
+    identity, normalise_path, place_identity,
 };
 pub use session::{
     MAX_COOKIES, MAX_MACRO_STEPS, MAX_MACROS, MAX_SESSION_RULES, MAX_STEP_EXTRACTORS,

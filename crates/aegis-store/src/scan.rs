@@ -74,6 +74,65 @@ pub struct ScanPlace {
     pub point: Option<ScanPoint>,
 }
 
+/// What the answers to one request's probes showed of a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetestOutcome {
+    /// The probes reached what they test, and it is not there.
+    Clean,
+    /// The probes were answered and showed nothing either way, for this
+    /// reason. That is nothing against a request that never showed the issue.
+    Silent(String),
+    /// This is no re-test, for this reason.
+    Not(String),
+}
+
+impl RetestOutcome {
+    /// 0 for a clean one, higher for those that show less.
+    #[must_use]
+    pub fn rank(&self) -> u8 {
+        match self {
+            Self::Clean => 0,
+            Self::Silent(_) => 1,
+            Self::Not(_) => 2,
+        }
+    }
+}
+
+/// A place an active scan re-tested, with each request it did so by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanRetest {
+    pub place: ScanPlace,
+    /// The recorded exchange probed, and what its probes showed.
+    pub requests: Vec<(i64, RetestOutcome)>,
+}
+
+impl ScanRetest {
+    /// Why this does not show that an issue is gone, or `None` when it does:
+    /// at least one request came back clean, none was no re-test, and every
+    /// request in `raised`, those that showed the issue before, was clean.
+    fn reason(&self, raised: &std::collections::HashSet<i64>) -> Option<&str> {
+        let mut silent = None;
+        let mut clean = false;
+        for (exchange, outcome) in &self.requests {
+            match outcome {
+                RetestOutcome::Not(why) => return Some(why),
+                RetestOutcome::Clean => clean = true,
+                RetestOutcome::Silent(why) if raised.contains(exchange) => silent = Some(why),
+                RetestOutcome::Silent(_) => {}
+            }
+        }
+        let first = || match self.requests.first() {
+            Some((_, RetestOutcome::Silent(why))) => why,
+            _ => "nothing was sent to it",
+        };
+        match silent {
+            Some(why) => Some(why),
+            None if clean => None,
+            None => Some(first()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Breadth {
     /// The whole origin: a response-header or cookie-attribute weakness that
@@ -334,13 +393,6 @@ fn as_bad_sql(new: &str, old: &str) -> String {
     )
 }
 
-/// Whether a finding raised by a re-test keeps the issue at its place from
-/// being marked "not found in last scan": it is a problem itself, or the
-/// answer did not show either way. A Firm note says what was seen is harmless.
-fn holds_open(f: &NewFinding) -> bool {
-    f.severity != ScanSeverity::Info || f.confidence == ScanConfidence::Tentative
-}
-
 /// Writes the 0.11.0 row, unchanged in behaviour, for a lossless way back
 /// to schema 13.
 fn upsert_legacy(
@@ -397,6 +449,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
          ON CONFLICT (identity) DO UPDATE SET
             last_seen_at    = CASE WHEN {as_bad} THEN excluded.last_seen_at ELSE scan_issue.last_seen_at END,
             retest_clean_at = CASE WHEN {as_bad} THEN NULL ELSE scan_issue.retest_clean_at END,
+            retest_note     = CASE WHEN {as_bad} THEN NULL ELSE scan_issue.retest_note END,
             severity    = CASE WHEN {new} >= {old} THEN excluded.severity    ELSE scan_issue.severity END,
             confidence  = CASE WHEN {new} >= {old} THEN excluded.confidence  ELSE scan_issue.confidence END,
             title       = CASE WHEN {new} >= {old} THEN excluded.title       ELSE scan_issue.title END,
@@ -507,6 +560,69 @@ pub(crate) fn upsert_in(
     for f in findings {
         upsert_legacy(tx, f, at)?;
         upsert_issue(tx, f, at)?;
+    }
+    Ok(())
+}
+
+/// Marks each existing issue at a re-tested place that none of `findings`
+/// raised again: "not found in last scan" when the scan showed it is gone,
+/// and otherwise the reason it did not (RX-2).
+fn mark_retested(
+    tx: &rusqlite::Transaction<'_>,
+    findings: &[NewFinding],
+    retests: &[ScanRetest],
+) -> Result<(), StoreError> {
+    let at = now_millis()?;
+    let seen: std::collections::HashSet<(String, bool)> = findings
+        .iter()
+        .map(|f| (identity(f), f.severity == ScanSeverity::Info))
+        .collect();
+    for retest in retests {
+        let key = place_identity(&retest.place);
+        let issue: Option<(i64, String)> = tx
+            .prepare_cached("SELECT id, severity FROM scan_issue WHERE identity = ?1")
+            .map_err(map_sqlite_err)?
+            .query_row([&key], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(map_sqlite_err)?;
+        let Some((id, severity)) = issue else {
+            continue;
+        };
+        // The same rule as `as_bad_sql`: a note is no sighting of a problem.
+        let note = severity == severity_text(ScanSeverity::Info);
+        if seen.contains(&(key.clone(), false)) || (note && seen.contains(&(key, true))) {
+            continue;
+        }
+        let mut raised = tx
+            .prepare_cached(
+                "SELECT exchange_id FROM scan_occurrence
+                  WHERE issue_id = ?1 AND exchange_id IS NOT NULL
+                    AND (severity <> 'info' OR ?2)",
+            )
+            .map_err(map_sqlite_err)?;
+        let raised: std::collections::HashSet<i64> = raised
+            .query_map(rusqlite::params![id, note], |r| r.get(0))
+            .map_err(map_sqlite_err)?
+            .collect::<Result<_, _>>()
+            .map_err(map_sqlite_err)?;
+        match retest.reason(&raised) {
+            None => tx
+                .prepare_cached(
+                    "UPDATE scan_issue SET retest_clean_at = ?2, retest_note = NULL WHERE id = ?1",
+                )
+                .map_err(map_sqlite_err)?
+                .execute(rusqlite::params![id, at])
+                .map_err(map_sqlite_err)?,
+            // An issue an earlier scan showed to be gone stays as it is.
+            Some(reason) => tx
+                .prepare_cached(
+                    "UPDATE scan_issue SET retest_note = ?2
+                      WHERE id = ?1 AND retest_clean_at IS NULL",
+                )
+                .map_err(map_sqlite_err)?
+                .execute(rusqlite::params![id, reason])
+                .map_err(map_sqlite_err)?,
+        };
     }
     Ok(())
 }
@@ -644,7 +760,8 @@ const ISSUE_COLUMNS: &str = "i.id, i.kind, i.severity, i.confidence, i.title, i.
     i.remediation, i.scheme, i.host, i.port, i.path, i.point_kind, i.point_name,
     i.exchange_id, i.evidence, i.dropped, i.created_at, i.last_seen_at,
     (SELECT COUNT(*) FROM scan_occurrence o WHERE o.issue_id = i.id),
-    i.retest_clean_at, i.dismissed_at, i.evidence_exchange_id, i.evidence_gone";
+    i.retest_clean_at, i.dismissed_at, i.evidence_exchange_id, i.evidence_gone,
+    i.retest_note";
 
 fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreError>> {
     let severity: String = r.get(2)?;
@@ -689,6 +806,7 @@ fn issue_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<ScanIssue, StoreE
             dismissed_at: r.get(20).map_err(map_sqlite_err)?,
             evidence_exchange_id: r.get(21).map_err(map_sqlite_err)?,
             evidence_deleted: r.get::<_, i64>(22).map_err(map_sqlite_err)? != 0,
+            retest_note: r.get(23).map_err(map_sqlite_err)?,
         })
     };
     Ok(build())
@@ -710,18 +828,15 @@ impl ProjectDb {
         tx.commit().map_err(map_sqlite_err)
     }
 
-    /// Records an active scan's findings and, in the same transaction, marks
-    /// "not found in last scan" on each existing issue at a place in `clean`
-    /// where every finding raised is a note milder than the issue that says
-    /// what came back is harmless. `clean` lists only places the scan
-    /// re-tested with every probe of the check answered; the caller never
-    /// lists a passive or out-of-band check.
+    /// Records an active scan's findings and, in the same transaction, what
+    /// the scan showed of each place it re-tested. The caller never lists a
+    /// passive or out-of-band check.
     pub fn scan_record_active(
         &self,
         findings: &[NewFinding],
-        clean: &[ScanPlace],
+        retests: &[ScanRetest],
     ) -> Result<(), StoreError> {
-        if findings.is_empty() && clean.is_empty() {
+        if findings.is_empty() && retests.is_empty() {
             return Ok(());
         }
         let mut writer = self.lock_writer()?;
@@ -729,28 +844,7 @@ impl ProjectDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sqlite_err)?;
         upsert_in(&tx, findings)?;
-        let mut found: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        for f in findings {
-            let worst = found.entry(identity(f)).or_insert(0);
-            let weight = if holds_open(f) {
-                i64::MAX
-            } else {
-                f.severity as i64
-            };
-            *worst = (*worst).max(weight);
-        }
-        let at = now_millis()?;
-        for place in clean {
-            let key = place_identity(place);
-            let found = found.get(&key).copied().unwrap_or(-1);
-            tx.prepare_cached(&format!(
-                "UPDATE scan_issue SET retest_clean_at = ?1 WHERE identity = ?2 AND {} > ?3",
-                severity_sql("scan_issue")
-            ))
-            .map_err(map_sqlite_err)?
-            .execute(rusqlite::params![at, key, found])
-            .map_err(map_sqlite_err)?;
-        }
+        mark_retested(&tx, findings, retests)?;
         tx.commit().map_err(map_sqlite_err)
     }
 
@@ -773,7 +867,8 @@ impl ProjectDb {
         } else {
             writer
                 .execute(
-                    "UPDATE scan_issue SET dismissed_at = NULL, retest_clean_at = NULL WHERE id = ?1",
+                    "UPDATE scan_issue SET dismissed_at = NULL, retest_clean_at = NULL,
+                            retest_note = NULL WHERE id = ?1",
                     [issue_id],
                 )
                 .map_err(map_sqlite_err)?
