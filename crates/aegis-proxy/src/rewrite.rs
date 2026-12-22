@@ -174,14 +174,30 @@ impl Rewriter {
         self.rules.iter().any(|r| r.target.direction() == direction)
     }
 
+    /// True when a rule changes the bodies of messages going this way, which
+    /// then have to be read whole.
+    pub fn changes_bodies(&self, direction: Direction) -> bool {
+        self.rules
+            .iter()
+            .any(|r| r.target.direction() == direction && !r.target.is_head())
+    }
+
     /// The message text with every rule for this direction applied in order,
     /// or None when nothing changed.
     pub fn apply(&self, direction: Direction, text: &[u8]) -> Option<Vec<u8>> {
-        let rules: Vec<&Compiled> = self
-            .rules
-            .iter()
-            .filter(|r| r.target.direction() == direction)
-            .collect();
+        self.apply_where(text, |target| target.direction() == direction)
+    }
+
+    /// [`Self::apply`] with the head rules alone, for a head whose body is
+    /// passed on as it comes.
+    pub fn apply_head(&self, direction: Direction, head: &[u8]) -> Option<Vec<u8>> {
+        self.apply_where(head, |target| {
+            target.direction() == direction && target.is_head()
+        })
+    }
+
+    fn apply_where(&self, text: &[u8], wanted: impl Fn(RewriteTarget) -> bool) -> Option<Vec<u8>> {
+        let rules: Vec<&Compiled> = self.rules.iter().filter(|r| wanted(r.target)).collect();
         if rules.is_empty() {
             return None;
         }

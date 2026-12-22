@@ -3882,6 +3882,15 @@ async fn the_out_of_band_client_keeps_its_rules_hands_out_payloads_and_matches_c
     let stored = aegis.oob_interactions(&id, None, 50).await.unwrap();
     assert_eq!(stored.len(), 2);
 
+    // E-17: the target put a label of its own in front of the payload host.
+    // An aegis-oob from before 0.12.1 sends that as part of the token.
+    let named = format!("www-data.{}", payload.host);
+    oob.push(4, &format!("www-data.{}", payload.token), "dns", &named);
+    let prefixed = aegis.oob_poll(&id).await.unwrap();
+    assert_eq!((prefixed.added.len(), prefixed.ignored), (1, 0));
+    assert_eq!(prefixed.added[0].detail, named);
+    assert_eq!(prefixed.added[0].payload.as_ref().unwrap().id, payload.id);
+
     // A wrong secret is reported as such.
     aegis
         .oob_settings_set(

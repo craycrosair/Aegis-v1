@@ -18,16 +18,6 @@ use tokio::net::TcpStream;
 
 const SOON: Duration = Duration::from_secs(10);
 
-async fn first_held(running: &Running) -> u64 {
-    for _ in 0..400 {
-        if let Some(held) = running.intercept.list().into_iter().next() {
-            return held.id;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("nothing was held");
-}
-
 /// An HTTP/2 server that answers with `body` and closes the connection:
 /// `after` that long idle, or right after each answer when that is zero.
 async fn closing_h2_origin(
@@ -68,40 +58,6 @@ async fn closing_h2_origin(
         }
     });
     port
-}
-
-async fn h2_browser(running: &Running, authority: &str) -> h2::client::SendRequest<Bytes> {
-    let (tunnel, _) = connect(running.proxy.address(), authority).await;
-    let tls = tls_via(
-        tunnel,
-        running.ca.root_der(),
-        "a.test",
-        &[b"h2", b"http/1.1"],
-    )
-    .await
-    .unwrap();
-    assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
-    let (sender, connection) = h2::client::handshake(tls).await.unwrap();
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    sender.ready().await.unwrap()
-}
-
-fn get(authority: &str, path: &str) -> http::Request<()> {
-    http::Request::get(format!("https://{authority}{path}"))
-        .body(())
-        .unwrap()
-}
-
-async fn body_of(mut body: h2::RecvStream) -> Result<Vec<u8>, h2::Error> {
-    let mut all = Vec::new();
-    while let Some(chunk) = body.data().await {
-        let chunk = chunk?;
-        let _ = body.flow_control().release_capacity(chunk.len());
-        all.extend_from_slice(&chunk);
-    }
-    Ok(all)
 }
 
 /// E-2: a server's idle timeout, often about a minute, is shorter than an

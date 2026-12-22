@@ -65,9 +65,18 @@ fn body_of(text: &[u8]) -> &[u8] {
     at.map_or(&[][..], |i| &text[i..])
 }
 
+/// The `Location` of a response head, or of a response written as text.
+fn location_of(text: &[u8]) -> Option<String> {
+    let head = &text[..text.len() - body_of(text).len()];
+    crate::capture::header(head, "location")
+        .map(|v| String::from_utf8_lossy(v.trim_ascii()).into_owned())
+}
+
 /// What the original request got, for comparison.
 pub(crate) struct Original<'a> {
     pub status: Option<u16>,
+    /// Where it was sent on to, when it was a redirect.
+    pub location: Option<String>,
     pub body_size: Option<u64>,
     pub body: Option<&'a StoredBody>,
 }
@@ -76,6 +85,7 @@ pub(crate) struct Original<'a> {
 pub(crate) fn verdict(
     original: &Original<'_>,
     status: u16,
+    location: Option<&str>,
     body: &[u8],
     body_size: u64,
 ) -> (AccessVerdict, String) {
@@ -99,6 +109,31 @@ pub(crate) fn verdict(
             AccessVerdict::Different,
             format!("Got {status} where the original got {was}."),
         );
+    }
+    // Two redirects are the same answer only when they lead to the same
+    // place: one to the page and one to the login is access control at work.
+    if (300..400).contains(&status) {
+        let bare = |l: &str| l.split(['?', '#']).next().unwrap_or_default().to_owned();
+        let (was_to, now_to) = (original.location.as_deref(), location);
+        if was_to != now_to && was_to.map(bare) == now_to.map(bare) {
+            return (
+                AccessVerdict::Similar,
+                format!("Redirected ({status}) to the same page with another query."),
+            );
+        }
+        if was_to != now_to {
+            let shown = |l: Option<&str>| {
+                l.map_or_else(|| "nowhere".to_owned(), |l| crate::oob::visible(&bare(l)))
+            };
+            return (
+                AccessVerdict::Different,
+                format!(
+                    "Redirected ({status}) to {} where the original was sent to {}.",
+                    shown(now_to),
+                    shown(was_to)
+                ),
+            );
+        }
     }
     let was_size = original.body_size.unwrap_or(0);
     if let Some(kept) = original.body {
@@ -313,6 +348,7 @@ impl Aegis {
             let protocol = recorded_protocol(&entry.http_version);
             let original = Original {
                 status: entry.status,
+                location: detail.response_head.as_deref().and_then(location_of),
                 body_size: row.body_size,
                 body: detail.response_body.as_ref(),
             };
@@ -340,10 +376,23 @@ impl Aegis {
                 {
                     Ok(sent) => {
                         let cell = match sent.response {
+                            Ok(got) if got.incomplete.is_some() => AccessCell {
+                                role_id: role.id,
+                                exchange_id: Some(sent.exchange_id),
+                                status: Some(got.status),
+                                body_size: Some(got.body_size),
+                                verdict: AccessVerdict::Failed,
+                                detail: format!(
+                                    "Got {}, but the response stopped before its end: {}",
+                                    got.status,
+                                    got.incomplete.unwrap_or_default()
+                                ),
+                            },
                             Ok(got) => {
                                 let (verdict, detail) = verdict(
                                     &original,
                                     got.status,
+                                    location_of(&got.text).as_deref(),
                                     body_of(&got.text),
                                     got.body_size,
                                 );
@@ -430,10 +479,11 @@ mod tests {
         };
         let original = Original {
             status: Some(200),
+            location: None,
             body_size: Some(12),
             body: Some(&body),
         };
-        let v = |status, b: &[u8], size| verdict(&original, status, b, size).0;
+        let v = |status, b: &[u8], size| verdict(&original, status, None, b, size).0;
         assert_eq!(v(200, b"{\"secret\":1}", 12), AccessVerdict::Same);
         assert_eq!(v(200, b"{\"secret\":2}", 12), AccessVerdict::Similar);
         assert_eq!(v(200, b"x", 5000), AccessVerdict::Different);
@@ -443,10 +493,29 @@ mod tests {
         assert_eq!(v(500, b"", 0), AccessVerdict::Different);
         let none = Original {
             status: None,
+            location: None,
             body_size: None,
             body: None,
         };
-        assert_eq!(verdict(&none, 200, b"", 0).0, AccessVerdict::Different);
+        assert_eq!(
+            verdict(&none, 200, None, b"", 0).0,
+            AccessVerdict::Different
+        );
+
+        // E-13: the page for one user, the login for the other.
+        let sent_on = Original {
+            status: Some(302),
+            location: Some("/admin/users?deleted=5".into()),
+            body_size: Some(0),
+            body: None,
+        };
+        let v = |to| verdict(&sent_on, 302, to, b"", 0);
+        assert_eq!(v(Some("/admin/users?deleted=5")).0, AccessVerdict::Same);
+        assert_eq!(v(Some("/admin/users?deleted=6")).0, AccessVerdict::Similar);
+        let (verdict, detail) = v(Some("/login?next=%2Fadmin"));
+        assert_eq!(verdict, AccessVerdict::Different);
+        assert!(detail.contains("to /login where"), "{detail}");
+        assert_eq!(v(None).0, AccessVerdict::Different);
         assert_eq!(body_of(b"HTTP/1.1 200 OK\r\nA: b\r\n\r\nhi"), b"hi");
         assert_eq!(dedupe(&[3, 1, 3, 2, 1]), vec![3, 1, 2]);
     }

@@ -7,8 +7,8 @@
 //! connection was decided for (`docs/WP3_DESIGN.md` section 6).
 
 use aegis_http::{
-    Framing, Header, Limits, RequestHead, TextMessage, header_value, parse_request_head,
-    parse_response_head, parse_text_message, request_framing, response_framing,
+    Framing, Header, Limits, RequestHead, ResponseHead, TextMessage, header_value,
+    parse_request_head, parse_response_head, parse_text_message, request_framing, response_framing,
 };
 use aegis_scope::Destination;
 
@@ -144,7 +144,13 @@ pub(crate) fn h1_response(
     method: &str,
 ) -> Result<Vec<u8>, String> {
     let message = parse_text_message(text).map_err(|e| e.to_string())?;
-    let wire = h1_wire(&message, update_length);
+    // A response that never has a body states the length it would have had,
+    // which is the server's to say (E-24).
+    let no_body = method.eq_ignore_ascii_case("HEAD")
+        || message
+            .first_line_parts()
+            .is_some_and(|(_, status, _)| matches!(status, b"204" | b"304"));
+    let wire = h1_wire(&message, update_length && !no_body);
     let (head, used) = parse_response_head(&wire, &Limits::default())
         .map_err(|e| e.to_string())?
         .ok_or("the response head is incomplete")?;
@@ -155,6 +161,94 @@ pub(crate) fn h1_response(
     body_fits(framing, &wire[used..], true)?;
     Ok(wire)
 }
+
+/// A response head changed by match and replace while its body is passed on
+/// as it comes. `None` when it no longer fits that body.
+pub(crate) fn h1_response_head(
+    text: &[u8],
+    method: &str,
+    framing: Framing,
+) -> Option<ResponseHead> {
+    let (head, used) = parse_response_head(text, &Limits::default()).ok()??;
+    (used == text.len()
+        && head.status >= 200
+        && response_framing(&head, method).is_ok_and(|f| f == framing))
+    .then_some(head)
+}
+
+/// [`h1_response_head`] for HTTP/2, where only the stated length has to stay.
+pub(crate) fn h2_response_head(
+    text: &[u8],
+    was: &http::response::Parts,
+) -> Option<http::response::Parts> {
+    let message = parse_text_message(text).ok()?;
+    let (parts, ()) = h2_response(&message, false).ok()?.into_parts();
+    let length = |p: &http::response::Parts| p.headers.get(http::header::CONTENT_LENGTH).cloned();
+    (length(&parts) == length(was)).then_some(parts)
+}
+
+/// An `Accept-Encoding` value without the codings Aegis cannot decode
+/// (Zstandard and the dictionary ones), so the responses it records can be
+/// read, searched and scanned (E-4). `None` when there is none in it.
+pub(crate) fn readable_encodings(value: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(value).ok()?;
+    let readable = |coding: &&str| {
+        let name = coding.split(';').next().unwrap_or_default().trim();
+        !["zstd", "dcz", "dcb"]
+            .iter()
+            .any(|c| name.eq_ignore_ascii_case(c))
+    };
+    let all: Vec<&str> = text.split(',').map(str::trim).collect();
+    let kept: Vec<&str> = all.iter().copied().filter(readable).collect();
+    if kept.len() == all.len() {
+        return None;
+    }
+    Some(if kept.is_empty() {
+        b"identity".to_vec()
+    } else {
+        kept.join(", ").into_bytes()
+    })
+}
+
+/// `head` with [`readable_encodings`]; everything else stays byte for byte.
+pub(crate) fn h1_readable(head: RequestHead) -> RequestHead {
+    let offers = |h: &Header| h.is("accept-encoding") && readable_encodings(&h.value).is_some();
+    if !head.headers.iter().any(offers) {
+        return head;
+    }
+    let mut raw = Vec::with_capacity(head.raw.len());
+    for line in head.raw.split_inclusive(|&b| b == b'\n') {
+        let colon = line.iter().position(|&b| b == b':');
+        let changed = colon
+            .filter(|&at| line[..at].eq_ignore_ascii_case(b"accept-encoding"))
+            .and_then(|at| Some((at, readable_encodings(line[at + 1..].trim_ascii())?)));
+        match changed {
+            Some((at, value)) => {
+                raw.extend_from_slice(&line[..=at]);
+                raw.push(b' ');
+                raw.extend_from_slice(&value);
+                raw.extend_from_slice(b"\r\n");
+            }
+            None => raw.extend_from_slice(line),
+        }
+    }
+    match parse_request_head(&raw, &Limits::default()) {
+        Ok(Some((changed, _))) => changed,
+        _ => head,
+    }
+}
+
+/// The media types that arrive bit by bit for as long as the page is open.
+/// Reading one whole before passing it on would pass on nothing (E-10).
+pub(crate) fn is_live(mime: Option<&str>) -> bool {
+    mime.is_some_and(|m| {
+        matches!(m, "text/event-stream" | "multipart/x-mixed-replace")
+            || m.starts_with("application/grpc")
+    })
+}
+
+/// The note on a response that response interception let pass.
+pub(crate) const LIVE: &str = "a live stream: passed on as it arrived, not held in Intercept";
 
 /// The text form of an HTTP/2 request: the pseudo-headers as a request line
 /// and a `host` line, then the headers and the body.
@@ -332,8 +426,14 @@ pub(crate) fn h2_request_check(
 }
 
 /// Checks edited HTTP/2 response text; returns it as it will be sent.
-pub(crate) fn h2_response_check(text: &[u8], update_length: bool) -> Result<Vec<u8>, String> {
+/// With `no_body` (an answer to HEAD, for example) the length stays as it is.
+pub(crate) fn h2_response_check(
+    text: &[u8],
+    update_length: bool,
+    no_body: bool,
+) -> Result<Vec<u8>, String> {
     let message = parse_text_message(text).map_err(|e| e.to_string())?;
+    let update_length = update_length && !(no_body && message.body.is_empty());
     let (parts, ()) = h2_response(&message, update_length)?.into_parts();
     Ok(h2_response_text(&parts, &message.body))
 }

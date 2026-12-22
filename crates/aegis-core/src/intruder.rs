@@ -11,7 +11,7 @@ use aegis_model::{
 };
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    AttackType, Grep, GrepSpec, IntruderError, IntruderPlan, Origin, PayloadRule as ProxyRule,
+    AttackType, Grep, GrepSpec, IntruderError, IntruderPlan, PayloadRule as ProxyRule,
     PayloadSource as ProxySource, SetSpec,
 };
 
@@ -192,6 +192,7 @@ impl Aegis {
         let run = inner.intruder_runs.begin(id, ());
         let cancel = run.cancel();
 
+        let payload_cookies = marked_cookies(&cfg.template);
         let mut rows = Vec::new();
         for n in 0..total {
             if cancel.is_cancelled() {
@@ -233,10 +234,10 @@ impl Aegis {
             match self
                 .send_with_session(
                     id,
-                    Origin::Intruder,
                     SessionTool::Intruder,
                     &recorder,
                     request,
+                    &payload_cookies,
                     cancel,
                 )
                 .await
@@ -252,6 +253,7 @@ impl Aegis {
                             row.matches = found.matches;
                             row.extracts = found.extracts;
                             row.reflected = found.reflected;
+                            row.error = got.incomplete;
                         }
                         Err(reason) => row.error = Some(reason),
                     }
@@ -273,6 +275,26 @@ impl Aegis {
             truncated: plan.total() > MAX_RUN_REQUESTS,
         })
     }
+}
+
+/// The cookies of a template that hold a payload position, by name.
+fn marked_cookies(template: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in template.lines().skip(1).take_while(|l| !l.is_empty()) {
+        let cookies = line
+            .split_once(':')
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("cookie"));
+        for item in cookies.map_or(line, |(_, value)| value).split(';') {
+            let marks = item.matches(aegis_proxy::MARKER).count();
+            if cookies.is_some() && (inside || marks > 0) {
+                let name = item.split('=').next().unwrap_or_default();
+                names.push(name.replace(aegis_proxy::MARKER, "").trim().to_owned());
+            }
+            inside ^= marks % 2 == 1;
+        }
+    }
+    names
 }
 
 fn attack_word(a: IntruderAttack) -> &'static str {

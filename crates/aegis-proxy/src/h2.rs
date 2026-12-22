@@ -20,13 +20,13 @@ use http::{HeaderMap, Request, Response};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
 
-use crate::Shared;
 use crate::edit;
 use crate::intercept::{Direction, HeldSummary, Outcome};
 use crate::record::{
     BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
     now_ms,
 };
+use crate::{Shared, Standing};
 
 const MAX_STREAMS: u32 = 128;
 const MAX_HEADER_LIST: u32 = 64 * 1024;
@@ -34,6 +34,10 @@ const STREAM_WINDOW: u32 = 1024 * 1024;
 const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RESPONSE_WAIT: Duration = Duration::from_secs(300);
+/// How long an upload may pause before it is passed on as it comes, instead
+/// of whole.
+const IDLE_UPLOAD: Duration = Duration::from_secs(3);
+const IDLE_GRPC: Duration = Duration::from_millis(50);
 
 /// Aborts the upstream connection's driver when the browser side ends.
 struct Driver(tokio::task::JoinHandle<()>);
@@ -254,10 +258,22 @@ async fn finish(input: &mut RecvStream, out: &mut SendStream<Bytes>) -> Result<(
     }
 }
 
-/// Reads a body into memory up to [`BODY_KEEP`]. `true` when it ended.
-async fn collect(input: &mut RecvStream, into: &mut BytesMut) -> Result<bool, String> {
+/// Reads a body into memory up to [`BODY_KEEP`]. `true` when it ended; `false`
+/// also when nothing more came for `idle`.
+async fn collect(
+    input: &mut RecvStream,
+    into: &mut BytesMut,
+    idle: Option<Duration>,
+) -> Result<bool, String> {
     while into.len() <= BODY_KEEP {
-        match input.data().await {
+        let next = match idle {
+            None => input.data().await,
+            Some(idle) => match tokio::time::timeout(idle, input.data()).await {
+                Ok(next) => next,
+                Err(_) => return Ok(false),
+            },
+        };
+        match next {
             None => return Ok(true),
             Some(Ok(chunk)) => {
                 let _ = input.flow_control().release_capacity(chunk.len());
@@ -382,13 +398,6 @@ impl Stream {
         }
     }
 
-    async fn still_in_scope(&self) -> bool {
-        match self.shared.policy.current().await {
-            Ok((scope, _)) => scope.admit(&self.origin).is_ok(),
-            Err(_) => false,
-        }
-    }
-
     /// Runs the stream to its end, or until `stop`; its history row is
     /// completed either way.
     async fn run(
@@ -414,7 +423,7 @@ impl Stream {
     #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
     async fn exchange(mut self, request: Request<RecvStream>, mut respond: SendResponse<Bytes>) {
         let started = Instant::now();
-        let (parts, mut body) = request.into_parts();
+        let (mut parts, mut body) = request.into_parts();
         let authority = parts
             .uri
             .authority()
@@ -431,7 +440,7 @@ impl Stream {
             .uri
             .path_and_query()
             .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
-        let head_text = edit::h2_request_text(&parts, &authority, &[]);
+        let mut head_text = edit::h2_request_text(&parts, &authority, &[]);
         let method_name = parts.method.to_string();
         if parts.method == http::Method::CONNECT {
             respond.send_reset(h2::Reason::REFUSED_STREAM);
@@ -456,17 +465,81 @@ impl Stream {
             .await;
             return;
         }
-        if !self.still_in_scope().await {
+        match self.shared.standing(&self.origin, path.as_bytes()).await {
+            Standing::In => {
+                if let Some(value) = parts
+                    .headers
+                    .get(http::header::ACCEPT_ENCODING)
+                    .and_then(|v| edit::readable_encodings(v.as_bytes()))
+                    .and_then(|v| http::HeaderValue::from_bytes(&v).ok())
+                {
+                    parts.headers.insert(http::header::ACCEPT_ENCODING, value);
+                    head_text = edit::h2_request_text(&parts, &authority, &[]);
+                }
+            }
+            Standing::PathExcluded => self.shared = self.shared.unseen().clone(),
             // Safe for the browser to retry on a new connection, which the
             // new scope decides.
-            respond.send_reset(h2::Reason::REFUSED_STREAM);
-            return;
+            Standing::Gone => {
+                respond.send_reset(h2::Reason::REFUSED_STREAM);
+                return;
+            }
         }
 
         let mut buffered = BytesMut::new();
-        let complete = match collect(&mut body, &mut buffered).await {
-            Ok(complete) => complete,
-            Err(_) => return,
+        // A two-way stream (gRPC, for example) sends more only after it has
+        // heard something, so its first silence is where it is passed on
+        // (E-26). Other requests get longer. One that the operator or a rule
+        // wants whole is never passed on in part: it gets all the time it
+        // needs, and a two-way call, which would wait for ever, is refused
+        // (EB2-1).
+        let grpc = mime_of(
+            parts
+                .headers
+                .get(http::header::CONTENT_TYPE)
+                .map(http::HeaderValue::as_bytes),
+        )
+        .is_some_and(|m| m.starts_with("application/grpc"));
+        let mut wanted = self.shared.intercept.wanted_whole(&head_text);
+        let complete = loop {
+            let idle = match (grpc, wanted.is_some()) {
+                (true, false) => Some(IDLE_GRPC),
+                (false, true) => None,
+                _ => Some(IDLE_UPLOAD),
+            };
+            match collect(&mut body, &mut buffered, idle).await {
+                Ok(true) => break true,
+                Ok(false) => {}
+                Err(_) => return,
+            }
+            // What holds now decides, not what held when the wait began:
+            // Intercept may have been switched on, or a rule added, since.
+            let before =
+                std::mem::replace(&mut wanted, self.shared.intercept.wanted_whole(&head_text));
+            let Some(by) = wanted else { break false };
+            let too_large = buffered.len() > BODY_KEEP;
+            if too_large && !grpc {
+                // Passed on with a note, as over HTTP/1.1.
+                break false;
+            }
+            if before.is_none() && !too_large {
+                continue;
+            }
+            let reason = if too_large {
+                "not sent: the request is over 32 MiB, too large for Intercept and for match \
+                 and replace; switch them off for requests to let it through"
+            } else {
+                by.refusal()
+            };
+            let mut record = self.record(&head_text, parts.method.as_str(), &path);
+            record.body = Kept::of(&buffered).into_body();
+            if let Some(kept) = record.body.as_mut() {
+                kept.truncated = true;
+            }
+            record.note = Some(reason.to_owned());
+            error_reply(&mut respond, 502, reason).await;
+            self.record_failure(record, reason, started).await;
+            return;
         };
         let mut trailers = None;
         if complete {
@@ -560,12 +633,19 @@ impl Stream {
                 *forwarded.version_mut() = http::Version::HTTP_2;
                 let mut record = self.record(&head_text, parts.method.as_str(), &path);
                 let body = buffered.freeze();
-                if complete {
-                    record.body = Kept::of(&body).into_body();
-                } else {
+                record.body = Kept::of(&body).into_body();
+                if !complete {
+                    if let Some(kept) = record.body.as_mut() {
+                        kept.truncated = true;
+                    }
                     record.note = Some(
-                        "request body over 32 MiB: forwarded, only the first 32 MiB stored"
-                            .to_owned(),
+                        if body.len() > BODY_KEEP {
+                            "request body over 32 MiB: forwarded, only the first 32 MiB stored"
+                        } else {
+                            "the request body was still arriving when it was passed on: only \
+                             its start is stored"
+                        }
+                        .to_owned(),
                     );
                 }
                 (forwarded, body, record)
@@ -588,7 +668,10 @@ impl Stream {
 
         let end = complete && body_size_known == 0 && trailers.is_none();
         let mut resent = false;
-        let (rparts, mut rbody) = loop {
+        let mut body = Some(body);
+        // Held until the response is over; then the rest of the upload is moot.
+        let mut _uploading = None;
+        let (mut rparts, mut rbody) = loop {
             let (response, mut upload) = match self.send(&upstream_request, end).await {
                 Ok(pair) => pair,
                 Err(reason) => {
@@ -597,30 +680,24 @@ impl Stream {
                     return;
                 }
             };
-            if !end {
-                let mut sent = send_all(&mut upload, send_body.clone()).await;
-                if sent.is_ok() {
-                    sent = if streaming_request {
-                        pipe(&mut body, &mut upload, &mut Kept::default()).await
-                    } else {
-                        match &trailers {
-                            Some(t) => upload.send_trailers(t.clone()).map_err(|e| e.to_string()),
-                            None => upload
-                                .send_data(Bytes::new(), true)
-                                .map_err(|e| e.to_string()),
+            if streaming_request {
+                // On its own, so the server may answer before it ends.
+                if let Some(mut body) = body.take() {
+                    let start = send_body.clone();
+                    _uploading = Some(Driver(tokio::spawn(async move {
+                        if send_all(&mut upload, start).await.is_ok() {
+                            let _ = pipe(&mut body, &mut upload, &mut Kept::default()).await;
                         }
-                    };
+                    })));
                 }
+            } else if !end && send_all(&mut upload, send_body.clone()).await.is_ok() {
                 // A server may answer, or refuse the stream, without reading
-                // the whole body: what it says comes first.
-                if let Err(e) = sent
-                    && streaming_request
-                {
-                    let reason = format!("the request body could not be sent ({e})");
-                    error_reply(&mut respond, 502, &reason).await;
-                    self.finish(id, crate::h1::failed(reason, started)).await;
-                    return;
-                }
+                // the whole body, so a failure here is not the end: what the
+                // server says comes next.
+                let _ = match &trailers {
+                    Some(t) => upload.send_trailers(t.clone()),
+                    None => upload.send_data(Bytes::new(), true),
+                };
             }
 
             let answer = tokio::select! {
@@ -681,10 +758,17 @@ impl Stream {
         };
         self.track.row.answered(&recorded);
 
-        if self.shared.intercept.wants(Direction::Response) {
-            let intercepting = self.shared.intercept.enabled(Direction::Response);
+        let intercepting = self.shared.intercept.enabled(Direction::Response);
+        let live = edit::is_live(recorded.mime.as_deref());
+        let no_body = rbody.is_end_stream();
+        // Read whole only for the operator or for a rule that changes bodies;
+        // a rule that changes heads needs no body (E-10).
+        if !live
+            && (intercepting
+                || (!no_body && self.shared.intercept.changes_bodies(Direction::Response)))
+        {
             let mut received = BytesMut::new();
-            let ended = match collect(&mut rbody, &mut received).await {
+            let ended = match collect(&mut rbody, &mut received, None).await {
                 Ok(ended) => ended,
                 Err(e) => {
                     let reason = format!("the server's response body could not be read ({e})");
@@ -729,7 +813,7 @@ impl Stream {
                 .hold(
                     summary,
                     text.clone(),
-                    Box::new(edit::h2_response_check),
+                    Box::new(move |text, update| edit::h2_response_check(text, update, no_body)),
                     &self.cancel,
                 )
                 .await;
@@ -806,6 +890,26 @@ impl Stream {
             return;
         }
 
+        let received_head = edit::h2_response_text(&rparts, &[]);
+        let rewritten = self
+            .shared
+            .intercept
+            .rewritten_head(Direction::Response, &received_head)
+            .and_then(|text| edit::h2_response_head(&text, &rparts));
+        let changed = rewritten.is_some();
+        if let Some(new) = rewritten {
+            recorded.head = Some(edit::h2_response_text(&new, &[]));
+            recorded.mime = mime_of(
+                new.headers
+                    .get(http::header::CONTENT_TYPE)
+                    .map(http::HeaderValue::as_bytes),
+            );
+            recorded.note = Some(crate::h1::REWRITTEN.to_owned());
+            rparts = new;
+        }
+        if live && intercepting {
+            recorded.note = Some(edit::LIVE.to_owned());
+        }
         let status = rparts.status;
         let mut out = Response::from_parts(rparts, ());
         *out.headers_mut() = without_alt_svc(std::mem::take(out.headers_mut()));
@@ -816,6 +920,11 @@ impl Stream {
             Ok(_) => Ok(()),
             Err(e) => Err(e.to_string()),
         };
+        if changed {
+            // As received: the head before the rules, and the body, which
+            // they did not touch.
+            recorded.original = Some(edit::h1_text(&received_head, &kept.data));
+        }
         recorded.body = kept.into_body();
         recorded.status = Some(status.as_u16());
         recorded.error = delivered

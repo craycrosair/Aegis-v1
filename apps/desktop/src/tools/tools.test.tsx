@@ -819,6 +819,32 @@ describe("RepeaterView", () => {
     await waitFor(() => expect(repeaterSend).toHaveBeenCalledTimes(2));
   });
 
+  it("shows what arrived of a response that stopped early, and says so", async () => {
+    vi.mocked(repeaterTabs).mockResolvedValue([]);
+    vi.mocked(repeaterSend).mockResolvedValue({
+      tab_id: 9,
+      exchange_id: 41,
+      duration_ms: 5,
+      response: { http_version: "HTTP/1.1", status: 500, text: "HTTP/1.1 500 Oops\r\n\r\ntrace", body_size: 5, body_truncated: false },
+      error: "the connection closed early",
+      variables_used: [],
+      variables_unset: [],
+      hops: [],
+      redirect: null,
+      follow_note: null,
+    });
+    render(<RepeaterView projectId="p1" incoming={null} onIncomingTaken={vi.fn()} />);
+    const [newTab] = await screen.findAllByRole("button", { name: "New tab" });
+    if (newTab === undefined) throw new Error("no New tab button");
+    fireEvent.click(newTab);
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This is not the whole response: the connection closed early",
+    );
+    expect(screen.getByLabelText("Response").textContent).toContain("trace");
+  });
+
   it("offers a redirect, follows it on a press and keeps each hop to look at", async () => {
     vi.mocked(repeaterTabs).mockResolvedValue([
       {

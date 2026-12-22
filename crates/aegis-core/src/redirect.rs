@@ -313,8 +313,8 @@ fn next_hop_at(
     let current = if target.starts_with("http://") || target.starts_with("https://") {
         Destination::parse(target)
     } else {
-        let path = if target.starts_with('/') { target } else { "/" };
-        Destination::parse(&format!("{}://{authority}{path}", entry.scheme.as_str()))
+        Destination::parse(&format!("{}://{authority}/", entry.scheme.as_str()))
+            .map(|origin| origin.with_target(target.as_bytes()))
     }
     .map_err(|e| format!("the request's address could not be read ({e})"))?;
     let next = current
@@ -541,10 +541,10 @@ impl Aegis {
         let sent = self
             .send_with_session(
                 id,
-                aegis_proxy::Origin::Repeater,
                 SessionTool::Repeater,
                 recorder,
                 next.request,
+                &[],
                 cancel,
             )
             .await?;
@@ -557,7 +557,7 @@ impl Aegis {
                     body_size: r.body_size,
                     body_truncated: r.body_truncated,
                 }),
-                None,
+                r.incomplete,
             ),
             Err(reason) => (None, Some(reason)),
         };

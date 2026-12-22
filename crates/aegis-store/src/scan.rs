@@ -828,22 +828,19 @@ impl ProjectDb {
         tx.commit().map_err(map_sqlite_err)
     }
 
-    /// Records an active scan's findings and, in the same transaction, what
-    /// the scan showed of each place it re-tested. The caller never lists a
-    /// passive or out-of-band check.
-    pub fn scan_record_active(
+    /// Records what an active scan that is over showed of each place it
+    /// re-tested. `findings` are all it raised, each stored by
+    /// [`Self::scan_upsert`] when it was. The caller never lists a passive or
+    /// out-of-band check.
+    pub fn scan_mark_retested(
         &self,
         findings: &[NewFinding],
         retests: &[ScanRetest],
     ) -> Result<(), StoreError> {
-        if findings.is_empty() && retests.is_empty() {
-            return Ok(());
-        }
         let mut writer = self.lock_writer()?;
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sqlite_err)?;
-        upsert_in(&tx, findings)?;
         mark_retested(&tx, findings, retests)?;
         tx.commit().map_err(map_sqlite_err)
     }

@@ -1068,6 +1068,40 @@ fn non_canonical_paths_never_match_path_limited_include_and_match_every_exclude(
     }
 }
 
+/// E-20: a request target may hold what a URL may not. It is decided on, and
+/// a rule for a path treats what servers read differently as ambiguous.
+#[test]
+fn a_request_target_is_decided_on_as_it_is_written() {
+    let origin = parse("https://example.com/");
+    let anywhere = build_scope(vec![include_exact("example.com")]);
+    let limited = build_scope(vec![with_path(include_exact("example.com"), "/api")]);
+    let but_logout = build_scope(vec![
+        include_exact("example.com"),
+        with_path(exclude_exact("example.com"), "/logout"),
+    ]);
+    let long = format!("/api?q={}", "a".repeat(20_000));
+    for (target, in_api, not_logout) in [
+        ("/api/caf\u{e9}?q=\u{65e5}", true, true),
+        ("/api?f=..\\..\\win.ini", true, true),
+        (long.as_str(), true, true),
+        ("/api\\users", false, false),
+        ("/api/../logout", false, false),
+        ("/api/\t", false, false),
+        ("/logout", false, false),
+        ("/logout?now", false, false),
+        ("logout", false, false),
+        ("/logout/\u{e9}", false, false),
+        ("*", false, true),
+        ("", false, true),
+    ] {
+        let to = origin.with_target(target.as_bytes());
+        assert_eq!(to.authority(), origin.authority());
+        assert!(anywhere.admit(&to).is_ok(), "{target}");
+        assert_eq!(limited.admit(&to).is_ok(), in_api, "{target}");
+        assert_eq!(but_logout.admit(&to).is_ok(), not_logout, "{target}");
+    }
+}
+
 #[test]
 fn path_prefix_case_and_lookalike_boundaries() {
     let scope = build_scope(vec![

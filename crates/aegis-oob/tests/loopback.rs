@@ -19,7 +19,8 @@
     clippy::panic
 )]
 
-use std::net::Ipv4Addr;
+use std::io::BufRead;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -208,4 +209,145 @@ async fn escape_heavy_callbacks_page_under_what_a_client_reads() {
         }
     }
     assert_eq!(seen, 40);
+}
+
+/// A server of its own process, stopped when the test ends.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// E-16: running out of files is a bad moment, not the end: the log is kept
+/// and callbacks are taken again as soon as there is room. The limit is set
+/// low for a server of its own, so this test's process keeps its files.
+#[tokio::test]
+async fn the_server_outlives_running_out_of_files() {
+    let secret = "test-secret-test-secret-test-secret";
+    let child = std::process::Command::new("sh")
+        .args(["-c", "ulimit -n 40; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_aegis-oob"))
+        .args(["--domain", "oob.example", "--answer-ip", "203.0.113.9"])
+        .args(["--secret", secret, "--poll-addr", "127.0.0.1:0"])
+        .args(["--dns-port", "0", "--http-port", "0", "--https-port", "0"])
+        .env("NO_COLOR", "1")
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut server = Server(child);
+    let (tell, mut log) = tokio::sync::mpsc::unbounded_channel();
+    let lines = std::io::BufReader::new(server.0.stderr.take().unwrap()).lines();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let _ = tell.send(line);
+        }
+    });
+    let started = log.recv().await.unwrap();
+    let address = |name: &str| -> SocketAddr {
+        let mut words = started.split_whitespace();
+        let of = words.find_map(|w| w.strip_prefix(name)?.strip_prefix('='));
+        let bound: SocketAddr = of.unwrap().parse().unwrap();
+        SocketAddr::from((Ipv4Addr::LOCALHOST, bound.port()))
+    };
+    let (http, poll_addr) = (address("http"), address("poll"));
+    let callback = async |name: &str| {
+        let mut s = TcpStream::connect(http).await.unwrap();
+        let request = format!("GET / HTTP/1.1\r\nHost: {name}.oob.example\r\n\r\n");
+        s.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(15), s.read_to_end(&mut answer));
+        read.await.unwrap().unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 200"), "{name}");
+    };
+    callback("before").await;
+    let mut idle = Vec::new();
+    for _ in 0..60 {
+        idle.push(TcpStream::connect(http).await.unwrap());
+    }
+    // It meets the limit and says so.
+    let said = async {
+        while let Some(line) = log.recv().await {
+            if line.contains("trying again") {
+                return;
+            }
+        }
+        panic!("the server ended");
+    };
+    tokio::time::timeout(Duration::from_secs(10), said)
+        .await
+        .expect("the limit was met");
+    drop(idle);
+    callback("after").await;
+    assert!(server.0.try_wait().unwrap().is_none(), "still running");
+    let page = poll(poll_addr, "/interactions", secret).await;
+    assert!(page.contains("before") && page.contains("after"), "{page}");
+}
+
+/// E-16: a head sent a byte at a time, or a handshake that never comes, does
+/// not hold a connection open.
+#[tokio::test]
+async fn a_connection_that_dawdles_is_closed() {
+    let config = config();
+    let tls = tls::server_config(&config.domain).unwrap();
+    let bound = server::bind(&config).await.unwrap();
+    let addrs = bound.addrs;
+    let interactions = Arc::new(Interactions::new(config.max_interactions));
+    tokio::spawn(server::run(bound, config, interactions.clone(), tls));
+
+    let mut silent = TcpStream::connect(addrs.https).await.unwrap();
+    let mut slow = TcpStream::connect(addrs.http).await.unwrap();
+    slow.write_all(b"GET / HTTP/1.1\r\nHost: slow.oob.example\r\nX: ")
+        .await
+        .unwrap();
+    let begun = std::time::Instant::now();
+    let limit = Duration::from_secs(9);
+    let closed = async {
+        let _ = silent.read_to_end(&mut Vec::new()).await;
+    };
+    let (mut read, mut write) = slow.split();
+    let drip = async {
+        while write.write_all(b"x").await.is_ok() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let mut answer = Vec::new();
+    let answered = async {
+        tokio::select! {
+            _ = read.read_to_end(&mut answer) => {}
+            () = drip => {}
+        }
+    };
+    let both = async { tokio::join!(closed, answered) };
+    tokio::time::timeout(limit, both).await.expect("closed");
+    assert!(begun.elapsed() >= Duration::from_secs(4));
+    // What came is a callback all the same.
+    assert_eq!(interactions.since(0)[0].token.as_deref(), Some("slow"));
+}
+
+/// E-17: a target often puts something of its own in front of the host it was
+/// given. The callback still belongs to that host's token.
+#[tokio::test]
+async fn a_callback_with_labels_in_front_keeps_its_token() {
+    let config = config();
+    let tls = tls::server_config(&config.domain).unwrap();
+    let bound = server::bind(&config).await.unwrap();
+    let addrs = bound.addrs;
+    let interactions = Arc::new(Interactions::new(config.max_interactions));
+    tokio::spawn(server::run(bound, config, interactions.clone(), tls));
+
+    let udp = UdpSocket::bind(("127.0.0.1", 0)).await.unwrap();
+    let name = "www-data.host-1.a1b2.oob.example";
+    udp.send_to(&dns_query(name), addrs.dns).await.unwrap();
+    let mut buf = [0u8; 512];
+    tokio::time::timeout(Duration::from_secs(5), udp.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = &interactions.since(0)[0];
+    assert_eq!(seen.token.as_deref(), Some("a1b2"));
+    assert_eq!(seen.detail, name, "the whole name is kept");
 }

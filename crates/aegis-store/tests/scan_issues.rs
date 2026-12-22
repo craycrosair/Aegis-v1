@@ -459,6 +459,16 @@ fn an_issue_keeps_its_id_when_its_exchanges_go_and_it_is_seen_again() {
     assert_eq!(back[0].occurrences, 2);
 }
 
+/// Stores what an active scan raised and then what it re-tested.
+fn record(
+    db: &ProjectDb,
+    findings: &[NewFinding],
+    retests: &[ScanRetest],
+) -> Result<(), aegis_store::StoreError> {
+    db.scan_upsert(findings)?;
+    db.scan_mark_retested(findings, retests)
+}
+
 /// What a scan showed of the place of `f` by the request `f` was found in.
 fn retest(f: &NewFinding, outcome: RetestOutcome) -> ScanRetest {
     ScanRetest {
@@ -507,14 +517,13 @@ fn an_issue_closes_only_on_what_the_requests_that_showed_it_answered() {
                 .filter_map(|(id, outcome)| Some((id, outcome?)))
                 .collect(),
         };
-        db.scan_record_active(&[], std::slice::from_ref(&scan))
-            .unwrap();
+        record(&db, &[], std::slice::from_ref(&scan)).unwrap();
         let issue = &db.scan_findings().unwrap()[0];
         assert_eq!(issue.retest_note.as_deref(), note, "{scan:?}");
         assert_eq!(issue.retest_clean_at.is_some(), note.is_none(), "{scan:?}");
     }
     // Shown to be gone once, it stays so when a later scan is cut off.
-    db.scan_record_active(&[], &[retest(&q, not())]).unwrap();
+    record(&db, &[], &[retest(&q, not())]).unwrap();
     let issue = &db.scan_findings().unwrap()[0];
     assert!(issue.retest_clean_at.is_some());
     assert_eq!(issue.retest_note, None);
@@ -528,7 +537,8 @@ fn schema_22_goes_back_and_keeps_every_issue() {
     let q = reflected("/s?q=1", ex, "q");
     let db = fx.db();
     db.scan_upsert(std::slice::from_ref(&q)).unwrap();
-    db.scan_record_active(
+    record(
+        &db,
         &[],
         &[retest(
             &q,
@@ -587,7 +597,8 @@ fn a_clean_retest_marks_not_found_and_a_new_sighting_clears_it() {
     // place with no issue is listed too and changes nothing.
     let mut nothing_here = q.clone();
     nothing_here.path = "/elsewhere".into();
-    db.scan_record_active(
+    record(
+        &db,
         std::slice::from_ref(&r),
         &[
             retest(&q, RetestOutcome::Clean),
@@ -638,8 +649,7 @@ fn dismissing_and_reopening_keep_the_issue() {
     db.scan_upsert(std::slice::from_ref(&q)).unwrap();
     assert!(db.scan_findings().unwrap()[0].dismissed_at.is_some());
 
-    db.scan_record_active(&[], &[retest(&q, RetestOutcome::Clean)])
-        .unwrap();
+    record(&db, &[], &[retest(&q, RetestOutcome::Clean)]).unwrap();
     assert!(db.scan_findings().unwrap()[0].retest_clean_at.is_some());
     db.scan_issue_set_dismissed(id, false).unwrap();
     let reopened = db.scan_findings().unwrap();

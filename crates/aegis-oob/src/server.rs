@@ -17,9 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::ServerConfig;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, UdpSocket};
-use tokio::time::timeout;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 use crate::auth::{self, Challenges};
@@ -27,8 +28,22 @@ use crate::http;
 use crate::store::{Interactions, Protocol, token_of};
 use crate::{Config, dns};
 
-/// Longest a single callback connection is read before it is answered.
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest a whole request head may take to arrive, however slowly it is sent.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest a TLS handshake may take.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest an answer may take to be taken by the other side. A page of
+/// callbacks is up to 192 KiB and may cross a slow tunnel.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a listener waits after the system refuses it a connection.
+const REFUSED_PAUSE: Duration = Duration::from_millis(200);
+/// Most callback connections open at once, over HTTP and HTTPS together.
+/// Later ones wait in the system's queue. It stays well under the usual limit
+/// of 1024 open files.
+const MAX_CALLBACKS: usize = 512;
+/// Most polling connections open at once. Counted apart from the callbacks, so
+/// a flood of those never locks the operator out of the log.
+const MAX_POLLS: usize = 32;
 /// Most request-head bytes kept from one HTTP(S) callback.
 const MAX_HEAD: usize = 8 * 1024;
 /// DNS datagram buffer; queries are far smaller than this.
@@ -75,8 +90,9 @@ pub async fn bind(config: &Config) -> io::Result<Bound> {
     })
 }
 
-/// Runs the four listeners until the process ends. It returns only on a fatal
-/// accept error from one of the TCP listeners.
+/// Runs the four listeners until the process ends. An error on one connection,
+/// or the system running out of files for a while, never ends it: a listener
+/// that stopped would lose every later callback and the log held in memory.
 pub async fn run(
     bound: Bound,
     config: Config,
@@ -87,9 +103,16 @@ pub async fn run(
     let acceptor = TlsAcceptor::from(tls);
 
     let dns_task = tokio::spawn(serve_dns(bound.dns, config.clone(), interactions.clone()));
-    let http_task = tokio::spawn(serve_http(bound.http, config.clone(), interactions.clone()));
+    let room = Arc::new(Semaphore::new(MAX_CALLBACKS));
+    let http_task = tokio::spawn(serve_http(
+        bound.http,
+        room.clone(),
+        config.clone(),
+        interactions.clone(),
+    ));
     let https_task = tokio::spawn(serve_https(
         bound.https,
+        room,
         acceptor,
         config.clone(),
         interactions.clone(),
@@ -112,6 +135,39 @@ fn flatten(join: Result<io::Result<()>, tokio::task::JoinError>) -> io::Result<(
     }
 }
 
+/// The next connection, once there is room for it. A refused accept (such as
+/// too many open files) is logged and tried again.
+async fn next(
+    listener: &TcpListener,
+    room: &Arc<Semaphore>,
+) -> io::Result<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
+    let permit = room
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(io::Error::other)?;
+    loop {
+        match listener.accept().await {
+            Ok((stream, src)) => return Ok((stream, src, permit)),
+            Err(e) => refused("accepting a connection", &e).await,
+        }
+    }
+}
+
+async fn refused(what: &str, error: &io::Error) {
+    tracing::warn!(%error, "{what} failed; trying again");
+    tokio::time::sleep(REFUSED_PAUSE).await;
+}
+
+/// Sends one answer and closes, giving up on a reader that never takes it.
+async fn answer<S: AsyncWrite + Unpin>(stream: &mut S, reply: &[u8]) {
+    let _ = timeout(ANSWER_TIMEOUT, async {
+        stream.write_all(reply).await?;
+        stream.shutdown().await
+    })
+    .await;
+}
+
 async fn serve_dns(
     sock: UdpSocket,
     config: Arc<Config>,
@@ -119,7 +175,13 @@ async fn serve_dns(
 ) -> io::Result<()> {
     let mut buf = [0u8; DNS_BUF];
     loop {
-        let (n, src) = sock.recv_from(&mut buf).await?;
+        let (n, src) = match sock.recv_from(&mut buf).await {
+            Ok(got) => got,
+            Err(e) => {
+                refused("reading a DNS query", &e).await;
+                continue;
+            }
+        };
         let Some(query) = dns::parse_query(&buf[..n]) else {
             continue;
         };
@@ -137,39 +199,41 @@ async fn serve_dns(
 
 async fn serve_http(
     listener: TcpListener,
+    room: Arc<Semaphore>,
     config: Arc<Config>,
     interactions: Arc<Interactions>,
 ) -> io::Result<()> {
     loop {
-        let (mut stream, src) = listener.accept().await?;
+        let (mut stream, src, permit) = next(&listener, &room).await?;
         let config = config.clone();
         let interactions = interactions.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             capture_http(&mut stream, src, Protocol::Http, &config, &interactions).await;
-            let _ = stream.write_all(http::ok_response()).await;
-            let _ = stream.shutdown().await;
+            answer(&mut stream, http::ok_response()).await;
         });
     }
 }
 
 async fn serve_https(
     listener: TcpListener,
+    room: Arc<Semaphore>,
     acceptor: TlsAcceptor,
     config: Arc<Config>,
     interactions: Arc<Interactions>,
 ) -> io::Result<()> {
     loop {
-        let (stream, src) = listener.accept().await?;
+        let (stream, src, permit) = next(&listener, &room).await?;
         let acceptor = acceptor.clone();
         let config = config.clone();
         let interactions = interactions.clone();
         tokio::spawn(async move {
-            let Ok(mut tls) = acceptor.accept(stream).await else {
+            let _permit = permit;
+            let Ok(Ok(mut tls)) = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
                 return;
             };
             capture_http(&mut tls, src, Protocol::Https, &config, &interactions).await;
-            let _ = tls.write_all(http::ok_response()).await;
-            let _ = tls.shutdown().await;
+            answer(&mut tls, http::ok_response()).await;
         });
     }
 }
@@ -203,12 +267,14 @@ async fn serve_poll(
     interactions: Arc<Interactions>,
 ) -> io::Result<()> {
     let challenges = Arc::new(Challenges::default());
+    let room = Arc::new(Semaphore::new(MAX_POLLS));
     loop {
-        let (mut stream, _) = listener.accept().await?;
+        let (mut stream, _, permit) = next(&listener, &room).await?;
         let config = config.clone();
         let interactions = interactions.clone();
         let challenges = challenges.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let reply = match read_head(&mut stream)
                 .await
                 .and_then(|b| http::parse_head(&b))
@@ -216,8 +282,7 @@ async fn serve_poll(
                 Some(head) => poll_reply(&head, &config, &interactions, &challenges),
                 None => http::not_found_response().to_vec(),
             };
-            let _ = stream.write_all(&reply).await;
-            let _ = stream.shutdown().await;
+            answer(&mut stream, &reply).await;
         });
     }
 }
@@ -297,12 +362,15 @@ const POLL_PAGE: usize = 200;
 const POLL_PAGE_BYTES: usize = 192 * 1024;
 
 /// Reads an HTTP request head from `stream`, stopping at the blank line, a
-/// closed connection, the size cap or the timeout. Returns `None` on no bytes.
+/// closed connection, the size cap or the time limit, which covers the whole
+/// head and not each read: a byte every few seconds must not hold a
+/// connection open for hours. Returns `None` on no bytes.
 async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<Vec<u8>> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
+    let deadline = Instant::now() + HEAD_TIMEOUT;
     loop {
-        match timeout(READ_TIMEOUT, stream.read(&mut chunk)).await {
+        match timeout_at(deadline, stream.read(&mut chunk)).await {
             Ok(Ok(0)) | Err(_) => break,
             Ok(Ok(n)) => buf.extend_from_slice(&chunk[..n]),
             Ok(Err(_)) => break,

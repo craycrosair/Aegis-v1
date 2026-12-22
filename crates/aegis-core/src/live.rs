@@ -903,15 +903,8 @@ impl Aegis {
             let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
             let cancel = CancellationToken::new();
             let sent = if variables {
-                self.send_with_session(
-                    id,
-                    aegis_proxy::Origin::Repeater,
-                    SessionTool::Repeater,
-                    &recorder,
-                    request,
-                    &cancel,
-                )
-                .await
+                self.send_with_session(id, SessionTool::Repeater, &recorder, request, &[], &cancel)
+                    .await
             } else {
                 repeater::send_as(
                     aegis_proxy::Origin::Repeater,
@@ -971,7 +964,7 @@ impl Aegis {
                         body_size: r.body_size,
                         body_truncated: r.body_truncated,
                     }),
-                    None,
+                    r.incomplete,
                 ),
                 Err(reason) => (None, Some(reason)),
             };

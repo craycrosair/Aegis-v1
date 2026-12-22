@@ -346,9 +346,9 @@ impl Egress {
     /// once under the lease, decide again on the answer, connect to a checked
     /// address, verify TLS against the destination's host. It sends nothing,
     /// follows nothing and applies no method policy. For [`Pacing::Tool`] the
-    /// open first waits for the project's per-host rate, the same limiter
-    /// `send` uses, and the wait counts towards the project's timeout. The
-    /// number of open streams is bounded either way.
+    /// open first waits its turn ([`Egress::wait_turn`]); the project's
+    /// timeout starts after that. The number of open streams is bounded
+    /// either way.
     pub async fn open_paced(
         &self,
         policy: &dyn Policy,
@@ -357,6 +357,9 @@ impl Egress {
         pacing: Pacing,
         cancel: &CancellationToken,
     ) -> Result<Opened, NetError> {
+        if pacing == Pacing::Tool {
+            self.wait_turn(policy, destination, cancel).await?;
+        }
         let (_, settings, _) = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(NetError::Cancelled),
@@ -366,9 +369,42 @@ impl Egress {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(NetError::Cancelled),
-            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn, pacing)) => {
+            result = tokio::time::timeout(deadline, self.open_now(policy, destination, alpn)) => {
                 result.unwrap_or(Err(NetError::Timeout))
             }
+        }
+    }
+
+    /// Waits for the project's per-host rate, the same limiter `send` uses. A
+    /// destination the scope refuses is refused at once. Waiting is Aegis's
+    /// own doing, so it counts towards no timeout (E-27); `cancel` ends it.
+    pub async fn wait_turn(
+        &self,
+        policy: &dyn Policy,
+        destination: &Destination,
+        cancel: &CancellationToken,
+    ) -> Result<(), NetError> {
+        let turn = async {
+            loop {
+                let (scope, settings, early) = current(policy).await?;
+                scope.admit(destination)?;
+                let project = scope.project().clone();
+                let host = destination.host().to_string();
+                // A change ends the wait and the open is decided again, as in
+                // `run`; nothing is reserved while waiting.
+                tokio::select! {
+                    biased;
+                    () = early.revoked() => {
+                        tokio::time::sleep(CHANGE_PAUSE).await;
+                    }
+                    () = self.rate.wait(&project, &host, settings.rate_per_sec) => return Ok(()),
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(NetError::Cancelled),
+            turn = turn => turn,
         }
     }
 
@@ -377,27 +413,11 @@ impl Egress {
         policy: &dyn Policy,
         destination: &Destination,
         alpn: Alpn,
-        pacing: Pacing,
     ) -> Result<Opened, NetError> {
-        // Refuse at once, before waiting or looking the name up.
-        let early = loop {
-            let (scope, settings, early) = current(policy).await?;
-            scope.admit(destination)?;
-            if pacing == Pacing::Browser {
-                break early;
-            }
-            let project = scope.project().clone();
-            let host = destination.host().to_string();
-            // A change ends the wait and the open is decided again, as in
-            // `run`; nothing is reserved while waiting.
-            tokio::select! {
-                biased;
-                () = early.revoked() => {
-                    tokio::time::sleep(CHANGE_PAUSE).await;
-                }
-                () = self.rate.wait(&project, &host, settings.rate_per_sec) => break early,
-            }
-        };
+        // Refuse at once, before looking the name up.
+        let (scope, _, early) = current(policy).await?;
+        scope.admit(destination)?;
+        drop(scope);
         // Taken after the rate wait, so a slow host holds no slot.
         let slot = self
             .open_streams

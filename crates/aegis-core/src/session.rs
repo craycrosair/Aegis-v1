@@ -41,6 +41,18 @@ pub(crate) enum SessionTool {
     Crawler,
 }
 
+impl SessionTool {
+    /// The name its requests carry in the history.
+    fn origin(self) -> Origin {
+        match self {
+            Self::Repeater => Origin::Repeater,
+            Self::Scanner => Origin::Scanner,
+            Self::Intruder => Origin::Intruder,
+            Self::Crawler => Origin::Crawler,
+        }
+    }
+}
+
 /// What one session rule's last login refresh left, kept in memory while the
 /// engine runs. A refresh runs only when the rule has no valid session, and
 /// one at a time per rule: requests that arrive meanwhile wait on the lock and
@@ -146,11 +158,12 @@ fn prepare_outgoing(
     raw: &[u8],
     vars: &HashMap<String, String>,
     cookies: &[&SessionCookie],
+    keep_cookies: &[String],
 ) -> Vec<u8> {
     let (head, body) = split_message(raw);
     let head_str = String::from_utf8_lossy(head);
     let head_expanded = expand_macro_markers(&head_str, vars, true);
-    let head_with_cookies = inject_cookies(&head_expanded, cookies);
+    let head_with_cookies = inject_cookies(&head_expanded, cookies, keep_cookies);
     let mut out = head_with_cookies.into_bytes();
     if !body.is_empty() {
         if let Ok(body_str) = std::str::from_utf8(body) {
@@ -426,7 +439,7 @@ impl Aegis {
             let all_cookies =
                 blocking(move || db_clone.session_cookies().map_err(from_store)).await?;
             let matched = matching_cookies(&all_cookies, step.scheme, &host, &req_path);
-            let wire = prepare_outgoing(expanded_req.as_bytes(), &vars, &matched);
+            let wire = prepare_outgoing(expanded_req.as_bytes(), &vars, &matched, &[]);
             let req = RepeaterRequest {
                 scheme: step.scheme,
                 host: host.clone(),
@@ -634,18 +647,20 @@ impl Aegis {
     /// Sends one tool request with active session rules applied: injects matching
     /// cookies, captures `Set-Cookie` headers, and if a response triggers a rule's
     /// validity failure check, runs its login macro and retries at most once.
+    /// The cookies named in `keep_cookies` go out as the request has them.
     pub(crate) async fn send_with_session(
         &self,
         id: &ProjectId,
-        origin: Origin,
         tool: SessionTool,
         recorder: &StoreRecorder,
         request: RepeaterRequest,
+        keep_cookies: &[String],
         cancel: &CancellationToken,
     ) -> std::result::Result<repeater::Sent, RepeaterError> {
         if cancel.is_cancelled() {
             return Err(RepeaterError::Cancelled);
         }
+        let origin = tool.origin();
         let inner = self.inner().map_err(|_| RepeaterError::PolicyUnavailable)?;
         let egress = inner
             .egress
@@ -711,7 +726,7 @@ impl Aegis {
                 Vec::new()
             };
             let matched = matching_cookies(&all_cookies, request.scheme, &request.host, &req_path);
-            prepare_outgoing(&original_bytes, &macro_vars, &matched)
+            prepare_outgoing(&original_bytes, &macro_vars, &matched, keep_cookies)
         } else {
             original_bytes.clone()
         };
@@ -793,7 +808,7 @@ impl Aegis {
                 Vec::new()
             };
             let matched = matching_cookies(&all_cookies, request.scheme, &request.host, &req_path);
-            prepare_outgoing(&original_bytes, &macro_vars, &matched)
+            prepare_outgoing(&original_bytes, &macro_vars, &matched, keep_cookies)
         };
         let retry_note = match &request.note {
             Some(n) => Some(format!("{n} (after session refresh)")),
@@ -872,7 +887,7 @@ mod tests {
             expires_at: None,
             updated_at: 1,
         };
-        let out = String::from_utf8(prepare_outgoing(raw, &vars, &[&cookie])).unwrap();
+        let out = String::from_utf8(prepare_outgoing(raw, &vars, &[&cookie], &[])).unwrap();
         assert!(out.contains("X-CSRF: tok-123\r\n"));
         assert!(out.contains("X-Test: valX-Injected: yes\r\n"), "{out}");
         assert!(!out.contains("\r\nX-Injected: yes"), "{out}");

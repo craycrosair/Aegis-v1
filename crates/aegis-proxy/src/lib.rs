@@ -56,7 +56,7 @@ pub use active::{
     probes_at as active_probes_at, with_value,
 };
 pub use crawl::{
-    Link as CrawlLink, extract_links as crawl_links, request_for as crawl_request,
+    Link as CrawlLink, extract_links as crawl_links, redirect_link, request_for as crawl_request,
     resolve as crawl_resolve,
 };
 pub use edit::H2_FORBIDDEN;
@@ -202,6 +202,17 @@ impl Tunnels {
     }
 }
 
+/// How the scope stands to one request on a connection it admitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    In,
+    /// The host is in scope and this path is not: carried, and neither
+    /// recorded, held nor changed.
+    PathExcluded,
+    /// The host is no longer in scope.
+    Gone,
+}
+
 pub(crate) struct Shared {
     pub(crate) egress: Arc<Egress>,
     pub(crate) policy: Arc<dyn Policy>,
@@ -211,9 +222,54 @@ pub(crate) struct Shared {
     pub(crate) tunnels: Tunnels,
     pub(crate) bind: SocketAddr,
     problem: watch::Sender<Option<String>>,
+    unseen: std::sync::OnceLock<Arc<Shared>>,
 }
 
 impl Shared {
+    fn new(deps: ProxyDeps, bind: SocketAddr) -> Self {
+        Self {
+            egress: deps.egress,
+            policy: deps.policy,
+            recorder: deps.recorder,
+            intercept: deps.intercept,
+            certs: certs::Certificates::default(),
+            tunnels: Tunnels::default(),
+            bind,
+            problem: watch::channel(None).0,
+            unseen: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The same proxy without a history, holds or rules: what a request goes
+    /// through when the scope admits its host and excludes its path. It
+    /// passes by, as it does over plain HTTP (E-12).
+    pub(crate) fn unseen(&self) -> &Arc<Self> {
+        self.unseen.get_or_init(|| {
+            Arc::new(Self::new(
+                ProxyDeps {
+                    egress: self.egress.clone(),
+                    policy: self.policy.clone(),
+                    recorder: Arc::new(record::Nowhere),
+                    intercept: Arc::default(),
+                },
+                self.bind,
+            ))
+        })
+    }
+
+    /// What the scope, read now, says of a request with this target on a
+    /// connection to `origin`.
+    pub(crate) async fn standing(&self, origin: &Destination, target: &[u8]) -> Standing {
+        match self.policy.current().await {
+            Ok((scope, _)) if scope.admit(origin).is_err() => Standing::Gone,
+            Ok((scope, _)) if scope.admit(&origin.with_target(target)).is_err() => {
+                Standing::PathExcluded
+            }
+            Ok(_) => Standing::In,
+            Err(_) => Standing::Gone,
+        }
+    }
+
     /// Something the operator must see, such as history that cannot be
     /// written. Never carries captured data.
     pub(crate) fn report(&self, problem: String) {
@@ -253,16 +309,7 @@ impl Proxy {
             .local_addr()
             .map_err(|e| ProxyError::bind(port, &e))?;
         deps.egress.set_own_listeners(vec![bind]);
-        let shared = Arc::new(Shared {
-            egress: deps.egress,
-            policy: deps.policy,
-            recorder: deps.recorder,
-            intercept: deps.intercept,
-            certs: certs::Certificates::default(),
-            tunnels: Tunnels::default(),
-            bind,
-            problem: watch::channel(None).0,
-        });
+        let shared = Arc::new(Shared::new(deps, bind));
         shared.certs.set(ca);
         let cancel = CancellationToken::new();
         let task = tokio::spawn(accept_loop(shared.clone(), listener, cancel.clone()));

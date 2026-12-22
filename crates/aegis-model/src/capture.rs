@@ -354,7 +354,8 @@ pub struct RepeaterResult {
     #[ts(type = "number")]
     pub duration_ms: i64,
     pub response: Option<RepeaterResponse>,
-    /// Why no response was received, when none was.
+    /// Why no response was received, or, beside one, why it stopped before
+    /// its end.
     pub error: Option<String>,
     /// Variables from the active environment that were written into the
     /// request, by name, each once.
@@ -385,7 +386,8 @@ pub struct RepeaterHop {
     /// The request as sent, as display text.
     pub request: String,
     pub response: Option<RepeaterResponse>,
-    /// Why no response was received, when none was.
+    /// Why no response was received, or, beside one, why it stopped before
+    /// its end.
     pub error: Option<String>,
 }
 
