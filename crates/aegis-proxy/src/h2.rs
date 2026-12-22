@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aegis_http::parse_text_message;
-use aegis_net::{CancellationToken, Opened};
+use aegis_net::{Alpn, CancellationToken, Opened, Protocol};
 use aegis_scope::Destination;
 use bytes::{Bytes, BytesMut};
 use h2::{RecvStream, SendStream, client::SendRequest, server::SendResponse};
@@ -24,7 +24,8 @@ use crate::Shared;
 use crate::edit;
 use crate::intercept::{Direction, HeldSummary, Outcome};
 use crate::record::{
-    BODY_KEEP, Body, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of, now_ms,
+    BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
+    now_ms,
 };
 
 const MAX_STREAMS: u32 = 128;
@@ -52,20 +53,15 @@ pub(crate) async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let connected = opened.connected;
-    let via = opened.upstream.clone();
-    let upstream = h2::client::Builder::new()
-        .max_header_list_size(MAX_HEADER_LIST)
-        .initial_window_size(STREAM_WINDOW)
-        .initial_connection_window_size(CONNECTION_WINDOW)
-        .enable_push(false)
-        .handshake::<_, Bytes>(opened.stream);
-    let Ok(Ok((sender, connection))) = tokio::time::timeout(HANDSHAKE, upstream).await else {
+    let Some(Upstream {
+        connected,
+        via,
+        sender,
+        mut driver,
+    }) = Upstream::handshake(opened).await
+    else {
         return;
     };
-    let mut driver = Driver(tokio::spawn(async move {
-        let _ = connection.await;
-    }));
     let server = h2::server::Builder::new()
         .max_concurrent_streams(MAX_STREAMS)
         .max_header_list_size(MAX_HEADER_LIST)
@@ -75,13 +71,23 @@ pub(crate) async fn serve<S>(
     let Ok(Ok(mut server)) = tokio::time::timeout(HANDSHAKE, server).await else {
         return;
     };
+    // Cancelled when the browser's side is over, whatever ended it.
+    let stop = cancel.child_token();
     let mut streams = JoinSet::new();
+    let mut server_open = true;
     loop {
         tokio::select! {
             biased;
             () = cancel.cancelled() => break,
-            // The server closed, or a scope change ended the connection.
-            _ = &mut driver.0 => break,
+            // The server closed, or a scope change ended the connection. The
+            // browser is told to open a new one, and this one ends once the
+            // streams it already has are done: some hold a response that has
+            // arrived, and one waiting in Intercept opens its own connection
+            // when it is forwarded (E-2).
+            _ = &mut driver.0, if server_open => {
+                server_open = false;
+                server.graceful_shutdown();
+            }
             Some(_) = streams.join_next(), if !streams.is_empty() => {}
             next = server.accept() => match next {
                 Some(Ok((request, respond))) => {
@@ -91,16 +97,69 @@ pub(crate) async fn serve<S>(
                         connected,
                         via: via.clone(),
                         sender: sender.clone(),
+                        own_driver: None,
                         cancel: cancel.clone(),
-                        held_ms: crate::record::HoldClock::default(),
+                        track: Arc::default(),
                     };
-                    streams.spawn(stream.run(request, respond));
+                    streams.spawn(stream.run(request, respond, stop.clone()));
                 }
                 _ => break,
             },
         }
     }
-    server.graceful_shutdown();
+    // Nothing can reach the browser now; each stream completes its history
+    // row and ends.
+    stop.cancel();
+    while streams.join_next().await.is_some() {}
+}
+
+/// An HTTP/2 connection to the server.
+struct Upstream {
+    connected: SocketAddr,
+    /// The upstream proxy the connection goes through (ADR-0044).
+    via: Option<String>,
+    sender: SendRequest<Bytes>,
+    driver: Driver,
+}
+
+impl Upstream {
+    async fn handshake(opened: Opened) -> Option<Self> {
+        let connected = opened.connected;
+        let via = opened.upstream.clone();
+        let upstream = h2::client::Builder::new()
+            .max_header_list_size(MAX_HEADER_LIST)
+            .initial_window_size(STREAM_WINDOW)
+            .initial_connection_window_size(CONNECTION_WINDOW)
+            .enable_push(false)
+            .handshake::<_, Bytes>(opened.stream);
+        let Ok(Ok((sender, connection))) = tokio::time::timeout(HANDSHAKE, upstream).await else {
+            return None;
+        };
+        let driver = Driver(tokio::spawn(async move {
+            let _ = connection.await;
+        }));
+        Some(Self {
+            connected,
+            via,
+            sender,
+            driver,
+        })
+    }
+}
+
+/// True when the server said it did not process the request, so it can be
+/// sent again on a new connection (RFC 9113, 8.7).
+fn not_processed(error: &h2::Error) -> bool {
+    (error.is_reset() && error.reason() == Some(h2::Reason::REFUSED_STREAM))
+        || (error.is_go_away() && error.is_remote())
+}
+
+/// What outlives a stream that is cut short: its history row and the time it
+/// was held.
+#[derive(Debug, Default)]
+struct Track {
+    row: OpenRow,
+    held_ms: crate::record::HoldClock,
 }
 
 struct Stream {
@@ -110,9 +169,11 @@ struct Stream {
     /// The upstream proxy the connection goes through (ADR-0044).
     via: Option<String>,
     sender: SendRequest<Bytes>,
+    /// Drives the connection this stream opened for itself after the shared
+    /// one ended.
+    own_driver: Option<Driver>,
     cancel: CancellationToken,
-    /// Time this stream's exchange waited in Intercept for the operator.
-    held_ms: crate::record::HoldClock,
+    track: Arc<Track>,
 }
 
 /// Bytes kept for history.
@@ -232,18 +293,67 @@ async fn error_reply(respond: &mut SendResponse<Bytes>, status: u16, message: &s
 }
 
 impl Stream {
-    async fn begin(&self, request: RecordedRequest) -> Result<i64, String> {
-        self.shared.recorder.begin(request).await.map_err(|e| {
-            let reason = e.to_string();
-            self.shared.report(reason.clone());
-            reason
-        })
+    async fn finish(&self, id: i64, mut response: RecordedResponse) {
+        response.hold_ms = self.track.held_ms.total();
+        self.track.row.finish(&self.shared, id, response).await;
     }
 
-    async fn finish(&self, id: i64, mut response: RecordedResponse) {
-        response.hold_ms = self.held_ms.total();
-        if let Err(e) = self.shared.recorder.complete(id, response).await {
-            self.shared.report(e.to_string());
+    /// Opens this stream's own connection, decided under the current scope.
+    async fn reconnect(&mut self) -> Result<(), String> {
+        let opened = self
+            .shared
+            .egress
+            .open(
+                &*self.shared.policy,
+                &self.origin,
+                Alpn::H2OrHttp1,
+                &self.cancel,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if opened.protocol != Protocol::H2 {
+            return Err("it no longer offers HTTP/2".to_owned());
+        }
+        let upstream = Upstream::handshake(opened)
+            .await
+            .ok_or_else(|| "the HTTP/2 handshake failed".to_owned())?;
+        self.connected = upstream.connected;
+        self.via = upstream.via;
+        self.sender = upstream.sender;
+        self.own_driver = Some(upstream.driver);
+        Ok(())
+    }
+
+    /// Sends the request on the shared connection, or on a new one when the
+    /// server has ended that.
+    async fn send(
+        &mut self,
+        request: &Request<()>,
+        end: bool,
+    ) -> Result<(h2::client::ResponseFuture, SendStream<Bytes>), String> {
+        let mut fresh = false;
+        loop {
+            let ready = self.sender.clone().ready().await;
+            let sent = match ready {
+                Ok(mut sender) => sender.send_request(request.clone(), end),
+                Err(e) => Err(e),
+            };
+            match sent {
+                Ok(pair) => return Ok(pair),
+                // The caller's mistake, not the connection's.
+                Err(e) if fresh || e.is_reset() => {
+                    return Err(format!("the request could not be sent ({e})"));
+                }
+                Err(e) => {
+                    self.reconnect().await.map_err(|why| {
+                        format!(
+                            "the connection to the server ended ({e}) and a new one could not be \
+                             opened: {why}"
+                        )
+                    })?;
+                    fresh = true;
+                }
+            }
         }
     }
 
@@ -266,7 +376,7 @@ impl Stream {
     }
 
     async fn record_failure(&self, record: RecordedRequest, reason: &str, started: Instant) {
-        if let Ok(id) = self.begin(record).await {
+        if let Ok(id) = self.track.row.begin(&self.shared, record, started).await {
             self.finish(id, crate::h1::failed(reason.to_owned(), started))
                 .await;
         }
@@ -279,8 +389,30 @@ impl Stream {
         }
     }
 
+    /// Runs the stream to its end, or until `stop`; its history row is
+    /// completed either way.
+    async fn run(
+        self,
+        request: Request<RecvStream>,
+        respond: SendResponse<Bytes>,
+        stop: CancellationToken,
+    ) {
+        let (shared, cancel, track) =
+            (self.shared.clone(), self.cancel.clone(), self.track.clone());
+        track.row.run(&stop, self.exchange(request, respond)).await;
+        let reason = if cancel.is_cancelled() {
+            "the proxy stopped before this exchange ended"
+        } else {
+            "the browser closed the connection before this exchange ended"
+        };
+        track
+            .row
+            .close(&shared, track.held_ms.total(), reason)
+            .await;
+    }
+
     #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
-    async fn run(mut self, request: Request<RecvStream>, mut respond: SendResponse<Bytes>) {
+    async fn exchange(mut self, request: Request<RecvStream>, mut respond: SendResponse<Bytes>) {
         let started = Instant::now();
         let (parts, mut body) = request.into_parts();
         let authority = parts
@@ -374,7 +506,7 @@ impl Stream {
                 )
                 .await;
             if operator {
-                self.held_ms.add(held_from);
+                self.track.held_ms.add(held_from);
             }
             match outcome {
                 Outcome::Forward => {}
@@ -446,75 +578,90 @@ impl Stream {
         }
         let streaming_request = !complete;
         let body_size_known = send_body.len();
-        let id = match self.begin(record).await {
+        let id = match self.track.row.begin(&self.shared, record, started).await {
             Ok(id) => id,
-            Err(reason) => {
-                error_reply(&mut respond, 502, &format!("{reason}; nothing was sent")).await;
+            Err(e) => {
+                error_reply(&mut respond, 502, &format!("{e}; nothing was sent")).await;
                 return;
             }
         };
 
-        let sender = match self.sender.clone().ready().await {
-            Ok(sender) => sender,
-            Err(e) => {
-                let reason = format!("the connection to the server ended ({e})");
-                error_reply(&mut respond, 502, &reason).await;
-                self.finish(id, crate::h1::failed(reason, started)).await;
-                return;
-            }
-        };
-        self.sender = sender;
         let end = complete && body_size_known == 0 && trailers.is_none();
-        let (response, mut upload) = match self.sender.send_request(upstream_request, end) {
-            Ok(pair) => pair,
-            Err(e) => {
-                let reason = format!("the request could not be sent ({e})");
-                error_reply(&mut respond, 502, &reason).await;
-                self.finish(id, crate::h1::failed(reason, started)).await;
-                return;
+        let mut resent = false;
+        let (rparts, mut rbody) = loop {
+            let (response, mut upload) = match self.send(&upstream_request, end).await {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    error_reply(&mut respond, 502, &reason).await;
+                    self.finish(id, crate::h1::failed(reason, started)).await;
+                    return;
+                }
+            };
+            if !end {
+                let mut sent = send_all(&mut upload, send_body.clone()).await;
+                if sent.is_ok() {
+                    sent = if streaming_request {
+                        pipe(&mut body, &mut upload, &mut Kept::default()).await
+                    } else {
+                        match &trailers {
+                            Some(t) => upload.send_trailers(t.clone()).map_err(|e| e.to_string()),
+                            None => upload
+                                .send_data(Bytes::new(), true)
+                                .map_err(|e| e.to_string()),
+                        }
+                    };
+                }
+                // A server may answer, or refuse the stream, without reading
+                // the whole body: what it says comes first.
+                if let Err(e) = sent
+                    && streaming_request
+                {
+                    let reason = format!("the request body could not be sent ({e})");
+                    error_reply(&mut respond, 502, &reason).await;
+                    self.finish(id, crate::h1::failed(reason, started)).await;
+                    return;
+                }
             }
-        };
-        if !end {
-            let mut sent = send_all(&mut upload, send_body).await;
-            if sent.is_ok() {
-                sent = if streaming_request {
-                    pipe(&mut body, &mut upload, &mut Kept::default()).await
-                } else {
-                    match trailers {
-                        Some(t) => upload.send_trailers(t).map_err(|e| e.to_string()),
-                        None => upload
-                            .send_data(Bytes::new(), true)
-                            .map_err(|e| e.to_string()),
-                    }
-                };
-            }
-            if let Err(e) = sent {
-                let reason = format!("the request body could not be sent ({e})");
-                error_reply(&mut respond, 502, &reason).await;
-                self.finish(id, crate::h1::failed(reason, started)).await;
-                return;
-            }
-        }
 
-        let answer = tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => return,
-            answer = tokio::time::timeout(RESPONSE_WAIT, response) => answer,
-        };
-        let (rparts, mut rbody) = match answer {
-            Ok(Ok(response)) => response.into_parts(),
-            Ok(Err(e)) => {
-                let reason = format!("the server's response could not be read ({e})");
-                error_reply(&mut respond, 502, &reason).await;
-                self.finish(id, crate::h1::failed(reason, started)).await;
-                return;
-            }
-            Err(_) => {
-                let reason = "the server did not answer within 5 minutes";
-                error_reply(&mut respond, 504, reason).await;
-                self.finish(id, crate::h1::failed(reason.to_owned(), started))
-                    .await;
-                return;
+            let answer = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return,
+                // The browser no longer wants it, for example because the
+                // operator went to another page.
+                _ = poll_fn(|cx| respond.poll_reset(cx)) => {
+                    let reason = "the browser cancelled the request before it was answered";
+                    self.finish(id, crate::h1::failed(reason.to_owned(), started)).await;
+                    return;
+                }
+                answer = tokio::time::timeout(RESPONSE_WAIT, response) => answer,
+            };
+            match answer {
+                Ok(Ok(response)) => break response.into_parts(),
+                Ok(Err(e)) if !resent && !streaming_request && not_processed(&e) => {
+                    resent = true;
+                    if let Err(why) = self.reconnect().await {
+                        let reason = format!(
+                            "the server ended the connection without answering, and a new one \
+                             could not be opened: {why}"
+                        );
+                        error_reply(&mut respond, 502, &reason).await;
+                        self.finish(id, crate::h1::failed(reason, started)).await;
+                        return;
+                    }
+                }
+                Ok(Err(e)) => {
+                    let reason = format!("the server's response could not be read ({e})");
+                    error_reply(&mut respond, 502, &reason).await;
+                    self.finish(id, crate::h1::failed(reason, started)).await;
+                    return;
+                }
+                Err(_) => {
+                    let reason = "the server did not answer within 5 minutes";
+                    error_reply(&mut respond, 504, reason).await;
+                    self.finish(id, crate::h1::failed(reason.to_owned(), started))
+                        .await;
+                    return;
+                }
             }
         };
         let response_head = edit::h2_response_text(&rparts, &[]);
@@ -532,6 +679,7 @@ impl Stream {
             head: Some(response_head),
             ..RecordedResponse::default()
         };
+        self.track.row.answered(&recorded);
 
         if self.shared.intercept.wants(Direction::Response) {
             let intercepting = self.shared.intercept.enabled(Direction::Response);
@@ -586,7 +734,7 @@ impl Stream {
                 )
                 .await;
             if intercepting {
-                self.held_ms.add(held_from);
+                self.track.held_ms.add(held_from);
             }
             let by_rules = matches!(outcome, Outcome::Rewritten(_));
             let (out_parts, out_body) = match outcome {

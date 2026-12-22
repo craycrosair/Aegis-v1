@@ -3,8 +3,9 @@
 //! One browser connection: the first request decides what it is.
 //!
 //! ```text
-//! CONNECT host:port   in scope  -> TLS terminated with an Aegis leaf, exchanges
-//!                                  recorded (not TLS: carried untouched, logged)
+//! CONNECT host:port   in scope  -> TLS terminated with an Aegis leaf, or plain
+//!                                  HTTP (how browsers open ws://), exchanges
+//!                                  recorded (neither: carried untouched, logged)
 //!                     otherwise -> opaque tunnel, not recorded
 //! GET http://host/... in scope  -> forwarded and recorded, one connection each
 //!                     otherwise -> forwarded once, not recorded, then closed
@@ -109,12 +110,7 @@ pub(crate) async fn serve(
         };
         // The full URL, so a scope rule with a path prefix decides this
         // request the same way it decided the admission above.
-        let exchange = Exchange {
-            shared: &shared,
-            origin: &destination,
-            cancel: &cancel,
-            held_ms: crate::record::HoldClock::default(),
-        };
+        let exchange = Exchange::new(&shared, &destination, &cancel);
         let mut upstream = None;
         match exchange
             .run(&mut browser, &mut out, sent, &mut upstream)
@@ -204,13 +200,41 @@ fn connect_record(destination: &Destination, note: &str) -> RecordedRequest {
         port: destination.port(),
         http_version: "HTTP/1.1".to_owned(),
         method: "CONNECT".to_owned(),
-        path: authority.clone(),
+        // A CONNECT names a host and port and no path.
+        path: String::new(),
         head: format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").into_bytes(),
         body: None,
         in_scope: true,
         original: None,
         note: Some(note.to_owned()),
     }
+}
+
+/// What the first bytes inside a tunnel are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum First {
+    Tls,
+    /// An HTTP/1.1 request: a method, a space, then an origin-form target.
+    Http,
+    Other,
+}
+
+/// `None` while the bytes so far could still be the start of a request.
+fn first_bytes(bytes: &[u8]) -> Option<First> {
+    /// Longer than any method in use.
+    const METHOD: usize = 32;
+    match bytes.first() {
+        None => return None,
+        Some(0x16) => return Some(First::Tls),
+        Some(_) => {}
+    }
+    let method = bytes.iter().take_while(|b| b.is_ascii_uppercase()).count();
+    Some(match (method, &bytes[method..]) {
+        (1..=METHOD, [] | [b' ']) => return None,
+        // `PRI * HTTP/2.0` is how HTTP/2 without TLS begins.
+        (1..=METHOD, [b' ', b'/' | b'*', ..]) if !bytes.starts_with(b"PRI ") => First::Http,
+        _ => First::Other,
+    })
 }
 
 async fn connect(
@@ -225,25 +249,34 @@ async fn connect(
         reply(&mut browser, 400, "the CONNECT target must be host:port").await;
         return;
     };
-    let in_scope = match shared.policy.current().await {
-        Ok((scope, _)) => scope.admit(&destination).is_ok(),
+    // The tunnel may carry TLS or, for ws://, plain HTTP; which one shows
+    // only once it is open, so the scope is asked about both.
+    let Ok(plain) = Destination::parse(&format!(
+        "http://{}:{}/",
+        destination.host(),
+        destination.port()
+    )) else {
+        reply(&mut browser, 400, "the CONNECT target must be host:port").await;
+        return;
+    };
+    let (tls_in_scope, plain_in_scope) = match shared.policy.current().await {
+        Ok((scope, _)) => (
+            scope.admit(&destination).is_ok(),
+            scope.admit(&plain).is_ok(),
+        ),
         Err(_) => {
             reply(&mut browser, 503, "the project's scope could not be read").await;
             return;
         }
     };
-    if !in_scope {
-        tunnel::connect(shared, browser, leftover, destination, peer, cancel).await;
+    if !tls_in_scope && !plain_in_scope {
+        tunnel::connect(shared, browser, leftover, destination, plain, peer, cancel).await;
         return;
     }
     let started = Instant::now();
-    let exchange = Exchange {
-        shared,
-        origin: &destination,
-        cancel,
-        held_ms: crate::record::HoldClock::default(),
-    };
-    let Some(ca) = shared.certs.get() else {
+    let exchange = Exchange::new(shared, &destination, cancel);
+    let ca = shared.certs.get();
+    if ca.is_none() && tls_in_scope {
         let reason = "the certificate authority is locked, so this in-scope host cannot be \
                       intercepted; unlock it in Aegis";
         shared.report(reason.to_owned());
@@ -256,31 +289,59 @@ async fn connect(
             )
             .await;
         return;
-    };
+    }
     if browser.write_all(ESTABLISHED).await.is_err() {
         return;
     }
 
     let mut first = leftover;
-    if first.is_empty() {
+    let deadline = tokio::time::Instant::now() + FIRST_BYTES;
+    let kind = loop {
+        if let Some(kind) = first_bytes(&first) {
+            break kind;
+        }
         let mut buf = vec![0u8; 4096];
         let read = tokio::select! {
             biased;
             () = cancel.cancelled() => return,
-            read = tokio::time::timeout(FIRST_BYTES, browser.read(&mut buf)) => read,
+            read = tokio::time::timeout_at(deadline, browser.read(&mut buf)) => read,
         };
         match read {
             Ok(Ok(0)) | Ok(Err(_)) => return,
             Ok(Ok(n)) => first.extend_from_slice(&buf[..n]),
-            // The client waits for the server to speak first: not TLS.
-            Err(_) => {}
+            // The client waits for the server to speak first.
+            Err(_) => break First::Other,
         }
-    }
-    let browser = Prefixed::new(first.clone(), browser);
-    if first.first() != Some(&0x16) {
-        raw(shared, browser, &destination, cancel).await;
+    };
+    let browser = Prefixed::new(first, browser);
+    let (scheme, admitted) = if kind == First::Tls {
+        (&destination, tls_in_scope)
+    } else {
+        (&plain, plain_in_scope)
+    };
+    if !admitted {
+        // The scope names this host for the other scheme only.
+        tunnel::established(shared, browser, scheme.clone(), peer, cancel).await;
         return;
     }
+    if kind == First::Http {
+        let upstream = shared
+            .egress
+            .open(&*shared.policy, &plain, Alpn::Http1, cancel)
+            .await;
+        if let Err(e) = &upstream
+            && crate::scope_moved(e)
+        {
+            return;
+        }
+        h1::serve(shared, browser, upstream, &plain, cancel).await;
+        return;
+    }
+    if kind == First::Other {
+        raw(shared, browser, &destination, &plain, cancel).await;
+        return;
+    }
+    let Some(ca) = ca else { return };
 
     let start = tokio::select! {
         biased;
@@ -359,32 +420,21 @@ async fn connect(
     }
 }
 
-/// In scope but not TLS: carried untouched to the same host and port and
+/// In scope but neither TLS nor HTTP: carried untouched to the same host and port and
 /// logged as a connection.
 async fn raw(
     shared: &Shared,
     browser: Prefixed<TcpStream>,
     destination: &Destination,
+    plain: &Destination,
     cancel: &CancellationToken,
 ) {
     let started = Instant::now();
-    let note = "not TLS: carried through untouched; its contents are not recorded";
-    let Ok(plain) = Destination::parse(&format!(
-        "http://{}:{}/",
-        destination.host(),
-        destination.port()
-    )) else {
-        return;
-    };
-    let exchange = Exchange {
-        shared,
-        origin: destination,
-        cancel,
-        held_ms: crate::record::HoldClock::default(),
-    };
+    let note = "not TLS or HTTP: carried through untouched; its contents are not recorded";
+    let exchange = Exchange::new(shared, destination, cancel);
     let opened = shared
         .egress
-        .open(&*shared.policy, &plain, Alpn::Http1, cancel)
+        .open(&*shared.policy, plain, Alpn::Http1, cancel)
         .await;
     let opened = match opened {
         Ok(opened) => opened,
@@ -437,6 +487,26 @@ mod tests {
             "[::1]",
         ] {
             assert!(connect_target(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_first_bytes_of_a_tunnel_say_what_it_carries() {
+        for (bytes, kind) in [
+            (&b"\x16\x03\x01"[..], Some(First::Tls)),
+            (b"GET /ws HTTP/1.1\r\n", Some(First::Http)),
+            (b"OPTIONS * HTTP/1.1\r\n", Some(First::Http)),
+            // Not decided yet: the rest of the request line is on its way.
+            (b"", None),
+            (b"GE", None),
+            (b"GET ", None),
+            (b"SSH-2.0-OpenSSH_9.6 Debian\r\n", Some(First::Other)),
+            (b"PRI * HTTP/2.0\r\n", Some(First::Other)),
+            (b"EHLO a.test\r\n", Some(First::Other)),
+            (b"\x00\x01", Some(First::Other)),
+            (&[b'A'; 40], Some(First::Other)),
+        ] {
+            assert_eq!(first_bytes(bytes), kind, "{bytes:?}");
         }
     }
 

@@ -205,6 +205,118 @@ pub(crate) fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// The history row of the exchange a connection or stream is carrying, so
+/// that every way out completes it. Without this a browser that leaves, or a
+/// proxy that stops, would leave the row saying "no response" for good (E-2).
+#[derive(Debug)]
+pub(crate) struct OpenRow {
+    state: std::sync::Mutex<Option<Open>>,
+    /// True while the row is being written: that write is let finish.
+    writing: tokio::sync::watch::Sender<bool>,
+}
+
+#[derive(Debug)]
+struct Open {
+    id: i64,
+    started: std::time::Instant,
+    /// What is known of the response so far.
+    so_far: RecordedResponse,
+}
+
+impl Default for OpenRow {
+    fn default() -> Self {
+        Self {
+            state: std::sync::Mutex::default(),
+            writing: tokio::sync::watch::channel(false).0,
+        }
+    }
+}
+
+impl OpenRow {
+    fn state(&self) -> std::sync::MutexGuard<'_, Option<Open>> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) async fn begin(
+        &self,
+        shared: &crate::Shared,
+        request: RecordedRequest,
+        started: std::time::Instant,
+    ) -> Result<i64, RecordError> {
+        self.writing.send_replace(true);
+        let begun = shared.recorder.begin(request).await;
+        if let Ok(id) = &begun {
+            *self.state() = Some(Open {
+                id: *id,
+                started,
+                so_far: RecordedResponse::default(),
+            });
+        }
+        self.writing.send_replace(false);
+        if let Err(e) = &begun {
+            shared.report(e.to_string());
+        }
+        begun
+    }
+
+    /// The response's head arrived: kept in case its body never ends.
+    pub(crate) fn answered(&self, response: &RecordedResponse) {
+        if let Some(open) = self.state().as_mut() {
+            open.so_far = response.clone();
+        }
+    }
+
+    pub(crate) async fn finish(&self, shared: &crate::Shared, id: i64, response: RecordedResponse) {
+        self.writing.send_replace(true);
+        let done = shared.recorder.complete(id, response).await;
+        self.state().take_if(|open| open.id == id);
+        self.writing.send_replace(false);
+        if let Err(e) = done {
+            shared.report(e.to_string());
+        }
+    }
+
+    /// Runs `exchange` until it ends or `stop` is cancelled, whichever comes
+    /// first; `None` when it was stopped. The caller then calls
+    /// [`Self::close`].
+    pub(crate) async fn run<T>(
+        &self,
+        stop: &aegis_net::CancellationToken,
+        exchange: impl Future<Output = T>,
+    ) -> Option<T> {
+        let mut writing = self.writing.subscribe();
+        tokio::select! {
+            biased;
+            out = exchange => Some(out),
+            () = async {
+                stop.cancelled().await;
+                let _ = writing.wait_for(|writing| !writing).await;
+            } => None,
+        }
+    }
+
+    /// Completes the row with `reason` if the exchange left it open.
+    pub(crate) async fn close(&self, shared: &crate::Shared, hold_ms: Option<i64>, reason: &str) {
+        let open = self.state().take();
+        if let Some(Open {
+            id,
+            started,
+            so_far,
+        }) = open
+        {
+            let response = RecordedResponse {
+                duration_ms: Some(elapsed_ms(started)),
+                hold_ms,
+                error: Some(reason.to_owned()),
+                ..so_far
+            };
+            self.finish(shared, id, response).await;
+        }
+    }
+}
+
 /// Time an exchange spent held in Intercept, summed over the request and the
 /// response hold (F-09). Lives with the connection; reset per exchange.
 #[derive(Debug, Default)]

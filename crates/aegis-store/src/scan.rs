@@ -315,6 +315,20 @@ fn rank_sql(t: &str) -> String {
     )
 }
 
+fn severity_sql(t: &str) -> String {
+    format!(
+        "(CASE {t}.severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)"
+    )
+}
+
+/// Whether the sighting `new` is at least as serious as what `old` states. A
+/// milder one at the same place, such as a value that now comes back encoded,
+/// is not a sighting of the stated problem: it is kept as an occurrence and
+/// does not make the issue seen again (owner test 0.12.0 F5).
+fn as_bad_sql(new: &str, old: &str) -> String {
+    format!("{} >= {}", severity_sql(new), severity_sql(old))
+}
+
 /// Writes the 0.11.0 row, unchanged in behaviour, for a lossless way back
 /// to schema 13.
 fn upsert_legacy(
@@ -369,8 +383,8 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             created_at, last_seen_at, evidence_exchange_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17)
          ON CONFLICT (identity) DO UPDATE SET
-            last_seen_at = excluded.last_seen_at,
-            retest_clean_at = NULL,
+            last_seen_at    = CASE WHEN {as_bad} THEN excluded.last_seen_at ELSE scan_issue.last_seen_at END,
+            retest_clean_at = CASE WHEN {as_bad} THEN NULL ELSE scan_issue.retest_clean_at END,
             severity    = CASE WHEN {new} >= {old} THEN excluded.severity    ELSE scan_issue.severity END,
             confidence  = CASE WHEN {new} >= {old} THEN excluded.confidence  ELSE scan_issue.confidence END,
             title       = CASE WHEN {new} >= {old} THEN excluded.title       ELSE scan_issue.title END,
@@ -381,6 +395,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             evidence_exchange_id = CASE WHEN {new} >= {old} THEN excluded.evidence_exchange_id
                                         ELSE scan_issue.evidence_exchange_id END,
             evidence_gone = CASE WHEN {new} >= {old} THEN 0 ELSE scan_issue.evidence_gone END",
+        as_bad = as_bad_sql("excluded", "scan_issue"),
         new = rank_sql("excluded"),
         old = rank_sql("scan_issue"),
     );
@@ -440,7 +455,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             first_seen_at, last_seen_at, evidence_exchange_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
          ON CONFLICT (issue_id, key) DO UPDATE SET
-            last_seen_at = excluded.last_seen_at,
+            last_seen_at = CASE WHEN {as_bad} THEN excluded.last_seen_at ELSE scan_occurrence.last_seen_at END,
             severity   = CASE WHEN {new} >= {old} THEN excluded.severity   ELSE scan_occurrence.severity END,
             confidence = CASE WHEN {new} >= {old} THEN excluded.confidence ELSE scan_occurrence.confidence END,
             detail     = CASE WHEN {new} >= {old} THEN excluded.detail     ELSE scan_occurrence.detail END,
@@ -448,6 +463,7 @@ fn upsert_issue(tx: &rusqlite::Transaction<'_>, f: &NewFinding, at: i64) -> Resu
             evidence_exchange_id = CASE WHEN {new} >= {old} THEN excluded.evidence_exchange_id
                                         ELSE scan_occurrence.evidence_exchange_id END,
             evidence_gone = CASE WHEN {new} >= {old} THEN 0 ELSE scan_occurrence.evidence_gone END",
+        as_bad = as_bad_sql("excluded", "scan_occurrence"),
         new = rank_sql("excluded"),
         old = rank_sql("scan_occurrence"),
     );
@@ -684,7 +700,7 @@ impl ProjectDb {
 
     /// Records an active scan's findings and, in the same transaction, marks
     /// "not found in last scan" on each existing issue at a place in `clean`
-    /// that none of `findings` raised. `clean` lists only places the scan
+    /// that none of `findings` raised at its own severity or worse. `clean` lists only places the scan
     /// re-tested with every probe of the check answered; the caller never
     /// lists a passive or out-of-band check.
     pub fn scan_record_active(
@@ -700,17 +716,22 @@ impl ProjectDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sqlite_err)?;
         upsert_in(&tx, findings)?;
-        let found: std::collections::HashSet<String> = findings.iter().map(identity).collect();
+        let mut found: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        for f in findings {
+            let worst = found.entry(identity(f)).or_insert(0);
+            *worst = (*worst).max(f.severity as i64);
+        }
         let at = now_millis()?;
         for place in clean {
             let key = place_identity(place);
-            if found.contains(&key) {
-                continue;
-            }
-            tx.prepare_cached("UPDATE scan_issue SET retest_clean_at = ?1 WHERE identity = ?2")
-                .map_err(map_sqlite_err)?
-                .execute(rusqlite::params![at, key])
-                .map_err(map_sqlite_err)?;
+            let found = found.get(&key).copied().unwrap_or(-1);
+            tx.prepare_cached(&format!(
+                "UPDATE scan_issue SET retest_clean_at = ?1 WHERE identity = ?2 AND {} > ?3",
+                severity_sql("scan_issue")
+            ))
+            .map_err(map_sqlite_err)?
+            .execute(rusqlite::params![at, key, found])
+            .map_err(map_sqlite_err)?;
         }
         tx.commit().map_err(map_sqlite_err)
     }

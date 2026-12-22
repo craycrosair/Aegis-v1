@@ -217,6 +217,16 @@ pub(crate) fn replay_text(detail: &ExchangeDetail) -> Result<(String, bool)> {
     Ok((request, update_length))
 }
 
+/// The version that sends a recorded request as it was sent: history keeps an
+/// HTTP/2 request's first line as `GET /x HTTP/2`, which HTTP/1.1 refuses.
+pub(crate) fn recorded_protocol(http_version: &str) -> RepeaterProtocol {
+    if http_version == "HTTP/2" {
+        RepeaterProtocol::Http2
+    } else {
+        RepeaterProtocol::Http1
+    }
+}
+
 pub(crate) fn request_text(head: &[u8], body: &[u8]) -> (Vec<u8>, bool) {
     let chunked = header(head, "transfer-encoding").is_some_and(|v| {
         String::from_utf8_lossy(&v)
@@ -460,27 +470,11 @@ impl Aegis {
     pub async fn shutdown(&self) {
         let Ok(inner) = self.inner() else { return };
         let inner = inner.clone();
-        let mut cancelled = 0usize;
-        for map in [
-            &inner.intruder_cancels,
-            &inner.scan_cancels,
-            &inner.sequencer_cancels,
-            &inner.crawl_cancels,
-        ] {
-            for (_, token) in map.lock().unwrap_or_else(PoisonError::into_inner).drain() {
-                token.cancel();
-                cancelled += 1;
-            }
-        }
-        for (_, (_, token)) in inner
-            .macro_cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain()
-        {
-            token.cancel();
-            cancelled += 1;
-        }
+        let cancelled = inner.intruder_runs.cancel_all()
+            + inner.scan_runs.cancel_all()
+            + inner.sequencer_runs.cancel_all()
+            + inner.crawl_runs.cancel_all()
+            + inner.macro_runs.cancel_all();
         inner.ws_replays.close_all();
         // Hosted agents and their sandboxes end with the engine (ADR-0043).
         self.ai_agents_stop_all();

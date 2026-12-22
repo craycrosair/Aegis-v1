@@ -188,6 +188,8 @@ fn down_migration_to_14_keeps_every_exchange() {
     {
         let raw = Connection::open(&path).unwrap();
         // Schemas 16 and 17 sit on top of 15; going down to 14 passes through them.
+        raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0020.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0019.sql"))
@@ -565,4 +567,71 @@ fn history_can_ask_for_several_sources_at_once() {
 
 fn id_of(ids: &[(ExchangeSource, i64)], source: ExchangeSource) -> i64 {
     ids.iter().find(|(s, _)| *s == source).unwrap().1
+}
+
+/// Owner test 0.12.0 F3 and E-2: a CONNECT row written by 0.12.0 has its host
+/// twice in every address, and a row whose connection ended early reads as
+/// still waiting. Schema 21 repairs both, and only those.
+#[test]
+fn schema_21_repairs_connect_rows_and_rows_left_open() {
+    let (dir, store, db) = open();
+    let mut tunnel = request("127.0.0.1", "127.0.0.1:8000", None, "");
+    tunnel.method = "CONNECT".to_owned();
+    tunnel.port = 8000;
+    let tunnel = db.begin_exchange(&tunnel).unwrap();
+    let ended = response(200, "text/plain", b"ok", "");
+    db.complete_exchange(tunnel, &ended).unwrap();
+    let left_open = db
+        .begin_exchange(&request("a.test", "/left", None, ""))
+        .unwrap();
+    let whole = db
+        .begin_exchange(&request("a.test", "/whole", None, ""))
+        .unwrap();
+    db.complete_exchange(whole, &ended).unwrap();
+    let mut imported = request("a.test", "/imported", None, "");
+    imported.source = ExchangeSource::Import;
+    let imported = db.begin_exchange(&imported).unwrap();
+    let project = db.id().clone();
+    drop(db);
+    let path = dir
+        .path()
+        .join("projects")
+        .join(project.as_str())
+        .join("project.db");
+    {
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
+            .unwrap();
+        let version: i32 = raw
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 20);
+    }
+
+    let db = store.open_project(&project).unwrap();
+    let entry = db.exchange_entry(tunnel).unwrap();
+    assert_eq!(
+        (entry.host.as_str(), entry.path.as_str()),
+        ("127.0.0.1", "")
+    );
+    assert_eq!(entry.status, Some(200));
+    let find = |url: &str| {
+        let filter = HistoryFilter {
+            url_contains: Some(url.to_owned()),
+            ..HistoryFilter::default()
+        };
+        let page = db.history(&filter, None, 10).unwrap();
+        page.entries.iter().map(|e| e.id).collect::<Vec<_>>()
+    };
+    assert_eq!(find("https://127.0.0.1:8000"), [tunnel]);
+    assert!(find("8000127").is_empty());
+    let left = db.exchange_entry(left_open).unwrap();
+    assert!(left.error.unwrap().contains("closed first"));
+    assert_eq!(db.exchange_entry(whole).unwrap().error, None);
+    assert_eq!(db.exchange_entry(imported).unwrap().error, None);
+
+    // A tunnel is not a page.
+    let (map, _) = db.site_map().unwrap();
+    assert!(map.iter().all(|e| e.method != "CONNECT"), "{map:?}");
+    assert_eq!(map.len(), 3);
 }

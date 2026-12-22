@@ -197,3 +197,42 @@ async fn har_and_burp_xml_round_trips_keep_every_exchange() {
     assert_eq!(by_path(&second), original, "HAR round trip");
     assert_eq!(by_path(&third), original, "Burp XML round trip");
 }
+
+/// Owner test 0.12.0 F3: a CONNECT row went out as
+/// `https://127.0.0.1:8000127.0.0.1:8000` and came back with another host.
+#[tokio::test]
+async fn a_connect_row_survives_har_and_burp_xml() {
+    const TUNNEL: &str = r#"{"log":{"version":"1.2","entries":[
+      {"startedDateTime":"2026-12-15T10:00:00.000Z","time":12,
+       "request":{"method":"CONNECT","url":"https://127.0.0.1:8000","httpVersion":"HTTP/1.1","headers":[]},
+       "response":{"status":0}}]}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = Aegis::open(&dir.path().join("data"));
+    let mut text = TUNNEL.to_owned();
+    for (n, format) in ["har", "burp-xml", "har"].into_iter().enumerate() {
+        let id = aegis.create_project(&format!("Tunnel {n}")).unwrap().id;
+        aegis.history_import(&id, None, text).await.unwrap();
+        let rows = aegis
+            .history(&id, HistoryQuery::default(), None, 10)
+            .unwrap()
+            .rows;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(
+            (row.method.as_str(), row.host.as_str(), row.port),
+            ("CONNECT", "127.0.0.1", 8000)
+        );
+        assert_eq!(row.path, "");
+        let head = aegis.exchange(&id, row.id).unwrap().request.head;
+        assert!(
+            head.starts_with("CONNECT 127.0.0.1:8000 HTTP/1.1\r\nHost: 127.0.0.1:8000\r\n"),
+            "{head}"
+        );
+        text = aegis
+            .history_export(&id, None, format.to_owned())
+            .await
+            .unwrap();
+        assert!(text.contains("https://127.0.0.1:8000"), "{text}");
+        assert!(!text.contains("8000127"), "{text}");
+    }
+}

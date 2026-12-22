@@ -179,6 +179,15 @@ fn authority(scheme: Scheme, host: &str, port: u16) -> String {
     }
 }
 
+/// The target of a CONNECT: the port is always named.
+fn connect_target(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 fn url_of(scheme: Scheme, host: &str, port: u16, path: &str) -> String {
     let name = match scheme {
         Scheme::Http => "http",
@@ -435,6 +444,13 @@ pub(crate) fn parse_har(text: &str) -> std::result::Result<Parsed, String> {
             continue;
         };
         let method = str_of(req, "method").unwrap_or("GET").to_owned();
+        // A CONNECT asks for a host and port and has no path; its URL here is
+        // the origin alone.
+        let (path, target) = if method == "CONNECT" {
+            (String::new(), connect_target(&host, port))
+        } else {
+            (path.clone(), path)
+        };
         let version = normal_version(str_of(req, "httpVersion").unwrap_or(""));
         let request_body = match req.get("postData") {
             Some(post) => match har_text(post) {
@@ -450,7 +466,7 @@ pub(crate) fn parse_har(text: &str) -> std::result::Result<Parsed, String> {
             None => Vec::new(),
         };
         let request_head = build_head(
-            &format!("{method} {path} HTTP/1.1"),
+            &format!("{method} {target} HTTP/1.1"),
             &har_headers(req),
             Some(&authority(scheme, &host, port)),
             request_body.len(),
@@ -727,6 +743,7 @@ fn burp_item(it: RawItem, n: usize, parsed: &mut Parsed) {
     };
     let version = normal_version(line.split_whitespace().nth(2).unwrap_or("HTTP/1.1"));
     let path = match get("path") {
+        _ if method == "CONNECT" => String::new(),
         "" => from_url
             .as_ref()
             .map_or_else(|| "/".to_owned(), |u| u.3.clone()),

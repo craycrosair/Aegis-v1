@@ -5,12 +5,9 @@
 //! is measured by the pure analysis in `aegis-proxy`. The run is bounded and
 //! cancellable; what was sent stays in history.
 
-use std::sync::PoisonError;
-
 use aegis_model::{
     ErrorCode, ProjectId, SequencerConfig, SequencerReport, TokenAnalysis, TokenSource,
 };
-use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{Origin, TokenAnalysisRaw, TokenExtractor, analyze_tokens};
 
@@ -100,14 +97,8 @@ fn verdict_for(analysis: &TokenAnalysisRaw) -> String {
 impl Aegis {
     /// Cancels this project's running Sequencer collection, if any.
     pub fn sequencer_cancel(&self, id: &ProjectId) {
-        if let Ok(inner) = self.inner()
-            && let Some(token) = inner
-                .sequencer_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
-        {
-            token.cancel();
+        if let Ok(inner) = self.inner() {
+            inner.sequencer_runs.cancel(id);
         }
     }
 
@@ -150,16 +141,8 @@ impl Aegis {
             RepeaterProtocol::Http1
         };
 
-        let cancel = CancellationToken::new();
-        {
-            let mut map = inner
-                .sequencer_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(old) = map.insert(id.clone(), cancel.clone()) {
-                old.cancel();
-            }
-        }
+        let run = inner.sequencer_runs.begin(id, ());
+        let cancel = run.cancel();
 
         let mut tokens = Vec::new();
         let mut errors = 0u32;
@@ -182,7 +165,7 @@ impl Aegis {
                 &policy,
                 &recorder,
                 &request,
-                &cancel,
+                cancel,
             )
             .await
             {
@@ -207,11 +190,7 @@ impl Aegis {
             }
         }
 
-        inner
-            .sequencer_cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+        drop(run);
 
         let raw = analyze_tokens(&tokens);
         let verdict = verdict_for(&raw);

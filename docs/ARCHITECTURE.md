@@ -113,7 +113,8 @@ target. Neither can be reached from the other.
 accept (loopback) ─► read first request line (bounded)
  ├─ CONNECT / absolute-form, in scope
  │    ─► ScopedRequest ─► AuthorizedTarget ─► Egress::open (leased GatedStream)
- │    ─► TLS accept with a leaf for the host ─► parse inner requests (strict)
+ │    ─► TLS accept with a leaf for the host, or plain HTTP as it is (ws://)
+ │    ─► parse inner requests (strict)
  │    ─► check Host == CONNECT origin ─► interception queue ─► record, then send
  ├─ CONNECT, out of scope (or no CA)
  │    ─► AuthorizedTarget::passthrough ─► copy opaque bytes; not intercepted or recorded

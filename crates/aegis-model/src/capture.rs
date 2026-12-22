@@ -1286,6 +1286,22 @@ pub struct ActiveScanProgress {
     pub paused: bool,
 }
 
+/// Which of this project's tools have a run that has not ended yet. A run
+/// that was told to stop counts until it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[allow(clippy::struct_excessive_bools)] // One answer per tool.
+pub struct ActiveRuns {
+    /// An active scan.
+    pub scan: bool,
+    /// A crawl.
+    pub crawl: bool,
+    /// An Intruder attack.
+    pub intruder: bool,
+    /// A Sequencer capture.
+    pub sequencer: bool,
+}
+
 /// How far a running crawl has got, as the engine counts it. No estimate:
 /// only what has happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

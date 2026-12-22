@@ -21,6 +21,7 @@ mod organizer;
 mod policy;
 mod redirect;
 mod report;
+mod runs;
 mod scan;
 mod sequencer;
 mod session;
@@ -44,8 +45,8 @@ use tokio::sync::Semaphore;
 
 use aegis_lease::Authority;
 use aegis_model::{
-    AGENT_CONTRACT_VERSION, AegisError, AgentStatus, AppInfo, ErrorCode, Project, ProjectDetail,
-    ProjectId, ProjectSettings, ScopeRuleInput, ScopeVerdict,
+    AGENT_CONTRACT_VERSION, ActiveRuns, AegisError, AgentStatus, AppInfo, ErrorCode, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ScopeRuleInput, ScopeVerdict,
 };
 use aegis_scope::{Destination, Host, Scope, validate_rule};
 use aegis_store::{AuditActor, AuditEvent, AuditOutcome, ProjectDb, Store, StoreError};
@@ -112,26 +113,16 @@ struct Inner {
     browsers: Browsers,
     /// Aelo: model settings and the chat of each project.
     ai: ai::AiState,
-    /// A running Intruder attack's cancel handle, per project.
-    intruder_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
-    /// A running active scan's cancel handle, per project.
-    scan_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
-    /// Each running active scan's pause switch: true holds it before its
-    /// next probe.
-    scan_pauses: Mutex<HashMap<ProjectId, tokio::sync::watch::Sender<bool>>>,
-    /// Each running active scan's progress, counted as it goes; the window
-    /// reads it when it asks, so a fast scan sends it nothing it did not ask
-    /// for.
-    scan_progress: Mutex<HashMap<ProjectId, aegis_model::ActiveScanProgress>>,
-    /// A running Sequencer collection's cancel handle, per project.
-    sequencer_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
-    /// A running crawl's cancel handle, per project.
-    crawl_cancels: Mutex<HashMap<ProjectId, aegis_net::CancellationToken>>,
-    /// A running crawl's progress, per project, with the number of the run it
-    /// belongs to, so a crawl that a newer one replaced clears only its own.
-    crawl_progress: Mutex<HashMap<ProjectId, (u64, aegis_model::CrawlProgress)>>,
-    /// A running interactive session macro's cancel handle, per project.
-    macro_cancels: Mutex<HashMap<ProjectId, (u64, aegis_net::CancellationToken)>>,
+    /// Running jobs of each tool, one per project (E-15).
+    intruder_runs: runs::Runs,
+    /// The state is the pause switch and the progress counted as the scan
+    /// goes; the window reads it when it asks, so a fast scan sends it
+    /// nothing it did not ask for.
+    scan_runs: runs::Runs<scan::ScanState>,
+    sequencer_runs: runs::Runs,
+    crawl_runs: runs::Runs<aegis_model::CrawlProgress>,
+    /// Session macros run by hand from the Session screen.
+    macro_runs: runs::Runs,
     /// What each session rule's last login refresh left, so concurrent
     /// requests share one refresh instead of each running the macro.
     rule_sessions: session::RuleSessions,
@@ -277,14 +268,11 @@ impl Aegis {
                     record_slots: Arc::new(Semaphore::new(capture::MAX_RECORD_WRITES)),
                     browsers: Browsers::new(data_dir.join("browsers")),
                     ai: ai::AiState::new(data_dir, ai_keyring),
-                    intruder_cancels: Mutex::default(),
-                    scan_cancels: Mutex::default(),
-                    scan_pauses: Mutex::default(),
-                    scan_progress: Mutex::default(),
-                    sequencer_cancels: Mutex::default(),
-                    crawl_cancels: Mutex::default(),
-                    crawl_progress: Mutex::default(),
-                    macro_cancels: Mutex::default(),
+                    intruder_runs: runs::Runs::default(),
+                    scan_runs: runs::Runs::default(),
+                    sequencer_runs: runs::Runs::default(),
+                    crawl_runs: runs::Runs::default(),
+                    macro_runs: runs::Runs::default(),
                     rule_sessions: Mutex::default(),
                     ws_replays: ws::WsReplays::default(),
                     oob_keyring: oob::Secrets(oob_keyring),
@@ -414,6 +402,19 @@ impl Aegis {
             "project_restore"
         };
         self.audited(action, Some(id), result)
+    }
+
+    /// Which of this project's tools have a run that has not ended.
+    #[must_use]
+    pub fn active_runs(&self, id: &ProjectId) -> ActiveRuns {
+        let inner = self.inner().ok();
+        let active = |of: fn(&Inner, &ProjectId) -> bool| inner.is_some_and(|i| of(i, id));
+        ActiveRuns {
+            scan: active(|i, id| i.scan_runs.active(id)),
+            crawl: active(|i, id| i.crawl_runs.active(id)),
+            intruder: active(|i, id| i.intruder_runs.active(id)),
+            sequencer: active(|i, id| i.sequencer_runs.active(id)),
+        }
     }
 
     /// Permanent. Needs an archived project and its exact name.

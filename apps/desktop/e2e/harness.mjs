@@ -47,7 +47,7 @@ export const KNOWN_COMMANDS = new Set([
   "ca_status", "ca_create", "ca_unlock", "ca_lock", "ca_delete",
   "proxy_status", "proxy_start", "proxy_stop",
   "intercept_set", "intercept_list", "intercept_get", "intercept_decide",
-  "history_query", "history_exchange", "history_annotate", "history_tags", "organizer_remove", "organizer_edit", "organizer_items", "organizer_add", "crawl_cancel", "crawl_progress", "crawl_run", "sequencer_cancel", "sequencer_run", "scan_report", "scan_cancel", "scan_pause", "scan_issue_dismiss", "scan_progress", "scan_issue_types", "scan_oob_state", "scan_active", "scan_clear", "scan_findings", "scan_occurrences", "scan_passive", "intruder_cancel", "intruder_run", "intruder_preview", "match_rules_test", "match_rules_set", "match_rules", "site_map",
+  "history_query", "history_exchange", "history_annotate", "history_tags", "organizer_remove", "organizer_edit", "organizer_items", "organizer_add", "crawl_cancel", "crawl_progress", "crawl_run", "sequencer_cancel", "sequencer_run", "scan_report", "scan_cancel", "scan_pause", "scan_issue_dismiss", "scan_progress", "active_runs", "scan_issue_types", "scan_oob_state", "scan_active", "scan_clear", "scan_findings", "scan_occurrences", "scan_passive", "intruder_cancel", "intruder_run", "intruder_preview", "match_rules_test", "match_rules_set", "match_rules", "site_map",
   "env_list", "env_save", "env_delete", "env_set_active", "import_parse",
   "access_roles", "access_role_save", "access_role_delete", "access_run",
   "repeater_tabs", "repeater_save", "repeater_delete", "repeater_from_exchange", "repeater_send",
@@ -121,6 +121,7 @@ export function initScript(scenario) {
           case "scan_pause": return true;
           case "scan_issue_dismiss": return null;
           case "scan_progress": return null;
+          case "active_runs": return { scan: false, crawl: false, intruder: false, sequencer: false };
           case "scan_issue_types": return [];
           case "scan_oob_state": return { on: false, payload_domain: null, reason: "the out-of-band client is off for this project; turn it on in Collaborator settings" };
           case "scan_report": return "<!doctype html><html></html>";

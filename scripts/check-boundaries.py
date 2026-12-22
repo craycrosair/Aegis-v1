@@ -78,6 +78,14 @@ EXTERNAL = {
     "aegis-store": "rusqlite sha2 tempfile thiserror uuid",
 }
 
+# What a crate may use in its tests and nowhere else. The engine's tests need a
+# server that speaks HTTP/2 over TLS, because that is what most sites a browser
+# records are (E-1); the engine itself still reaches a network only through
+# aegis-net.
+TEST_EXTERNAL = {
+    "aegis-core": "bytes h2 http rustls tokio-rustls",
+}
+
 # SEC-1: only the engine may create permission to send. Rust has no friend
 # crates, so the boundary is reachability: a crate can name `aegis-lease` (the
 # only place an `Authority` or a `Grant` can be made) only if its own manifest
@@ -145,6 +153,7 @@ BAN_LIFTED = {
     "crates/aegis-browser/src/run.rs",
     "crates/aegis-core/tests/ai.rs",
     "crates/aegis-core/tests/engine_revocation.rs",
+    "crates/aegis-core/tests/engine_tools.rs",
     "crates/aegis-core/tests/live.rs",
     "crates/aegis-mcp/tests/protocol.rs",
     "crates/aegis-net/src/dial.rs",
@@ -262,6 +271,11 @@ def main() -> int:
             internal = target in members or target.startswith("aegis-")
             if internal and target not in ALLOWED.get(name, set()):
                 problems.append(f"{name}: may not depend on {target}")
+            for_tests = (
+                dependency["kind"] == "dev" and target in TEST_EXTERNAL.get(name, "").split()
+            )
+            if for_tests:
+                continue
             if not internal and target not in EXTERNAL.get(name, "").split():
                 problems.append(f"{name}: {target} is not a listed dependency")
             if target in NEVER:

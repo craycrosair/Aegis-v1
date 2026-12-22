@@ -200,6 +200,8 @@ fn down_migration_to_16_keeps_every_exchange() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0020.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0019.sql"))
@@ -252,6 +254,8 @@ fn down_migration_to_18_drops_only_the_rules_that_were_off() {
         .join("project.db");
     {
         let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(include_str!("../migrations/down/project_0021.sql"))
+            .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0020.sql"))
             .unwrap();
         raw.execute_batch(include_str!("../migrations/down/project_0019.sql"))

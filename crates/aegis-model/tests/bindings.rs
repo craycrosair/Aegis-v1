@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use aegis_model::{
-    AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict,
+    AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict, ActiveRuns,
     ActiveScanProgress, ActiveScanReport, AegisError, AiAction, AiActionKind, AiActionState,
     AiAuthor, AiFilledSecret, AiModel, AiModelInput, AiPreparing, AiProviderKind, AiSettings,
     AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus, CaProtection,
@@ -36,7 +36,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 135], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 136], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -66,6 +66,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 135], ts_rs::ExportErr
         ),
         ("ScanPointKind.ts", ScanPointKind::export_to_string(&cfg)?),
         ("ScanOccurrence.ts", ScanOccurrence::export_to_string(&cfg)?),
+        ("ActiveRuns.ts", ActiveRuns::export_to_string(&cfg)?),
         ("CrawlProgress.ts", CrawlProgress::export_to_string(&cfg)?),
         ("CrawlReport.ts", CrawlReport::export_to_string(&cfg)?),
         (

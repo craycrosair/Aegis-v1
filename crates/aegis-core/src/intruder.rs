@@ -5,13 +5,10 @@
 //! path, so the scope gate applies and every request is recorded in history
 //! as Intruder. An attack can be cancelled; what was sent stays in history.
 
-use std::sync::PoisonError;
-
 use aegis_model::{
     AegisError, ErrorCode, IntruderAttack, IntruderConfig, IntruderGrep, IntruderReport,
     IntruderRow, PayloadRule, PayloadSet, PayloadSource,
 };
-use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     AttackType, Grep, GrepSpec, IntruderError, IntruderPlan, Origin, PayloadRule as ProxyRule,
@@ -152,14 +149,8 @@ impl Aegis {
     /// Cancels this project's running attack, if any. What was already sent
     /// stays in history.
     pub fn intruder_cancel(&self, id: &aegis_model::ProjectId) {
-        if let Ok(inner) = self.inner()
-            && let Some(token) = inner
-                .intruder_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
-        {
-            token.cancel();
+        if let Ok(inner) = self.inner() {
+            inner.intruder_runs.cancel(id);
         }
     }
 
@@ -198,16 +189,8 @@ impl Aegis {
         };
         let total = plan.total().min(MAX_RUN_REQUESTS);
 
-        let cancel = CancellationToken::new();
-        {
-            let mut map = inner
-                .intruder_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(old) = map.insert(id.clone(), cancel.clone()) {
-                old.cancel();
-            }
-        }
+        let run = inner.intruder_runs.begin(id, ());
+        let cancel = run.cancel();
 
         let mut rows = Vec::new();
         for n in 0..total {
@@ -254,7 +237,7 @@ impl Aegis {
                     SessionTool::Intruder,
                     &recorder,
                     request,
-                    &cancel,
+                    cancel,
                 )
                 .await
             {
@@ -279,11 +262,7 @@ impl Aegis {
             rows.push(row);
         }
 
-        inner
-            .intruder_cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+        drop(run);
 
         Ok(IntruderReport {
             total,

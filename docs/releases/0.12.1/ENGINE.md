@@ -1,0 +1,42 @@
+# Aegis 0.12.1: engine fixes
+
+Fixes to the proxy, scanner, crawler, Intruder, Sequencer, store and callback server, from the
+bug hunt of 22 December 2026 (IDs `E-n`) and the owner's Kali test of 0.12.0 (IDs `Fn`). Every
+fix has a test that failed before it. "Integration-tested" below means against real loopback
+servers through the real engine; nothing here has been checked on Kali or in a real browser yet.
+
+## Batch 1
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| E-15, U-2 | A run started while another of the same tool was ending could not be stopped | Each run removes only its own entry (`runs.rs`). `active_runs` tells the window which of Scanner, Crawler, Intruder and Sequencer is running | `stop_reaches_the_attack_that_replaced_another`, `runs.rs` unit tests |
+| E-1 | Every active-scan probe of a request recorded over HTTP/2 failed | Probes go out over the version the request was recorded over | `an_active_scan_probes_a_request_recorded_over_http2` |
+| E-21 | Probes of a chunked request were not valid requests | The base request is rebuilt with a Content-Length | `probes_of_a_chunked_request_are_whole_requests` |
+| E-2 | When an HTTP/2 server closed its connection, held messages and arrived responses were lost, and the history row stayed open | Running streams finish; a request forwarded after the close opens its own connection, decided under the current scope; a request the server says it did not process is sent once more. Every way out completes the history row, for HTTP/1.1 too, with what was known of the answer | `aegis-proxy/tests/connections.rs` |
+| E-3, F1 | `ws://` from a real browser (CONNECT, then a plain upgrade) was neither recorded nor held | An in-scope tunnel that begins with an HTTP request is served like any other in-scope HTTP, so its WebSocket messages are recorded and can be held | `a_browsers_plain_websocket_is_recorded`, `a_browsers_plain_websocket_message_is_held_and_edited` |
+| F3 | A CONNECT row had its host twice in every address | A CONNECT row has no path. HAR and Burp XML keep it whole both ways, and the Site map leaves it out | `a_connect_row_survives_har_and_burp_xml` |
+| F5 | A fixed issue stayed Open and High after a rescan | A milder sighting at the same place is kept as an occurrence and no longer counts as the issue being seen again, so the rescan marks it "Not found in last scan" | `a_fixed_reflection_is_not_found_in_the_next_scan` |
+| E-5 | A reflection was High only when all of `"'<>` came back, and "encoded" otherwise | Each reflection is judged for where it stands (text, attribute, comment, script) and by the characters that matter there; the finding names the ones that came back | `reflect.rs` unit tests |
+| E-19 | Template and command injection were missed beside non-Latin text | The text beside the marker is cut at whole characters | `evaluated_input_is_found_beside_any_script` |
+
+### Behaviour that changes
+
+- **Scope and `ws://`.** A scope rule for one scheme covers a CONNECT tunnel only when the tunnel
+  carries that scheme. With a rule for `http` alone, `ws://` is recorded and HTTPS to the same
+  host passes by unread; before, the whole tunnel passed by. A tunnel the scope names only for
+  the other scheme is still never read or recorded.
+- **The reflection probe** ends with a short marker (`zqx`), so a page's own quote after a value
+  whose characters were removed is not mistaken for one that came back.
+- **Stopping the proxy** waits up to 2 seconds for open exchanges to write their history row.
+
+### Migration
+
+`project_0021` changes no table. It repairs rows that 0.12.0 and earlier wrote: the path of
+CONNECT rows, and rows left open by E-2, which now say that no response was recorded.
+`migrations/down/project_0021.sql` takes a project back to schema 20.
+
+### Tests' own dependencies
+
+`aegis-core` gains `bytes`, `h2`, `http`, `rustls` and `tokio-rustls` for its tests only, to run
+an HTTPS server that speaks HTTP/2. `scripts/check-boundaries.py` allows them there and nowhere
+else (`TEST_EXTERNAL`), and `scripts/test-guards.sh` proves that it refuses them in the engine.

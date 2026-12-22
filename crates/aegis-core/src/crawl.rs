@@ -8,12 +8,9 @@
 //! issues. It never sends anything but idempotent GETs.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError};
 
 use aegis_http::decode_content;
 use aegis_model::{CrawlProgress, CrawlReport, ErrorCode, ProjectId, Scheme};
-use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     CrawlLink, Origin, PassiveObserved, crawl_links, crawl_request, crawl_resolve, passive_scan,
@@ -36,39 +33,6 @@ const MAX_LINKS_PER_PAGE: usize = 200;
 
 /// Largest response body the crawl decodes before reading it.
 const DECODE_LIMIT: usize = 8 * 1024 * 1024;
-
-/// Numbers crawl runs, so a run clears only its own state.
-static CRAWL_RUNS: AtomicU64 = AtomicU64::new(1);
-
-/// A running crawl's cancel handle and progress, cleared on every way out of
-/// the crawl, an error included. A crawl that a newer one replaced leaves the
-/// newer one's alone.
-struct CrawlRun {
-    inner: Arc<crate::Inner>,
-    id: ProjectId,
-    run: u64,
-}
-
-impl Drop for CrawlRun {
-    fn drop(&mut self) {
-        let mut progress = self
-            .inner
-            .crawl_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if progress
-            .get(&self.id)
-            .is_some_and(|(run, _)| *run == self.run)
-        {
-            progress.remove(&self.id);
-            self.inner
-                .crawl_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&self.id);
-        }
-    }
-}
 
 /// The address a crawl link names, for the progress line.
 fn link_url(link: &CrawlLink) -> String {
@@ -212,51 +176,18 @@ impl Aegis {
         let db = self.db(id)?;
         let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
 
-        let cancel = CancellationToken::new();
-        let run = CRAWL_RUNS.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut progress = inner
-                .crawl_progress
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let mut map = inner
-                .crawl_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(old) = map.insert(id.clone(), cancel.clone()) {
-                old.cancel();
-            }
-            progress.insert(
-                id.clone(),
-                (
-                    run,
-                    CrawlProgress {
-                        pages_fetched: 0,
-                        max_pages: u32::try_from(max_pages).unwrap_or(u32::MAX),
-                        failed: 0,
-                        links_found: 0,
-                        queued: u32::try_from(queue.len()).unwrap_or(u32::MAX),
-                        current: String::new(),
-                    },
-                ),
-            );
-        }
-        let _run = CrawlRun {
-            inner: inner.clone(),
-            id: id.clone(),
-            run,
-        };
-        let update = |change: &dyn Fn(&mut CrawlProgress)| {
-            if let Some((r, p)) = inner
-                .crawl_progress
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_mut(id)
-                && *r == run
-            {
-                change(p);
-            }
-        };
+        let run = inner.crawl_runs.begin(
+            id,
+            CrawlProgress {
+                pages_fetched: 0,
+                max_pages: u32::try_from(max_pages).unwrap_or(u32::MAX),
+                failed: 0,
+                links_found: 0,
+                queued: u32::try_from(queue.len()).unwrap_or(u32::MAX),
+                current: String::new(),
+            },
+        );
+        let cancel = run.cancel();
 
         let mut pages_fetched: u32 = 0;
         let mut links_found: u32 = 0;
@@ -275,7 +206,7 @@ impl Aegis {
 
             let url = link_url(&link);
             let waiting = u32::try_from(queue.len()).unwrap_or(u32::MAX);
-            update(&|p| {
+            run.update(|p| {
                 p.current.clone_from(&url);
                 p.queued = waiting;
             });
@@ -296,7 +227,7 @@ impl Aegis {
                     SessionTool::Crawler,
                     &recorder,
                     req,
-                    &cancel,
+                    cancel,
                 )
                 .await
             {
@@ -304,13 +235,13 @@ impl Aegis {
                 Err(RepeaterError::Cancelled) => break,
                 // A single refused or failed fetch should not end the crawl.
                 Err(_) => {
-                    update(&|p| p.failed = p.failed.saturating_add(1));
+                    run.update(|p| p.failed = p.failed.saturating_add(1));
                     continue;
                 }
             };
             pages_fetched += 1;
             exchange_ids.push(got.exchange_id);
-            update(&|p| p.pages_fetched = pages_fetched);
+            run.update(|p| p.pages_fetched = pages_fetched);
 
             let Ok(response) = got.response else {
                 continue;
@@ -359,7 +290,7 @@ impl Aegis {
                     }
                 }
                 let waiting = u32::try_from(queue.len()).unwrap_or(u32::MAX);
-                update(&|p| {
+                run.update(|p| {
                     p.links_found = links_found;
                     p.queued = waiting;
                 });
@@ -386,32 +317,22 @@ impl Aegis {
     /// on its own.
     #[must_use]
     pub fn crawl_progress(&self, id: &ProjectId) -> Option<CrawlProgress> {
-        let inner = self.inner().ok()?;
-        inner
-            .crawl_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .map(|(_, p)| p.clone())
+        self.inner().ok()?.crawl_runs.read(id, Clone::clone)
     }
 
     /// Cancels this project's running crawl, if any. What was already fetched
     /// stays in history and the site map.
     pub fn crawl_cancel(&self, id: &ProjectId) {
-        if let Ok(inner) = self.inner()
-            && let Some(token) = inner
-                .crawl_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
-        {
-            token.cancel();
+        if let Ok(inner) = self.inner() {
+            inner.crawl_runs.cancel(id);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn progress() -> CrawlProgress {
@@ -437,46 +358,17 @@ mod tests {
             Err("no network in this test".to_owned()),
         );
         let id = aegis.create_project("p").unwrap().id;
-        let inner = aegis.inner().unwrap().clone();
-        {
-            inner
-                .crawl_cancels
-                .lock()
-                .unwrap()
-                .insert(id.clone(), CancellationToken::new());
-            inner
-                .crawl_progress
-                .lock()
-                .unwrap()
-                .insert(id.clone(), (7, progress()));
-            let _run = CrawlRun {
-                inner: inner.clone(),
-                id: id.clone(),
-                run: 7,
-            };
-            assert_eq!(aegis.crawl_progress(&id), Some(progress()));
-            // Leaving this block stands for any return, an early error too.
-        }
+        let inner = aegis.inner().unwrap();
+        let old = inner.crawl_runs.begin(&id, progress());
+        assert_eq!(aegis.crawl_progress(&id), Some(progress()));
+        assert!(aegis.active_runs(&id).crawl);
+        let new = inner.crawl_runs.begin(&id, progress());
+        drop(old);
+        assert_eq!(aegis.crawl_progress(&id), Some(progress()));
+        aegis.crawl_cancel(&id);
+        assert!(new.cancel().is_cancelled());
+        drop(new);
         assert_eq!(aegis.crawl_progress(&id), None);
-        assert!(!inner.crawl_cancels.lock().unwrap().contains_key(&id));
-
-        // Run 8 replaced run 7: run 7 ending leaves run 8's state alone.
-        inner
-            .crawl_cancels
-            .lock()
-            .unwrap()
-            .insert(id.clone(), CancellationToken::new());
-        inner
-            .crawl_progress
-            .lock()
-            .unwrap()
-            .insert(id.clone(), (8, progress()));
-        drop(CrawlRun {
-            inner: inner.clone(),
-            id: id.clone(),
-            run: 7,
-        });
-        assert!(aegis.crawl_progress(&id).is_some());
-        assert!(inner.crawl_cancels.lock().unwrap().contains_key(&id));
+        assert!(!aegis.active_runs(&id).crawl);
     }
 }

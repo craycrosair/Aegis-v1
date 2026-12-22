@@ -4,14 +4,11 @@
 //! issues their responses reveal. It sends nothing, so it needs no scope gate;
 //! the active scanner, which does send, lives elsewhere.
 
-use std::sync::{Arc, PoisonError};
-
 use aegis_http::decode_content;
 use aegis_model::{
     ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
     ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, Scheme,
 };
-use aegis_net::CancellationToken;
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
@@ -20,7 +17,7 @@ use aegis_proxy::{
 use aegis_store::{HistoryFilter, NewFinding, ScanPlace};
 
 use crate::capture::{StoreRecorder, header};
-use crate::live::blocking;
+use crate::live::{blocking, recorded_protocol, request_text};
 use crate::oob::visible;
 use crate::session::SessionTool;
 use crate::{Aegis, Result, error, from_store};
@@ -46,6 +43,8 @@ struct Base {
     host: String,
     port: u16,
     path: String,
+    /// The version it was recorded over, and so the one its probes use.
+    protocol: RepeaterProtocol,
     request: Vec<u8>,
     /// The recorded response's status, so a probe's answer can be compared
     /// with it before it counts as a re-test.
@@ -140,31 +139,12 @@ pub(crate) fn mask_request_line(request: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A running active scan's entries in the engine: dropped on every way out
-/// of the scan, so a scan that ends with an error leaves no running state.
-struct ScanRun {
-    inner: Arc<crate::Inner>,
-    id: ProjectId,
-}
-
-impl Drop for ScanRun {
-    fn drop(&mut self) {
-        self.inner
-            .scan_cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-        self.inner
-            .scan_pauses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-        self.inner
-            .scan_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-    }
+/// What a running active scan keeps for the window: its pause switch, where
+/// true holds it before its next probe, and how far it has got.
+#[derive(Debug)]
+pub(crate) struct ScanState {
+    pause: tokio::sync::watch::Sender<bool>,
+    progress: ActiveScanProgress,
 }
 
 /// One place and check an active scan re-tests.
@@ -302,14 +282,8 @@ impl Aegis {
     /// Cancels this project's running active scan, if any. What was already
     /// sent stays in history.
     pub fn scan_cancel(&self, id: &ProjectId) {
-        if let Ok(inner) = self.inner()
-            && let Some(token) = inner
-                .scan_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
-        {
-            token.cancel();
+        if let Ok(inner) = self.inner() {
+            inner.scan_runs.cancel(id);
         }
     }
 
@@ -317,38 +291,27 @@ impl Aegis {
     /// sends nothing more until it is resumed or stopped; the probe already
     /// in flight finishes. Returns whether a scan was running.
     pub fn scan_pause(&self, id: &ProjectId, paused: bool) -> bool {
-        let Ok(inner) = self.inner() else {
-            return false;
-        };
-        inner
-            .scan_pauses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .is_some_and(|switch| {
-                switch.send_replace(paused);
-                true
-            })
+        self.inner().is_ok_and(|inner| {
+            inner
+                .scan_runs
+                .read(id, |state| {
+                    state.pause.send_replace(paused);
+                })
+                .is_some()
+        })
     }
 
     /// How far this project's running active scan has got, or `None` when
     /// none is running.
     #[must_use]
     pub fn scan_progress(&self, id: &ProjectId) -> Option<ActiveScanProgress> {
-        let inner = self.inner().ok()?;
-        let mut progress = inner
-            .scan_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .cloned()?;
-        progress.paused = inner
-            .scan_pauses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .is_some_and(|switch| *switch.borrow());
-        Some(progress)
+        self.inner()
+            .ok()?
+            .scan_runs
+            .read(id, |state| ActiveScanProgress {
+                paused: *state.pause.borrow(),
+                ..state.progress.clone()
+            })
     }
 
     /// Actively probes the chosen recorded requests (or recent history when
@@ -444,10 +407,15 @@ impl Aegis {
                     if !explicit && !entry.method.eq_ignore_ascii_case("GET") {
                         continue;
                     }
-                    let mut request = detail.request_head.clone();
-                    if let Some(body) = &detail.request_body {
-                        request.extend_from_slice(&body.data);
-                    }
+                    // The body is stored without its chunk framing, so the
+                    // head must not promise any (E-21).
+                    let (request, _) = request_text(
+                        &detail.request_head,
+                        detail
+                            .request_body
+                            .as_ref()
+                            .map_or(&[], |body| body.data.as_slice()),
+                    );
                     let baseline = detail.response_head.as_ref().map(|head| {
                         let raw = detail
                             .response_body
@@ -468,6 +436,7 @@ impl Aegis {
                         host: entry.host,
                         port: entry.port,
                         path: entry.path,
+                        protocol: recorded_protocol(&entry.http_version),
                         status: entry.status,
                         request,
                         baseline,
@@ -486,29 +455,14 @@ impl Aegis {
         let db = self.db(id)?;
         let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
 
-        let cancel = CancellationToken::new();
-        {
-            let mut map = inner
-                .scan_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(old) = map.insert(id.clone(), cancel.clone()) {
-                old.cancel();
-            }
-        }
-        let (pause_switch, mut paused) = tokio::sync::watch::channel(false);
-        inner
-            .scan_pauses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), pause_switch);
-        inner
-            .scan_progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                id.clone(),
-                ActiveScanProgress {
+        // Every way out of the scan, an error included, takes its cancel
+        // handle, pause switch and progress away (review P-5).
+        let (pause, mut paused) = tokio::sync::watch::channel(false);
+        let run = inner.scan_runs.begin(
+            id,
+            ScanState {
+                pause,
+                progress: ActiveScanProgress {
                     requests: u32::try_from(bases.len()).unwrap_or(u32::MAX),
                     request: 0,
                     target: String::new(),
@@ -519,24 +473,12 @@ impl Aegis {
                     hits: 0,
                     paused: false,
                 },
-            );
-        // From here every way out of the scan, an error included, takes its
-        // cancel handle, pause switch and progress away (review P-5).
-        let run = ScanRun {
-            inner: inner.clone(),
-            id: id.clone(),
-        };
+            },
+        );
+        let cancel = run.cancel();
         // Copies the engine's own counts into the progress the window reads.
-        let progress = |update: &dyn Fn(&mut ActiveScanProgress)| {
-            if let Some(p) = inner
-                .scan_progress
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_mut(id)
-            {
-                update(p);
-            }
-        };
+        let progress =
+            |update: &dyn Fn(&mut ActiveScanProgress)| run.update(|s| update(&mut s.progress));
         let counts = |tally: &Tally, sent: usize, hits: usize| {
             progress(&|p: &mut ActiveScanProgress| {
                 p.sent = u32::try_from(sent).unwrap_or(u32::MAX);
@@ -666,7 +608,7 @@ impl Aegis {
                     scheme: base.scheme,
                     host: base.host.clone(),
                     port: base.port,
-                    protocol: RepeaterProtocol::Http1,
+                    protocol: base.protocol,
                     request: probe.request.clone(),
                     update_length: true,
                     note: Some(format!("Scanner {} at {}", probe.check.kind(), probe.point)),
@@ -678,7 +620,7 @@ impl Aegis {
                         SessionTool::Scanner,
                         &recorder,
                         request,
-                        &cancel,
+                        cancel,
                     )
                     .await
                 {
@@ -907,6 +849,8 @@ impl Tally {
 
 #[cfg(test)]
 mod tally_tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -960,21 +904,11 @@ mod tally_tests {
             Err("no network in this test".to_owned()),
         );
         let id = aegis.create_project("p").unwrap().id;
-        let inner = aegis.inner().unwrap().clone();
-        {
-            inner
-                .scan_cancels
-                .lock()
-                .unwrap()
-                .insert(id.clone(), CancellationToken::new());
-            inner
-                .scan_pauses
-                .lock()
-                .unwrap()
-                .insert(id.clone(), tokio::sync::watch::channel(false).0);
-            inner.scan_progress.lock().unwrap().insert(
-                id.clone(),
-                ActiveScanProgress {
+        let run = aegis.inner().unwrap().scan_runs.begin(
+            &id,
+            ScanState {
+                pause: tokio::sync::watch::channel(false).0,
+                progress: ActiveScanProgress {
                     requests: 1,
                     request: 1,
                     target: String::new(),
@@ -985,17 +919,15 @@ mod tally_tests {
                     hits: 0,
                     paused: false,
                 },
-            );
-            let _run = ScanRun {
-                inner: inner.clone(),
-                id: id.clone(),
-            };
-            assert!(aegis.scan_progress(&id).is_some());
-            // Leaving this block stands for any return, an early error too.
-        }
+            },
+        );
+        assert!(aegis.scan_pause(&id, true));
+        assert!(aegis.scan_progress(&id).unwrap().paused);
+        assert!(aegis.active_runs(&id).scan);
+        drop(run);
         assert!(aegis.scan_progress(&id).is_none());
         assert!(!aegis.scan_pause(&id, true));
-        assert!(!inner.scan_cancels.lock().unwrap().contains_key(&id));
+        assert!(!aegis.active_runs(&id).scan);
     }
 
     /// Review P-1: secrets in a query string never reach a report.

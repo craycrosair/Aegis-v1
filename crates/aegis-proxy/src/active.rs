@@ -11,6 +11,7 @@
 //! Each probe carries a per-point unique id so a reflection cannot be confused
 //! with text the page already held.
 
+use crate::reflect;
 use aegis_model::{
     ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity, ScanTier,
 };
@@ -1095,7 +1096,7 @@ fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> 
         let marker = format!("aegz{id}");
         // Reflected HTML: the marker plus the characters that would break out
         // of an HTML attribute or element, to see whether they come back raw.
-        let reflected_value = format!("{marker}\"'<>");
+        let reflected_value = reflect::payload(&marker);
         out.push(Probe {
             check: Check::ReflectedHtml,
             point: point.label(),
@@ -1166,12 +1167,10 @@ fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> 
 }
 
 fn snippet(haystack: &str, at: usize) -> String {
-    let start = at.saturating_sub(24);
-    let end = (at + 48).min(haystack.len());
-    haystack
-        .get(start..end)
-        .unwrap_or("")
-        .replace(['\n', '\r'], " ")
+    // Whole characters: a cut inside one would give no text at all (E-19).
+    let start = haystack.floor_char_boundary(at.saturating_sub(24));
+    let end = haystack.ceil_char_boundary(at + 48);
+    haystack[start..end].replace(['\n', '\r'], " ")
 }
 
 fn header<'a>(head: &'a [u8], name: &str) -> Option<&'a str> {
@@ -1193,10 +1192,8 @@ fn is_html(head: &[u8]) -> bool {
 fn near(body: &str, marker: &str, needle: &str, window: usize) -> Option<usize> {
     for (m, _) in body.match_indices(marker) {
         let from = m + marker.len();
-        let to = (from + window).min(body.len());
-        if let Some(slice) = body.get(from..to)
-            && let Some(rel) = slice.find(needle)
-        {
+        let to = body.ceil_char_boundary(from + window);
+        if let Some(rel) = body[from..to].find(needle) {
             return Some(from + rel);
         }
     }
@@ -1233,45 +1230,52 @@ pub fn detect(
                 return None;
             }
             let body = String::from_utf8_lossy(response_body);
-            // The breakout characters reflected raw next to the marker mean the
-            // input is placed into HTML without encoding.
-            let raw = format!("{}\"'<>", probe.marker);
-            if let Some(at) = body.find(&raw) {
+            let found = reflect::worst(&body, &probe.marker)?;
+            let evidence = Some(snippet(&body, found.at));
+            let (place, unchanged) = (found.place_name(), found.unchanged());
+            if found.breaks_out() {
                 return Some(Hit {
                     severity: ScanSeverity::High,
                     confidence: ScanConfidence::Firm,
                     title: "Input reflected into HTML without encoding".to_string(),
                     detail: format!(
-                        "The value of `{}` came back in an HTML response with its quotes and angle \
-                         brackets unchanged, so a crafted value could add markup or script \
-                         (cross-site scripting).",
+                        "The value of `{}` came back in {place} of an HTML response with \
+                         {unchanged} unchanged. That is enough to leave that place, so a crafted \
+                         value could add markup or script (cross-site scripting).",
                         probe.point
                     ),
                     remediation:
                         "Encode user input for the HTML context it is placed in (element text, \
                          attribute value, script or URL), and set a Content-Security-Policy."
                             .to_string(),
-                    evidence: Some(snippet(&body, at)),
+                    evidence,
                 });
             }
-            // The breakout was encoded, but the marker still came back in HTML.
-            // Worth a look: reflection points are where XSS tends to hide.
-            let at = body.find(&probe.marker)?;
+            // The value came back and could not leave where it stands. Worth
+            // a look: reflection points are where XSS tends to hide.
+            let how = if unchanged.is_empty() {
+                "The characters that could break out of it were encoded or removed".to_owned()
+            } else {
+                format!(
+                    "Of the characters that could break out, {unchanged} came back unchanged, \
+                         which is not enough there"
+                )
+            };
             Some(Hit {
                 severity: ScanSeverity::Info,
                 confidence: ScanConfidence::Tentative,
                 title: "Input reflected into the HTML response".to_string(),
                 detail: format!(
-                    "The value of `{}` came back in an HTML response. The breakout characters were \
-                     encoded here, but reflected values are worth reviewing for cross-site \
-                     scripting in other contexts (attributes, script blocks, event handlers).",
+                    "The value of `{}` came back in {place} of an HTML response. {how}, but \
+                     reflected values are worth reviewing for cross-site scripting in other \
+                     contexts (attributes, script blocks, event handlers).",
                     probe.point
                 ),
                 remediation:
                     "Confirm the value is encoded for every context it is placed in, and set a \
                      Content-Security-Policy."
                         .to_string(),
-                evidence: Some(snippet(&body, at)),
+                evidence,
             })
         }
         Check::SqlError => {
@@ -1518,6 +1522,25 @@ mod tests {
         // Not HTML does not fire, even with the marker present.
         let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
         assert!(detect(&probe, Some(200), json, body.as_bytes()).is_none());
+    }
+
+    /// E-19: the text beside the marker need not be ASCII.
+    #[test]
+    fn evaluated_input_is_found_beside_any_script() {
+        let mut seq = 0;
+        let sent = probes(b"GET /s?q=hi HTTP/1.1\r\nHost: x\r\n\r\n", &mut seq);
+        let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        for (check, result) in [(Check::Ssti, "10001"), (Check::CommandInjection, "9191")] {
+            let probe = sent.iter().find(|p| p.check == check).unwrap();
+            for pad in ["", "a", "ab"] {
+                let body = format!(
+                    "<p>{pad}\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\u{3055}\u{3093}\u{3067}\u{3059}{}{result}\u{3055}\u{3093}\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\u{3067}\u{3059}\u{3055}\u{3093}\u{3067}\u{3059}\u{3053}\u{3093}</p>",
+                    probe.marker
+                );
+                let hit = detect(probe, Some(200), html, body.as_bytes()).unwrap();
+                assert!(hit.evidence.unwrap().contains(result));
+            }
+        }
     }
 
     #[test]

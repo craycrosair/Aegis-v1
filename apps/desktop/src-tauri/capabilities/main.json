@@ -76,6 +76,7 @@
     "allow-scan-pause",
     "allow-scan-issue-dismiss",
     "allow-scan-progress",
+    "allow-active-runs",
     "allow-scan-issue-types",
     "allow-scan-oob-state",
     "allow-scan-active",

@@ -21,7 +21,8 @@ use crate::edit;
 use crate::intercept::{Direction, HeldSummary, Outcome};
 use crate::io::{Prefixed, error_response, reply, without_header};
 use crate::record::{
-    BODY_KEEP, Body, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of, now_ms,
+    BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
+    now_ms,
 };
 
 /// The history note on a message that match and replace changed.
@@ -82,7 +83,11 @@ pub(crate) struct Exchange<'a> {
     pub(crate) cancel: &'a CancellationToken,
     /// Time the current exchange has waited in Intercept for the operator.
     pub(crate) held_ms: crate::record::HoldClock,
+    row: OpenRow,
 }
+
+/// Why an exchange that was cut short has no full response.
+const STOPPED: &str = "the proxy stopped before this exchange ended";
 
 fn wants_close(head: &RequestHead) -> bool {
     let tokens = header_value(&head.headers, "connection").unwrap_or_default();
@@ -123,7 +128,21 @@ async fn capture_of(body: &[u8], framing: Framing) -> Result<BodyCapture, ParseE
     Ok(capture)
 }
 
-impl Exchange<'_> {
+impl<'a> Exchange<'a> {
+    pub(crate) fn new(
+        shared: &'a Shared,
+        origin: &'a Destination,
+        cancel: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            shared,
+            origin,
+            cancel,
+            held_ms: crate::record::HoldClock::default(),
+            row: OpenRow::default(),
+        }
+    }
+
     fn request_record(&self, head: &[u8], method: &str, path: &str) -> RecordedRequest {
         RecordedRequest {
             origin: Origin::Proxy,
@@ -149,17 +168,14 @@ impl Exchange<'_> {
         error: String,
         started: Instant,
     ) {
-        match self.shared.recorder.begin(request).await {
-            Ok(id) => self.finish(id, failed(error, started)).await,
-            Err(e) => self.shared.report(e.to_string()),
+        if let Ok(id) = self.row.begin(self.shared, request, started).await {
+            self.finish(id, failed(error, started)).await;
         }
     }
 
     async fn finish(&self, id: i64, mut response: RecordedResponse) {
         response.hold_ms = self.held_ms.total();
-        if let Err(e) = self.shared.recorder.complete(id, response).await {
-            self.shared.report(e.to_string());
-        }
+        self.row.finish(self.shared, id, response).await;
     }
 
     async fn open(&self) -> Result<Upstream, NetError> {
@@ -180,8 +196,29 @@ impl Exchange<'_> {
 
     /// Runs one exchange. `head` is the request as it will be sent (its raw
     /// bytes are the wire head).
-    #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
     pub(crate) async fn run<CR, CW>(
+        &self,
+        client: &mut HeadReader<CR>,
+        out: &mut CW,
+        head: RequestHead,
+        upstream: &mut Option<Upstream>,
+    ) -> After
+    where
+        CR: AsyncRead + Unpin,
+        CW: AsyncWrite + Unpin,
+    {
+        let ran = self
+            .row
+            .run(self.cancel, self.exchange(client, out, head, upstream))
+            .await;
+        self.row
+            .close(self.shared, self.held_ms.total(), STOPPED)
+            .await;
+        ran.unwrap_or(After::Close)
+    }
+
+    #[allow(clippy::too_many_lines)] // One linear sequence; splitting it hides the order.
+    async fn exchange<CR, CW>(
         &self,
         client: &mut HeadReader<CR>,
         out: &mut CW,
@@ -352,12 +389,10 @@ impl Exchange<'_> {
                 }
             }
         }
-        let id = match self.shared.recorder.begin(record).await {
+        let id = match self.row.begin(self.shared, record, started).await {
             Ok(id) => id,
             Err(e) => {
-                let reason = e.to_string();
-                self.shared.report(reason.clone());
-                reply(out, 502, &format!("{reason}; nothing was sent")).await;
+                reply(out, 502, &format!("{e}; nothing was sent")).await;
                 return After::Close;
             }
         };
@@ -441,6 +476,7 @@ impl Exchange<'_> {
             head: Some(response_head.raw.clone()),
             ..RecordedResponse::default()
         };
+        self.row.answered(&response);
 
         if response_head.status == 101 {
             let forwarded =
@@ -733,12 +769,7 @@ pub(crate) async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let exchange = Exchange {
-        shared,
-        origin,
-        cancel,
-        held_ms: crate::record::HoldClock::default(),
-    };
+    let exchange = Exchange::new(shared, origin, cancel);
     let (read, mut write) = tokio::io::split(stream);
     let mut client = HeadReader::new(read);
     let (mut up, mut open_error) = match upstream {
