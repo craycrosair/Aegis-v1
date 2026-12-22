@@ -7,6 +7,7 @@
 // fails in the window ("missing required key").
 import { describe, expect, it } from "vitest";
 import apiSource from "./api.ts?raw";
+import invokeSource from "./invoke.ts?raw";
 
 const rust = import.meta.glob("../src-tauri/src/*.rs", { query: "?raw", import: "default", eager: true }) as Record<
   string,
@@ -53,6 +54,8 @@ const camel = (name: string) => name.replace(/_([a-z0-9])/g, (_, c: string) => c
 interface Wanted {
   required: string[];
   optional: string[];
+  /** What follows the arguments: the answer's type, then the body. */
+  rest: string;
 }
 
 /** Each command and the argument names Tauri reads for it. */
@@ -64,8 +67,11 @@ function commands(): Map<string, Wanted> {
       const [whole, options, name] = m;
       if (name === undefined) continue;
       const asWritten = /rename_all\s*=\s*"snake_case"/.test(options ?? "");
-      const wanted: Wanted = { required: [], optional: [] };
-      for (const arg of parts(inside(code, m.index + whole.length - 1))) {
+      const args = inside(code, m.index + whole.length - 1);
+      const after = code.slice(m.index + whole.length + args.length + 1);
+      const end = after.search(/^}/m);
+      const wanted: Wanted = { required: [], optional: [], rest: after.slice(0, end) };
+      for (const arg of parts(args)) {
         const [left, ...right] = arg.split(":");
         const type = right.join(":").trim();
         const argName = (left ?? "").replace(/^mut\s+/, "").trim();
@@ -100,7 +106,10 @@ describe("the interface and the engine's commands", () => {
     // A parser that finds nothing would pass every check below.
     expect(wanted.size).toBeGreaterThan(120);
     expect(calls().length).toBeGreaterThan(120);
-    expect(wanted.get("repeater_send")).toEqual({ required: ["id", "tab"], optional: [] });
+    expect(wanted.get("repeater_send")).toMatchObject({ required: ["id", "tab"], optional: [] });
+    // The one call that is not in api.ts.
+    expect(wanted.get("page_error")).toMatchObject({ required: ["command", "kind"], optional: [] });
+    expect(invokeSource).toContain('call("page_error", { command, kind: kindOf(err) })');
   });
 
   it("agree on every argument's name", () => {
@@ -114,5 +123,17 @@ describe("the interface and the engine's commands", () => {
       ];
     });
     expect(wrong).toEqual([]);
+  });
+
+  it("log every command that fails, under its own name", () => {
+    // The theme and the text size, which touch nothing but the window.
+    const notLogged = ["window_theme", "window_zoom"];
+    const silent = [...wanted]
+      .filter(([, { rest }]) => /^\s*->\s*Result\s*</.test(rest) && /\bErr\(|\?;|\?\s|_err\(|\.await\b/.test(rest))
+      // `run` logs for the command it is written in; the saves and the import
+      // write their own line; the rest say their name.
+      .filter(([name, { rest }]) => !/\brun\(|\btracing::(warn|error)!/.test(rest) && !rest.includes(`.noted("${name}")`))
+      .map(([name]) => name);
+    expect(silent).toEqual(notLogged);
   });
 });

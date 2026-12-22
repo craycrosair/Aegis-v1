@@ -79,6 +79,10 @@ function EntryText({ text }: { text: string }) {
   );
 }
 
+/** Said where a chat that is gone is looked for: the empty chat, and the project's settings here. */
+const CHAT_NOT_KEPT =
+  "This chat is kept only while Aegis is open. When you close or restart Aegis, the messages and any approvals still waiting are gone.";
+
 const KIND_LABEL: Record<AiAction["kind"], string> = {
   send_request: "Send request",
   add_scope_rule: "Add scope rule",
@@ -512,6 +516,7 @@ export function AeloPanel(props: {
             <p className="muted">Open a project to set what Aelo and outside agents may use.</p>
           ) : (
             <>
+              <p className="muted">{CHAT_NOT_KEPT}</p>
               <Toggle
                 label="Allow cloud models"
                 description="Off by default. When on, Aelo may send this project's data to the cloud model you chose, and your own agents, such as Claude Code, may run here and send what they read to their provider. Turning it off stops a running agent. Passwords, tokens, cookies and keys are replaced with references first; the detection is pattern-based and can miss a secret with an ordinary name."
@@ -580,6 +585,7 @@ export function AeloPanel(props: {
                     runs until you approve it.
                   </p>
                 )}
+                <p className="muted">{CHAT_NOT_KEPT}</p>
                 {active === null && agent === null && (
                   <button type="button" className="btn btn-primary" onClick={() => setView("options")}>
                     Add a model
