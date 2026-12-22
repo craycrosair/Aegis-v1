@@ -1,0 +1,119 @@
+<!-- SPDX-FileCopyrightText: 2026 The Aegis Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Aegis 0.12.1: changelog (draft)
+
+Kept by the integrator as work is merged into `claude/project-thread-765j5h`. Draft of
+22 December 2026: the version is still 0.12.0 in the code, and engine batch 3 (migration 23,
+"Mark as fixed") with the interface work that goes with it is not merged yet. Test counts and the
+package come from `VALIDATION.md` once the full gate has run.
+
+0.12.1 fixes what the owner's Kali run of 0.12.0 found (`docs/evidence/kali/owner-test-0.12.0.md`,
+IDs F1 to F5, UR-1, UR-2, OBS-3) and the 79 bugs of the 22 December bug hunt
+(`docs/evidence/reviews/bug-hunt-2026-12-22-ranked-list.md`, IDs E, T and U). Every fix has a test
+that fails without it, and every batch passed independent review (`docs/evidence/reviews/0.12.1-*`).
+Nothing here has been checked on Kali or in a real browser yet.
+
+## Supported systems
+
+Unchanged from 0.12.0: glibc 2.39 or later (Kali rolling, Debian 13), with `bubblewrap` and
+`passt` for the agent sandbox.
+
+## What the owner's Kali run found
+
+- **Plain `ws://` from a browser** is recorded and can be held. Browsers open it through a
+  CONNECT tunnel, which Aegis passed unread; an in-scope tunnel that begins with an HTTP request
+  is now served like other HTTP (F1, E-3; `31016a0`).
+- **Claude Code starts in Aelo** for a normal user on Kali. Bubblewrap put the agent in a second
+  user namespace that pasta could not join; an outer sandbox now owns the network while pasta sets
+  it up (F2; `39ee962`).
+- **CONNECT rows** no longer show their host twice in History, the Site map, HAR and Burp XML.
+  Migration 21 repairs rows that 0.12.0 wrote (F3; `31016a0`).
+- **Repeater's Follow redirect** sends the next request (F4, U-1; `492b6fc`). A test now compares
+  every argument name the window sends with the engine's commands.
+- **A fixed issue closes on a rescan** only when the answers show the value held where it was
+  reflected. Where an answer cannot show that (a sign-in page, an error page, a page without the
+  value), the issue stays open and says why. SQL error and path traversal issues are closed only by
+  the tester (F5, E-5, RX-1 to RX-3; migration 22; `31016a0`, `aff40cd`, `a6a0ae1`, `448717c`).
+- **Aelo's panel** keeps its scrolling inside the panel, so the window no longer goes blank, and
+  actions that wait for approval are pinned under the conversation in the order they came (UR-1;
+  `492b6fc`). Aelo waits for its cards without using up its steps (UR-2; `df32e51`). Answers are
+  formatted, and nothing in an answer becomes markup, a link or a load (`7df9b28`, `6e4125d`).
+- **The preview box** has its height back (OBS-3; `7df9b28`).
+
+## Engine (proxy, scanner, crawler, tools, callback server)
+
+- The active scanner probes over the HTTP version a request was recorded over, and rebuilds a
+  chunked request whole (E-1, E-21). A run that replaced another can still be stopped, and the
+  window can ask which tools are running (E-15, U-2).
+- An HTTP/2 server that closes its connection no longer takes held messages, arrived answers or
+  the history row with it (E-2). With request interception on, or a match-and-replace rule that
+  applies, an HTTP/2 upload is read to its end before any of it is sent, so a gRPC call is never
+  sent unheld or without its rules (EB2-1; `511921f`).
+- A path excluded from the scope is excluded over HTTPS too, WebSocket upgrades included (E-12);
+  an upstream rule removed during a keyring prompt stays removed (E-14).
+- The crawler follows redirects on the same host and resolves `?page=2` links on the right page
+  (E-7, E-8). Findings of a scan or crawl are saved as they are raised, so closing Aegis keeps them
+  (E-18).
+- In-scope requests no longer offer Zstandard, so servers answer in a coding Aegis can read,
+  search and scan (E-4); Repeater keeps a partial or never-ending
+  answer and says it is not whole (E-9); response rules no longer stall live streams (E-10);
+  `aegis-oob` survives running out of files and closes slow connections (E-16). The rest of the
+  Medium and Low engine bugs are listed with their tests in `ENGINE.md`. (`77449a3`)
+
+## Aelo, agents and redaction
+
+- A hosted agent reads only the project it was started in, and starting or stopping one changes
+  no sharing (T-1, SEC-16). Archiving a project ends its agent; deleting it removes the agent's
+  folders and chat (T-9). Hosted agents have a socket of their own (G-1). (`3615f88`, `756801b`)
+- Redaction reads JSON whatever its Content-Type, looks for values captured with JSON or HTML
+  escapes also decoded, and learns every exchange when more than 500 arrive between two reads
+  (T-2 to T-5, T-19). (`3615f88`, `df32e51`, `2271f77`)
+- What an approval card shows is what is sent, Content-Length included (T7-1). A request that went
+  out is reported as sent, also when its Repeater tab could not be saved (T8-1). An approved card
+  reads "Sending" until its answer is in (T-8). An answer that broke off says so on the card and to
+  the model (EB2-2; `c94c5ab`).
+- "Allow cloud models" covers hosted agents and every model that is not on this machine; turning it
+  off ends a running agent (T-15). Agents installed with pnpm start (T-17); files a crash left are
+  removed at the next start (T-18). The home folder is never bound into a sandbox. (`2271f77`)
+- Scope for proposals and imports is decided on the request's path (T-6); proposed bodies keep
+  their line endings (T-7); tool calls no longer freeze the engine (T-12). (`756801b`)
+
+## Interface
+
+- Repeater keeps edits across tools, projects and sends, sends once per Ctrl+Enter, and gives a new
+  tab one place (U-4, U-8, U-9, U-26, E-11). Intruder marks the selected characters in bodies with
+  CRLF line ends (U-3). A running scan, attack or collection keeps its Stop when another request is
+  sent to the tool or another project is opened (U-2). (`492b6fc`)
+- The proxy starts again when you come back to a project, unless you stopped it (U-14). A refused
+  target on the start form makes no project (U-15). Organizer and the cookie jar show what was just
+  sent to them (U-5, U-13); an Intercept edit survives opening other tools (U-10, IN-1). (`7df9b28`,
+  `6e4125d`)
+- Ports show in every view that names a host, errors end in words, the Dashboard leaves out
+  dismissed findings, and Settings counts history now (U-19 to U-31). (`96391b9`)
+
+## Command line and logs
+
+- `aegis-mcp --version` and `aegis-oob --version` print their version and exit; `aegis-mcp`
+  answers `--help` and refuses other arguments. (`27cc4af`, `1ab819e`)
+- Failed commands, agent starts and sandbox checks are written to `aegis.log` by name and kind,
+  never with traffic, secrets or file paths. An error raised before a command starts is logged
+  through `page_error` by command name and one of four kinds. (`2271f77`, `d93bfea`, `b4bd0a6`)
+
+## Merged from the 0.12.1 queue of 0.12.0
+
+- Scan this host shows its crawl as it goes, and takes its scheme and port from its start entry
+  (SEC-15). (`f912927`, `8c9be69`, Scanner)
+- A sandbox check in Aelo's "Your agents", with AppArmor advice that says what the bwrap profile
+  allows. (`58591a3`, `3ac0954`, `c20b54d`, Trust)
+
+## Project files
+
+Schema 20 to 22 (migrations 21 and 22; 23 comes with engine batch 3). Each has a down migration.
+An upgrade from a 0.12.0 project and the way back were checked on a file made by 0.12.0's code
+(`VALIDATION.md`).
+
+## Still open
+
+- Aelo's chat is kept only while Aegis is open.
+- A program on this machine can pass on what a local model is sent; Aegis cannot tell (SEC-22).
+- Fixes for F1 and F2 are not yet confirmed on the owner's Kali machine.
