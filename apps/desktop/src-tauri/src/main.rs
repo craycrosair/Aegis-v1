@@ -372,6 +372,7 @@ fn main() -> ExitCode {
             commands::organizer_items,
             commands::organizer_add,
             commands::crawl_cancel,
+            commands::crawl_progress,
             commands::crawl_run,
             commands::sequencer_cancel,
             commands::sequencer_run,

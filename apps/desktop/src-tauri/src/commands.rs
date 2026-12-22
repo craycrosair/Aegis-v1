@@ -11,10 +11,10 @@ use aegis_core::Aegis;
 use aegis_model::{
     AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret,
     AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView,
-    CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
-    HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport, HistoryPage,
-    HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport, MacroRunReport,
-    MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
+    CrawlProgress, CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
+    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport,
+    HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport,
+    MacroRunReport, MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
     OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
     ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, SandboxStep,
     ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanTier,
@@ -855,6 +855,16 @@ pub(crate) async fn crawl_run(
     max_depth: u32,
 ) -> Result<CrawlReport, AegisError> {
     aegis.crawl_run(&id, seeds, max_pages, max_depth).await
+}
+
+/// How far this project's running crawl has got, or `None` when none is
+/// running. The window asks while a crawl runs.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn crawl_progress(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<Option<CrawlProgress>, AegisError> {
+    Ok(aegis.crawl_progress(&id))
 }
 
 /// Cancels this project's running crawl. What was fetched stays in history.

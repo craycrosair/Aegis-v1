@@ -1313,10 +1313,13 @@ describe("Site map", () => {
   });
 
   it("starts a host scan at the root, or at the in-scope page nearest it", () => {
-    expect(crawlStart([entry({ path: "/" }), entry({ path: "/app/x" })])).toBe("/");
+    const start = (entries: SiteMapEntry[]) => crawlStart(entries)?.path ?? null;
+    expect(start([entry({ path: "/app/x" }), entry({ path: "/" })])).toBe("/");
+    // A POST on the root does not beat a GET elsewhere.
+    expect(start([entry({ path: "/", method: "POST" }), entry({ path: "/a" })])).toBe("/a");
     // Only a folder is in scope: the root is out, so the nearest in-scope GET.
     expect(
-      crawlStart([
+      start([
         entry({ path: "/", in_scope: false }),
         entry({ path: "/app/deep/page", latest_id: 2 }),
         entry({ path: "/app/", latest_id: 3 }),
@@ -1325,8 +1328,41 @@ describe("Site map", () => {
       ]),
     ).toBe("/app/");
     // A POST only, if that is all that is in scope.
-    expect(crawlStart([entry({ path: "/api/x", method: "POST" })])).toBe("/api/x");
-    expect(crawlStart([entry({ path: "/", in_scope: false })])).toBeNull();
+    expect(start([entry({ path: "/api/x", method: "POST" })])).toBe("/api/x");
+    expect(start([entry({ path: "/", in_scope: false })])).toBeNull();
+  });
+
+  it("scans one origin at a time, with the scheme and port of the entry it starts from", async () => {
+    vi.mocked(siteMap).mockResolvedValue({
+      entries: [
+        entry({ scheme: "http", port: 80, path: "/", latest_id: 1 }),
+        entry({ scheme: "https", port: 443, path: "/app/", latest_id: 2 }),
+        entry({ scheme: "https", port: 443, path: "/", in_scope: false, latest_id: 3 }),
+      ],
+      truncated: false,
+    });
+    const onScanHost = vi.fn();
+    render(<SiteMapView projectId="p1" onSendToRepeater={vi.fn()} onScanHost={onScanHost} />);
+    const tree = await screen.findByRole("tree", { name: "Site map" });
+    // The same host on http and on https is two origins, each its own choice.
+    const https = within(tree).getByRole("treeitem", { name: /^https:\/\/shop\.example\.test,/ });
+    const http = within(tree).getByRole("treeitem", { name: /^http:\/\/shop\.example\.test,/ });
+    fireEvent.click(https.querySelector(".sitemap-label") as Element);
+    fireEvent.click(await screen.findByRole("button", { name: "Scan this host" }));
+    expect(onScanHost).toHaveBeenLastCalledWith({
+      scheme: "https",
+      host: "shop.example.test",
+      port: 443,
+      start: "/app/",
+    });
+    fireEvent.click(http.querySelector(".sitemap-label") as Element);
+    fireEvent.click(await screen.findByRole("button", { name: "Scan this host" }));
+    expect(onScanHost).toHaveBeenLastCalledWith({
+      scheme: "http",
+      host: "shop.example.test",
+      port: 80,
+      start: "/",
+    });
   });
 
   it("offers to scan an in-scope host, and only a host", async () => {

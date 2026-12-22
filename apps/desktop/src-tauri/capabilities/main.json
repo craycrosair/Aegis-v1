@@ -67,6 +67,7 @@
     "allow-organizer-items",
     "allow-organizer-add",
     "allow-crawl-cancel",
+    "allow-crawl-progress",
     "allow-crawl-run",
     "allow-sequencer-cancel",
     "allow-sequencer-run",

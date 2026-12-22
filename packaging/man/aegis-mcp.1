@@ -5,6 +5,9 @@
 aegis-mcp \- Model Context Protocol bridge to a running Aegis window
 .SH SYNOPSIS
 .B aegis-mcp
+.br
+.B aegis-mcp
+.RB [ \-V | \-\-version | \-h | \-\-help ]
 .SH DESCRIPTION
 .B aegis-mcp
 speaks the Model Context Protocol on standard input and output, so an MCP
@@ -28,14 +31,30 @@ the client proposes one request to an in-scope target, which is sent only if
 the operator approves it in the Aegis window.
 .PP
 Logs go to standard error and never include tool arguments or results.
+.SH OPTIONS
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Show a short help and exit.
+.PP
+An MCP client starts it with no arguments. Any other argument is refused.
 .SH ENVIRONMENT
 .TP
 .B XDG_RUNTIME_DIR
 Where the socket is looked for, as
 .IR $XDG_RUNTIME_DIR/aegis/agent.sock .
 Without it the bridge cannot reach Aegis.
+.TP
+.B AEGIS_AGENT_GRANT
+Set by Aegis for an agent that Aelo runs itself: the bridge then reaches the
+project that agent was started in, and no other. Not needed otherwise.
 .SH EXIT STATUS
-0 when the client closes the session; 1 when the session could not start or
-failed.
+0 when the client closes the session or after
+.B \-\-version
+or
+.BR \-\-help ;
+1 when the session could not start or failed; 2 for an unknown argument.
 .SH SEE ALSO
 .BR aegis-desktop (1)
