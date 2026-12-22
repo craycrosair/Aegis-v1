@@ -161,9 +161,11 @@ impl Interactions {
     }
 }
 
-/// The correlation token of a host: the part to the left of the server's own
-/// domain. `abc.oob.example` under `oob.example` yields `abc`; a host that is
-/// not under the domain yields `None`.
+/// The correlation token of a host: the label just left of the server's own
+/// domain. `abc.oob.example` under `oob.example` yields `abc`, and so does
+/// `www.abc.oob.example`: a target often puts a name of its own, or data it is
+/// passing on, in front of the host it was given. The whole name stays in the
+/// callback's `detail`. A host that is not under the domain yields `None`.
 pub fn token_of(host: &str, domain: &str) -> Option<String> {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let domain = domain.trim_end_matches('.').to_ascii_lowercase();
@@ -172,8 +174,9 @@ pub fn token_of(host: &str, domain: &str) -> Option<String> {
     }
     let suffix = format!(".{domain}");
     host.strip_suffix(&suffix)
-        .filter(|left| !left.is_empty())
-        .map(|left| left.to_string())
+        .and_then(|left| left.rsplit('.').next())
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
 }
 
 /// Milliseconds since the Unix epoch, saturating at zero before it.
@@ -223,14 +226,18 @@ mod tests {
     }
 
     #[test]
-    fn token_is_the_label_left_of_the_domain() {
+    fn token_is_the_label_next_to_the_domain() {
         assert_eq!(
             token_of("abc.oob.example", "oob.example"),
             Some("abc".into())
         );
         assert_eq!(
-            token_of("A1b2.sub.oob.example", "oob.example"),
-            Some("a1b2.sub".into())
+            token_of("www.A1b2.oob.example", "oob.example"),
+            Some("a1b2".into())
+        );
+        assert_eq!(
+            token_of("root.in.passwd.a1b2.oob.example.", "OOB.example"),
+            Some("a1b2".into())
         );
         assert_eq!(token_of("oob.example", "oob.example"), None);
         assert_eq!(token_of("elsewhere.test", "oob.example"), None);

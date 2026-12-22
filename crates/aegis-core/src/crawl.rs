@@ -13,7 +13,8 @@ use aegis_http::decode_content;
 use aegis_model::{CrawlProgress, CrawlReport, ErrorCode, ProjectId, Scheme};
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    CrawlLink, Origin, PassiveObserved, crawl_links, crawl_request, crawl_resolve, passive_scan,
+    CrawlLink, PassiveObserved, crawl_links, crawl_request, crawl_resolve, passive_scan,
+    redirect_link,
 };
 use aegis_store::NewFinding;
 
@@ -192,7 +193,6 @@ impl Aegis {
         let mut pages_fetched: u32 = 0;
         let mut links_found: u32 = 0;
         let mut truncated = false;
-        let mut findings: Vec<NewFinding> = Vec::new();
         let mut exchange_ids: Vec<i64> = Vec::new();
 
         while let Some((link, depth)) = queue.pop_front() {
@@ -200,7 +200,8 @@ impl Aegis {
                 break;
             }
             if pages_fetched as usize >= max_pages {
-                truncated = !queue.is_empty();
+                // The page just taken from the queue is left out.
+                truncated = true;
                 break;
             }
 
@@ -221,14 +222,7 @@ impl Aegis {
                 note: Some(format!("Crawl {}", link.path)),
             };
             let got = match self
-                .send_with_session(
-                    id,
-                    Origin::Crawler,
-                    SessionTool::Crawler,
-                    &recorder,
-                    req,
-                    cancel,
-                )
+                .send_with_session(id, SessionTool::Crawler, &recorder, req, &[], cancel)
                 .await
             {
                 Ok(sent) => sent,
@@ -263,6 +257,7 @@ impl Aegis {
                 response_head: resp_head,
                 response_body: body,
             };
+            let mut findings: Vec<NewFinding> = Vec::new();
             for f in passive_scan(&observed) {
                 findings.push(NewFinding {
                     kind: f.kind.to_string(),
@@ -282,6 +277,22 @@ impl Aegis {
                 });
             }
 
+            // Stored page by page, so closing Aegis in the middle of a crawl
+            // loses nothing already found (E-18).
+            if !findings.is_empty() {
+                let db = db.clone();
+                blocking(move || db.scan_upsert(&findings).map_err(from_store)).await?;
+            }
+
+            // A redirect is no step deeper: it is the page that was asked for.
+            if (300..400).contains(&response.status)
+                && let Some(next) = header(resp_head, "location")
+                    .and_then(|to| redirect_link(&link, to.trim_ascii()))
+                && seen.insert(next.key())
+            {
+                links_found += 1;
+                queue.push_back((next, depth));
+            }
             if depth < max_depth && is_html(resp_head) {
                 for next in crawl_links(&link, body, MAX_LINKS_PER_PAGE) {
                     if seen.insert(next.key()) {
@@ -297,11 +308,7 @@ impl Aegis {
             }
         }
 
-        let findings = blocking(move || {
-            db.scan_upsert(&findings).map_err(from_store)?;
-            db.scan_findings().map_err(from_store)
-        })
-        .await?;
+        let findings = blocking(move || db.scan_findings().map_err(from_store)).await?;
 
         Ok(CrawlReport {
             pages_fetched,

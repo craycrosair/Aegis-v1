@@ -127,7 +127,8 @@ impl BodyCapture {
         self
     }
 
-    fn decoded(&mut self, bytes: &[u8]) {
+    /// Adds decoded bytes.
+    pub fn push(&mut self, bytes: &[u8]) {
         self.size += bytes.len() as u64;
         let room = self.keep.saturating_sub(self.data.len());
         if bytes.len() > room {
@@ -179,7 +180,7 @@ where
                     .unwrap_or(usize::MAX)
                     .min(reader.buffered().len());
                 let bytes = reader.take(take);
-                capture.decoded(&bytes);
+                capture.push(&bytes);
                 emit(&mut out, capture, &bytes).await?;
                 left -= bytes.len() as u64;
             }
@@ -190,7 +191,7 @@ where
                 return Ok(());
             }
             let bytes = reader.take(reader.buffered().len());
-            capture.decoded(&bytes);
+            capture.push(&bytes);
             if capture.size > max_body {
                 return Err(ParseError::BodyTooLarge(max_body));
             }
@@ -269,7 +270,7 @@ where
                 .unwrap_or(usize::MAX)
                 .min(reader.buffered().len());
             let bytes = reader.take(take);
-            capture.decoded(&bytes);
+            capture.push(&bytes);
             emit(&mut out, capture, &bytes).await?;
             left -= bytes.len() as u64;
         }

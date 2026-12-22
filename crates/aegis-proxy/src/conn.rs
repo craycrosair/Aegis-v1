@@ -25,7 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::LazyConfigAcceptor;
 
-use crate::h1::{After, Exchange, IDLE, failed};
+use crate::h1::{After, Exchange, IDLE, failed, target_of};
 use crate::io::{Prefixed, reply};
 use crate::record::{Origin, RecordedRequest, now_ms};
 use crate::{Shared, certs, h1, h2, tunnel};
@@ -73,7 +73,7 @@ pub(crate) async fn serve(
         {
             return;
         }
-        let Ok(destination) = Destination::parse(&head.target) else {
+        let Some((destination, target)) = absolute_target(target_of(&head.raw)) else {
             reply(&mut out, 400, "the URL cannot be forwarded as written").await;
             return;
         };
@@ -90,7 +90,7 @@ pub(crate) async fn serve(
                 return;
             }
         };
-        let wire_head = origin_form(&head, &destination, !in_scope);
+        let wire_head = origin_form(&head, target, !in_scope);
         if !in_scope {
             tunnel::plain(
                 &shared,
@@ -146,17 +146,37 @@ pub(crate) async fn serve(
     }
 }
 
+/// Splits `http://host/path?query` into where it goes and its path and query,
+/// byte for byte as the browser sent them: a backslash, raw UTF-8 or a very
+/// long query is the site's business, not a reason to refuse it (E-20).
+fn absolute_target(target: &[u8]) -> Option<(Destination, &[u8])> {
+    let after = target.get(7..)?;
+    let end = after
+        .iter()
+        .position(|b| b"/?#\\".contains(b))
+        .unwrap_or(after.len());
+    let (authority, rest) = after.split_at(end);
+    let authority = std::str::from_utf8(authority).ok()?;
+    let origin = Destination::parse(&format!("http://{authority}/")).ok()?;
+    // Nothing that a server could take for part of the host may follow it.
+    if rest.starts_with(b"\\") {
+        return None;
+    }
+    // A fragment is never sent.
+    let rest = rest.split(|&b| b == b'#').next().unwrap_or_default();
+    Some((origin.with_target(rest), rest))
+}
+
 /// The request as sent to an origin server: origin-form target, proxy
 /// headers removed, and for an out-of-scope request `Connection: close`
 /// unless it asks for an upgrade.
-fn origin_form(head: &RequestHead, destination: &Destination, close: bool) -> Vec<u8> {
-    let mut out = format!(
-        "{} {} {}\r\n",
-        head.method,
-        destination.request_target(),
-        head.version.as_str()
-    )
-    .into_bytes();
+fn origin_form(head: &RequestHead, target: &[u8], close: bool) -> Vec<u8> {
+    let mut out = format!("{} ", head.method).into_bytes();
+    if !target.starts_with(b"/") {
+        out.push(b'/');
+    }
+    out.extend_from_slice(target);
+    out.extend_from_slice(format!(" {}\r\n", head.version.as_str()).as_bytes());
     let upgrade = head.headers.iter().any(|h| h.is("upgrade"));
     for header in &head.headers {
         if header.is("proxy-connection")
@@ -516,13 +536,14 @@ mod tests {
         let (head, _) = parse_request_head(raw, &Limits::default())
             .unwrap()
             .unwrap();
-        let destination = Destination::parse(&head.target).unwrap();
+        let (destination, target) = absolute_target(target_of(&head.raw)).unwrap();
+        assert_eq!(destination.url(), "http://a.test/x?y");
         assert_eq!(
-            origin_form(&head, &destination, false),
+            origin_form(&head, target, false),
             b"GET /x?y HTTP/1.1\r\nHost: a.test\r\nConnection: keep-alive\r\n\r\n"
         );
         assert_eq!(
-            origin_form(&head, &destination, true),
+            origin_form(&head, target, true),
             b"GET /x?y HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n"
         );
     }

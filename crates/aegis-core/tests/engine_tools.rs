@@ -17,12 +17,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aegis_ca::{CertificateAuthority, LeafName, MemoryKeyring};
+use aegis_ca::{CertificateAuthority, Keyring, KeyringError, LeafName, MemoryKeyring, Zeroizing};
 use aegis_core::Aegis;
 use aegis_model::{
-    HistoryQuery, HistoryRow, HostKind, IntruderAttack, IntruderConfig, IntruderGrep, PayloadSet,
-    PayloadSource, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction, ScanConfidence,
-    ScanIssue, ScanSeverity, ScanTier, Scheme, ScopeRuleInput,
+    CrawlReport, HistoryQuery, HistoryRow, HostKind, IntruderAttack, IntruderConfig, IntruderGrep,
+    PayloadSet, PayloadSource, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction,
+    ScanConfidence, ScanInsertionPoints, ScanIssue, ScanSeverity, ScanTier, Scheme, ScopeRuleInput,
+    SessionCookie, SessionRule, UpstreamCredentialChange, UpstreamHostMatch, UpstreamKind,
+    UpstreamProxyInput, UpstreamRuleInput,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use bytes::Bytes;
@@ -60,6 +62,10 @@ fn lab_trusting(roots: RootCertStore) -> Lab {
         Arc::new(MemoryKeyring::default()),
         Ok(Arc::new(egress)),
     );
+    lab_of(dir, aegis)
+}
+
+fn lab_of(dir: tempfile::TempDir, aegis: Aegis) -> Lab {
     let id = aegis.create_project("lab").unwrap().id;
     let rule = ScopeRuleInput {
         action: RuleAction::Include,
@@ -677,4 +683,373 @@ async fn stop_reaches_the_attack_that_replaced_another() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(requests("/two"), sent);
     assert!(!lab.aegis.active_runs(&lab.id).intruder);
+}
+
+/// An answer that is not a page.
+fn plain(status: &str, headers: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n")
+        .into_bytes()
+}
+
+/// The value a request sends for a cookie, decoded.
+fn cookie(request: &str, name: &str) -> String {
+    let sent = request
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(n, _)| n.eq_ignore_ascii_case("cookie"))
+        .flat_map(|(_, v)| v.split("; "))
+        .find_map(|c| c.split_once('=').filter(|(n, _)| *n == name))
+        .map_or("", |(_, v)| v);
+    param(&format!("/?v={sent}"), "v")
+}
+
+impl Lab {
+    /// Puts a cookie of the lab host in the jar.
+    fn jar(&self, name: &str, value: &str) {
+        let cookie = SessionCookie {
+            id: 0,
+            domain: HOST.to_owned(),
+            path: "/".to_owned(),
+            name: name.to_owned(),
+            value: value.to_owned(),
+            secure: false,
+            http_only: false,
+            expires_at: None,
+            updated_at: 0,
+        };
+        self.aegis.session_cookie_save(&self.id, cookie).unwrap();
+    }
+
+    /// A session rule that sends the jar's cookies from every tool.
+    fn use_jar(&self) {
+        let rule = SessionRule {
+            id: 0,
+            enabled: true,
+            name: "jar".to_owned(),
+            position: 0,
+            host_pattern: String::new(),
+            apply_repeater: true,
+            apply_scanner: true,
+            apply_intruder: true,
+            apply_crawler: true,
+            use_cookie_jar: true,
+            macro_id: None,
+            refresh_before_send: false,
+            validity: None,
+        };
+        self.aegis.session_rule_save(&self.id, rule).unwrap();
+    }
+
+    async fn crawl(&self, port: u16, path: &str, pages: u32) -> CrawlReport {
+        let seed = format!("http://{HOST}:{port}{path}");
+        let run = self.aegis.crawl_run(&self.id, vec![seed], pages, 3);
+        run.await.unwrap()
+    }
+
+    fn limits(&self, timeout_secs: u16, rate_per_sec: f64) {
+        let mut settings = self.aegis.project_detail(&self.id).unwrap().settings;
+        settings.timeout_secs = timeout_secs;
+        settings.rate_per_sec = rate_per_sec;
+        self.aegis.set_settings(&self.id, settings).unwrap();
+    }
+}
+
+/// E-6: a session rule that sends the jar's cookies leaves alone the one a
+/// tool is testing, and still sends the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cookie_jar_does_not_replace_a_cookie_under_test() {
+    let (port, seen) =
+        origin(|request| html(&format!("<p>Hi {}</p>", cookie(request, "name")))).await;
+    let lab = lab();
+    let request =
+        format!("GET / HTTP/1.1\r\nHost: {HOST}:{port}\r\nCookie: name=bob; sid=old\r\n\r\n");
+    let first = lab.send(Scheme::Http, port, false, &request).await.id;
+    let points = ScanInsertionPoints {
+        params: false,
+        json: false,
+        xml: false,
+        cookies: true,
+        headers: false,
+        path_segments: false,
+    };
+    let scan = async || {
+        let only = Some(vec![first]);
+        let report = lab.aegis.scan_active(&lab.id, only, Some(points), None);
+        let report = report.await.unwrap();
+        found(&report.findings, "reflected-input").unwrap().clone()
+    };
+    let issue = scan().await;
+    assert_eq!(issue.severity, ScanSeverity::High);
+
+    lab.jar("name", "from-the-jar");
+    lab.jar("sid", "live");
+    lab.use_jar();
+    let again = scan().await;
+    assert_eq!((again.retest_clean_at, again.retest_note), (None, None));
+    assert!(again.last_seen_at > issue.last_seen_at, "it is still there");
+
+    seen.lock().unwrap().clear();
+    let config = IntruderConfig {
+        scheme: Scheme::Http,
+        host: HOST.to_owned(),
+        port,
+        http2: false,
+        template: format!(
+            "GET / HTTP/1.1\r\nHost: {HOST}\r\nCookie: sid=old; name=\u{a7}x\u{a7}\r\n\r\n"
+        ),
+        attack: IntruderAttack::Sniper,
+        sets: vec![PayloadSet {
+            source: PayloadSource::List {
+                items: vec!["one".to_owned(), "two".to_owned()],
+            },
+            rules: Vec::new(),
+            url_encode: false,
+        }],
+        grep: IntruderGrep::default(),
+        update_length: true,
+    };
+    lab.aegis.intruder_run(&lab.id, config).await.unwrap();
+    let sent = seen.lock().unwrap();
+    let sent: Vec<_> = sent
+        .iter()
+        .map(|r| (cookie(r, "name"), cookie(r, "sid")))
+        .collect();
+    let live = |name: &str| (name.to_owned(), "live".to_owned());
+    assert_eq!(sent, [live("one"), live("two")]);
+}
+
+/// E-7, E-8, E-22: links and redirects are followed where a browser would go,
+/// and a link cannot add lines to the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_crawler_follows_links_as_a_browser_does() {
+    let (port, seen) = origin(move |request| match target(request) {
+        "/" => plain("302 Found", "Location: /app/list.php?page=1\r\n"),
+        "/app/list.php?page=1" => html(
+            "<a href='?page=2'>next</a>\
+             <a href=\"/x HTTP/1.1\r\nX-Injected: 1\r\nY: \">a</a>\
+             <a href='/with space/\u{e9}'>b</a>\
+             <a href='/away'>c</a>",
+        ),
+        "/away" => plain("301 Moved", "Location: http://elsewhere.test/\r\n"),
+        _ => html("the end"),
+    })
+    .await;
+    let lab = lab();
+    let report = lab.crawl(port, "/", 20).await;
+    assert!(!report.truncated);
+    let mut asked = Vec::new();
+    for request in seen.lock().unwrap().iter() {
+        assert!(!request.contains("\r\nX-Injected"), "{request}");
+        asked.push(target(request).to_owned());
+    }
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            "/",
+            "/app/list.php?page=1",
+            "/app/list.php?page=2",
+            "/away",
+            "/with%20space/%C3%A9",
+            "/x%20HTTP/1.1X-Injected:%201Y:",
+        ]
+    );
+}
+
+/// E-23: a crawl that leaves a page out says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crawl_that_stops_at_its_cap_says_so() {
+    let (port, _) = origin(|request| match target(request) {
+        "/" => html("<a href='/a'>a</a><a href='/b'>b</a>"),
+        _ => html("the end"),
+    })
+    .await;
+    let lab = lab();
+    for (cap, fetched, left_out) in [(1, 1, true), (2, 2, true), (3, 3, false), (4, 3, false)] {
+        let report = lab.crawl(port, "/", cap).await;
+        assert_eq!(report.pages_fetched, fetched, "cap {cap}");
+        assert_eq!(report.truncated, left_out, "cap {cap}");
+    }
+}
+
+/// E-9: what arrived of a response is shown and kept, with why it stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn repeater_shows_a_response_that_ends_early_or_never() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                if buf[..n].starts_with(b"GET /short") {
+                    let half = b"HTTP/1.1 500 Oops\r\nContent-Length: 100\r\n\r\nstack trace here";
+                    stream.write_all(half).await.unwrap();
+                    return;
+                }
+                let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+                stream.write_all(head).await.unwrap();
+                while stream.write_all(b"data: tick\n\n").await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            });
+        }
+    });
+    let lab = lab();
+    lab.limits(1, 100.0);
+    for (path, status, text) in [
+        ("/short", 500, "stack trace here"),
+        ("/events", 200, "data: tick"),
+    ] {
+        let tab = RepeaterTabView {
+            id: 0,
+            position: 0,
+            title: "partial".to_owned(),
+            scheme: Scheme::Http,
+            host: HOST.to_owned(),
+            port,
+            version: RepeaterVersion::Http1,
+            request: format!("GET {path} HTTP/1.1\r\nHost: {HOST}\r\n\r\n"),
+            update_length: true,
+            last_exchange: None,
+        };
+        let got = lab.aegis.repeater_send(&lab.id, tab).await.unwrap();
+        assert!(got.error.is_some(), "{path}: why it stopped");
+        assert_eq!(got.response.expect("what arrived").status, status, "{path}");
+        let kept = lab.aegis.exchange(&lab.id, got.exchange_id).unwrap();
+        assert_eq!(kept.row.status, Some(status), "{path}");
+        assert!(kept.row.error.is_some(), "{path}");
+        let shown = format!("{:?}", kept.response.unwrap().body.unwrap());
+        assert!(shown.contains(text), "{shown}");
+    }
+}
+
+/// E-27: waiting for the rate limit is not the server being slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_for_the_rate_limit_is_not_a_timeout() {
+    let (port, seen) = origin(|_| html("ok")).await;
+    let lab = lab();
+    lab.limits(1, 0.6);
+    let request = format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    for _ in 0..3 {
+        let row = lab.send(Scheme::Http, port, false, &request).await;
+        assert_eq!((row.status, row.error), (Some(200), None));
+    }
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+/// E-18: closing Aegis in the middle of a scan or a crawl keeps what it had
+/// found.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_that_is_cut_off_keeps_what_it_found() {
+    let (port, _) = origin(|request| {
+        let q = param(target(request), "q");
+        // The probe after the first is never answered in time.
+        if q.contains("aegz") && !q.contains("aegz0\"") || target(request) == "/slow" {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        html(&format!("<p>{q}</p><a href='/slow'>s</a>"))
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /s?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let (aegis, id) = (lab.aegis.clone(), lab.id.clone());
+    let scan = tokio::spawn(async move { aegis.scan_active(&id, None, None, None).await });
+    let (aegis, id) = (lab.aegis.clone(), lab.id.clone());
+    let seed = format!("http://{HOST}:{port}/crawled");
+    let crawl = tokio::spawn(async move { aegis.crawl_run(&id, vec![seed], 5, 3).await });
+    // Both have had their first answer and wait for a slow one.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!scan.is_finished() && !crawl.is_finished());
+    scan.abort();
+    crawl.abort();
+    lab.aegis.shutdown().await;
+    let issues = lab.aegis.scan_findings(&lab.id).await.unwrap();
+    assert!(found(&issues, "reflected-input").is_some());
+    let crawled = issues
+        .iter()
+        .any(|i| i.path == "/crawled" || i.kind == "csp-missing");
+    assert!(crawled, "{issues:?}");
+}
+
+/// A keyring that waits before it answers, as one does while its unlock
+/// prompt is open.
+#[derive(Debug, Default)]
+struct PromptingKeyring {
+    inner: MemoryKeyring,
+    prompting: AtomicBool,
+    asked: tokio::sync::Notify,
+    unlocked: tokio::sync::Notify,
+}
+
+type Kept<'a, T> = Pin<Box<dyn Future<Output = Result<T, KeyringError>> + Send + 'a>>;
+
+impl Keyring for PromptingKeyring {
+    fn store<'a>(&'a self, id: &'a str, secret: &'a [u8]) -> Kept<'a, ()> {
+        self.inner.store(id, secret)
+    }
+
+    fn fetch<'a>(&'a self, id: &'a str) -> Kept<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(async move {
+            if self.prompting.swap(false, Ordering::SeqCst) {
+                self.asked.notify_one();
+                self.unlocked.notified().await;
+            }
+            self.inner.fetch(id).await
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a str) -> Kept<'a, ()> {
+        self.inner.remove(id)
+    }
+}
+
+/// E-14: an upstream rule removed while the keyring was being asked for the
+/// upstream's password is not used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_rule_removed_during_a_keyring_prompt_stays_removed() {
+    let (port, seen) = origin(|_| html("direct")).await;
+    let (upstream, carried) = origin(|_| plain("502 Bad Gateway", "")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = Arc::new(PromptingKeyring::default());
+    let egress = Egress::new(Arc::new(Loopback), RootCertStore::empty(), Vec::new()).unwrap();
+    let aegis = Aegis::open_with(dir.path(), keyring.clone(), Ok(Arc::new(egress)));
+    let lab = lab_of(dir, aegis);
+    let proxy = UpstreamProxyInput {
+        name: "office".to_owned(),
+        kind: UpstreamKind::Http,
+        host: "127.0.0.1".to_owned(),
+        port: upstream,
+        allow_cleartext_credentials: false,
+    };
+    let login = UpstreamCredentialChange::Set {
+        user: "user".to_owned(),
+        password: "word".to_owned(),
+    };
+    let saved = lab.aegis.save_upstream_proxy(&lab.id, None, proxy, login);
+    let rule = UpstreamRuleInput {
+        host_match: UpstreamHostMatch::Any,
+        host: String::new(),
+        port: None,
+        upstream: Some(saved.await.unwrap().id),
+        enabled: true,
+    };
+    lab.aegis.set_upstream_rules(&lab.id, vec![rule]).unwrap();
+
+    keyring.prompting.store(true, Ordering::SeqCst);
+    let request = format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let change = async {
+        keyring.asked.notified().await;
+        lab.aegis.set_upstream_rules(&lab.id, vec![]).unwrap();
+        keyring.unlocked.notify_one();
+    };
+    let (row, ()) = tokio::join!(lab.send(Scheme::Http, port, false, &request), change);
+    assert_eq!(row.status, None, "a change of route stops what is running");
+    for _ in 0..2 {
+        let row = lab.send(Scheme::Http, port, false, &request).await;
+        assert_eq!(row.status, Some(200));
+    }
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert!(carried.lock().unwrap().is_empty());
 }

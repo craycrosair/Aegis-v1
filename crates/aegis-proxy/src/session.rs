@@ -387,9 +387,11 @@ pub fn cookie_matches(
 /// Merges `cookies` into the outgoing `Cookie` header of `request_text`.
 /// Matching cookies from the jar overwrite stale cookies of the same name while
 /// preserving unrelated cookies already in the request. Most-specific cookies
-/// (longest path, host-only before domain, newest) win on duplicate names.
+/// (longest path, host-only before domain, newest) win on duplicate names. A
+/// cookie named in `keep` stays as the request has it: it carries a payload,
+/// and the jar's value over it would send the payload nowhere (E-6).
 #[must_use]
-pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie]) -> String {
+pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie], keep: &[String]) -> String {
     if cookies.is_empty() {
         return request_text.to_owned();
     }
@@ -414,7 +416,8 @@ pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie]) -> String 
     let mut lines: Vec<&str> = head.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let first = lines.first().copied().unwrap_or_default();
 
-    let mut pairs: Vec<(String, String)> = Vec::new();
+    // Each cookie's name and its text as written.
+    let mut items: Vec<(String, String)> = Vec::new();
     let mut kept = Vec::with_capacity(lines.len() + 1);
     kept.push(first.to_owned());
 
@@ -422,44 +425,38 @@ pub fn inject_cookies(request_text: &str, cookies: &[&SessionCookie]) -> String 
         if let Some((name, val)) = line.split_once(':')
             && name.trim().eq_ignore_ascii_case("cookie")
         {
-            for item in val.split(';') {
-                let item = item.trim();
-                if let Some((cname, cval)) = item.split_once('=') {
-                    let cname = cname.trim();
-                    if !cname.is_empty() {
-                        if let Some(pos) = pairs.iter().position(|(n, _)| n == cname) {
-                            pairs[pos].1 = cval.trim().to_owned();
-                        } else {
-                            pairs.push((cname.to_owned(), cval.trim().to_owned()));
-                        }
-                    }
-                }
+            for item in val.split(';').map(str::trim).filter(|i| !i.is_empty()) {
+                let name = item.split('=').next().unwrap_or_default().trim();
+                items.push((name.to_owned(), item.to_owned()));
             }
             continue;
         }
         kept.push(line.to_owned());
     }
 
-    let mut applied_names: Vec<&str> = Vec::with_capacity(ordered.len());
+    let mut applied: Vec<&str> = Vec::with_capacity(ordered.len());
     for c in ordered {
-        if applied_names.contains(&c.name.as_str()) {
+        if applied.contains(&c.name.as_str()) || keep.contains(&c.name) {
             continue;
         }
-        applied_names.push(c.name.as_str());
-        if let Some(pos) = pairs.iter().position(|(n, _)| n == &c.name) {
-            pairs[pos].1.clone_from(&c.value);
-        } else {
-            pairs.push((c.name.clone(), c.value.clone()));
+        applied.push(c.name.as_str());
+        let text = format!("{}={}", c.name, c.value);
+        match items.iter().position(|(n, _)| *n == c.name) {
+            Some(at) => {
+                items[at].1 = text;
+                let mut seen = 0;
+                items.retain(|(n, _)| {
+                    seen += usize::from(*n == c.name);
+                    *n != c.name || seen == 1
+                });
+            }
+            None => items.push((c.name.clone(), text)),
         }
     }
 
-    if !pairs.is_empty() {
-        let joined = pairs
-            .into_iter()
-            .map(|(n, v)| format!("{n}={v}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        kept.push(format!("Cookie: {joined}"));
+    if !items.is_empty() {
+        let joined: Vec<String> = items.into_iter().map(|(_, text)| text).collect();
+        kept.push(format!("Cookie: {}", joined.join("; ")));
     }
 
     format!("{}{sep}{body}", kept.join(eol))
@@ -745,10 +742,17 @@ mod tests {
 
         let req = "GET /api/v1 HTTP/1.1\r\nHost: api.example.test\r\nCookie: sid=stale; theme=dark\r\n\r\n";
         // Pass root_sid AFTER api_sid to verify specificity (longer path + host-only) still wins.
-        let updated = inject_cookies(req, &[&api_sid, &root_sid]);
+        let updated = inject_cookies(req, &[&api_sid, &root_sid], &[]);
         assert!(
             updated.contains("Cookie: sid=fresh; theme=dark\r\n"),
             "{updated}"
+        );
+        // A cookie that carries a payload stays as written, odd text too.
+        let probe = "GET /api/v1 HTTP/1.1\r\nCookie: sid='\"<; bare; theme=dark\r\n\r\n";
+        let kept = inject_cookies(probe, &[&api_sid], &["sid".to_owned()]);
+        assert!(
+            kept.contains("Cookie: sid='\"<; bare; theme=dark\r\n"),
+            "{kept}"
         );
     }
 

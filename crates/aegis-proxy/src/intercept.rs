@@ -219,6 +219,17 @@ impl Intercept {
         self.enabled(direction) || self.rewriter().applies_to(direction)
     }
 
+    /// True when a rule changes the bodies of messages going this way.
+    pub(crate) fn changes_bodies(&self, direction: Direction) -> bool {
+        self.rewriter().changes_bodies(direction)
+    }
+
+    /// A head with the head rules applied, for a message that is passed on as
+    /// it arrives; None when no rule changes it.
+    pub(crate) fn rewritten_head(&self, direction: Direction, head: &[u8]) -> Option<Vec<u8>> {
+        self.rewriter().apply_head(direction, head)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

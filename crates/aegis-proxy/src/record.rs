@@ -148,6 +148,19 @@ pub trait Recorder: Send + Sync {
     }
 }
 
+/// Keeps nothing.
+pub(crate) struct Nowhere;
+
+impl Recorder for Nowhere {
+    fn begin(&self, _request: RecordedRequest) -> RecordFuture<'_, i64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn complete(&self, _id: i64, _response: RecordedResponse) -> RecordFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// What one WebSocket connection's recording came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WsSummary {

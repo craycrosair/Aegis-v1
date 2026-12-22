@@ -853,9 +853,16 @@ fn store_page(
             "https" => Some(StoredProtocol::Https),
             _ => None,
         };
-        let token = p
-            .token
-            .map(|t| t.chars().take(63).collect::<String>().to_ascii_lowercase());
+        // The label next to the domain is the token. Servers before 0.12.1
+        // send every label in front of the domain, `www.<token>` for one.
+        let token = p.token.map(|t| {
+            let label = t.rsplit('.').next().unwrap_or_default();
+            label
+                .chars()
+                .take(63)
+                .collect::<String>()
+                .to_ascii_lowercase()
+        });
         let (Some(protocol), Some(token)) = (protocol, token) else {
             order.push((server_id, false));
             continue;

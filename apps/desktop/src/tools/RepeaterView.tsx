@@ -596,6 +596,12 @@ export function RepeaterView(props: {
       <>
         {chain}
         {sentRequest}
+        {step.error !== null && (
+          <div className="notice notice-error ws-alert" role="alert">
+            <span className="status-mark status-mark-error" aria-hidden="true" />
+            <span>This is not the whole response: {step.error}</span>
+          </div>
+        )}
         <p className="muted panel-pad" role="status">
           {r.http_version} {r.status} · {step.ms} ms · body {formatBytes(r.body_size)}
           {r.body_truncated ? " (only the start was kept)" : ""}

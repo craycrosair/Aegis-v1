@@ -180,6 +180,10 @@ pub fn resolve(base: &Link, raw: &str) -> Option<Link> {
     }
     // Strip any fragment; it never changes which resource is fetched.
     let raw = raw.split('#').next().unwrap_or(raw);
+    // As a browser reads a URL: tabs and line breaks are dropped, and what
+    // may not stand in a request line is percent-encoded, so no link can add
+    // a line to the request (E-22).
+    let raw = &escaped(raw);
 
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return parse_absolute(raw);
@@ -197,6 +201,14 @@ pub fn resolve(base: &Link, raw: &str) -> Option<Link> {
             path: normalize_path(&format!("/{rest}")),
         });
     }
+    if raw.starts_with('?') {
+        // Another query on the same page.
+        let page = base.path.split('?').next().unwrap_or("/");
+        return Some(Link {
+            path: format!("{page}{raw}"),
+            ..base.clone()
+        });
+    }
     // Relative to the base path's directory.
     let dir = base_dir(&base.path);
     Some(Link {
@@ -205,6 +217,27 @@ pub fn resolve(base: &Link, raw: &str) -> Option<Link> {
         port: base.port,
         path: normalize_path(&format!("{dir}{raw}")),
     })
+}
+
+fn escaped(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        match b {
+            b'\t' | b'\n' | b'\r' => {}
+            b if b.is_ascii_graphic() => out.push(char::from(b)),
+            b => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Where the redirect answering `base` leads, when that is on the same host:
+/// often the login page, or the same site over https. It is fetched as a page
+/// of its own, after its own scope check (E-8).
+#[must_use]
+pub fn redirect_link(base: &Link, location: &[u8]) -> Option<Link> {
+    resolve(base, &String::from_utf8_lossy(location))
+        .filter(|to| to.host.eq_ignore_ascii_case(&base.host))
 }
 
 fn parse_absolute(raw: &str) -> Option<Link> {

@@ -337,7 +337,7 @@ where
 }
 
 /// An HTTP/2 origin over TLS. Answers each request with status 200, a
-/// `x-method` header and the request body echoed after `echo:`.
+/// `x-method` header, the codings it was offered in `x-offered`, and the request body echoed after `echo:`.
 pub async fn h2_origin(tls: TlsAcceptor) -> Origin {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -371,9 +371,11 @@ pub async fn h2_origin(tls: TlsAcceptor) -> Origin {
                             format!("{} {}\r\n", parts.method, parts.uri).into_bytes();
                         seen_text.extend_from_slice(&data);
                         seen.requests.lock().unwrap().push(seen_text);
+                        let offered = parts.headers.get("accept-encoding");
                         let response = http::Response::builder()
                             .status(200)
                             .header("x-method", parts.method.as_str())
+                            .header("x-offered", offered.map_or(&b""[..], |v| v.as_bytes()))
                             .header("alt-svc", "h3=\":443\"")
                             .body(())
                             .unwrap();
@@ -561,4 +563,53 @@ pub async fn loopback_listener() -> (TcpListener, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     (listener, port)
+}
+
+/// The first message Intercept holds.
+pub async fn first_held(running: &Running) -> u64 {
+    for _ in 0..400 {
+        if let Some(held) = running.intercept.list().into_iter().next() {
+            return held.id;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("nothing was held");
+}
+
+/// A browser's HTTP/2 connection to `authority`, on host `a.test`, through
+/// the proxy.
+pub async fn h2_browser(running: &Running, authority: &str) -> h2::client::SendRequest<Bytes> {
+    let (tunnel, _) = connect(running.proxy.address(), authority).await;
+    let tls = tls_via(
+        tunnel,
+        running.ca.root_der(),
+        "a.test",
+        &[b"h2", b"http/1.1"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+    let (sender, connection) = h2::client::handshake(tls).await.unwrap();
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    sender.ready().await.unwrap()
+}
+
+/// A GET over HTTP/2.
+pub fn get(authority: &str, path: &str) -> http::Request<()> {
+    http::Request::get(format!("https://{authority}{path}"))
+        .body(())
+        .unwrap()
+}
+
+/// All of an HTTP/2 body.
+pub async fn body_of(mut body: h2::RecvStream) -> Result<Vec<u8>, h2::Error> {
+    let mut all = Vec::new();
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk?;
+        let _ = body.flow_control().release_capacity(chunk.len());
+        all.extend_from_slice(&chunk);
+    }
+    Ok(all)
 }

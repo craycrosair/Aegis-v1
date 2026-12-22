@@ -16,7 +16,6 @@ use aegis_net::{Alpn, CancellationToken, NetError, Opened, Stream};
 use aegis_scope::Destination;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
-use crate::Shared;
 use crate::edit;
 use crate::intercept::{Direction, HeldSummary, Outcome};
 use crate::io::{Prefixed, error_response, reply, without_header};
@@ -24,6 +23,7 @@ use crate::record::{
     BODY_KEEP, Body, OpenRow, Origin, RecordedRequest, RecordedResponse, elapsed_ms, mime_of,
     now_ms,
 };
+use crate::{Shared, Standing};
 
 /// The history note on a message that match and replace changed.
 pub(crate) const REWRITTEN: &str = "changed by match and replace";
@@ -186,14 +186,6 @@ impl<'a> Exchange<'a> {
             .map(Upstream::new)
     }
 
-    /// True while the scope still admits this connection's origin.
-    pub(crate) async fn still_in_scope(&self) -> bool {
-        match self.shared.policy.current().await {
-            Ok((scope, _)) => scope.admit(self.origin).is_ok(),
-            Err(_) => false,
-        }
-    }
-
     /// Runs one exchange. `head` is the request as it will be sent (its raw
     /// bytes are the wire head).
     pub(crate) async fn run<CR, CW>(
@@ -207,6 +199,21 @@ impl<'a> Exchange<'a> {
         CR: AsyncRead + Unpin,
         CW: AsyncWrite + Unpin,
     {
+        let target = target_of(&head.raw);
+        match self.shared.standing(self.origin, target).await {
+            Standing::In => {}
+            // Decided under an older scope; the browser reconnects and the
+            // new scope decides. Nothing is sent or recorded.
+            Standing::Gone => return After::Close,
+            Standing::PathExcluded => {
+                let unseen = Exchange::new(self.shared.unseen(), self.origin, self.cancel);
+                return match unseen.exchange(client, out, head, upstream).await {
+                    After::Upgrade(up, _) => After::Upgrade(up, None),
+                    after => after,
+                };
+            }
+        }
+        let head = edit::h1_readable(head);
         let ran = self
             .row
             .run(self.cancel, self.exchange(client, out, head, upstream))
@@ -231,11 +238,6 @@ impl<'a> Exchange<'a> {
     {
         let started = Instant::now();
         self.held_ms.reset();
-        if !self.still_in_scope().await {
-            // Decided under an older scope; the browser reconnects and the
-            // new scope decides. Nothing is sent or recorded.
-            return After::Close;
-        }
         let framing = match request_framing(&head) {
             Ok(framing) => framing,
             Err(e) => {
@@ -246,6 +248,20 @@ impl<'a> Exchange<'a> {
                 return After::Close;
             }
         };
+
+        // A client that asked first waits for a yes before it sends its body,
+        // and that body is read before the server is asked (E-25). The
+        // server's own 100 is then not passed on.
+        let asked_first = framing != Framing::Empty
+            && head.version == aegis_http::Version::Http11
+            && header_value(&head.headers, "expect")
+                .is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue"));
+        if asked_first {
+            let yes = out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
+            if yes.is_err() || out.flush().await.is_err() {
+                return After::Close;
+            }
+        }
 
         // Buffer the body unless it is known to be large; a buffered request
         // can be held, retried on a stale connection and recorded whole.
@@ -440,7 +456,7 @@ impl<'a> Exchange<'a> {
             };
             let _ = up.writer.flush().await;
             let read = match sent_ok {
-                Ok(()) => read_final_head(up, out, self.cancel).await,
+                Ok(()) => read_final_head(up, out, asked_first, self.cancel).await,
                 Err(e) => Err(ReadFailure::Send(e)),
             };
             match read {
@@ -518,8 +534,14 @@ impl<'a> Exchange<'a> {
         };
 
         let intercepting = self.shared.intercept.enabled(Direction::Response);
-        let hold = self.shared.intercept.wants(Direction::Response)
-            && !matches!(framing, Framing::Length(n) if n > BODY_KEEP as u64);
+        let live = edit::is_live(response.mime.as_deref());
+        // Read whole only for the operator or for a rule that changes bodies;
+        // a rule that changes heads needs no body (E-10).
+        let hold = !live
+            && !matches!(framing, Framing::Length(n) if n > BODY_KEEP as u64)
+            && (intercepting
+                || (framing != Framing::Empty
+                    && self.shared.intercept.changes_bodies(Direction::Response)));
         let upstream_reusable = framing != Framing::UntilClose && !response_closes(&response_head);
         let mut client_must_close = framing == Framing::UntilClose;
         let delivered: Result<(), String> = if hold {
@@ -646,7 +668,22 @@ impl<'a> Exchange<'a> {
                 }
             }
         } else {
-            let head_out = without_header(&response_head.raw, "alt-svc");
+            let rewritten = self
+                .shared
+                .intercept
+                .rewritten_head(Direction::Response, &response_head.raw)
+                .and_then(|text| edit::h1_response_head(&text, &sent.method, framing));
+            if let Some(new) = &rewritten {
+                response.status = Some(new.status);
+                response.mime = mime_of(header_value(&new.headers, "content-type"));
+                response.head = Some(new.raw.clone());
+                response.note = Some(REWRITTEN.to_owned());
+            }
+            if live && intercepting {
+                response.note = Some(edit::LIVE.to_owned());
+            }
+            let head_out =
+                without_header(&rewritten.as_ref().unwrap_or(&response_head).raw, "alt-svc");
             match out.write_all(&head_out).await {
                 Ok(()) => {
                     let mut capture = BodyCapture::new(BODY_KEEP);
@@ -659,6 +696,11 @@ impl<'a> Exchange<'a> {
                     )
                     .await;
                     let _ = out.flush().await;
+                    if rewritten.is_some() {
+                        // As received: the head before the rules, and the
+                        // body, which they did not touch.
+                        response.original = Some(edit::h1_text(&response_head.raw, &capture.data));
+                    }
                     response.body = Body::from_capture(capture);
                     copied.map_err(|e| match e {
                         ParseError::Io(kind) => format!("the transfer stopped ({kind})"),
@@ -686,6 +728,11 @@ impl<'a> Exchange<'a> {
         }
         After::KeepAlive
     }
+}
+
+/// The request target exactly as in a raw request head.
+pub(crate) fn target_of(raw: &[u8]) -> &[u8] {
+    raw.split(|&b| b == b' ').nth(1).unwrap_or_default()
 }
 
 fn split_head(bytes: &[u8]) -> (&[u8], &[u8]) {
@@ -730,6 +777,7 @@ impl ReadFailure {
 async fn read_final_head<CW: AsyncWrite + Unpin>(
     up: &mut Upstream,
     out: &mut CW,
+    skip_continue: bool,
     cancel: &CancellationToken,
 ) -> Result<ResponseHead, ReadFailure> {
     loop {
@@ -751,8 +799,10 @@ async fn read_final_head<CW: AsyncWrite + Unpin>(
             Ok(Ok(head)) => head,
         };
         if (100..200).contains(&head.status) && head.status != 101 {
-            let _ = out.write_all(&head.raw).await;
-            let _ = out.flush().await;
+            if !(skip_continue && head.status == 100) {
+                let _ = out.write_all(&head.raw).await;
+                let _ = out.flush().await;
+            }
             continue;
         }
         return Ok(head);

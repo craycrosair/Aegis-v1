@@ -17,7 +17,7 @@ use aegis_http::{
     response_framing,
 };
 use aegis_model::Scheme;
-use aegis_net::{Alpn, CancellationToken, Egress, NetError, Pacing, Policy, Protocol};
+use aegis_net::{Alpn, CancellationToken, Egress, NetError, Policy, Protocol};
 use aegis_scope::Destination;
 use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
@@ -74,6 +74,9 @@ pub struct Received {
     pub text: Vec<u8>,
     pub body_size: u64,
     pub body_truncated: bool,
+    /// Why the response stopped before its end: the connection broke, its
+    /// framing was wrong, or time ran out on a stream. What arrived is here.
+    pub incomplete: Option<String>,
 }
 
 impl std::fmt::Debug for Received {
@@ -221,11 +224,12 @@ pub(crate) fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterErr
     if request.host.is_empty() || request.port == 0 {
         return Err(invalid("a host and a port are needed".to_owned()));
     }
-    let origin = format!(
-        "{}://{}",
+    let origin = Destination::parse(&format!(
+        "{}://{}/",
         request.scheme.as_str(),
         authority(&request.host, request.port)
-    );
+    ))
+    .map_err(|e| invalid(format!("the host is not valid ({e})")))?;
     match request.protocol {
         RepeaterProtocol::Http1 => {
             let (wire, head_len) =
@@ -234,13 +238,8 @@ pub(crate) fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterErr
             let mut parts = wire[..first_end].splitn(3, |&b| b == b' ');
             let method = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
             let target = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
-            let path = if target == "*" {
-                "/".to_owned()
-            } else {
-                target.clone()
-            };
-            let destination = Destination::parse(&format!("{origin}{path}"))
-                .map_err(|e| invalid(format!("the host or path is not valid ({e})")))?;
+            let sent = wire[..first_end].split(|&b| b == b' ').nth(1);
+            let destination = origin.with_target(sent.unwrap_or_default());
             Ok(Prepared {
                 destination,
                 head: wire[..head_len].to_vec(),
@@ -269,8 +268,7 @@ pub(crate) fn prepare(request: &RepeaterRequest) -> Result<Prepared, RepeaterErr
                 .authority()
                 .map(|a| a.as_str().to_owned())
                 .unwrap_or_default();
-            let destination = Destination::parse(&format!("{origin}{path}"))
-                .map_err(|e| invalid(format!("the host or path is not valid ({e})")))?;
+            let destination = origin.with_target(path.as_bytes());
             if !edit::same_authority(named.as_bytes(), &destination) {
                 return Err(invalid(format!(
                     "the host line names {named}; HTTP/2 sends it as :authority, so it must be {}",
@@ -336,6 +334,19 @@ pub async fn send_as(
         .admit(&prepared.destination)
         .map_err(|e| RepeaterError::OutOfScope(e.to_string()))?;
     let deadline = Duration::from_secs(settings.timeout_secs.into());
+    // Waiting for the project's own request rate is neither the server's time
+    // nor part of the timeout (E-27). A failure here is met again, and
+    // recorded, when the connection is opened.
+    match egress
+        .wait_turn(policy, &prepared.destination, cancel)
+        .await
+    {
+        Err(NetError::Cancelled) => return Err(RepeaterError::Cancelled),
+        Err(NetError::Denied(denied)) => {
+            return Err(RepeaterError::OutOfScope(denied.to_string()));
+        }
+        Err(_) | Ok(()) => {}
+    }
     if cancel.is_cancelled() {
         return Err(RepeaterError::Cancelled);
     }
@@ -364,18 +375,23 @@ pub async fn send_as(
         .await
         .map_err(|e| RepeaterError::Record(e.to_string()))?;
 
+    // Kept outside the exchange, so what arrived is still here when the
+    // exchange fails or runs out of time.
+    let mut remote = None;
+    let mut got = None;
     let exchange = async {
         let alpn = match request.protocol {
             RepeaterProtocol::Http1 => Alpn::Http1,
             RepeaterProtocol::Http2 => Alpn::H2OrHttp1,
         };
+        // Paced above.
         let opened = egress
-            .open_paced(policy, &prepared.destination, alpn, Pacing::Tool, cancel)
+            .open(policy, &prepared.destination, alpn, cancel)
             .await
-            .map_err(|e| describe(&e))?;
-        let remote = (opened.connected.ip().to_string(), opened.upstream.clone());
-        let result = match &prepared.h2 {
-            None => send_h1(opened.stream, &prepared).await,
+            .map_err(|e| e.to_string())?;
+        remote = Some((opened.connected.ip().to_string(), opened.upstream.clone()));
+        match &prepared.h2 {
+            None => send_h1(opened.stream, &prepared, &mut got).await,
             Some(h2) => {
                 if opened.protocol != Protocol::H2 {
                     return Err("the server did not offer HTTP/2 (ALPN chose HTTP/1.1)".to_owned());
@@ -384,37 +400,41 @@ pub async fn send_as(
                     opened.stream,
                     h2.clone(),
                     Bytes::from(prepared.body.clone()),
+                    &mut got,
                 )
                 .await
             }
-        };
-        result.map(|r| (r, remote))
+        }
     };
-    let outcome = tokio::select! {
+    let ended = tokio::select! {
         biased;
         () = cancel.cancelled() => Err("the send was cancelled".to_owned()),
-        outcome = tokio::time::timeout(deadline, exchange) => outcome.unwrap_or_else(|_| {
+        ended = tokio::time::timeout(deadline, exchange) => ended.unwrap_or_else(|_| {
             Err(format!("no complete response within {} seconds", deadline.as_secs()))
         }),
     };
     let duration_ms = elapsed_ms(started);
-    let recorded = match &outcome {
-        Ok((got, remote)) => RecordedResponse {
-            duration_ms: Some(duration_ms),
-            remote_ip: Some(remote.0.clone()),
-            upstream: remote.1.clone(),
-            http_version: Some(got.received.http_version.clone()),
-            status: Some(got.received.status),
-            mime: mime_of(got.content_type.as_deref()),
-            head: Some(got.head.clone()),
-            body: got.body.clone(),
-            ..RecordedResponse::default()
-        },
-        Err(reason) => RecordedResponse {
-            duration_ms: Some(duration_ms),
-            error: Some(reason.clone()),
-            ..RecordedResponse::default()
-        },
+    let (remote_ip, upstream) = remote.map_or((None, None), |(ip, via)| (Some(ip), via));
+    let mut recorded = RecordedResponse {
+        duration_ms: Some(duration_ms),
+        error: ended.as_ref().err().cloned(),
+        ..RecordedResponse::default()
+    };
+    let response = match (got, ended) {
+        (Some(got), ended) => {
+            recorded = RecordedResponse {
+                remote_ip,
+                upstream,
+                http_version: Some(got.http_version.to_owned()),
+                status: Some(got.status),
+                mime: mime_of(got.content_type.as_deref()),
+                head: Some(got.head.clone()),
+                ..recorded
+            };
+            Ok(got.received(&mut recorded, ended.err()))
+        }
+        (None, Err(reason)) => Err(reason),
+        (None, Ok(())) => Err("the server sent no response".to_owned()),
     };
     // The send happened; a failure to complete its record is not a reason to
     // hide the response from the operator.
@@ -422,25 +442,44 @@ pub async fn send_as(
     Ok(Sent {
         exchange_id,
         duration_ms,
-        response: outcome.map(|(got, _)| got.received),
+        response,
     })
 }
 
-fn describe(error: &NetError) -> String {
-    error.to_string()
-}
-
+/// A response as far as it has arrived.
 struct Got {
-    received: Received,
+    http_version: &'static str,
+    status: u16,
+    /// Interim responses, as received, then the head.
+    interim: Vec<u8>,
     head: Vec<u8>,
     content_type: Option<Vec<u8>>,
-    body: Option<Body>,
+    body: BodyCapture,
+}
+
+impl Got {
+    fn received(self, recorded: &mut RecordedResponse, incomplete: Option<String>) -> Received {
+        let mut text = self.interim;
+        text.extend_from_slice(&self.head);
+        text.extend_from_slice(&self.body.data);
+        let (body_size, body_truncated) = (self.body.size, self.body.truncated);
+        recorded.body = Body::from_capture(self.body);
+        Received {
+            http_version: self.http_version.to_owned(),
+            status: self.status,
+            text,
+            body_size,
+            body_truncated,
+            incomplete,
+        }
+    }
 }
 
 async fn send_h1(
     mut stream: Box<dyn aegis_net::Stream>,
     prepared: &Prepared,
-) -> Result<Got, String> {
+    got: &mut Option<Got>,
+) -> Result<(), String> {
     stream
         .write_all(&prepared.wire)
         .await
@@ -462,54 +501,44 @@ async fn send_h1(
         }
         break head;
     };
+    let got = got.insert(Got {
+        http_version: match head.version {
+            aegis_http::Version::Http10 => "HTTP/1.0",
+            aegis_http::Version::Http11 => "HTTP/1.1",
+        },
+        status: head.status,
+        interim,
+        head: head.raw.clone(),
+        content_type: aegis_http::header_value(&head.headers, "content-type").map(<[u8]>::to_vec),
+        body: BodyCapture::new(BODY_KEEP),
+    });
     let framing = if head.status == 101 {
         Framing::Empty
     } else {
         response_framing(&head, &prepared.method)
             .map_err(|e| format!("the response framing is not valid: {e}"))?
     };
-    let mut capture = BodyCapture::new(BODY_KEEP);
     let copied = copy_body(
         &mut reader,
         framing,
         None::<&mut tokio::io::Sink>,
-        &mut capture,
+        &mut got.body,
         MAX_RESPONSE,
     )
     .await;
-    if let Err(e) = copied {
-        // Show what arrived; say why it stopped.
-        if !matches!(e, ParseError::BodyTooLarge(_)) {
-            return Err(format!("the response body could not be read: {e}"));
-        }
+    match copied {
+        // Longer than is read; what was kept is shown as cut.
+        Ok(()) | Err(ParseError::BodyTooLarge(_)) => Ok(()),
+        Err(e) => Err(format!("the response body could not be read: {e}")),
     }
-    let content_type = aegis_http::header_value(&head.headers, "content-type").map(<[u8]>::to_vec);
-    let mut text = interim;
-    text.extend_from_slice(&head.raw);
-    text.extend_from_slice(&capture.data);
-    let version = match head.version {
-        aegis_http::Version::Http10 => "HTTP/1.0",
-        aegis_http::Version::Http11 => "HTTP/1.1",
-    };
-    Ok(Got {
-        received: Received {
-            http_version: version.to_owned(),
-            status: head.status,
-            text,
-            body_size: capture.size,
-            body_truncated: capture.truncated,
-        },
-        head: head.raw.clone(),
-        content_type,
-        body: Body::from_capture(capture),
-    })
 }
 
 async fn send_h2(
     stream: Box<dyn aegis_net::Stream>,
     request: http::Request<()>,
     body: Bytes,
-) -> Result<Got, String> {
+    got: &mut Option<Got>,
+) -> Result<(), String> {
     let (sender, connection) = h2::client::Builder::new()
         .enable_push(false)
         .handshake::<_, Bytes>(stream)
@@ -552,45 +581,26 @@ async fn send_h2(
         .await
         .map_err(|e| format!("the server's response could not be read ({e})"))?
         .into_parts();
-    let mut data = Vec::new();
-    let mut size = 0u64;
-    let mut truncated = false;
+    let got = got.insert(Got {
+        http_version: "HTTP/2",
+        status: parts.status.as_u16(),
+        interim: Vec::new(),
+        head: edit::h2_response_text(&parts, &[]),
+        content_type: parts
+            .headers
+            .get(http::header::CONTENT_TYPE)
+            .map(|v| v.as_bytes().to_vec()),
+        body: BodyCapture::new(BODY_KEEP),
+    });
     while let Some(chunk) = received.data().await {
         let chunk = chunk.map_err(|e| format!("the response body could not be read ({e})"))?;
         let _ = received.flow_control().release_capacity(chunk.len());
-        size += chunk.len() as u64;
-        let room = BODY_KEEP.saturating_sub(data.len());
-        if chunk.len() > room {
-            truncated = true;
-        }
-        data.extend_from_slice(&chunk[..chunk.len().min(room)]);
-        if size > MAX_RESPONSE {
+        got.body.push(&chunk);
+        if got.body.size > MAX_RESPONSE {
             break;
         }
     }
-    let head = edit::h2_response_text(&parts, &[]);
-    let mut text = head.clone();
-    text.extend_from_slice(&data);
-    let content_type = parts
-        .headers
-        .get(http::header::CONTENT_TYPE)
-        .map(|v| v.as_bytes().to_vec());
-    Ok(Got {
-        received: Received {
-            http_version: "HTTP/2".to_owned(),
-            status: parts.status.as_u16(),
-            text,
-            body_size: size,
-            body_truncated: truncated,
-        },
-        head,
-        content_type,
-        body: (size > 0).then_some(Body {
-            data,
-            size,
-            truncated,
-        }),
-    })
+    Ok(())
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -621,6 +631,35 @@ mod tests {
         assert!(raw_h1(b"GET http://a/ HTTP/1.1\n\n", false).is_err());
         assert!(raw_h1(b"GET / HTTP/2\n\n", false).is_err());
         assert!(raw_h1(b"GET / HTTP/1.1\nA: b\rc\n\n", false).is_err());
+    }
+
+    /// E-20: an address goes out as typed, whatever a URL may hold.
+    #[test]
+    fn an_address_is_sent_as_typed() {
+        let long = format!("/?q={}", "a".repeat(20_000));
+        for (line, target, path) in [
+            (
+                "GET /?f=..\\..\\win.ini HTTP/1.1",
+                "/?f=..\\..\\win.ini",
+                "/",
+            ),
+            ("GET /caf\u{e9} HTTP/1.1", "/caf\u{e9}", "/caf%C3%A9"),
+            (&format!("GET {long} HTTP/1.1"), long.as_str(), "/"),
+        ] {
+            let prepared = prepare(&RepeaterRequest {
+                scheme: Scheme::Http,
+                host: "a.test".to_owned(),
+                port: 80,
+                protocol: RepeaterProtocol::Http1,
+                request: format!("{line}\r\nHost: a.test\r\n\r\n").into_bytes(),
+                update_length: true,
+                note: None,
+            })
+            .unwrap();
+            assert!(prepared.wire.starts_with(line.as_bytes()), "{line}");
+            assert_eq!(prepared.path, target, "{line}");
+            assert_eq!(prepared.destination.path(), path, "{line}");
+        }
     }
 
     #[test]

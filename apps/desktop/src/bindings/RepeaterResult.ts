@@ -13,7 +13,8 @@ tab_id: number,
  */
 exchange_id: number, duration_ms: number, response: RepeaterResponse | null, 
 /**
- * Why no response was received, when none was.
+ * Why no response was received, or, beside one, why it stopped before
+ * its end.
  */
 error: string | null, 
 /**

@@ -7,11 +7,11 @@
 use aegis_http::decode_content;
 use aegis_model::{
     ActiveScanProgress, ActiveScanReport, ErrorCode, ProjectId, ScanError, ScanInsertionPoints,
-    ScanIssue, ScanIssueType, ScanOccurrence, ScanTier, Scheme,
+    ScanIssue, ScanIssueType, ScanOccurrence, ScanPointKind, ScanTier, Scheme,
 };
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveCheck, ActiveProbe, Origin, PassiveObserved, active_detect_against, active_probes_at,
+    ActiveCheck, ActiveProbe, PassiveObserved, active_detect_against, active_probes_at,
     insertion_points_for, oob_values, passive_scan, with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding, RetestOutcome, ScanPlace};
@@ -576,13 +576,18 @@ impl Aegis {
                     let outcome = RetestOutcome::Not(why.to_owned());
                     retests.record(&retest_place(base, &probe), base.exchange_id, outcome);
                 };
+                // A session rule must not put the jar's value over the probe.
+                let payload_cookies: Vec<String> = (probe.target.kind == ScanPointKind::Cookie)
+                    .then(|| probe.target.name.clone())
+                    .into_iter()
+                    .collect();
                 let got = match self
                     .send_with_session(
                         id,
-                        Origin::Scanner,
                         SessionTool::Scanner,
                         &recorder,
                         request,
+                        &payload_cookies,
                         cancel,
                     )
                     .await
@@ -618,9 +623,13 @@ impl Aegis {
                 let (head, raw_body) = split_message(&response.text);
                 let coding = header(head, "content-encoding");
                 let decoded = decode_content(coding.as_deref(), raw_body, DECODE_LIMIT);
-                let whole = decoded.is_ok() && !response.body_truncated;
+                let whole =
+                    decoded.is_ok() && !response.body_truncated && response.incomplete.is_none();
                 let decoded = decoded.ok().flatten();
                 let body = decoded.as_deref().unwrap_or(raw_body);
+                if let Some(why) = &response.incomplete {
+                    tally.note(format!("a response stopped early: {why}"));
+                }
                 let hit = active_detect_against(
                     &probe,
                     Some(response.status),
@@ -658,7 +667,7 @@ impl Aegis {
                 };
                 retests.record(&retest_place(base, &probe), base.exchange_id, outcome);
                 if let Some(hit) = hit {
-                    findings.push(NewFinding {
+                    let finding = NewFinding {
                         kind: probe.check.kind().to_string(),
                         severity: hit.severity,
                         confidence: hit.confidence,
@@ -673,7 +682,12 @@ impl Aegis {
                         exchange_id: Some(base.exchange_id),
                         evidence: hit.evidence.as_deref().map(visible),
                         evidence_exchange_id: Some(got.exchange_id),
-                    });
+                    };
+                    // Stored as it is raised, so closing Aegis in the middle
+                    // of a scan loses nothing already found (E-18).
+                    let (store, raised) = (db.clone(), finding.clone());
+                    blocking(move || store.scan_upsert(&[raised]).map_err(from_store)).await?;
+                    findings.push(finding);
                 }
             }
         }
@@ -683,7 +697,7 @@ impl Aegis {
         let exchanges = u32::try_from(bases.len()).unwrap_or(u32::MAX);
         let retests = retests.finish();
         let findings = blocking(move || {
-            db.scan_record_active(&findings, &retests)
+            db.scan_mark_retested(&findings, &retests)
                 .map_err(from_store)?;
             db.scan_findings().map_err(from_store)
         })
@@ -700,9 +714,9 @@ impl Aegis {
             Scheme::Http => "http",
             Scheme::Https => "https",
         };
-        let url = format!("{scheme}://{}:{}{}", base.host, base.port, base.path);
+        let url = format!("{scheme}://{}:{}/", base.host, base.port);
         let destination = match aegis_scope::Destination::parse(&url) {
-            Ok(d) => d,
+            Ok(origin) => origin.with_target(base.path.as_bytes()),
             Err(e) => return Some(format!("{url} is not a valid address ({e})")),
         };
         let scope = match self.inner().and_then(|inner| inner.scope(db)) {

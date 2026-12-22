@@ -38,10 +38,18 @@ const RETRY_UNAVAILABLE: Duration = Duration::from_secs(60);
 /// password could not be read.
 type Built = (Arc<Routes>, Option<Instant>);
 
+/// The routes built so far. The count goes up at every change of settings, so
+/// routes read before a change are not kept after it (E-14).
+#[derive(Default)]
+struct RouteCache {
+    changes: u64,
+    built: HashMap<ProjectId, Built>,
+}
+
 /// The keyring and each project's routes as last built.
 pub(crate) struct UpstreamState {
     keyring: Arc<dyn Keyring>,
-    routes: Mutex<HashMap<ProjectId, Built>>,
+    routes: Mutex<RouteCache>,
 }
 
 impl std::fmt::Debug for UpstreamState {
@@ -58,19 +66,25 @@ impl UpstreamState {
         }
     }
 
-    fn forget(&self, id: &ProjectId) {
-        self.routes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+    fn cache(&self) -> std::sync::MutexGuard<'_, RouteCache> {
+        self.routes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn cached(&self, id: &ProjectId) -> Option<Arc<Routes>> {
-        let map = self.routes.lock().unwrap_or_else(PoisonError::into_inner);
-        let (routes, retry_after) = map.get(id)?;
-        match retry_after {
-            Some(at) if Instant::now() >= *at => None,
-            _ => Some(routes.clone()),
+    fn forget(&self, id: &ProjectId) {
+        let mut cache = self.cache();
+        cache.changes += 1;
+        cache.built.remove(id);
+    }
+
+    /// The project's routes if they are built, and otherwise the count of
+    /// changes to build them against.
+    fn cached(&self, id: &ProjectId) -> std::result::Result<Arc<Routes>, u64> {
+        let cache = self.cache();
+        match cache.built.get(id) {
+            Some((routes, retry_after)) if retry_after.is_none_or(|at| Instant::now() < at) => {
+                Ok(routes.clone())
+            }
+            _ => Err(cache.changes),
         }
     }
 }
@@ -128,9 +142,26 @@ pub(crate) async fn routes(
     inner: &Arc<Inner>,
     project: &ProjectId,
 ) -> std::result::Result<Arc<Routes>, PolicyUnavailable> {
-    if let Some(routes) = inner.upstream.cached(project) {
-        return Ok(routes);
+    loop {
+        let changes = match inner.upstream.cached(project) {
+            Ok(routes) => return Ok(routes),
+            Err(changes) => changes,
+        };
+        let built = build_routes(inner, project).await?;
+        let mut cache = inner.upstream.cache();
+        // The settings may have changed while the keyring was answering, for
+        // as long as its unlock prompt was open. Then they are read again.
+        if cache.changes == changes {
+            cache.built.insert(project.clone(), built.clone());
+            return Ok(built.0);
+        }
     }
+}
+
+async fn build_routes(
+    inner: &Arc<Inner>,
+    project: &ProjectId,
+) -> std::result::Result<Built, PolicyUnavailable> {
     let settings = {
         let inner = inner.clone();
         let project = project.clone();
@@ -173,14 +204,7 @@ pub(crate) async fn routes(
         secrets.remove(&saved.id).unwrap_or(UpstreamSecret::None)
     })
     .map_err(|_| PolicyUnavailable)?;
-    let routes = Arc::new(routes);
-    inner
-        .upstream
-        .routes
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(project.clone(), (routes.clone(), retry_after));
-    Ok(routes)
+    Ok((Arc::new(routes), retry_after))
 }
 
 /// Removes a deleted project's upstream passwords from the keyring, in the
@@ -280,8 +304,10 @@ impl Aegis {
         // that refuses leaves an upstream that asks for none rather than one
         // that claims a password it does not have.
         let saved = inner.changing(id, || {
+            let done = db.save_upstream_proxy(proxy_id, &input, keeps);
+            // Last, so routes read before the write are not kept.
             inner.upstream.forget(id);
-            db.save_upstream_proxy(proxy_id, &input, keeps)
+            done
         });
         let mut saved = saved.map_err(store_problem)?;
         let key = keyring_id(id, saved.id);
@@ -351,8 +377,10 @@ impl Aegis {
         }
         inner
             .changing(id, || {
+                let done = db.delete_upstream_proxy(proxy_id);
+                // Last, so routes read before the write are not kept.
                 inner.upstream.forget(id);
-                db.delete_upstream_proxy(proxy_id)
+                done
             })
             .map_err(store_problem)?;
         match inner
@@ -392,8 +420,10 @@ impl Aegis {
         let db = self.db(id)?;
         inner
             .changing(id, || {
+                let done = db.set_upstream_rules(&rules);
+                // Last, so routes read before the write are not kept.
                 inner.upstream.forget(id);
-                db.set_upstream_rules(&rules)
+                done
             })
             .map_err(|e| match e {
                 StoreError::InvalidInput => {

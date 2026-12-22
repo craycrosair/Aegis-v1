@@ -248,6 +248,44 @@ impl Destination {
         Ok(destination)
     }
 
+    /// This origin with the path and query of `target`, a request target that
+    /// is sent byte for byte as written. A proxy's or Repeater's request may
+    /// hold what a URL may not: a backslash, raw UTF-8, or more than 8 KiB.
+    /// The scope is asked about a copy with such bytes percent-encoded, in
+    /// which a backslash or a control character is no canonical path, so a
+    /// rule limited to a path treats it as it treats any path two servers
+    /// could read differently: never included, always excluded. The copy is
+    /// for deciding only; send the target itself.
+    #[must_use]
+    pub fn with_target(&self, target: &[u8]) -> Self {
+        let written = |bytes: &[u8]| {
+            let mut out = String::with_capacity(bytes.len());
+            for &b in bytes {
+                if b.is_ascii_graphic() && b != b'\\' && b != b'#' {
+                    out.push(char::from(b));
+                } else {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+            out
+        };
+        let (path, query) = match target.iter().position(|&b| b == b'?') {
+            Some(at) => (&target[..at], Some(written(&target[at + 1..]))),
+            None => (target, None),
+        };
+        Self {
+            path: match path {
+                [b'/', ..] => written(path),
+                // These name the server, not a path.
+                b"" | b"*" => "/".to_owned(),
+                // Some servers take `logout` for `/logout`.
+                _ => format!("/{}", written(path)),
+            },
+            query,
+            ..self.clone()
+        }
+    }
+
     /// Resolves a `Location` header against this URL. The result carries no
     /// authorisation: it must be checked like any other destination.
     pub fn join(&self, location: &str) -> Result<Self, ParseError> {
