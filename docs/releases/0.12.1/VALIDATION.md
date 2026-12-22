@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Aegis 0.12.1: validation (draft)
 
-22 December 2026, version 0.12.1 in the code. The full gate has run on the final code (below). The package and the owner's
-Kali run come next; their rows stay empty until they have run.
+22 December 2026, version 0.12.1 in the code. The full gate has run on the final code (below). The package is built (below);
+the owner's Kali run comes next, and its column stays empty until it has run.
 "Cloud" means the integrator's cloud workspace; "Kali" means the owner's machine.
 
 ## Reviews
@@ -64,6 +64,7 @@ skipped or loosened.
 
 | Date | Build | Check | Result |
 |---|---|---|---|
+| 22 Dec 2026 | 0.12.1 from `d3acd0b` (pushed, clean tree), `scripts/build-deb.sh` after `cargo clean` in this checkout's own target folder; `Aegis_0.12.1_amd64.deb`, 16,109,534 bytes, sha256 `2511d65dec6a16d70ba641358549712a91d4d8f6a7444397b33c92a738d8b13e` (the copy in the project folder read back with the same hash) | lintian; `dpkg -I`; `dpkg -c`; versions; licences; install over 0.12.0 | lintian clean. Version 0.12.1; Depends include `libc6 (>= 2.39)`, `libnss3-tools`, `bubblewrap` and `passt`; Recommends `firefox-esr, chromium`. Same file list and modes as the 0.12.0 package. `aegis-desktop`, `aegis-mcp` and `aegis-oob --version` each print 0.12.1; the packaged changelog opens with 0.12.1. `copyright` is Apache-2.0, and `NOTICE` and `THIRD_PARTY_NOTICES.md` match the repository's. On this workspace (Ubuntu 24.04, `passt` installed from its archive for this), the 0.12.0 package installed, then 0.12.1 unpacked over it with `dpkg -i`, set up without a warning, and `dpkg -V aegis` found nothing changed; removed afterwards. Not opened in a window here. Unsigned |
 
 ## The owner's checks on Kali
 
