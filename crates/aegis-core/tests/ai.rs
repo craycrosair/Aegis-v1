@@ -1993,3 +1993,116 @@ async fn a_send_that_breaks_off_may_have_been_sent() {
     let told = aegis.agent(None).action_status(card.id).unwrap();
     assert!(told.contains("may have been sent"), "{told}");
 }
+
+/// A target whose answers stop before the length they name.
+async fn cut_off() -> (u16, Arc<Mutex<usize>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await;
+            *count.lock().unwrap() += 1;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nfirst part")
+                .await;
+        }
+    });
+    (port, asked)
+}
+
+/// EB2-2: an answer that stopped before its end does not pass for a whole one,
+/// on the card or in what Aelo is told; the request still reads as sent.
+#[tokio::test]
+async fn a_cut_off_answer_is_not_reported_as_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    let (port, asked) = cut_off().await;
+    let model_server = scripted(vec![
+        tool(
+            "c1",
+            "propose_request",
+            &json!({"target": format!("http://app.test:{port}"), "request": "GET /a HTTP/1.1\nHost: app.test\n", "why": "Look"}),
+        ),
+        text("Only part of it came back."),
+    ])
+    .await;
+    aegis
+        .ai_model_save(model(
+            "Local",
+            AiProviderKind::Ollama,
+            format!("http://127.0.0.1:{}/v1", model_server.port),
+            None,
+        ))
+        .await
+        .unwrap();
+    let view = aegis.ai_chat_send(&id, "Look".into(), None).await.unwrap();
+    let card = view.entries.iter().find_map(|e| e.action.clone()).unwrap();
+    aegis
+        .ai_action_decide(&id, card.id, &card.digest, true)
+        .await
+        .unwrap();
+    let ended = action(&aegis, &id, card.id);
+    assert_eq!(ended.state, AiActionState::Done);
+    let outcome = ended.outcome.unwrap();
+    assert!(
+        outcome.starts_with("HTTP 200")
+            && outcome.contains("The request was sent, but this is not the whole response: "),
+        "{outcome}"
+    );
+    let bodies = model_server.bodies();
+    assert_eq!(bodies.len(), 2, "Aelo went on");
+    let told = bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        told.contains("It was sent and recorded as exchange"),
+        "{told}"
+    );
+    assert!(told.contains("this is not the whole response: "), "{told}");
+    assert!(told.contains("do not propose the request again"), "{told}");
+    assert!(told.contains("first part"), "{told}");
+    assert_eq!(*asked.lock().unwrap(), 1);
+}
+
+/// The same for agents, hosted or outside: the action's state and the
+/// exchange they read from history both say so.
+#[tokio::test]
+async fn agents_are_told_when_an_answer_was_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let (port, _) = cut_off().await;
+    let card = proposed(
+        &aegis,
+        &id,
+        port,
+        "GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n",
+    )
+    .await;
+    aegis
+        .ai_action_decide(&id, card.id, &card.digest, true)
+        .await
+        .unwrap();
+    let agent = aegis.agent(None);
+    let told = agent.action_status(card.id).unwrap();
+    assert!(
+        told.contains("approved and sent") && told.contains("not the whole response"),
+        "{told}"
+    );
+    let exchange = action(&aegis, &id, card.id).exchange_id.unwrap();
+    let why = aegis.exchange(&id, exchange).unwrap().row.error.unwrap();
+    let read = agent.exchange(exchange).await.unwrap();
+    assert!(
+        read.contains(&format!("--- response (may not be whole: {why}) ---")),
+        "{read}"
+    );
+    let listed = agent.history(None, None, None, None, None).await.unwrap();
+    assert!(listed.contains(&why), "{listed}");
+}

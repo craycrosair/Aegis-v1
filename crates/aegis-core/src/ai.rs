@@ -562,6 +562,24 @@ fn clip_body(text: &str, max: usize) -> String {
     }
 }
 
+/// What a reader is told about a body that is not shown whole.
+fn body_note(body: &BodyView) -> Option<String> {
+    if !body.stored {
+        Some(format!("[body of {} bytes, not kept by Aegis]", body.size))
+    } else if body.binary {
+        Some(format!("[binary body, {} bytes, not shown]", body.size))
+    } else if body.truncated {
+        Some(format!(
+            "\n[only the start of this body of {} bytes was kept by Aegis]",
+            body.size
+        ))
+    } else if body.raw_shortened || body.decoded_shortened {
+        Some("\n[only the start of this body is shown]".to_owned())
+    } else {
+        None
+    }
+}
+
 /// The headers with the line endings HTTP/1.1 wants and a blank line after
 /// them. The body is left exactly as written: in a multipart or chunked body
 /// the line endings are part of it (T-7).
@@ -965,9 +983,7 @@ impl Tools {
         origin: Option<&Origin>,
         body_chars: usize,
     ) -> Result<String> {
-        let note = body
-            .filter(|b| b.binary)
-            .map(|b| format!("[binary body, {} bytes, not shown]", b.size));
+        let note = body.and_then(body_note);
         let message = message_of(head, body);
         let redacted = self.vault(|v| redact_message(&message, origin, v))?;
         let mut out = clip_body(&redacted, body_chars);
@@ -997,7 +1013,14 @@ impl Tools {
             Some(r) => {
                 let response =
                     self.message_text(&r.head, r.body.as_ref(), origin.as_ref(), body_chars)?;
-                let _ = write!(out, "--- response ---\n{response}\n");
+                // Its note can stand beside a response that stopped before its
+                // end; what is here must not pass for all of it (EB2-2).
+                let note = view
+                    .row
+                    .error
+                    .map(|e| format!(" (may not be whole: {e})"))
+                    .unwrap_or_default();
+                let _ = write!(out, "--- response{note} ---\n{response}\n");
             }
             None => {
                 let _ = writeln!(
@@ -2717,9 +2740,27 @@ impl Aegis {
                     Ok(result) => match result.response {
                         Some(response) => {
                             let mut summary = format!(
-                                "HTTP {} in {} ms, {} bytes",
-                                response.status, result.duration_ms, response.body_size
+                                "HTTP {} in {} ms, {} bytes{}",
+                                response.status,
+                                result.duration_ms,
+                                response.body_size,
+                                if response.body_truncated {
+                                    " (only the start was kept)"
+                                } else {
+                                    ""
+                                }
                             );
+                            // An answer can stop before its end (EB2-2). The
+                            // request went out all the same.
+                            let mut caution = "";
+                            if let Some(why) = &result.error {
+                                let _ = write!(
+                                    summary,
+                                    ". The request was sent, but this is not the whole response: {}",
+                                    why.trim_end_matches('.')
+                                );
+                                caution = " Do not take what is missing for absent, and do not propose the request again unless the operator asks.";
+                            }
                             if let Some(note) = &result.follow_note {
                                 let _ = write!(summary, ". {}", note.trim_end_matches('.'));
                             }
@@ -2728,7 +2769,7 @@ impl Aegis {
                                 redact_message(&response.text, origin.as_ref(), v)
                             });
                             let report = format!(
-                                "[Aegis: the operator approved action #{action_id}. It was sent and recorded as exchange {}. {summary}. Response:\n{}]",
+                                "[Aegis: the operator approved action #{action_id}. It was sent and recorded as exchange {}. {summary}.{caution} Response:\n{}]",
                                 result.exchange_id,
                                 clip_body(&shown, MAX_BODY_CHARS)
                             );
@@ -3244,6 +3285,32 @@ mod tests {
             normalise_request("POST / HTTP/1.1\n\n5\r\nhello\r\n0\r\n\r\n")
                 .ends_with("\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
         );
+    }
+
+    #[test]
+    fn a_body_not_shown_whole_says_so() {
+        let whole = BodyView {
+            size: 9,
+            truncated: false,
+            stored: true,
+            raw: "some text".into(),
+            raw_shortened: false,
+            decoded: None,
+            decoded_shortened: false,
+            decode_problem: None,
+            binary: false,
+        };
+        assert_eq!(body_note(&whole), None);
+        let note = |change: fn(&mut BodyView)| {
+            let mut body = whole.clone();
+            change(&mut body);
+            body_note(&body).unwrap_or_default()
+        };
+        assert!(note(|b| b.stored = false).contains("not kept"));
+        assert!(note(|b| b.truncated = true).contains("only the start"));
+        assert!(note(|b| b.raw_shortened = true).contains("only the start"));
+        assert!(note(|b| b.decoded_shortened = true).contains("only the start"));
+        assert!(note(|b| b.binary = true).contains("binary body"));
     }
 
     #[test]
