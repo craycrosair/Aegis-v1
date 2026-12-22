@@ -136,8 +136,10 @@ impl Settings {
     }
 }
 
-/// An AppArmor profile that lets bubblewrap, and nothing else, make user
-/// namespaces where AppArmor restricts them (Ubuntu 24.04 and later).
+/// An AppArmor profile that lets bubblewrap make user namespaces where
+/// AppArmor restricts them (Ubuntu 24.04 and later). Any program can still
+/// get one by running bubblewrap, so it is narrower than lifting the
+/// restriction, not bubblewrap-only.
 pub const BWRAP_PROFILE: &str = "abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }";
 
 /// What the operator can do when the sandbox cannot start, from the setting
@@ -156,7 +158,7 @@ pub(crate) fn namespace_fix(settings: &Settings) -> String {
     }
     if settings.apparmor_restrict.as_deref() == Some("1") {
         return format!(
-            "AppArmor stops programs from making user namespaces (kernel.apparmor_restrict_unprivileged_userns is 1). The narrow fix is an AppArmor profile that allows bubblewrap alone: put these lines in a file /etc/apparmor.d/bwrap, then run sudo apparmor_parser -r /etc/apparmor.d/bwrap. {BWRAP_PROFILE} Turning the restriction off instead (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0) removes this protection for every program on this computer, not only bubblewrap. {keep}"
+            "AppArmor stops programs from making user namespaces (kernel.apparmor_restrict_unprivileged_userns is 1). The narrower fix is an AppArmor profile for bubblewrap: put these lines in a file /etc/apparmor.d/bwrap, then run sudo apparmor_parser -r /etc/apparmor.d/bwrap. {BWRAP_PROFILE} Any program can still get a user namespace by running bubblewrap, so this is narrower than turning the restriction off, not limited to bubblewrap's own use. Turning the restriction off instead (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0) removes this protection for every program on this computer, not only bubblewrap. {keep}"
         );
     }
     "bubblewrap could not start a sandbox here for the reason shown. Check that it is the version from your distribution (sudo apt install --reinstall bubblewrap). Aegis does not start agents without the sandbox."
