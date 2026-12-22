@@ -8,7 +8,6 @@
 //! hold without exception.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,7 +32,6 @@ use crate::{Aegis, Result, error, from_store};
 
 const DECODE_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_SESSION_RETRIES: usize = 1;
-static NEXT_MACRO_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionTool {
@@ -310,43 +308,18 @@ impl Aegis {
 
     /// Cancels an interactive `session_macro_run` for `id`, if one is running.
     pub fn session_macro_cancel(&self, id: &ProjectId) {
-        if let Ok(inner) = self.inner()
-            && let Some((_, token)) = inner
-                .macro_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
-        {
-            token.cancel();
+        if let Ok(inner) = self.inner() {
+            inner.macro_runs.cancel(id);
         }
     }
 
     pub async fn session_macro_run(&self, id: &ProjectId, macro_id: i64) -> Result<MacroRunReport> {
-        let inner = self.inner()?.clone();
-        let run_id = NEXT_MACRO_RUN_ID.fetch_add(1, Ordering::Relaxed);
-        let cancel = CancellationToken::new();
-        {
-            let mut map = inner
-                .macro_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some((_, old)) = map.insert(id.clone(), (run_id, cancel.clone())) {
-                old.cancel();
-            }
-        }
+        let run = self.inner()?.macro_runs.begin(id, ());
         let result = self
-            .run_macro_inner(id, macro_id, &cancel)
+            .run_macro_inner(id, macro_id, run.cancel())
             .await
             .map(|(report, _)| report);
-        {
-            let mut map = inner
-                .macro_cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if map.get(id).is_some_and(|(cur, _)| *cur == run_id) {
-                map.remove(id);
-            }
-        }
+        drop(run);
         self.audited("session_macro_run", Some(id), result)
     }
 

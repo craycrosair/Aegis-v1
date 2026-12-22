@@ -16,11 +16,11 @@ use aegis_model::{
     ProjectId,
 };
 use aegis_net::CancellationToken;
-use aegis_proxy::repeater::{self, RepeaterError, RepeaterProtocol, RepeaterRequest};
+use aegis_proxy::repeater::{self, RepeaterError, RepeaterRequest};
 use aegis_store::{AccessRole, RoleHeader, StoreError, StoredBody};
 
 use crate::capture::{StoreRecorder, body_size};
-use crate::live::{blocking, replay_text};
+use crate::live::{blocking, recorded_protocol, replay_text};
 use crate::{Aegis, Result, error, from_store};
 
 /// Most requests in one run.
@@ -310,11 +310,7 @@ impl Aegis {
                     continue;
                 }
             };
-            let protocol = if entry.http_version == "HTTP/2" {
-                RepeaterProtocol::Http2
-            } else {
-                RepeaterProtocol::Http1
-            };
+            let protocol = recorded_protocol(&entry.http_version);
             let original = Original {
                 status: entry.status,
                 body_size: row.body_size,

@@ -9,18 +9,19 @@
 
 use aegis_core::Aegis;
 use aegis_model::{
-    AccessReport, AccessRoleView, ActiveScanProgress, ActiveScanReport, AegisError, AiFilledSecret,
-    AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext, ChatView,
-    CrawlProgress, CrawlReport, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
-    ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem, HistoryImportReport,
-    HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig, IntruderReport,
-    MacroRunReport, MatchRule, MatchTestResult, OobInteractionView, OobPayloadView, OobPollReport,
-    OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project, ProjectDetail,
-    ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView, SandboxStep,
-    ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState, ScanTier,
-    ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie, SessionMacro,
-    SessionRule, SiteMap, TagCount, UpstreamCredentialChange, UpstreamProxy, UpstreamProxyInput,
-    UpstreamRuleInput, UpstreamSettings, WsMessagePage, WsReplayMessage, WsReplayView,
+    AccessReport, AccessRoleView, ActiveRuns, ActiveScanProgress, ActiveScanReport, AegisError,
+    AiFilledSecret, AiModelInput, AiSettings, BrowserKind, BrowserStatus, CaStatus, ChatContext,
+    ChatView, CrawlProgress, CrawlReport, EnvironmentView, Environments, ErrorCode,
+    ExchangeAnnotation, ExchangeView, HeldDecision, HeldDetail, HeldDirection, HeldItem,
+    HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow, ImportPreview, IntruderConfig,
+    IntruderReport, MacroRunReport, MatchRule, MatchTestResult, OobInteractionView, OobPayloadView,
+    OobPollReport, OobSettingsInput, OobSettingsView, OrganizerItem, OrganizerState, Project,
+    ProjectDetail, ProjectId, ProjectSettings, ProxyStatus, RepeaterResult, RepeaterTabView,
+    SandboxStep, ScanInsertionPoints, ScanIssue, ScanIssueType, ScanOccurrence, ScanOobState,
+    ScanTier, ScopeRuleInput, ScopeVerdict, SequencerConfig, SequencerReport, SessionCookie,
+    SessionMacro, SessionRule, SiteMap, TagCount, UpstreamCredentialChange, UpstreamProxy,
+    UpstreamProxyInput, UpstreamRuleInput, UpstreamSettings, WsMessagePage, WsReplayMessage,
+    WsReplayView,
 };
 use tauri::State;
 
@@ -890,6 +891,16 @@ pub(crate) async fn scan_progress(
     id: ProjectId,
 ) -> Result<Option<ActiveScanProgress>, AegisError> {
     Ok(aegis.scan_progress(&id))
+}
+
+/// Which of the project's tools have a run that has not ended, so a window
+/// that opens a tool again can offer Stop.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn active_runs(
+    aegis: State<'_, Aegis>,
+    id: ProjectId,
+) -> Result<ActiveRuns, AegisError> {
+    Ok(aegis.active_runs(&id))
 }
 
 /// Dismisses an issue (dismissed true) or reopens it; reopening also clears

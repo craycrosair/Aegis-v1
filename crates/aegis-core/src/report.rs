@@ -370,8 +370,15 @@ pub(crate) fn render_html(data: &ReportData) -> String {
             let _ = writeln!(
                 out,
                 "<p class=\"sub\">Not found in last scan ({}): an active scan sent this check to \
-                 this place again and every probe was answered without a sign of it.</p>",
+                 this place again and its answers showed it is gone.</p>",
                 escape_html(&format_utc(at))
+            );
+        }
+        if let Some(why) = &f.retest_note {
+            let _ = writeln!(
+                out,
+                "<p class=\"sub\">Not re-tested by the last scan: {}.</p>",
+                escape_html(why)
             );
         }
         let place = if f.path.is_empty() {
@@ -512,6 +519,13 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 escape_xml(&format_utc(at))
             );
         }
+        if let Some(why) = &f.retest_note {
+            let _ = writeln!(
+                out,
+                "      <not_retested_by_last_scan>{}</not_retested_by_last_scan>",
+                x(why)
+            );
+        }
         if let Some(at) = f.dismissed_at {
             let _ = writeln!(
                 out,
@@ -607,6 +621,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             retest_clean_at: None,
+            retest_note: None,
             dismissed_at: None,
             evidence_exchange_id: None,
             evidence_deleted: false,
@@ -714,7 +729,18 @@ mod tests {
         assert!(html.contains("Dismissed by the tester 2021-01-01 00:01:00 UTC."));
         let xml = render_xml(&d);
         assert!(xml.contains("<not_found_in_last_scan at=\"2021-01-01 00:00:00 UTC\"/>"));
+        assert!(!html.contains("Not re-tested") && !xml.contains("not_retested"));
         assert!(xml.contains("<dismissed at=\"2021-01-01 00:01:00 UTC\"/>"));
+        // RX-2: why an open issue was not re-tested.
+        d.findings[0].issue.retest_clean_at = None;
+        d.findings[0].issue.retest_note = Some("the value did not come back".to_owned());
+        assert!(
+            render_html(&d)
+                .contains("Not re-tested by the last scan: the value did not come back.")
+        );
+        assert!(render_xml(&d).contains(
+            "<not_retested_by_last_scan>the value did not come back</not_retested_by_last_scan>"
+        ));
     }
 
     #[test]

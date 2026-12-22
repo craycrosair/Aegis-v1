@@ -109,6 +109,7 @@ function issue(over: Partial<ScanIssue>): ScanIssue {
     created_at: 0,
     last_seen_at: 0,
     retest_clean_at: null,
+    retest_note: null,
     dismissed_at: null,
     evidence_exchange_id: null,
     evidence_deleted: false,
@@ -376,12 +377,26 @@ describe("ScannerView issue state", () => {
     expect(screen.queryByText(/fixed/i)).toBeNull();
     fireEvent.click(screen.getByText("Input reflected"));
     const state = screen.getByRole("group", { name: "What became of this issue" });
-    expect(state.textContent).toContain("every probe was answered");
+    expect(state.textContent).toContain("its answers showed it is gone");
     fireEvent.click(within(state).getByRole("button", { name: "Reopen" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, false));
     await waitFor(() => expect(screen.queryByText("Not found in last scan")).toBeNull());
     fireEvent.click(within(screen.getByRole("group", { name: "What became of this issue" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(scanIssueDismiss).toHaveBeenCalledWith("p1", 5, true));
+  });
+
+  it("says on an open issue why the last scan did not re-test it", async () => {
+    vi.mocked(scanFindings).mockResolvedValueOnce([
+      issue({ id: 5, title: "Input reflected", retest_note: "the value did not come back" }),
+    ]);
+    render(<ScannerView projectId="p1" />);
+    fireEvent.click(await screen.findByText("Input reflected"));
+    const state = screen.getByRole("group", { name: "What became of this issue" });
+    expect(state.textContent).toContain(
+      "Open Found and not set aside. The last scan did not re-test it: the value did not come back. " +
+        "Check it by hand, and dismiss it if it is gone.",
+    );
+    expect(within(state).getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 
   it("counts dismissed issues apart and lists them last", () => {

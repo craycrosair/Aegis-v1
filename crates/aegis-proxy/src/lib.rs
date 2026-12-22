@@ -28,6 +28,7 @@ mod issue_types;
 mod listener;
 mod passive;
 mod record;
+mod reflect;
 pub mod repeater;
 mod rewrite;
 mod sequencer;
@@ -102,6 +103,10 @@ pub(crate) fn scope_moved(error: &NetError) -> bool {
     }
 }
 
+/// How long connections have to write their last history row when the proxy
+/// stops.
+const CLOSING: Duration = Duration::from_secs(2);
+
 /// Browser connections served at once; more wait in the kernel's queue.
 const MAX_CLIENTS: usize = 1024;
 
@@ -151,7 +156,7 @@ impl fmt::Debug for ProxyDeps {
 #[derive(Debug, Default)]
 pub(crate) struct Tunnels {
     next: Mutex<u64>,
-    open: Mutex<HashMap<u64, (Destination, CancellationToken)>>,
+    open: Mutex<HashMap<u64, (Vec<Destination>, CancellationToken)>>,
 }
 
 pub(crate) struct TunnelGuard<'a> {
@@ -172,7 +177,7 @@ impl Drop for TunnelGuard<'_> {
 impl Tunnels {
     pub(crate) fn add(
         &self,
-        destination: Destination,
+        destinations: Vec<Destination>,
         cancel: CancellationToken,
     ) -> TunnelGuard<'_> {
         let id = {
@@ -183,11 +188,11 @@ impl Tunnels {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, (destination, cancel));
+            .insert(id, (destinations, cancel));
         TunnelGuard { tunnels: self, id }
     }
 
-    fn snapshot(&self) -> Vec<(Destination, CancellationToken)> {
+    fn snapshot(&self) -> Vec<(Vec<Destination>, CancellationToken)> {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -299,8 +304,8 @@ impl Proxy {
                 return;
             }
         };
-        for (destination, cancel) in self.shared.tunnels.snapshot() {
-            if scope.admit(&destination).is_ok() {
+        for (destinations, cancel) in self.shared.tunnels.snapshot() {
+            if destinations.iter().any(|d| scope.admit(d).is_ok()) {
                 cancel.cancel();
             }
         }
@@ -364,5 +369,11 @@ async fn accept_loop(
             },
         }
     }
+    // Every connection was told to stop. A moment lets each write how its
+    // exchange ended to history before what is left is cut off.
+    let _ = tokio::time::timeout(CLOSING, async {
+        while tasks.join_next().await.is_some() {}
+    })
+    .await;
     tasks.shutdown().await;
 }

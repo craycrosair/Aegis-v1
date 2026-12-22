@@ -11,6 +11,7 @@
 //! Each probe carries a per-point unique id so a reflection cannot be confused
 //! with text the page already held.
 
+use crate::reflect::{self, Place, Risk};
 use aegis_model::{
     ScanConfidence, ScanInsertionPoints, ScanPoint, ScanPointKind, ScanSeverity, ScanTier,
 };
@@ -1095,7 +1096,7 @@ fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> 
         let marker = format!("aegz{id}");
         // Reflected HTML: the marker plus the characters that would break out
         // of an HTML attribute or element, to see whether they come back raw.
-        let reflected_value = format!("{marker}\"'<>");
+        let reflected_value = reflect::payload(&marker);
         out.push(Probe {
             check: Check::ReflectedHtml,
             point: point.label(),
@@ -1166,12 +1167,10 @@ fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> 
 }
 
 fn snippet(haystack: &str, at: usize) -> String {
-    let start = at.saturating_sub(24);
-    let end = (at + 48).min(haystack.len());
-    haystack
-        .get(start..end)
-        .unwrap_or("")
-        .replace(['\n', '\r'], " ")
+    // Whole characters: a cut inside one would give no text at all (E-19).
+    let start = haystack.floor_char_boundary(at.saturating_sub(24));
+    let end = haystack.ceil_char_boundary(at + 48);
+    haystack[start..end].replace(['\n', '\r'], " ")
 }
 
 fn header<'a>(head: &'a [u8], name: &str) -> Option<&'a str> {
@@ -1193,10 +1192,8 @@ fn is_html(head: &[u8]) -> bool {
 fn near(body: &str, marker: &str, needle: &str, window: usize) -> Option<usize> {
     for (m, _) in body.match_indices(marker) {
         let from = m + marker.len();
-        let to = (from + window).min(body.len());
-        if let Some(slice) = body.get(from..to)
-            && let Some(rel) = slice.find(needle)
-        {
+        let to = body.ceil_char_boundary(from + window);
+        if let Some(rel) = body[from..to].find(needle) {
             return Some(from + rel);
         }
     }
@@ -1233,45 +1230,85 @@ pub fn detect(
                 return None;
             }
             let body = String::from_utf8_lossy(response_body);
-            // The breakout characters reflected raw next to the marker mean the
-            // input is placed into HTML without encoding.
-            let raw = format!("{}\"'<>", probe.marker);
-            if let Some(at) = body.find(&raw) {
-                return Some(Hit {
-                    severity: ScanSeverity::High,
-                    confidence: ScanConfidence::Firm,
-                    title: "Input reflected into HTML without encoding".to_string(),
-                    detail: format!(
-                        "The value of `{}` came back in an HTML response with its quotes and angle \
-                         brackets unchanged, so a crafted value could add markup or script \
-                         (cross-site scripting).",
-                        probe.point
-                    ),
-                    remediation:
-                        "Encode user input for the HTML context it is placed in (element text, \
-                         attribute value, script or URL), and set a Content-Security-Policy."
-                            .to_string(),
-                    evidence: Some(snippet(&body, at)),
-                });
-            }
-            // The breakout was encoded, but the marker still came back in HTML.
-            // Worth a look: reflection points are where XSS tends to hide.
-            let at = body.find(&probe.marker)?;
-            Some(Hit {
-                severity: ScanSeverity::Info,
-                confidence: ScanConfidence::Tentative,
-                title: "Input reflected into the HTML response".to_string(),
-                detail: format!(
-                    "The value of `{}` came back in an HTML response. The breakout characters were \
-                     encoded here, but reflected values are worth reviewing for cross-site \
-                     scripting in other contexts (attributes, script blocks, event handlers).",
-                    probe.point
+            let (found, risk) = reflect::worst(&body, &probe.marker)?;
+            let evidence = Some(snippet(&body, found.at));
+            let (place, unchanged) = (found.place_name(), found.unchanged());
+            let point = &probe.point;
+            let (severity, confidence, title, detail) = match risk {
+                Risk::BreaksOut => (
+                    ScanSeverity::High,
+                    ScanConfidence::Firm,
+                    "Input reflected into HTML without encoding",
+                    if found.place == Place::Script {
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response. What \
+                             stands there runs as code, whichever characters are encoded, so a \
+                             crafted value could run script (cross-site scripting)."
+                        )
+                    } else {
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response with \
+                             {unchanged} unchanged. That is enough to leave that place, so a \
+                             crafted value could add markup or script (cross-site scripting)."
+                        )
+                    },
                 ),
-                remediation:
+                Risk::Likely => (
+                    ScanSeverity::Medium,
+                    ScanConfidence::Tentative,
+                    "Input reflected where script may run",
+                    format!(
+                        "The value of `{point}` came back in {place} of an HTML response. {}. \
+                         Check by hand whether a crafted value runs there (cross-site scripting).",
+                        found.concern()
+                    ),
+                ),
+                // The value came back and was not shown to leave where it
+                // stands. Worth a look: reflection points are where XSS tends
+                // to hide. Firm says that the answer shows it held, and a
+                // rescan goes by that (RX-1).
+                Risk::Unclear | Risk::Held => {
+                    let how = if risk == Risk::Unclear {
+                        "The answer does not show whether a crafted value could leave it, and"
+                    } else if unchanged.is_empty() {
+                        "The characters that could break out of it were encoded or removed, but"
+                    } else {
+                        &format!(
+                            "Of the characters that could break out, {unchanged} came back \
+                             unchanged, which is not enough there, but"
+                        )
+                    };
+                    (
+                        ScanSeverity::Info,
+                        if risk == Risk::Held {
+                            ScanConfidence::Firm
+                        } else {
+                            ScanConfidence::Tentative
+                        },
+                        "Input reflected into the HTML response",
+                        format!(
+                            "The value of `{point}` came back in {place} of an HTML response. \
+                             {how} reflected values are worth reviewing for cross-site scripting \
+                             in other contexts (attributes, script blocks, event handlers)."
+                        ),
+                    )
+                }
+            };
+            Some(Hit {
+                severity,
+                confidence,
+                title: title.to_string(),
+                detail,
+                remediation: if risk >= Risk::Likely {
+                    "Encode user input for the context it is placed in (element text, attribute \
+                     value, script or URL), put quotes around attribute values, and set a \
+                     Content-Security-Policy."
+                } else {
                     "Confirm the value is encoded for every context it is placed in, and set a \
                      Content-Security-Policy."
-                        .to_string(),
-                evidence: Some(snippet(&body, at)),
+                }
+                .to_string(),
+                evidence,
             })
         }
         Check::SqlError => {
@@ -1511,13 +1548,36 @@ mod tests {
         let safe = format!("<div>{}&quot;&#39;&lt;&gt;</div>", probe.marker);
         let info = detect(&probe, Some(200), html, safe.as_bytes()).unwrap();
         assert_eq!(info.severity, ScanSeverity::Info);
-        assert_eq!(info.confidence, ScanConfidence::Tentative);
+        assert_eq!(info.confidence, ScanConfidence::Tentative, "cut short");
+        let held = format!("<div>{}&quot;&#39;&lt;&gt; \\zqx</div>", probe.marker);
+        let info = detect(&probe, Some(200), html, held.as_bytes()).unwrap();
+        assert_eq!(info.severity, ScanSeverity::Info);
+        assert_eq!(info.confidence, ScanConfidence::Firm, "shown to be held");
         // No reflection at all does not fire.
         let gone = b"<div>nothing here</div>";
         assert!(detect(&probe, Some(200), html, gone).is_none());
         // Not HTML does not fire, even with the marker present.
         let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
         assert!(detect(&probe, Some(200), json, body.as_bytes()).is_none());
+    }
+
+    /// E-19: the text beside the marker need not be ASCII.
+    #[test]
+    fn evaluated_input_is_found_beside_any_script() {
+        let mut seq = 0;
+        let sent = probes(b"GET /s?q=hi HTTP/1.1\r\nHost: x\r\n\r\n", &mut seq);
+        let html = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        for (check, result) in [(Check::Ssti, "10001"), (Check::CommandInjection, "9191")] {
+            let probe = sent.iter().find(|p| p.check == check).unwrap();
+            for pad in ["", "a", "ab"] {
+                let body = format!(
+                    "<p>{pad}\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\u{3055}\u{3093}\u{3067}\u{3059}{}{result}\u{3055}\u{3093}\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\u{3067}\u{3059}\u{3055}\u{3093}\u{3067}\u{3059}\u{3053}\u{3093}</p>",
+                    probe.marker
+                );
+                let hit = detect(probe, Some(200), html, body.as_bytes()).unwrap();
+                assert!(hit.evidence.unwrap().contains(result));
+            }
+        }
     }
 
     #[test]

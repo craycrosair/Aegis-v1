@@ -51,6 +51,12 @@ sed -i '/^\[dependencies\]/a aegis-core.workspace = true' crates/aegis-mcp/Cargo
 expect_failure "aegis-mcp gains a path to aegis-core" \
   'aegis-mcp: may not depend on aegis-core' boundaries
 
+# Its tests may use h2; the engine may not.
+fresh
+sed -i '/^\[dependencies\]/a h2.workspace = true' crates/aegis-core/Cargo.toml
+expect_failure "a test-only library reaches the engine itself" \
+  'aegis-core: h2 is not a listed dependency' boundaries
+
 fresh
 cat >>crates/aegis-core/src/lib.rs <<'EOF'
 

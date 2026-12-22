@@ -85,10 +85,14 @@ impl TestPolicy {
     }
 
     pub fn set(&self, hosts: &[&str]) {
+        self.set_rules(hosts.iter().map(|h| lab(h)).collect());
+    }
+
+    pub fn set_rules(&self, new: Vec<ScopeRuleInput>) {
         let mut rules = self.rules.lock().unwrap();
         let _change = self.authority.revoke();
         self.revision.fetch_add(1, Ordering::SeqCst);
-        *rules = hosts.iter().map(|h| lab(h)).collect();
+        *rules = new;
     }
 }
 

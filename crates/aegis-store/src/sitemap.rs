@@ -14,7 +14,8 @@ use crate::{
 pub const MAX_SITE_MAP_ENTRIES: usize = 20_000;
 
 impl ProjectDb {
-    /// The site map, ordered by origin then path then method. `truncated` is
+    /// The site map, ordered by origin then path then method. A CONNECT names
+    /// a tunnel, not a page, so it is not listed. `truncated` is
     /// true when more endpoints exist than were returned.
     pub fn site_map(&self) -> Result<(Vec<SiteMapEntry>, bool), StoreError> {
         let reader = self.lock_reader()?;
@@ -28,6 +29,7 @@ impl ProjectDb {
                         COUNT(*), SUM(instr(path, '?') > 0), MAX(id), status, mime,
                         SUM(in_scope) > 0
                    FROM exchange
+                  WHERE method <> 'CONNECT'
                   GROUP BY scheme, host, port, method, bare
                   ORDER BY host, port, scheme, bare, method
                   LIMIT ?1",

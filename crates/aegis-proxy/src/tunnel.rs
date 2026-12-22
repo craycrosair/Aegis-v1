@@ -79,6 +79,7 @@ pub(crate) async fn connect(
     mut browser: TcpStream,
     leftover: Vec<u8>,
     destination: Destination,
+    plain: Destination,
     peer: SocketAddr,
     cancel: &CancellationToken,
 ) {
@@ -100,7 +101,26 @@ pub(crate) async fn connect(
         return;
     }
     let cancel = cancel.child_token();
-    let _open = shared.tunnels.add(destination, cancel.clone());
+    // Not read, so what it carries is not known: either scheme coming into
+    // scope closes it.
+    let _open = shared.tunnels.add(vec![destination, plain], cancel.clone());
+    bridge(browser, upstream, &cancel).await;
+}
+
+/// An out-of-scope tunnel whose CONNECT was already answered: the scope
+/// names the host, but not for the scheme the tunnel turned out to carry.
+pub(crate) async fn established(
+    shared: &Shared,
+    browser: Prefixed<TcpStream>,
+    destination: Destination,
+    peer: SocketAddr,
+    cancel: &CancellationToken,
+) {
+    let Ok(upstream) = open(shared, &destination, peer).await else {
+        return;
+    };
+    let cancel = cancel.child_token();
+    let _open = shared.tunnels.add(vec![destination], cancel.clone());
     bridge(browser, upstream, &cancel).await;
 }
 
@@ -149,7 +169,7 @@ pub(crate) async fn plain(
         };
         let upstream = up_read.unsplit(up_write);
         let cancel = cancel.child_token();
-        let _open = shared.tunnels.add(destination, cancel.clone());
+        let _open = shared.tunnels.add(vec![destination], cancel.clone());
         bridge(Prefixed::new(leftover, browser), upstream, &cancel).await;
         return;
     }
