@@ -237,3 +237,17 @@ make the example read true.
 - **Part B: accept with one change.** Add the three risks above to the owner's section. The design
   is otherwise sound as written. It still needs Part A's measurement and the owner's own yes
   before anything is built, as the record says.
+
+## Third look: `2d89775`
+
+**Merge it.** Part B's owner section now names everything the residual-risk section carries,
+in plain words:
+
+- links that act again;
+- private links acting with their own rights;
+- a VPN or gateway outside Aegis;
+- answers reaching the AI first;
+- the small data channel.
+
+It says "up to 30 minutes". The example port is now 3000, and the notes on M6 and the card route
+match what `07790ee` did. Nothing in the section promises more than the decisions hold.
