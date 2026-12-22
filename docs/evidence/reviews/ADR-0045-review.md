@@ -172,3 +172,68 @@ the mode is turned on. That is an operator act, but say so in the record.
 - **R-6:** at a limit, the queued proposals become waiting cards.
 - **R-7:** an HTTP/2 proposal asks.
 - **R-10:** one row each of scanner, Intruder, Sequencer and crawler does not count.
+
+## Second look: revision `62235cd`
+
+Checked on 23 December 2026 against the code at `62235cd`.
+
+**R-1 to R-11 are all in as meant.**
+
+| Finding | Where it went |
+|---|---|
+| R-1 | The route row of the check; decision 11 (any upstream change ends the mode); decision 16 (the route is picked again at connecting, and only "direct" goes) |
+| R-2 | Decision 2: crawled rows do not count; one the operator later opens counts by that row |
+| R-3 | Decision 5: only what passes the whole check starts ticked |
+| R-4 | Values are compared too, and the change list is longer. `?order=asc` asking is named as the cost |
+| R-5 | The address row and decision 16: loopback only as a loopback address or `localhost` |
+| R-6 | Decision 12: queued requests become waiting cards; only Stop clears them |
+| R-7 | The version row: HTTP/1.1 only |
+| R-8 | Decisions 4 and 6: drawn from the engine's snapshot, punycode beside the host, focus on Close |
+| R-9 | Residual risk, and the dialog's sentence (decision 9) |
+| R-10 | Decision 2 reads the `tool` column and refuses any value in it, also an unknown one; tested |
+| R-11 | Decision 18 |
+
+**The two additions hold.**
+
+- *The route on the sheet.* It sits in the snapshot as (card, digest, route), and the sheet draws
+  it. A changed route makes the whole approval fail (decision 7), and a batch stops before a
+  request that would take another route (decision 8). Today's single card shows no route. The
+  record names that as a finding of its own, which the trust thread is fixing.
+- *Sources that do not count.* Checked in the code:
+  - session macro steps are recorded as `Origin::Repeater` (`session.rs`);
+  - WebSocket replays are recorded as `Origin::Repeater` (`ws_replay.rs`);
+  - nothing but a note tells them from the operator's own Repeater sends.
+
+  A new mark, written when the row is sent, is the right fix. An older Repeater row without it
+  does not count, which fails closed. Leaving out rows carried by an upstream closes the
+  last way to seed the list through a route.
+
+**The record's claims are checked:**
+
+- M6 does say "max 3 pending operations", and `MAX_PENDING_ACTIONS` is 10.
+- ADR-0027 was accepted by the owner on 14 December.
+
+**The owner's section is honest, but it leaves out three risks** (Low). Its "what can go wrong"
+for Part B names GETs that change something and the small data channel. It leaves out three
+risks that the residual-risk section carries, which the owner would not find without reading
+on:
+
+- a share or invite link already visited acts with its own right when repeated;
+- a VPN or gateway outside Aegis can give a request rights that Aegis cannot see;
+- answers reach the AI before the operator sees them.
+
+Each is one line in plain words. Also, "for a few minutes" should say "for up to 30 minutes",
+the most the dialog allows.
+
+**Info.** One example uses `http://127.0.0.1:8080`, which is Aegis's own proxy port. The proxy
+closes a request there unanswered, so it could never be a known address. Another port would
+make the example read true.
+
+**Verdict on the revision:**
+
+- **Part A: accept as written.** It keeps every approval bound to requests the operator sees
+  whole, and pre-ticks only what the check passes. Changing ADR-0027's note and M6 is still the
+  owner's to accept, as the record says.
+- **Part B: accept with one change.** Add the three risks above to the owner's section. The design
+  is otherwise sound as written. It still needs Part A's measurement and the owner's own yes
+  before anything is built, as the record says.
