@@ -111,6 +111,14 @@ pub trait Policy: Send + Sync {
     fn routes(&self) -> RoutesRead<'_> {
         Box::pin(async { Ok(Arc::new(Routes::direct())) })
     }
+
+    /// Whether a connection may take the route the rules just picked for it
+    /// (`None` is direct). Asked under the lease, right before connecting, so
+    /// a change of the settings cannot slip in after the answer. A request
+    /// approved for one route says no to any other.
+    fn accepts_route(&self, _picked: Option<&UpstreamRoute>) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -438,9 +446,7 @@ impl Egress {
             .authorize_addresses(&addresses, &self.own_listeners())?;
         // Read after scope decided: a rule chooses only how an allowed
         // connection travels.
-        let via = routes(policy)
-            .await?
-            .pick(destination.host(), destination.port());
+        let via = route(policy, destination).await?;
         let (stream, connected, protocol) = while_leased(&lease, async {
             let (tcp, connected) = self.reach(&target, via.as_deref(), Some(&lease)).await?;
             match destination.scheme() {
@@ -726,9 +732,7 @@ impl Egress {
             let target = scope
                 .admit(&destination)?
                 .authorize_addresses(&addresses, &self.own_listeners())?;
-            let via = routes(policy)
-                .await?
-                .pick(destination.host(), destination.port());
+            let via = route(policy, &destination).await?;
 
             let next = while_leased(&lease, async {
                 let (response, connected, _driver) = self
@@ -928,6 +932,21 @@ async fn routes(policy: &dyn Policy) -> Result<Arc<Routes>, NetError> {
         .routes()
         .await
         .map_err(|_| NetError::PolicyUnavailable)
+}
+
+/// The route the rules pick for `destination`, if the policy accepts it.
+async fn route(
+    policy: &dyn Policy,
+    destination: &Destination,
+) -> Result<Option<Arc<UpstreamRoute>>, NetError> {
+    let via = routes(policy)
+        .await?
+        .pick(destination.host(), destination.port());
+    if policy.accepts_route(via.as_deref()) {
+        Ok(via)
+    } else {
+        Err(NetError::RouteChanged)
+    }
 }
 
 /// A target name Aegis could not resolve is a plain resolution failure,

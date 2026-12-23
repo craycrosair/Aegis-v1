@@ -11,11 +11,11 @@ use std::path::Path;
 use aegis_model::{
     AccessCell, AccessHeader, AccessReport, AccessRoleView, AccessRow, AccessVerdict, ActiveRuns,
     ActiveScanProgress, ActiveScanReport, AegisError, AiAction, AiActionKind, AiActionState,
-    AiAuthor, AiFilledSecret, AiModel, AiModelInput, AiPreparing, AiProviderKind, AiSettings,
-    AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus, CaProtection,
-    CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, CrawlProgress, CrawlReport,
-    EnvVariable, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation, ExchangeView,
-    ExtractedVar, HeldDecision, HeldDetail, HeldDirection, HeldItem, Highlight,
+    AiAuthor, AiFilledSecret, AiModel, AiModelInput, AiPreparing, AiProviderKind, AiRoute,
+    AiSettings, AppInfo, BodyView, BridgeState, BridgeStatus, BrowserKind, BrowserStatus,
+    CaProtection, CaState, CaStatus, ChatContext, ChatEntry, ChatRole, ChatView, CrawlProgress,
+    CrawlReport, EnvVariable, EnvironmentView, Environments, ErrorCode, ExchangeAnnotation,
+    ExchangeView, ExtractedVar, HeldDecision, HeldDetail, HeldDirection, HeldItem, Highlight,
     HistoryImportReport, HistoryPage, HistoryQuery, HistoryRow, HistorySource, HostKind,
     HostedAgent, ImportPreview, ImportedProject, ImportedRequest, IntruderAttack, IntruderConfig,
     IntruderGrep, IntruderReport, IntruderRow, MacroExtractSource, MacroExtractor, MacroRunReport,
@@ -37,7 +37,7 @@ use ts_rs::{Config, TS};
 
 const REGEN_CMD: &str = "AEGIS_UPDATE_BINDINGS=1 cargo test -p aegis-model --test bindings";
 
-fn generate_bindings() -> Result<[(&'static str, String); 138], ts_rs::ExportError> {
+fn generate_bindings() -> Result<[(&'static str, String); 139], ts_rs::ExportError> {
     let cfg = Config::new();
     Ok([
         ("AppInfo.ts", AppInfo::export_to_string(&cfg)?),
@@ -105,6 +105,7 @@ fn generate_bindings() -> Result<[(&'static str, String); 138], ts_rs::ExportErr
         ("AiActionState.ts", AiActionState::export_to_string(&cfg)?),
         ("AiAuthor.ts", AiAuthor::export_to_string(&cfg)?),
         ("AiFilledSecret.ts", AiFilledSecret::export_to_string(&cfg)?),
+        ("AiRoute.ts", AiRoute::export_to_string(&cfg)?),
         ("AiModel.ts", AiModel::export_to_string(&cfg)?),
         ("AiModelInput.ts", AiModelInput::export_to_string(&cfg)?),
         ("AiProviderKind.ts", AiProviderKind::export_to_string(&cfg)?),

@@ -22,12 +22,14 @@ import {
   aiSettingsGet,
 } from "../api";
 import type { AiAction } from "../bindings/AiAction";
+import type { AiRoute } from "../bindings/AiRoute";
 import type { AiSettings } from "../bindings/AiSettings";
 import type { HostedAgent } from "../bindings/HostedAgent";
 import type { ChatEntry } from "../bindings/ChatEntry";
 import type { ProjectId } from "../bindings/ProjectId";
 import { visibleText } from "../tools/text";
 import { Icon } from "../ui/Icon";
+import { UPSTREAM_KIND_LABELS, upstreamAddress } from "../upstreams";
 import { SandboxCheck } from "./SandboxCheck";
 import { AiModelsManager } from "./AiModelsManager";
 import { useHasFocus, useReadFocus } from "./context";
@@ -108,6 +110,27 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** How the request travels. A proxy that can read it is said on the card, before the decision. */
+function CardRoute({ route, filled }: { route: AiRoute; filled: boolean }) {
+  if (route.way === "direct") {
+    return <p className="aelo-card-route muted">Route: direct, without an upstream proxy.</p>;
+  }
+  return (
+    <div className="aelo-card-route">
+      <p>
+        Route: through your upstream proxy <strong>{visibleText(route.name)}</strong> (
+        {UPSTREAM_KIND_LABELS[route.kind]}, <span className="mono">{visibleText(upstreamAddress(route))}</span>).
+      </p>
+      {route.readable && (
+        <p className="aelo-card-readable">
+          This is plain HTTP, so that proxy can read and change the request and its answer
+          {filled ? ", including the hidden values Aegis fills in" : ""}.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ActionCard(props: {
   action: AiAction;
   disabled: boolean;
@@ -142,8 +165,9 @@ function ActionCard(props: {
           </ul>
         </div>
       )}
+      {action.route !== null && <CardRoute route={action.route} filled={action.filled.length > 0} />}
       <div className="aelo-card-digest muted">
-        Approval covers exactly this request, in this project, with the scope as it is now (SHA-256{" "}
+        Approval covers exactly this request{action.route !== null && ", by this route"}, in this project, with the scope as it is now (SHA-256{" "}
         <span className="mono">{action.digest.slice(0, 12)}</span>…).
         {action.state === "pending" && ` It can be approved until ${clock(action.expires_at)}.`} Scope is checked again
         when it runs.

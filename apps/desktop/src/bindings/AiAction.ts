@@ -3,6 +3,7 @@ import type { AiActionKind } from "./AiActionKind";
 import type { AiActionState } from "./AiActionState";
 import type { AiAuthor } from "./AiAuthor";
 import type { AiFilledSecret } from "./AiFilledSecret";
+import type { AiRoute } from "./AiRoute";
 
 /**
  * An action Aelo proposed. Nothing happens until the operator approves this
@@ -24,8 +25,14 @@ detail: string,
  */
 filled: Array<AiFilledSecret>, 
 /**
+ * How the request would travel, for a request; absent for other kinds. A
+ * change of the upstream settings that would send it another way ends
+ * the action.
+ */
+route: AiRoute | null, 
+/**
  * SHA-256, in hex, of the exact bytes to be sent (hidden values filled
- * in), the target, the project, `scope_revision` and `expires_at`.
+ * in), the target, the route, the project, `scope_revision` and `expires_at`.
  * Approval must name it.
  */
 digest: string, 

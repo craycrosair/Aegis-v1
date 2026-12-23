@@ -23,7 +23,7 @@ use aegis_model::{
 };
 use aegis_net::{
     Alpn, CancellationToken, Egress, NetError, Policy, PolicyRead, ProxyCredentials, Resolver,
-    Routes, RoutesRead, UpstreamFailure, UpstreamSecret,
+    Routes, RoutesRead, UpstreamFailure, UpstreamRoute, UpstreamSecret,
 };
 use aegis_scope::{AuthorizedTarget, Destination, TunnelClient};
 use support::*;
@@ -72,6 +72,23 @@ impl Policy for Routed {
     fn routes(&self) -> RoutesRead<'_> {
         let routes = self.routes.clone();
         Box::pin(async move { Ok(routes) })
+    }
+}
+
+/// [`Routed`] for a request approved for a direct connection only.
+struct DirectOnly(Routed);
+
+impl Policy for DirectOnly {
+    fn current(&self) -> PolicyRead<'_> {
+        self.0.current()
+    }
+
+    fn routes(&self) -> RoutesRead<'_> {
+        self.0.routes()
+    }
+
+    fn accepts_route(&self, picked: Option<&UpstreamRoute>) -> bool {
+        picked.is_none()
     }
 }
 
@@ -563,6 +580,42 @@ async fn a_direct_rule_ahead_of_an_upstream_rule_connects_directly() {
     .unwrap();
     assert_eq!(opened.upstream, None);
     assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
+}
+
+/// The policy is asked about the route that was picked, and a no means that
+/// neither the upstream nor the target is connected to.
+#[tokio::test]
+async fn a_route_the_policy_refuses_connects_to_nothing() {
+    let origin = Server::http("127.0.0.1", 0, Behaviour::Reply(ok("x"))).await;
+    let (proxy, seen) = http_proxy(None, None).await;
+    let names = Names::new(&[("app.test", "127.0.0.1")]);
+    let egress = Egress::new(names, rustls::RootCertStore::empty(), Vec::new()).unwrap();
+    let url = format!("http://app.test:{}/", origin.port());
+    let through = |only| {
+        let none = UpstreamSecret::None;
+        let routes = via(
+            UpstreamKind::Http,
+            "127.0.0.1",
+            proxy.port(),
+            none,
+            false,
+            only,
+        );
+        DirectOnly(routed(vec![lab("app.test")], routes))
+    };
+    let cancel = CancellationToken::new();
+    let to = Destination::parse(&url).unwrap();
+    let refused = through(None);
+    let opened = egress.open(&refused, &to, Alpn::Http1, &cancel).await;
+    assert_eq!(opened.unwrap_err(), NetError::RouteChanged);
+    let sent = egress.send(&refused, get(&url), &cancel).await;
+    assert_eq!(sent.unwrap_err(), NetError::RouteChanged);
+    assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
+    assert_eq!(origin.connections(), 0);
+    // A rule for another host leaves this one direct, which is accepted.
+    let accepted = through(Some("other.test"));
+    let opened = egress.open(&accepted, &to, Alpn::Http1, &cancel).await;
+    assert_eq!(opened.unwrap().upstream, None);
 }
 
 #[tokio::test]

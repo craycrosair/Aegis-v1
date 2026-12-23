@@ -400,6 +400,20 @@
   overflow-wrap: anywhere;
 }
 
+.aelo-card-route {
+  font-size: var(--text-xs);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.aelo-card-route p {
+  margin: 0;
+}
+
+.aelo-card-readable {
+  color: var(--caution-text);
+}
+
 .aelo-agent-avatar {
   display: inline-flex;
   align-items: center;
