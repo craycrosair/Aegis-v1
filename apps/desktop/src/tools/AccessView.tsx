@@ -14,7 +14,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState } from "../ui/primitives";
 import { messageText } from "./HistoryView";
-import { formatBytes, hostPort, visibleText } from "./text";
+import { formatBytes, hostPort, visibleText, visibleName } from "./text";
 import { primaryActionKey } from "../ui/primaryAction";
 import "./workbench.css";
 
@@ -130,7 +130,7 @@ function RoleEditor(props: {
   return (
     <form
       className="access-editor"
-      aria-label={draft.id === 0 ? "New role" : `Edit ${visibleText(draft.name)}`}
+      aria-label={draft.id === 0 ? "New role" : `Edit ${visibleName(draft.name)}`}
       onSubmit={(e) => {
         e.preventDefault();
         props.onSave();
@@ -625,7 +625,7 @@ export function AccessView(props: {
                       })
                     }
                   />
-                  <span>{visibleText(r.name)}</span>
+                  <span>{visibleName(r.name)}</span>
                   <span className="muted mono">
                     {r.headers.length === 0
                       ? "sends the original headers"
@@ -759,7 +759,7 @@ export function AccessView(props: {
                   <th scope="col">Original</th>
                   {report.roles.map((r) => (
                     <th key={r.id} scope="col">
-                      {visibleText(r.name)}
+                      {visibleName(r.name)}
                     </th>
                   ))}
                 </tr>
@@ -796,7 +796,7 @@ export function AccessView(props: {
           {shown !== null && shownRow != null && shownCell !== null && (
             <div className="access-detail" aria-label="Replay detail">
               <p>
-                <strong>{visibleText(shownRole?.name ?? "Role")}</strong> on{" "}
+                <strong>{visibleName(shownRole?.name ?? "Role")}</strong> on{" "}
                 <span className="mono">
                   {shownRow.method} {visibleText(shownRow.host)}
                   {visibleText(shownRow.path)}

@@ -20,7 +20,7 @@ import { Icon } from "../ui/Icon";
 import { useFocusNext } from "../ui/useFocusNext";
 import { parseTarget, ruleUrl } from "../ui/target";
 import { LimitsSection } from "./settings/LimitsSection";
-import { visibleText } from "../tools/text";
+import { visibleText, visibleName } from "../tools/text";
 
 export type SetupStepId = "scope" | "proxy" | "certificate" | "browser" | "options";
 
@@ -84,7 +84,7 @@ export function SetupView(props: {
     <div className="view-container setup">
       <header className="view-header">
         <div>
-          <h1>Set up {visibleText(detail.project.name)}</h1>
+          <h1>Set up {visibleName(detail.project.name)}</h1>
           <p className="view-sub">
             Optional. Take the steps in any order, skip any of them, and come back from the Dashboard,
             Settings or Ctrl K.

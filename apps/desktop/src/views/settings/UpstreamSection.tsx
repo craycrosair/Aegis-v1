@@ -18,7 +18,7 @@ import type { UpstreamKind } from "../../bindings/UpstreamKind";
 import type { UpstreamProxy } from "../../bindings/UpstreamProxy";
 import type { UpstreamRuleInput } from "../../bindings/UpstreamRuleInput";
 import type { UpstreamSettings } from "../../bindings/UpstreamSettings";
-import { visibleText } from "../../tools/text";
+import { visibleText, visibleName } from "../../tools/text";
 import { UPSTREAM_KIND_LABELS, upstreamAddress } from "../../upstreams";
 
 const MATCH_LABELS: Record<UpstreamHostMatch, string> = {
@@ -213,7 +213,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
     try {
       await upstreamProxyDelete(asked, proxy.id);
       if (current.current !== asked) return;
-      setNotice(`Deleted ${visibleText(proxy.proxy.name)}.`);
+      setNotice(`Deleted ${visibleName(proxy.proxy.name)}.`);
       load();
     } catch (err: unknown) {
       if (current.current !== asked) return;
@@ -332,14 +332,14 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
             {proxies.map((proxy) => (
               <li key={proxy.id} className="settings-row">
                 <div className="settings-row-text">
-                  <strong>{visibleText(proxy.proxy.name)}</strong>
+                  <strong>{visibleName(proxy.proxy.name)}</strong>
                   <div className="muted">{describeProxy(proxy)}</div>
                 </div>
                 <div>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    aria-label={`Edit ${visibleText(proxy.proxy.name)}`}
+                    aria-label={`Edit ${visibleName(proxy.proxy.name)}`}
                     onClick={() => {
                       setFormError(null);
                       setForm(formOf(proxy));
@@ -350,7 +350,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"
-                    aria-label={`Delete ${visibleText(proxy.proxy.name)}`}
+                    aria-label={`Delete ${visibleName(proxy.proxy.name)}`}
                     onClick={() => void deleteProxy(proxy)}
                   >
                     Delete
@@ -377,7 +377,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
       {form !== null && (
         <form className="form-panel" onSubmit={(e) => void submitProxy(e)} noValidate>
           <h3 className="settings-subsection-title">
-            {form.id === null ? "New upstream proxy" : `Edit ${visibleText(form.name)}`}
+            {form.id === null ? "New upstream proxy" : `Edit ${visibleName(form.name)}`}
           </h3>
           {formError !== null && (
             <div className="notice notice-error section-alert" role="alert">
@@ -621,7 +621,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                   <option value="">Directly</option>
                   {proxies.map((p) => (
                     <option key={p.id} value={String(p.id)}>
-                      Through {visibleText(p.proxy.name)}
+                      Through {visibleName(p.proxy.name)}
                     </option>
                   ))}
                 </select>

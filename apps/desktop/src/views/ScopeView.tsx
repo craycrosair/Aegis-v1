@@ -13,7 +13,7 @@ import type { ScopeVerdict } from "../bindings/ScopeVerdict";
 import { Icon } from "../ui/Icon";
 import { EmptyState } from "../ui/primitives";
 import { RuleRow } from "./scope/RuleRow";
-import { visibleText } from "../tools/text";
+import { visibleText, visibleName } from "../tools/text";
 import "./scope/scope.css";
 
 interface ScopeViewProps {
@@ -177,7 +177,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   return (
     <div className="view-container view-container-wide scope-view">
       <header className="view-header">
-        <h1>Scope — {visibleText(detail.project.name)}</h1>
+        <h1>Scope — {visibleName(detail.project.name)}</h1>
       </header>
 
       <div className="scope-summary">

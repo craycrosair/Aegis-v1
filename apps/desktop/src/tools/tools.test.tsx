@@ -44,7 +44,7 @@ import type { HeldItem } from "../bindings/HeldItem";
 import type { HistoryRow } from "../bindings/HistoryRow";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
 import { KeptProvider } from "./kept";
-import { HistoryView, notAsText, parseTags, toQuery } from "./HistoryView";
+import { ExchangeDetail, HistoryView, notAsText, parseTags, toQuery } from "./HistoryView";
 import { fitColumns } from "./columnLayout";
 import { INTERCEPT_COLUMNS, InterceptView } from "./InterceptView";
 import { ProxyView } from "./ProxyView";
@@ -53,7 +53,7 @@ import { formatError } from "../App";
 import { formatBytes, headerLines, hostPort, parsePort, restoreLineEndings, visibleText } from "./text";
 import { VirtualTable } from "./VirtualTable";
 import { environmentProblem } from "./EnvironmentsPanel";
-import { scopeLabel, tabFor } from "./ImportPanel";
+import { ImportPanel, scopeLabel, tabFor } from "./ImportPanel";
 import type { ImportPreview } from "../bindings/ImportPreview";
 import { AccessView, MAX_ACCESS_REQUESTS, accessItem, addToQueue, roleProblem, type AccessItem } from "./AccessView";
 import type { AccessReport } from "../bindings/AccessReport";
@@ -604,6 +604,24 @@ describe("HistoryView", () => {
     return { onSend };
   }
 
+  it("shows hidden characters in the headers a target sent", () => {
+    const head = "HTTP/1.1 200 OK\r\nX-\u200bName: a\u202eb\r\n\r\n";
+    render(
+      <ExchangeDetail
+        projectId="p1"
+        view={{ ...VIEW, response: { head, body: null } }}
+        onSendToRepeater={vi.fn()}
+        onAnnotated={vi.fn()}
+        sending={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Response" }));
+    const views = screen.getAllByRole("tab", { name: "Headers" });
+    fireEvent.click(views[views.length - 1] as HTMLElement);
+    expect(screen.getByText("X-\\u{200B}Name")).toBeTruthy();
+    expect(screen.getByText("a\\u{202E}b")).toBeTruthy();
+  });
+
   it("lists proxied and imported traffic, and flags what was imported", async () => {
     vi.mocked(historyQuery).mockResolvedValue({
       rows: [row(2, { source: "import" }), row(1)],
@@ -957,6 +975,20 @@ describe("Repeater environments", () => {
       { name: "token", value: "Bearer s3cret", secret: true },
     ],
   };
+
+  it("shows a hidden character in the name it refuses", () => {
+    const env = { id: 0, name: "a", variables: [{ name: "to\u200bken", value: "", secret: false }] };
+    expect(environmentProblem(env)).toContain('"to\\u{200B}ken" is not a variable name');
+  });
+
+  it("shows a hidden character in the name of the file it read", async () => {
+    render(<ImportPanel projectId="p1" nextPosition={0} onOpened={vi.fn()} onEnvironments={vi.fn()} onClose={vi.fn()} />);
+    const file = new File(["{}"], "api\u202enosj.exe");
+    // jsdom's File has no text().
+    Object.defineProperty(file, "text", { value: () => Promise.resolve("{}") });
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } });
+    expect(await screen.findByPlaceholderText("Read from api\\u{202E}nosj.exe")).toBeTruthy();
+  });
 
   it("checks names before saving", () => {
     expect(environmentProblem({ id: 0, name: " ", variables: [] })).toBe("An environment needs a name.");

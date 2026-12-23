@@ -109,6 +109,67 @@ export function visibleText(text: string): string {
   return text.replace(HIDDEN, hiddenCode);
 }
 
+/** Letters that a joiner after them joins or keeps apart, as everyday spelling. */
+const JOINING =
+  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
+const LETTER = /\p{L}/u;
+const MARK = /\p{M}/u;
+const EMOJI = /\p{Extended_Pictographic}/u;
+const SKIN_TONE = /\p{Emoji_Modifier}/u;
+/** What a flag's tags spell: a region and its part, such as `gbeng`. */
+const FLAG_PART = /^(?:[a-z]{2}|\d{3})[a-z\d]{1,4}$/;
+/** The longest `FLAG_PART` and its end. */
+const MAX_FLAG_TAGS = 8;
+const BLACK_FLAG = "\u{1f3f4}";
+const TAG_BASE = 0xe0000;
+const TAG_END = "\u{e007f}";
+
+const isHidden = (c: string) => c.match(HIDDEN) !== null;
+const isTag = (c: string | undefined) => c !== undefined && c >= "\u{e0020}" && c <= TAG_END;
+
+/** Whether the hidden character at `i` is part of how a word or an emoji is written. */
+function belongs(chars: string[], i: number): boolean {
+  const c = chars[i] ?? "";
+  const before = chars[i - 1] ?? "";
+  const after = chars[i + 1] ?? "";
+  if (c === "\u200c" || c === "\u200d") {
+    // The letter may carry marks, such as the virama of a half form.
+    let at = i - 1;
+    while (at >= 0 && MARK.test(chars[at] ?? "") && !isHidden(chars[at] ?? "")) at -= 1;
+    const letter = chars[at] ?? "";
+    if (LETTER.test(letter) && JOINING.test(letter)) return true;
+    if (c === "\u200c") return false;
+    const first = before === "\ufe0f" || SKIN_TONE.test(before) ? (chars[i - 2] ?? "") : before;
+    return EMOJI.test(first) && EMOJI.test(after);
+  }
+  if (c === "\ufe0e" || c === "\ufe0f") return EMOJI.test(before) || (/^[\d#*]$/.test(before) && after === "\u20e3");
+  if (c >= "\u180b" && c <= "\u180f") return LETTER.test(before) && /\p{Script=Mongolian}/u.test(before);
+  if (isTag(c)) {
+    // Only a whole flag: tags can spell any text, and nothing of it would show.
+    let from = i;
+    while (i - from < MAX_FLAG_TAGS && isTag(chars[from - 1])) from -= 1;
+    let to = i;
+    while (to - i < MAX_FLAG_TAGS && chars[to] !== TAG_END && isTag(chars[to + 1])) to += 1;
+    const spelled = chars.slice(from, to).map((t) => String.fromCharCode((t.codePointAt(0) ?? 0) - TAG_BASE));
+    return chars[from - 1] === BLACK_FLAG && chars[to] === TAG_END && FLAG_PART.test(spelled.join(""));
+  }
+  return false;
+}
+
+/**
+ * `visibleText` for a name in a list: a project, a model, an environment, a
+ * note. The same characters show as escapes, except where they are part of the
+ * spelling: joiners in Persian, Hindi and other scripts that use them, and what
+ * holds an emoji, a keycap or a flag together. Two such names can still look
+ * alike, so what an operator approves or sends, and every host, path and raw
+ * message, goes through `visibleText`.
+ */
+export function visibleName(name: string): string {
+  if (countHidden(name) === 0) return name;
+  const chars = [...name];
+  return chars.map((c, i) => (isHidden(c) && !belongs(chars, i) ? hiddenCode(c) : c)).join("");
+}
+
 /** The escape `visibleText` writes for one hidden character, such as `\u{202E}`. */
 export function hiddenCode(c: string): string {
   return `\\u{${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0") ?? ""}}`;

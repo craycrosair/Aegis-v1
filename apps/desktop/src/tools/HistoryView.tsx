@@ -34,7 +34,7 @@ import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
 import { useKept } from "./kept";
-import { formatBytes, formatTime, headerLines, hostPort, startLine, visibleText } from "./text";
+import { formatBytes, formatTime, headerLines, hostPort, startLine, visibleText, visibleName } from "./text";
 import { useReportFocus } from "../aelo/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
@@ -286,7 +286,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     width: "120px",
     clip: true,
     priority: 8,
-    render: (r) => r.tags.join(", "),
+    render: (r) => visibleName(r.tags.join(", ")),
   },
   {
     key: "comment",
@@ -298,7 +298,7 @@ const COLUMNS: Column<HistoryRow>[] = [
       r.comment === null ? (
         ""
       ) : (
-        <span title={visibleText(r.comment)}>{visibleText(r.comment).split("\n")[0]}</span>
+        <span title={visibleName(r.comment)}>{visibleName(r.comment).split("\n")[0]}</span>
       ),
   },
 ];
@@ -561,8 +561,8 @@ function MessagePanel({
             <tbody>
               {headerLines(head).map((h, i) => (
                 <tr key={i}>
-                  <td className="mono">{h.name}</td>
-                  <td className="mono wrap">{h.value}</td>
+                  <td className="mono">{visibleText(h.name)}</td>
+                  <td className="mono wrap">{visibleText(h.value)}</td>
                 </tr>
               ))}
             </tbody>
@@ -1170,7 +1170,7 @@ export function HistoryView(props: {
       </form>
       <datalist id="history-known-tags">
         {knownTags.map((t) => (
-          <option key={t.tag} value={t.tag}>{`${visibleText(t.tag)} (${t.count})`}</option>
+          <option key={t.tag} value={t.tag}>{`${visibleName(t.tag)} (${t.count})`}</option>
         ))}
       </datalist>
       {problem !== null && (

@@ -14,7 +14,7 @@ import { copyToClipboard } from "../ui/clipboard";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
 import type { CollaboratorPoller } from "./collaboratorPoller";
-import { formatTime, visibleText } from "./text";
+import { formatTime, visibleText, visibleName } from "./text";
 import "./workbench.css";
 
 /** How often the open screen asks the server for new callbacks. */
@@ -25,7 +25,7 @@ const PROTOCOL_WORDS: Record<OobProtocol, string> = { dns: "DNS", http: "HTTP", 
 
 /** What a callback is about, in one line. */
 export function callbackSummary(c: OobInteractionView): string {
-  if (c.payload !== null) return visibleText(c.payload.note ?? c.payload.host);
+  if (c.payload !== null) return c.payload.note === null ? visibleText(c.payload.host) : visibleName(c.payload.note);
   return c.token === null ? "No token" : `Token ${visibleText(c.token)}`;
 }
 
@@ -497,7 +497,7 @@ export function CollaboratorView(props: { projectId: ProjectId; poller: Collabor
                   <li key={p.id}>
                     <div className="collab-payload-text">
                       <span className="mono">{visibleText(p.host)}</span>
-                      {p.note !== null && <span className="muted">{visibleText(p.note)}</span>}
+                      {p.note !== null && <span className="muted">{visibleName(p.note)}</span>}
                     </div>
                     <button
                       type="button"

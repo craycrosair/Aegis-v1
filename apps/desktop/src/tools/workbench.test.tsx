@@ -156,6 +156,20 @@ describe("Comparer", () => {
     expect((screen.getByLabelText("Item 1") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it("shows a difference that is not seen as its code, and compares the real text", () => {
+    const items = (b: string) => ({ a: { label: "", text: "id=ab\nx" }, b: { label: "", text: b } });
+    render(<ComparerHarness initial={items("id=a\u200bb\nx")} />);
+    const shown = () => screen.getByRole("region", { name: "Differences" }).textContent;
+    expect(shown()).toContain("Only in item 2: id=a\\u{200B}b");
+    fireEvent.click(screen.getByRole("button", { name: "Words" }));
+    expect(shown()).toContain("id=a\\u{200B}b");
+    expect(shown()).not.toContain("\u200b");
+    cleanup();
+    // The code written out is another text than the character it stands for.
+    render(<ComparerHarness initial={{ a: { label: "", text: "a\u200bb" }, b: { label: "", text: "a\\u{200B}b" } }} />);
+    expect(screen.getByRole("status").textContent).toContain("−1");
+  });
+
   it("groups a removal and its replacement into one change", () => {
     const parts = diff("a\nb\nc\nd", "a\nB\nc\nD", "lines").parts;
     expect(changeRuns(parts).filter((r) => r !== null)).toEqual([0, 0, 1, 1]);

@@ -31,7 +31,7 @@ import { HttpView } from "../ui/HttpView";
 import { Icon } from "../ui/Icon";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { useReportFocus } from "../aelo/context";
-import { formatBytes, parsePort, restoreLineEndings, visibleText } from "./text";
+import { formatBytes, parsePort, restoreLineEndings, visibleText, visibleName } from "./text";
 import { EnvironmentsPanel } from "./EnvironmentsPanel";
 import { ImportPanel } from "./ImportPanel";
 import "./workbench.css";
@@ -737,7 +737,7 @@ export function RepeaterView(props: {
             <option value="">None</option>
             {envs.environments.map((env) => (
               <option key={env.id} value={String(env.id)}>
-                {visibleText(env.name)}
+                {visibleName(env.name)}
               </option>
             ))}
           </select>

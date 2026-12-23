@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { HostKind } from "../../bindings/HostKind";
 import type { ScopeRule } from "../../bindings/ScopeRule";
-import { visibleText } from "../../tools/text";
+import { visibleText, visibleName } from "../../tools/text";
 
 const HOST_KIND_LABELS: Record<HostKind, string> = {
   exact: "Exact",
@@ -69,7 +69,7 @@ export function RuleRow({
               <span className="badge badge-caution">private allowed</span>
             )}
             {r.note !== null && (
-              <span className="scope-note-text">{visibleText(r.note)}</span>
+              <span className="scope-note-text">{visibleName(r.note)}</span>
             )}
           </div>
         ) : (

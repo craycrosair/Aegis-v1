@@ -27,7 +27,7 @@ import type { AiSettings } from "../bindings/AiSettings";
 import type { HostedAgent } from "../bindings/HostedAgent";
 import type { ChatEntry } from "../bindings/ChatEntry";
 import type { ProjectId } from "../bindings/ProjectId";
-import { visibleText } from "../tools/text";
+import { visibleText, visibleName } from "../tools/text";
 import { Icon } from "../ui/Icon";
 import { UPSTREAM_KIND_LABELS, upstreamAddress } from "../upstreams";
 import { SandboxCheck } from "./SandboxCheck";
@@ -310,8 +310,8 @@ function agentState(agent: HostedAgent): { label: string; tone: "muted" | "cauti
 }
 
 function agentOptionLabel(agent: HostedAgent): string {
-  if (agent.path === null) return `${visibleText(agent.name)} (not installed)`;
-  return agent.verified ? visibleText(agent.name) : `${visibleText(agent.name)} (not yet verified with Aegis)`;
+  if (agent.path === null) return `${visibleName(agent.name)} (not installed)`;
+  return agent.verified ? visibleName(agent.name) : `${visibleName(agent.name)} (not yet verified with Aegis)`;
 }
 
 export function AeloPanel(props: {
@@ -463,10 +463,10 @@ export function AeloPanel(props: {
           <h2 className="aelo-title">Aelo</h2>
           <span className="muted aelo-sub">
             {agent !== null
-              ? `${visibleText(agent.name)} · your agent, in its sandbox`
+              ? `${visibleName(agent.name)} · your agent, in its sandbox`
               : active === null
                 ? "No model chosen"
-                : `${visibleText(active.name)} · ${active.local ? "on this computer" : "cloud"}`}
+                : `${visibleName(active.name)} · ${active.local ? "on this computer" : "cloud"}`}
           </span>
         </div>
         <button
@@ -513,7 +513,7 @@ export function AeloPanel(props: {
                   <li key={a.key} className="aelo-agent-row">
                     <span className="aelo-agent-row-head">
                       <Icon name="agent" size={16} />
-                      <span className="aelo-toggle-label">{visibleText(a.name)}</span>
+                      <span className="aelo-toggle-label">{visibleName(a.name)}</span>
                       <span className={`aelo-agent-state is-${state.tone}`}>
                         {state.tone === "caution" && <Icon name="alert" size={12} />}
                         {state.label}
@@ -599,13 +599,13 @@ export function AeloPanel(props: {
                 <AeloMascot size={96} mood={active === null && agent === null ? "sleepy" : "content"} />
                 {agent === null ? (
                   <p>
-                    Hi, I&apos;m Aelo. Ask me about {visibleText(props.projectName ?? "this project")}&apos;s traffic, or ask me to
+                    Hi, I&apos;m Aelo. Ask me about {visibleName(props.projectName ?? "this project")}&apos;s traffic, or ask me to
                     build a request. I send nothing until you approve it.
                   </p>
                 ) : (
                   <p>
-                    {visibleText(agent.name)} answers here, signed in with its own account, in a sandbox. It reads{" "}
-                    {visibleText(props.projectName ?? "this project")} through Aegis, with secrets hidden, and nothing it proposes
+                    {visibleName(agent.name)} answers here, signed in with its own account, in a sandbox. It reads{" "}
+                    {visibleName(props.projectName ?? "this project")} through Aegis, with secrets hidden, and nothing it proposes
                     runs until you approve it.
                   </p>
                 )}
@@ -633,7 +633,7 @@ export function AeloPanel(props: {
                 <span className="aelo-avatar" aria-hidden="true">
                   <AeloMascot size={26} mood="focused" />
                 </span>
-                <span className="muted">{visibleText(speaker)} is working…</span>
+                <span className="muted">{visibleName(speaker)} is working…</span>
                 {agent !== null && running !== null && projectId !== null && (
                   <button
                     type="button"
@@ -706,7 +706,7 @@ export function AeloPanel(props: {
                     <optgroup label="Models">
                       {settings.models.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {visibleText(m.name)} ({m.local ? "on this computer" : "cloud"})
+                          {visibleName(m.name)} ({m.local ? "on this computer" : "cloud"})
                         </option>
                       ))}
                     </optgroup>
@@ -733,7 +733,7 @@ export function AeloPanel(props: {
               <p className="aelo-warn">
                 <Icon name="alert" size={13} />
                 <span>
-                  {visibleText(agent.name)} sends what it reads to its provider, and cloud models are off for this project, so it will
+                  {visibleName(agent.name)} sends what it reads to its provider, and cloud models are off for this project, so it will
                   not start. Turn on Allow cloud models in Models and access.
                 </span>
               </p>
@@ -741,13 +741,13 @@ export function AeloPanel(props: {
             {agent !== null && !agent.verified && (
               <p className="aelo-warn">
                 <Icon name="alert" size={13} />
-                <span>{visibleText(agent.name)} is not yet verified with Aegis.</span>
+                <span>{visibleName(agent.name)} is not yet verified with Aegis.</span>
               </p>
             )}
             {running !== null && projectId !== null && (
               <div className="aelo-running">
                 <span className="aelo-running-dot" aria-hidden="true" />
-                <span className="aelo-running-text">{visibleText(running)} is running in its sandbox</span>
+                <span className="aelo-running-text">{visibleName(running)} is running in its sandbox</span>
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
@@ -771,7 +771,7 @@ export function AeloPanel(props: {
               rows={3}
               maxLength={MAX_MESSAGE}
               value={draft}
-              placeholder={`Ask ${visibleText(speaker)}… (Enter sends, Shift+Enter for a new line)`}
+              placeholder={`Ask ${visibleName(speaker)}… (Enter sends, Shift+Enter for a new line)`}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
             />

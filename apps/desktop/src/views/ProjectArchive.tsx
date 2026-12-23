@@ -7,7 +7,7 @@ import type { ImportedProject } from "../bindings/ImportedProject";
 import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import { ImportSummary } from "./ImportSummary";
-import { visibleText } from "../tools/text";
+import { visibleName } from "../tools/text";
 
 /** The shortest archive passphrase the engine accepts. */
 export const MIN_ARCHIVE_PASSPHRASE = 12;
@@ -122,7 +122,7 @@ export function ProjectArchive(props: {
               >
                 {active.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {visibleText(p.name)}
+                    {visibleName(p.name)}
                   </option>
                 ))}
               </select>
@@ -185,7 +185,7 @@ export function ProjectArchive(props: {
           {importDone !== null && (
             <>
               <p className="notice notice-ok" role="status">
-                Added “{visibleText(importDone.project.name)}”. Secrets kept in the keyring, such as a callback server secret, are
+                Added “{visibleName(importDone.project.name)}”. Secrets kept in the keyring, such as a callback server secret, are
                 not in archives; enter them again in that project.
               </p>
               <ImportSummary imported={importDone} />

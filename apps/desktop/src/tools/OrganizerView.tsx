@@ -108,7 +108,7 @@ export function OrganizerView(props: {
     organizerRemove(props.projectId, gone.id)
       .then(() => {
         setSelected(null);
-        notify("ok", `Removed ${gone.title} from the worklist. The request stays in history.`);
+        notify("ok", `Removed ${visibleText(gone.title)} from the worklist. The request stays in history.`);
         return refresh();
       })
       .catch((e: unknown) => setError(formatError(e)))

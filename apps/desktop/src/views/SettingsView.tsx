@@ -32,7 +32,7 @@ import { SettingsNav } from "./settings/SettingsNav";
 import { AiModelsManager } from "../aelo/AiModelsManager";
 import "./settings/settings.css";
 import { ToolbarSection } from "./settings/ToolbarSection";
-import { visibleText } from "../tools/text";
+import { visibleName } from "../tools/text";
 
 /** Sections that belong to the open project; the rest are app-wide. */
 const PROJECT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
@@ -169,7 +169,7 @@ export function SettingsView({
   return (
     <div className="view-container view-container-wide">
       <header className="view-header">
-        <h1>{detail === null ? "Settings" : `Settings — ${visibleText(detail.project.name)}`}</h1>
+        <h1>{detail === null ? "Settings" : `Settings — ${visibleName(detail.project.name)}`}</h1>
         {detail === null && (
           <p className="muted">
             No project is open, so only app-wide settings are shown. Open a project for its scope,

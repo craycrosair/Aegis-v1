@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ImportedProject } from "../bindings/ImportedProject";
 import type { ScopeRule } from "../bindings/ScopeRule";
-import { visibleText } from "../tools/text";
+import { visibleText, visibleName } from "../tools/text";
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -53,7 +53,7 @@ export function ImportSummary({ imported }: { imported: ImportedProject }) {
           <ul aria-label="Match and replace rules">
             {match.map((r, i) => (
               <li key={i}>
-                {r.comment !== "" ? `${visibleText(r.comment)}: ` : ""}
+                {r.comment !== "" ? `${visibleName(r.comment)}: ` : ""}
                 <code>{visibleText(r.pattern)}</code> becomes <code>{r.replacement === "" ? "(nothing)" : visibleText(r.replacement)}</code>
               </li>
             ))}
@@ -72,7 +72,7 @@ export function ImportSummary({ imported }: { imported: ImportedProject }) {
           <ul aria-label="Upstream proxies">
             {upstream.proxies.map((p) => (
               <li key={p.id}>
-                {visibleText(p.proxy.name)}: {p.proxy.kind.toUpperCase()} at{" "}
+                {visibleName(p.proxy.name)}: {p.proxy.kind.toUpperCase()} at{" "}
                 <code>
                   {p.proxy.host.includes(":") ? `[${visibleText(p.proxy.host)}]` : visibleText(p.proxy.host)}:{p.proxy.port}
                 </code>

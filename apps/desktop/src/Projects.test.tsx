@@ -696,8 +696,10 @@ describe("Projects and Scope UI", () => {
   });
 
   it("shows a hidden character in a project's name as its code, and can still delete it", async () => {
-    const name = "shop\u202Etset";
-    const seen = "shop\\u{202E}tset";
+    // Persian and an emoji are written with hidden characters, and stay as they are.
+    const real = "می\u200cخواهم ❤\ufe0f shop";
+    const name = `${real}\u202Etset`;
+    const seen = `${real}\\u{202E}tset`;
     const odd = { ...ARCHIVED_PROJECT, name };
     mockProjectList.mockResolvedValue([{ ...PROJECT_A, name }, odd]);
     mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
@@ -714,7 +716,7 @@ describe("Projects and Scope UI", () => {
     fireEvent.click(await screen.findByRole("button", { name: `Delete ${seen}` }));
     const typed = screen.getByLabelText(`Type “${seen}” to confirm`);
     const confirm = screen.getByRole("button", { name: "Delete permanently" }) as HTMLButtonElement;
-    fireEvent.change(typed, { target: { value: "shoptset" } });
+    fireEvent.change(typed, { target: { value: `${real}tset` } });
     expect(confirm.disabled).toBe(true);
     fireEvent.change(typed, { target: { value: seen } });
     expect(confirm.disabled).toBe(false);

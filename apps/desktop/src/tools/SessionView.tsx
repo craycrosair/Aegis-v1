@@ -27,7 +27,7 @@ import type { SessionMacroStep } from "../bindings/SessionMacroStep";
 import type { SessionRule } from "../bindings/SessionRule";
 import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState, Hint, Tabs } from "../ui/primitives";
-import { visibleText } from "./text";
+import { visibleText, visibleName } from "./text";
 import "./workbench.css";
 
 type SessionTab = "rules" | "macros" | "cookies";
@@ -504,7 +504,7 @@ export function SessionView({
               >
                 <div className="panel-head">
                   <span>
-                    {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${visibleText(ruleDraft.name)}`}
+                    {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${visibleName(ruleDraft.name)}`}
                   </span>
                 </div>
                 <div className="session-panel-body">
@@ -543,7 +543,7 @@ export function SessionView({
                         <option value="">None (cookie jar only)</option>
                         {macros.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {visibleText(m.name)}
+                            {visibleName(m.name)}
                           </option>
                         ))}
                       </select>
@@ -728,7 +728,7 @@ export function SessionView({
                             return (
                               <tr key={r.id}>
                                 <td className="mono">#{idx + 1}</td>
-                                <td>{visibleText(r.name)}</td>
+                                <td>{visibleName(r.name)}</td>
                                 <td className="mono">{visibleText(r.host_pattern) || "All hosts"}</td>
                                 <td>
                                   <div className="session-badges">
@@ -742,7 +742,7 @@ export function SessionView({
                                 <td>
                                   <div>
                                     {macroName !== null ? (
-                                      <span className="badge badge-accent">{visibleText(macroName)}</span>
+                                      <span className="badge badge-accent">{visibleName(macroName)}</span>
                                     ) : r.refresh_before_send ? (
                                       <span className="badge badge-caution">Macro missing</span>
                                     ) : (
@@ -755,7 +755,7 @@ export function SessionView({
                                   <button
                                     type="button"
                                     className={`badge ${r.enabled ? "badge-include" : ""}`}
-                                    aria-label={`Toggle ${visibleText(r.name)} ${r.enabled ? "off" : "on"}`}
+                                    aria-label={`Toggle ${visibleName(r.name)} ${r.enabled ? "off" : "on"}`}
                                     disabled={busy}
                                     onClick={() => void handleToggleRuleEnabled(r)}
                                   >
@@ -767,7 +767,7 @@ export function SessionView({
                                     <button
                                       type="button"
                                       className="btn btn-sm"
-                                      aria-label={`Move rule ${visibleText(r.name)} up`}
+                                      aria-label={`Move rule ${visibleName(r.name)} up`}
                                       disabled={busy || idx === 0}
                                       onClick={() => void handleMoveRule(idx, -1)}
                                     >
@@ -776,7 +776,7 @@ export function SessionView({
                                     <button
                                       type="button"
                                       className="btn btn-sm"
-                                      aria-label={`Move rule ${visibleText(r.name)} down`}
+                                      aria-label={`Move rule ${visibleName(r.name)} down`}
                                       disabled={busy || idx === rules.length - 1}
                                       onClick={() => void handleMoveRule(idx, 1)}
                                     >
@@ -818,7 +818,7 @@ export function SessionView({
               >
                 <div className="panel-head">
                   <span>
-                    {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${visibleText(macroDraft.name)}`}
+                    {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${visibleName(macroDraft.name)}`}
                   </span>
                 </div>
                 <div className="session-panel-body">
@@ -1118,7 +1118,7 @@ export function SessionView({
                             );
                             return (
                               <tr key={m.id}>
-                                <td>{visibleText(m.name)}</td>
+                                <td>{visibleName(m.name)}</td>
                                 <td className="mono">{m.steps.length}</td>
                                 <td className="mono">{extractorCount}</td>
                                 <td>
@@ -1159,7 +1159,7 @@ export function SessionView({
 
                   {runningMacroName !== null && (
                     <div className="notice" role="status">
-                      <span>Running macro &ldquo;{visibleText(runningMacroName)}&rdquo;…</span>
+                      <span>Running macro &ldquo;{visibleName(runningMacroName)}&rdquo;…</span>
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
@@ -1186,7 +1186,7 @@ export function SessionView({
                             {macroReport.succeeded ? "Succeeded" : "Failed"}
                           </span>
                           <strong>
-                            {visibleText(
+                            {visibleName(
                               macros.find((m) => m.id === macroReport.macro_id)?.name ??
                                 `Macro #${macroReport.macro_id}`,
                             )}

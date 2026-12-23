@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Aegis Authors
 // SPDX-License-Identifier: Apache-2.0
 // Comparer: two items, compared by lines or by words. Items come from HTTP
-// history ("Send to Comparer") or are pasted.
+// history ("Send to Comparer") or are pasted. The real text is compared; what
+// differs only in a character that is not seen shows its code.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { diff, TooLargeError, type DiffPart, type DiffResult, type DiffUnit } from "./diff";
 import type { ComparerItem } from "./HistoryView";
@@ -228,7 +229,7 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
                       </td>
                       <td className="diff-line">
                         <span className="sr-only">{p.kind === "added" ? "Only in item 2: " : p.kind === "removed" ? "Only in item 1: " : ""}</span>
-                        {p.text === "" ? " " : p.text}
+                        {p.text === "" ? " " : visibleText(p.text)}
                       </td>
                     </tr>
                   ),
@@ -239,14 +240,14 @@ export function ComparerView(props: { items: ComparerItems; onChange: (items: Co
             <p className="diff-words">
               {result.ok.parts.map((p, i) =>
                 p.kind === "same" ? (
-                  onlyChanges ? null : <span key={i}>{p.text}</span>
+                  onlyChanges ? null : <span key={i}>{visibleText(p.text)}</span>
                 ) : p.kind === "added" ? (
                   <ins key={i} {...changeAttrs(i, "diff-added")}>
-                    {p.text}
+                    {visibleText(p.text)}
                   </ins>
                 ) : (
                   <del key={i} {...changeAttrs(i, "diff-removed")}>
-                    {p.text}
+                    {visibleText(p.text)}
                   </del>
                 ),
               )}

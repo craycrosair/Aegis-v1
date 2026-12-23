@@ -597,7 +597,7 @@ const ENDPOINT_COLUMNS: Column<SiteMapEntry>[] = [
     width: "160px",
     clip: true,
     mono: true,
-    render: (e) => <span className="muted">{e.latest_mime ?? ""}</span>,
+    render: (e) => <span className="muted">{visibleText(e.latest_mime ?? "")}</span>,
   },
 ];
 
