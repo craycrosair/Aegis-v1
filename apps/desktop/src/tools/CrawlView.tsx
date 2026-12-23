@@ -9,6 +9,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { ScanSeverity } from "../bindings/ScanSeverity";
 import { EmptyState } from "../ui/primitives";
 import { useKept } from "./kept";
+import { visibleText } from "./text";
 import "./workbench.css";
 
 /** The engine's own caps, mirrored so the form can state them. */
@@ -184,10 +185,10 @@ export function CrawlView(props: { projectId: ProjectId }) {
                         <td>
                           <span className={`sev sev-${f.severity}`}>{f.severity}</span>
                         </td>
-                        <td>{f.title}</td>
+                        <td>{visibleText(f.title)}</td>
                         <td className="mono">
-                          {f.host}
-                          {f.path}
+                          {visibleText(f.host)}
+                          {visibleText(f.path)}
                         </td>
                       </tr>
                     ))}

@@ -5,6 +5,7 @@ import { aiAgentSandboxCheck } from "../api";
 import type { SandboxStep } from "../bindings/SandboxStep";
 import type { SandboxStepState } from "../bindings/SandboxStepState";
 import { formatError } from "../App";
+import { visibleText } from "../tools/text";
 
 const STATE_LABEL: Record<SandboxStepState, string> = {
   passed: "Passed",
@@ -65,10 +66,10 @@ export function SandboxCheck() {
           <ol className="aelo-sandbox-steps" aria-label="Sandbox check">
             {steps.map((s) => (
               <li key={s.label} data-state={s.state}>
-                <span className="aelo-toggle-label">{s.label}</span>{" "}
+                <span className="aelo-toggle-label">{visibleText(s.label)}</span>{" "}
                 <span className={`badge aelo-sandbox-${s.state}`}>{STATE_LABEL[s.state]}</span>
-                {s.detail !== null && <p className="muted aelo-toggle-desc">{s.detail}</p>}
-                {s.fix !== null && <p className="aelo-toggle-desc">{s.fix}</p>}
+                {s.detail !== null && <p className="muted aelo-toggle-desc">{visibleText(s.detail)}</p>}
+                {s.fix !== null && <p className="aelo-toggle-desc">{visibleText(s.fix)}</p>}
               </li>
             ))}
           </ol>

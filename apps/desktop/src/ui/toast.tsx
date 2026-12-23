@@ -5,6 +5,7 @@
 // focus, such as a Send to that failed after the tool closed. A success leaves
 // by itself; an error stays until it is dismissed, so it cannot be missed.
 import { useEffect, useSyncExternalStore } from "react";
+import { visibleName } from "../tools/text";
 import { Icon } from "./Icon";
 
 export type ToastTone = "ok" | "error" | "info";
@@ -62,7 +63,7 @@ function ToastItem({ toast }: { toast: Toast }) {
   return (
     <li className={`toast toast-${toast.tone}`}>
       <Icon name={toast.tone === "error" ? "alert" : toast.tone === "ok" ? "check" : "info"} />
-      <span className="grow">{toast.message}</span>
+      <span className="grow">{visibleName(toast.message)}</span>
       <button
         type="button"
         className="btn btn-ghost btn-sm btn-icon"

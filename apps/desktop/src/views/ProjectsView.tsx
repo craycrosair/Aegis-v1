@@ -6,6 +6,7 @@ import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import { useFocusNext } from "../ui/useFocusNext";
 import { ProjectArchive } from "./ProjectArchive";
+import { visibleName } from "../tools/text";
 
 interface ProjectsViewProps {
   projectsState: LoadState<Project[]>;
@@ -16,6 +17,14 @@ interface ProjectsViewProps {
   onRestore: (id: ProjectId) => Promise<void>;
   onDelete: (id: ProjectId, confirmName: string) => Promise<void>;
   onImported: (project: Project) => void;
+}
+
+/**
+ * The name typed to confirm a deletion. A hidden character is shown as its
+ * code and can be typed as one, which stands for the real character.
+ */
+function typedName(typed: string, name: string): string {
+  return typed === visibleName(name) ? name : typed;
 }
 
 export function ProjectsView({
@@ -103,11 +112,12 @@ export function ProjectsView({
     setDeleteTypedName("");
   };
 
-  const handleConfirmDelete = async (id: ProjectId) => {
+  const handleConfirmDelete = async (id: ProjectId, name: string) => {
     setActionError(null);
     setDeleting(true);
     try {
-      await onDelete(id, deleteTypedName);
+      // What was typed, so the engine's own check is of the typing.
+      await onDelete(id, typedName(deleteTypedName, name));
       if (!mountedRef.current) return;
       // The row is gone; the list's heading keeps the keyboard's place.
       focusNext("#section-all-projects");
@@ -212,7 +222,7 @@ export function ProjectsView({
                       <Fragment key={project.id}>
                         <tr>
                           <td>
-                            <span>{project.name}</span>
+                            <span>{visibleName(project.name)}</span>
                             {isCurrent && (
                               <span className="badge badge-current">
                                 Current
@@ -232,7 +242,7 @@ export function ProjectsView({
                                   type="button"
                                   // A filled button on every row competes with Create; rows stay quiet.
                                   className="btn btn-sm"
-                                  aria-label={`Open ${project.name}`}
+                                  aria-label={`Open ${visibleName(project.name)}`}
                                   disabled={isCurrent || busy}
                                   onClick={() => void handleOpen(project.id)}
                                 >
@@ -245,7 +255,7 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn"
-                                    aria-label={`Restore ${project.name}`}
+                                    aria-label={`Restore ${visibleName(project.name)}`}
                                     disabled={busy}
                                     onClick={() =>
                                       void handleRestore(project.id)
@@ -258,7 +268,7 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn btn-danger"
-                                    aria-label={`Delete ${project.name}`}
+                                    aria-label={`Delete ${visibleName(project.name)}`}
                                     data-delete-project={project.id}
                                     disabled={busy}
                                     onClick={() => {
@@ -281,7 +291,7 @@ export function ProjectsView({
                               <div
                                 className="confirm-box"
                                 role="group"
-                                aria-label={`Delete ${project.name} permanently`}
+                                aria-label={`Delete ${visibleName(project.name)} permanently`}
                                 onKeyDown={(e) => {
                                   if (e.key === "Escape" && !deleting) {
                                     e.preventDefault();
@@ -291,7 +301,7 @@ export function ProjectsView({
                               >
                                 <p>
                                   Permanent deletion: deleting &ldquo;
-                                  {project.name}&rdquo; cannot be undone and
+                                  {visibleName(project.name)}&rdquo; cannot be undone and
                                   removes its scope rules and history.
                                 </p>
                                 <div className="form-row">
@@ -300,7 +310,7 @@ export function ProjectsView({
                                       className="form-label"
                                       htmlFor={`delete-confirm-${project.id}`}
                                     >
-                                      Type &ldquo;{project.name}&rdquo; to
+                                      Type &ldquo;{visibleName(project.name)}&rdquo; to
                                       confirm
                                     </label>
                                     <input
@@ -314,11 +324,11 @@ export function ProjectsView({
                                       onKeyDown={(e) => {
                                         if (
                                           e.key === "Enter" &&
-                                          deleteTypedName === project.name &&
+                                          typedName(deleteTypedName, project.name) === project.name &&
                                           !deleting
                                         ) {
                                           e.preventDefault();
-                                          void handleConfirmDelete(project.id);
+                                          void handleConfirmDelete(project.id, project.name);
                                         }
                                       }}
                                     />
@@ -327,11 +337,11 @@ export function ProjectsView({
                                     type="button"
                                     className="btn btn-danger"
                                     disabled={
-                                      deleteTypedName !== project.name ||
+                                      typedName(deleteTypedName, project.name) !== project.name ||
                                       deleting
                                     }
                                     onClick={() =>
-                                      void handleConfirmDelete(project.id)
+                                      void handleConfirmDelete(project.id, project.name)
                                     }
                                   >
                                     {deleting

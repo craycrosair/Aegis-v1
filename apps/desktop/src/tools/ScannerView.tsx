@@ -120,7 +120,7 @@ function Occurrences(props: {
     return <p className="muted">No sighting of this issue is kept.</p>;
   }
   return (
-    <ul className="scanner-occurrences" aria-label={`Occurrences of ${issue.title}`}>
+    <ul className="scanner-occurrences" aria-label={`Occurrences of ${visibleText(issue.title)}`}>
       {current.rows.map((o) => (
         <li key={o.id}>
           <button
@@ -865,11 +865,11 @@ export function ScannerView(props: {
       clip: true,
       render: (f) => (
         <>
-          {f.title} <IssueStateTag issue={f} again={again[f.id] !== undefined} />
+          {visibleText(f.title)} <IssueStateTag issue={f} again={again[f.id] !== undefined} />
         </>
       ),
     },
-    { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => issueOrigin(f) },
+    { key: "host", header: "Origin", width: "20%", mono: true, clip: true, render: (f) => visibleText(issueOrigin(f)) },
     { key: "path", header: "Where", width: "22%", mono: true, clip: true, render: (f) => visibleText(issuePlace(f)) },
     { key: "seen", header: "Seen", width: "90px", render: (f) => seenText(f) },
     { key: "conf", header: "Confidence", width: "100px", render: (f) => CONFIDENCE_WORDS[f.confidence] },
@@ -891,7 +891,7 @@ export function ScannerView(props: {
         <section className="scanner-queued" aria-label="Request to scan">
           <span className="mono wrap">
             <strong>{queued.method}</strong> {queued.scheme}://{hostPort(queued.host, queued.port, queued.scheme)}
-            {queued.path}
+            {visibleText(queued.path)}
           </span>
           <span className="scanner-queued-actions">
             <button
@@ -1188,7 +1188,7 @@ export function ScannerView(props: {
             <ul className="scanner-errors">
               {report.errors.map((e) => (
                 <li key={e.reason}>
-                  <span className="mono wrap">{e.reason}</span> ({e.count})
+                  <span className="mono wrap">{visibleText(e.reason)}</span> ({e.count})
                 </li>
               ))}
             </ul>

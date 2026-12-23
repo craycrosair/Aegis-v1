@@ -12,6 +12,7 @@ import { parseTarget } from "../ui/target";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
 import { ImportSummary } from "./ImportSummary";
+import { visibleName } from "../tools/text";
 
 /** Where the workspace opens after the start screen. */
 export type Landing = "traffic" | "scope" | "setup";
@@ -155,7 +156,7 @@ export function StartView({
       setImporting(false);
       setBrought(null);
       setArchiveBusy(false);
-      setError(`Imported ${project.name}, but it could not be opened: ${formatError(err)}`);
+      setError(`Imported ${visibleName(project.name)}, but it could not be opened: ${formatError(err)}`);
     }
   };
 
@@ -185,7 +186,7 @@ export function StartView({
       setError(
         project === null
           ? formatError(err)
-          : `The project ${project.name} is made, but not started: ${formatError(err)}. Correct it and press Start again.`,
+          : `The project ${visibleName(project.name)} is made, but not started: ${formatError(err)}. Correct it and press Start again.`,
       );
       setBusy(false);
     }
@@ -244,7 +245,7 @@ export function StartView({
 
         {importing && brought !== null ? (
           <div className="start-create" role="group" aria-labelledby="start-imported-title">
-            <h2 id="start-imported-title">Imported {brought.project.name}</h2>
+            <h2 id="start-imported-title">Imported {visibleName(brought.project.name)}</h2>
             <ImportSummary imported={brought} />
             <div className="form-actions">
               <button
@@ -382,7 +383,7 @@ export function StartView({
                   onClick={() => void open(last.id)}
                 >
                   <Icon name="play" size={14} />
-                  {openingProjectId === last.id ? "Opening…" : `Continue with ${last.name}`}
+                  {openingProjectId === last.id ? "Opening…" : `Continue with ${visibleName(last.name)}`}
                 </button>
               )}
               <section aria-labelledby="start-recent">
@@ -400,13 +401,13 @@ export function StartView({
                 <ul className="start-list">
                   {recent.map((p) => (
                     <li key={p.id}>
-                      <span className="start-list-name">{p.name}</span>
+                      <span className="start-list-name">{visibleName(p.name)}</span>
                       <span className="muted start-list-date">Created {formatTimestamp(p.created_at)}</span>
                       <button
                         type="button"
                         className="btn btn-sm"
                         disabled={openingProjectId !== null}
-                        aria-label={`Open ${p.name}`}
+                        aria-label={`Open ${visibleName(p.name)}`}
                         onClick={() => void open(p.id)}
                       >
                         {openingProjectId === p.id ? "Opening…" : "Open"}

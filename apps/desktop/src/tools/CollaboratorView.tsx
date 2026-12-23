@@ -14,7 +14,7 @@ import { copyToClipboard } from "../ui/clipboard";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
 import type { CollaboratorPoller } from "./collaboratorPoller";
-import { formatTime, visibleText } from "./text";
+import { formatTime, visibleText, visibleName } from "./text";
 import "./workbench.css";
 
 /** How often the open screen asks the server for new callbacks. */
@@ -25,7 +25,7 @@ const PROTOCOL_WORDS: Record<OobProtocol, string> = { dns: "DNS", http: "HTTP", 
 
 /** What a callback is about, in one line. */
 export function callbackSummary(c: OobInteractionView): string {
-  if (c.payload !== null) return c.payload.note ?? c.payload.host;
+  if (c.payload !== null) return c.payload.note === null ? visibleText(c.payload.host) : visibleName(c.payload.note);
   return c.token === null ? "No token" : `Token ${visibleText(c.token)}`;
 }
 
@@ -448,7 +448,7 @@ export function CollaboratorView(props: { projectId: ProjectId; poller: Collabor
               </p>
               {settings?.secret_problem != null && (
                 <div className="notice notice-error" role="alert">
-                  The keyring could not be read: {settings.secret_problem}
+                  The keyring could not be read: {visibleText(settings.secret_problem)}
                 </div>
               )}
               <div className="collab-actions">
@@ -496,13 +496,13 @@ export function CollaboratorView(props: { projectId: ProjectId; poller: Collabor
                 {payloads.map((p) => (
                   <li key={p.id}>
                     <div className="collab-payload-text">
-                      <span className="mono">{p.host}</span>
-                      {p.note !== null && <span className="muted">{p.note}</span>}
+                      <span className="mono">{visibleText(p.host)}</span>
+                      {p.note !== null && <span className="muted">{visibleName(p.note)}</span>}
                     </div>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      aria-label={`Copy ${p.host}`}
+                      aria-label={`Copy ${visibleText(p.host)}`}
                       onClick={() => void copyToClipboard(p.host)}
                     >
                       Copy
@@ -647,7 +647,7 @@ export function CollaboratorView(props: { projectId: ProjectId; poller: Collabor
                     {PROTOCOL_WORDS[shown.protocol]} from <span className="mono">{visibleText(shown.source)}</span>
                     {shown.payload !== null && (
                       <>
-                        {" "}for <span className="mono">{shown.payload.host}</span>
+                        {" "}for <span className="mono">{visibleText(shown.payload.host)}</span>
                       </>
                     )}
                   </h3>

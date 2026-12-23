@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ImportedProject } from "../bindings/ImportedProject";
 import type { ScopeRule } from "../bindings/ScopeRule";
+import { visibleText, visibleName } from "../tools/text";
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -13,7 +14,7 @@ function scopeLine(rule: ScopeRule["rule"]): string {
     rule.host_kind === "subdomains" ? `${rule.host} and its subdomains` : rule.host_kind === "cidr" ? `addresses in ${rule.host}` : rule.host;
   const port = rule.port === null ? "" : `, port ${rule.port}`;
   const path = rule.path_prefix === null ? "" : `, paths under ${rule.path_prefix}`;
-  return `${rule.action === "include" ? "Include" : "Exclude"} ${scheme}${host}${port}${path}`;
+  return visibleText(`${rule.action === "include" ? "Include" : "Exclude"} ${scheme}${host}${port}${path}`);
 }
 
 /**
@@ -52,8 +53,8 @@ export function ImportSummary({ imported }: { imported: ImportedProject }) {
           <ul aria-label="Match and replace rules">
             {match.map((r, i) => (
               <li key={i}>
-                {r.comment !== "" ? `${r.comment}: ` : ""}
-                <code>{r.pattern}</code> becomes <code>{r.replacement === "" ? "(nothing)" : r.replacement}</code>
+                {r.comment !== "" ? `${visibleName(r.comment)}: ` : ""}
+                <code>{visibleText(r.pattern)}</code> becomes <code>{r.replacement === "" ? "(nothing)" : visibleText(r.replacement)}</code>
               </li>
             ))}
           </ul>
@@ -71,9 +72,9 @@ export function ImportSummary({ imported }: { imported: ImportedProject }) {
           <ul aria-label="Upstream proxies">
             {upstream.proxies.map((p) => (
               <li key={p.id}>
-                {p.proxy.name}: {p.proxy.kind.toUpperCase()} at{" "}
+                {visibleName(p.proxy.name)}: {p.proxy.kind.toUpperCase()} at{" "}
                 <code>
-                  {p.proxy.host.includes(":") ? `[${p.proxy.host}]` : p.proxy.host}:{p.proxy.port}
+                  {p.proxy.host.includes(":") ? `[${visibleText(p.proxy.host)}]` : visibleText(p.proxy.host)}:{p.proxy.port}
                 </code>
               </li>
             ))}

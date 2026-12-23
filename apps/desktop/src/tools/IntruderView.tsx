@@ -590,7 +590,7 @@ function Results(props: { report: IntruderReport; of: string }) {
             {report.rows.map((row) => (
               <tr key={row.index}>
                 <td>{row.index}</td>
-                <td className="mono wrap">{row.payloads.join(" · ")}</td>
+                <td className="mono wrap">{visibleText(row.payloads.join(" · "))}</td>
                 <td>{row.status ?? "—"}</td>
                 <td>{row.body_size === null ? "—" : formatBytes(row.body_size)}</td>
                 {report.match_terms.map((t, i) => (
@@ -602,7 +602,7 @@ function Results(props: { report: IntruderReport; of: string }) {
                   </td>
                 ))}
                 {report.rows.some((r) => r.reflected) && <td>{row.reflected ? "yes" : ""}</td>}
-                <td className="muted">{row.error ?? ""}</td>
+                <td className="muted">{visibleText(row.error ?? "")}</td>
               </tr>
             ))}
           </tbody>

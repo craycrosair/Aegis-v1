@@ -50,9 +50,12 @@ describe("What's new", () => {
     const dialog = screen.getByRole("dialog", { name: `New in Aegis ${WHATS_NEW.release}` });
     for (const item of WHATS_NEW.items) expect(screen.getByText(item.title)).toBeTruthy();
     const ok = screen.getByRole("button", { name: "Got it" });
-    expect(document.activeElement).toBe(ok);
+    // On the notes, not on the button at their end, which would scroll them away.
+    expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(dialog, { key: "Tab" });
     expect(document.activeElement).toBe(ok);
+    fireEvent.keyDown(ok, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent.click(ok);
     expect(onClose).toHaveBeenCalledTimes(2);

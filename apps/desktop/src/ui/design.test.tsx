@@ -10,6 +10,7 @@ import { agentBridgeStatus, appInfo } from "../api";
 import { CommandPalette } from "./CommandPalette";
 import { AeloResize } from "./AeloResize";
 import { MenuButton } from "./Menu";
+import { copyToClipboard } from "./clipboard";
 import { VirtualTable } from "../tools/VirtualTable";
 import { keyboardProblems } from "../test/keyboardAudit";
 import {
@@ -285,6 +286,20 @@ describe("keyboard audit", () => {
 });
 
 describe("toasts", () => {
+  it("shows every hidden character of a copied host, and leaves a name's spelling", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(<ToastRegion />);
+    const host = "می\u200cخواهم.example";
+    await act(() => copyToClipboard(host));
+    vi.unstubAllGlobals();
+    // The clipboard gets the real one.
+    expect(writeText).toHaveBeenCalledWith(host);
+    expect(screen.getByText("Copied می\\u{200C}خواهم.example")).toBeTruthy();
+    act(() => void notify("info", "Imported می\u200cخواهم\u202e."));
+    expect(screen.getByText("Imported می\u200cخواهم\\u{202E}.")).toBeTruthy();
+  });
+
   it("lets a success leave by itself and keeps an error until dismissed", () => {
     vi.useFakeTimers();
     render(<ToastRegion />);

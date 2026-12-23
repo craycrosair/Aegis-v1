@@ -5,6 +5,7 @@ import { formatError, type ViewId } from "../../App";
 import { projectSummary, projectVerify } from "../../api";
 import type { ProjectDetail } from "../../bindings/ProjectDetail";
 import type { ProjectId } from "../../bindings/ProjectId";
+import { visibleName } from "../../tools/text";
 
 interface DataSectionProps {
   detail: ProjectDetail;
@@ -147,7 +148,7 @@ export function DataSection({
           {confirmArchive ? (
             <div className="confirm-box">
               <p>
-                Archive &ldquo;{detail.project.name}&rdquo;? The project will be
+                Archive &ldquo;{visibleName(detail.project.name)}&rdquo;? The project will be
                 closed.
               </p>
               <div className="inline-confirm">

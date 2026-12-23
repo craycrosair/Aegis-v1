@@ -14,7 +14,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import { HttpView } from "../ui/HttpView";
 import { EmptyState } from "../ui/primitives";
 import { messageText } from "./HistoryView";
-import { formatBytes, hostPort } from "./text";
+import { formatBytes, hostPort, visibleText, visibleName } from "./text";
 import { primaryActionKey } from "../ui/primaryAction";
 import "./workbench.css";
 
@@ -130,7 +130,7 @@ function RoleEditor(props: {
   return (
     <form
       className="access-editor"
-      aria-label={draft.id === 0 ? "New role" : `Edit ${draft.name}`}
+      aria-label={draft.id === 0 ? "New role" : `Edit ${visibleName(draft.name)}`}
       onSubmit={(e) => {
         e.preventDefault();
         props.onSave();
@@ -327,7 +327,7 @@ function HistoryPicker(props: {
                     <span className="mono import-method">{r.method}</span>
                     <span className="mono grow access-url">
                       {hostPort(r.host, r.port, r.scheme)}
-                      {r.path}
+                      {visibleText(r.path)}
                     </span>
                     <span className="mono muted">{r.status ?? "—"}</span>
                   </label>
@@ -363,7 +363,7 @@ function ResultCell(props: { cell: AccessCell; selected: boolean; onSelect: () =
         type="button"
         className="access-cell-btn"
         aria-pressed={props.selected}
-        title={cell.detail}
+        title={visibleText(cell.detail)}
         onClick={props.onSelect}
       >
         <span className="access-verdict">
@@ -625,11 +625,11 @@ export function AccessView(props: {
                       })
                     }
                   />
-                  <span>{r.name}</span>
+                  <span>{visibleName(r.name)}</span>
                   <span className="muted mono">
                     {r.headers.length === 0
                       ? "sends the original headers"
-                      : r.headers.map((h) => (h.value === "" ? `no ${h.name}` : h.name)).join(", ")}
+                      : r.headers.map((h) => (h.value === "" ? `no ${visibleText(h.name)}` : visibleText(h.name))).join(", ")}
                   </span>
                 </label>
                 <button
@@ -706,13 +706,13 @@ export function AccessView(props: {
                 <span className="mono import-method">{q.method}</span>
                 <span className="mono grow access-url">
                   {hostPort(q.host, q.port, q.scheme)}
-                  {q.path}
+                  {visibleText(q.path)}
                 </span>
                 <span className="mono muted">#{q.id}</span>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  aria-label={`Remove ${q.method} ${q.host}${q.path}`}
+                  aria-label={`Remove ${q.method} ${visibleText(q.host)}${visibleText(q.path)}`}
                   onClick={() => onQueueChange(queue.filter((x) => x.id !== q.id))}
                 >
                   Remove
@@ -759,7 +759,7 @@ export function AccessView(props: {
                   <th scope="col">Original</th>
                   {report.roles.map((r) => (
                     <th key={r.id} scope="col">
-                      {r.name}
+                      {visibleName(r.name)}
                     </th>
                   ))}
                 </tr>
@@ -768,15 +768,15 @@ export function AccessView(props: {
                 {report.report.rows.map((row) => (
                   <tr key={row.exchange_id}>
                     <th scope="row" className="mono access-url">
-                      {row.method} {row.host}
-                      {row.path}
+                      {row.method} {visibleText(row.host)}
+                      {visibleText(row.path)}
                     </th>
                     <td className="mono">
                       {row.status ?? "—"} · {sizeText(row.body_size)}
                     </td>
                     {row.problem !== null ? (
                       <td colSpan={report.roles.length} className="access-problem">
-                        {row.problem}
+                        {visibleText(row.problem)}
                       </td>
                     ) : (
                       row.cells.map((cell) => (
@@ -796,12 +796,12 @@ export function AccessView(props: {
           {shown !== null && shownRow != null && shownCell !== null && (
             <div className="access-detail" aria-label="Replay detail">
               <p>
-                <strong>{shownRole?.name ?? "Role"}</strong> on{" "}
+                <strong>{visibleName(shownRole?.name ?? "Role")}</strong> on{" "}
                 <span className="mono">
-                  {shownRow.method} {shownRow.host}
-                  {shownRow.path}
+                  {shownRow.method} {visibleText(shownRow.host)}
+                  {visibleText(shownRow.path)}
                 </span>
-                : {shownCell.detail}
+                : {visibleText(shownCell.detail)}
                 {shownCell.exchange_id !== null && (
                   <span className="muted"> Saved in history as #{shownCell.exchange_id}.</span>
                 )}

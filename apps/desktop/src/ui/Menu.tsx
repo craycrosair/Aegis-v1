@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "./Icon";
+import { visibleText } from "../tools/text";
 
 export interface MenuItem {
   id: string;
@@ -130,7 +131,7 @@ function MenuList(props: {
           }}
           onClick={() => run(item)}
         >
-          <span className="grow">{item.label}</span>
+          <span className="grow">{visibleText(item.label)}</span>
           {item.hint !== undefined && <span className="kbd">{item.hint}</span>}
         </li>
       ))}

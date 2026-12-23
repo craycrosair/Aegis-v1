@@ -8,6 +8,7 @@ import type { EnvironmentView } from "../bindings/EnvironmentView";
 import type { Environments } from "../bindings/Environments";
 import type { ProjectId } from "../bindings/ProjectId";
 import { Icon } from "../ui/Icon";
+import { visibleText, visibleName } from "./text";
 
 /** The same rule the engine uses; anything else between braces is sent as written. */
 export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
@@ -21,7 +22,7 @@ export function environmentProblem(env: EnvironmentView): string | null {
   const seen = new Set<string>();
   for (const v of env.variables) {
     if (!VARIABLE_NAME.test(v.name)) {
-      return `"${v.name}" is not a variable name: start with a letter or _, then use letters, digits, _, - or . (at most 64).`;
+      return `"${visibleText(v.name)}" is not a variable name: start with a letter or _, then use letters, digits, _, - or . (at most 64).`;
     }
     if (seen.has(v.name)) return `Two variables are called "${v.name}".`;
     seen.add(v.name);
@@ -121,7 +122,7 @@ export function EnvironmentsPanel(props: {
                   aria-pressed={editing.id === env.id}
                   onClick={() => pick(env)}
                 >
-                  {env.name}
+                  {visibleName(env.name)}
                   {environments.active === env.id ? " (active)" : ""}
                 </button>
               </li>
@@ -158,7 +159,7 @@ export function EnvironmentsPanel(props: {
             <tbody>
               {editing.variables.map((v, i) => {
                 const hidden = v.secret && !revealed.has(i);
-                const label = v.name === "" ? `variable ${i + 1}` : v.name;
+                const label = v.name === "" ? `variable ${i + 1}` : visibleText(v.name);
                 return (
                   <tr key={i}>
                     <td>
@@ -242,7 +243,7 @@ export function EnvironmentsPanel(props: {
               (confirmDelete ? (
                 <>
                   <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove()}>
-                    Delete {editing.name}
+                    Delete {visibleName(editing.name)}
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
                     Keep it

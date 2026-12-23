@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { HostKind } from "../../bindings/HostKind";
 import type { ScopeRule } from "../../bindings/ScopeRule";
+import { visibleText, visibleName } from "../../tools/text";
 
 const HOST_KIND_LABELS: Record<HostKind, string> = {
   exact: "Exact",
@@ -51,10 +52,10 @@ export function RuleRow({
       <td>
         <div className="scope-target-url" id={targetId}>
           <span className="mono muted">{r.scheme ?? "*"}://</span>
-          <span className="mono scope-host">{r.host}</span>
+          <span className="mono scope-host">{visibleText(r.host)}</span>
           {r.port !== null && <span className="mono muted">:{r.port}</span>}
           {r.path_prefix !== null && (
-            <span className="mono scope-path">{r.path_prefix}</span>
+            <span className="mono scope-path">{visibleText(r.path_prefix)}</span>
           )}
         </div>
         <div className="muted scope-target-kind">
@@ -68,7 +69,7 @@ export function RuleRow({
               <span className="badge badge-caution">private allowed</span>
             )}
             {r.note !== null && (
-              <span className="scope-note-text">{r.note}</span>
+              <span className="scope-note-text">{visibleName(r.note)}</span>
             )}
           </div>
         ) : (

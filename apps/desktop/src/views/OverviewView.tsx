@@ -7,6 +7,7 @@ import type { ProxyStatus } from "../bindings/ProxyStatus";
 import { EngagementPanels, type EngagementActions } from "./EngagementPanels";
 import type { ViewId } from "../App";
 import { Icon, type IconName } from "../ui/Icon";
+import { visibleName } from "../tools/text";
 
 
 interface OverviewViewProps {
@@ -45,7 +46,7 @@ export function OverviewView({
         <div>
           <h1>Dashboard</h1>
           <p className="view-sub">
-            {detail ? detail.project.name : "No project open"}
+            {detail ? visibleName(detail.project.name) : "No project open"}
           </p>
         </div>
         {detail !== null && (
@@ -110,7 +111,7 @@ export function OverviewView({
             <dl className="kv-list">
               <div className="kv-row">
                 <dt>Name</dt>
-                <dd>{currentProjectState.data.project.name}</dd>
+                <dd>{visibleName(currentProjectState.data.project.name)}</dd>
               </div>
               <div className="kv-row">
                 <dt>Created</dt>

@@ -101,6 +101,7 @@ import { SettingsView } from "./views/SettingsView";
 import { TOOL_TABS, arrangeTools, type ToolView } from "./toolbar";
 import { layoutFor, useViewport, useWorkWidth } from "./ui/layout";
 import { StartView } from "./views/StartView";
+import { visibleText, visibleName } from "./tools/text";
 
 export type ViewId = ToolView | "setup";
 
@@ -198,16 +199,17 @@ function isAegisError(value: unknown): value is AegisError {
   );
 }
 
+/** An error in words. It can quote a name or an address, so hidden characters in it show. */
 export function formatError(err: unknown): string {
   if (isAegisError(err)) {
     // The code is for programs; the message says it in words.
-    return err.message || "Something went wrong inside Aegis.";
+    return visibleText(err.message) || "Something went wrong inside Aegis.";
   }
   if (err instanceof Error) {
-    return err.message || "Unknown error";
+    return visibleText(err.message) || "Unknown error";
   }
   if (typeof err === "string" && err.length > 0) {
-    return err;
+    return visibleText(err);
   }
   return "Command failed";
 }
@@ -905,14 +907,14 @@ function AppShell({ initial }: AppProps) {
 
   const statusBarProjectName = (() => {
     if (currentProjectState.status === "ready") {
-      return currentProjectState.data.project.name;
+      return visibleName(currentProjectState.data.project.name);
     }
     if (currentProjectState.status === "loading") {
       if (projectsState.status === "ready") {
         const match = projectsState.data.find(
           (p) => p.id === currentProjectState.projectId,
         );
-        if (match) return match.name;
+        if (match) return visibleName(match.name);
       }
       return "Opening…";
     }
@@ -1193,7 +1195,7 @@ function AppShell({ initial }: AppProps) {
       );
       return page.rows.map((row) => ({
         id: `exchange:${row.id}:${query}`,
-        label: `${row.method} ${row.host}${row.path.length > 80 ? `${row.path.slice(0, 80)}…` : row.path}`,
+        label: visibleText(`${row.method} ${row.host}${row.path.length > 80 ? `${row.path.slice(0, 80)}…` : row.path}`),
         icon: "history" as const,
         section: "HTTP history",
         hint: row.status === null ? (row.error === null ? "No response" : "Failed") : String(row.status),
@@ -1659,7 +1661,7 @@ function AppShell({ initial }: AppProps) {
                 )}
                 {activeProjects.map((project) => (
                   <option key={project.id} value={project.id}>
-                    {project.name}
+                    {visibleName(project.name)}
                   </option>
                 ))}
               </>
