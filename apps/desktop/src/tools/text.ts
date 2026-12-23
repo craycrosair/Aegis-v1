@@ -109,17 +109,23 @@ export function visibleText(text: string): string {
   return text.replace(HIDDEN, hiddenCode);
 }
 
-/** Letters that a joiner after them joins or keeps apart, as everyday spelling. */
-const JOINING =
-  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
+/** Scripts whose everyday spelling uses a joiner between two of their letters. */
+const JOINING = [
+  "Arabic", "Syriac", "Thaana", "Nko", "Mongolian", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya",
+  "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Khmer", "Myanmar", "Tibetan",
+].map((script) => new RegExp(`\\p{Script=${script}}`, "u"));
+/** The viramas a joiner at a word's end gives another shape: Hindi, Bengali and, as an older chillu, Malayalam. */
+const VIRAMA = /[\u094d\u09cd\u0d4d]/;
 const LETTER = /\p{L}/u;
 const MARK = /\p{M}/u;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const SKIN_TONE = /\p{Emoji_Modifier}/u;
-/** What a flag's tags spell: a region and its part, such as `gbeng`. */
-const FLAG_PART = /^(?:[a-z]{2}|\d{3})[a-z\d]{1,4}$/;
-/** The longest `FLAG_PART` and its end. */
-const MAX_FLAG_TAGS = 8;
+/** Emoji drawn as emoji without a selector after them. */
+const EMOJI_BY_ITSELF = /\p{Emoji_Presentation}/u;
+/** The flags that are written with tags: England, Scotland and Wales. */
+const TAGGED_FLAGS = new Set(["gbeng", "gbsct", "gbwls"]);
+/** The tags of such a flag, with their end. */
+const MAX_FLAG_TAGS = 6;
 const BLACK_FLAG = "\u{1f3f4}";
 const TAG_BASE = 0xe0000;
 const TAG_END = "\u{e007f}";
@@ -127,20 +133,74 @@ const TAG_END = "\u{e007f}";
 const isHidden = (c: string) => c.match(HIDDEN) !== null;
 const isTag = (c: string | undefined) => c !== undefined && c >= "\u{e0020}" && c <= TAG_END;
 
+/**
+ * The emoji that joiners make, from the engine's own Unicode data. A web view
+ * too old to know them gives null, and any two emoji may then be joined.
+ */
+const JOINED_EMOJI = ((): RegExp | null => {
+  try {
+    return new RegExp("^\\p{RGI_Emoji_ZWJ_Sequence}$", "v");
+  } catch {
+    return null;
+  }
+})();
+/** More than the longest of them holds. */
+const MAX_JOINED = 6;
+
+/** The letter at `from` or past the marks beside it, going `by`. */
+function letterBeside(chars: string[], from: number, by: 1 | -1): string {
+  let at = from;
+  while (MARK.test(chars[at] ?? "") && !isHidden(chars[at] ?? "")) at += by;
+  const c = chars[at] ?? "";
+  return LETTER.test(c) ? c : "";
+}
+
+/** Whether the joiner at `i` is inside an emoji that is made of several. */
+function joinsEmoji(chars: string[], i: number): boolean {
+  // One part, as it is written in full, and where the next one would start.
+  const part = (at: number): { text: string; end: number } | null => {
+    const base = chars[at] ?? "";
+    if (!EMOJI.test(base)) return null;
+    const next = chars[at + 1] ?? "";
+    if (SKIN_TONE.test(next)) return { text: base + next, end: at + 2 };
+    return { text: EMOJI_BY_ITSELF.test(base) ? base : `${base}\ufe0f`, end: at + (next === "\ufe0f" ? 2 : 1) };
+  };
+  const startOfPartBefore = (joiner: number) => {
+    const last = chars[joiner - 1] ?? "";
+    return last === "\ufe0f" || SKIN_TONE.test(last) ? joiner - 2 : joiner - 1;
+  };
+  let start = startOfPartBefore(i);
+  for (let n = 0; n < MAX_JOINED && chars[start - 1] === "\u200d"; n += 1) start = startOfPartBefore(start - 1);
+  const texts: string[] = [];
+  for (let at = start; texts.length <= MAX_JOINED; ) {
+    const found = part(at);
+    if (found === null) break;
+    texts.push(found.text);
+    at = found.end;
+    if (chars[at] !== "\u200d") {
+      // The joiner itself has to be one of those walked over.
+      return at > i && texts.length > 1 && (JOINED_EMOJI === null || JOINED_EMOJI.test(texts.join("\u200d")));
+    }
+    at += 1;
+  }
+  return false;
+}
+
 /** Whether the hidden character at `i` is part of how a word or an emoji is written. */
 function belongs(chars: string[], i: number): boolean {
   const c = chars[i] ?? "";
   const before = chars[i - 1] ?? "";
   const after = chars[i + 1] ?? "";
   if (c === "\u200c" || c === "\u200d") {
-    // The letter may carry marks, such as the virama of a half form.
-    let at = i - 1;
-    while (at >= 0 && MARK.test(chars[at] ?? "") && !isHidden(chars[at] ?? "")) at -= 1;
-    const letter = chars[at] ?? "";
-    if (LETTER.test(letter) && JOINING.test(letter)) return true;
+    // Letters of one script on both sides; either may carry marks, such as
+    // the virama of a half form.
+    const letter = letterBeside(chars, i - 1, -1);
+    const next = letterBeside(chars, i + 1, 1);
+    if (letter !== "" && next !== "") return JOINING.some((script) => script.test(letter) && script.test(next));
     if (c === "\u200c") return false;
-    const first = before === "\ufe0f" || SKIN_TONE.test(before) ? (chars[i - 2] ?? "") : before;
-    return EMOJI.test(first) && EMOJI.test(after);
+    const wordEnds = !LETTER.test(after) && !MARK.test(after) && !isHidden(after);
+    if (letter !== "" && VIRAMA.test(before) && wordEnds) return true;
+    return joinsEmoji(chars, i);
   }
   if (c === "\ufe0e" || c === "\ufe0f") return EMOJI.test(before) || (/^[\d#*]$/.test(before) && after === "\u20e3");
   if (c >= "\u180b" && c <= "\u180f") return LETTER.test(before) && /\p{Script=Mongolian}/u.test(before);
@@ -151,7 +211,7 @@ function belongs(chars: string[], i: number): boolean {
     let to = i;
     while (to - i < MAX_FLAG_TAGS && chars[to] !== TAG_END && isTag(chars[to + 1])) to += 1;
     const spelled = chars.slice(from, to).map((t) => String.fromCharCode((t.codePointAt(0) ?? 0) - TAG_BASE));
-    return chars[from - 1] === BLACK_FLAG && chars[to] === TAG_END && FLAG_PART.test(spelled.join(""));
+    return chars[from - 1] === BLACK_FLAG && chars[to] === TAG_END && TAGGED_FLAGS.has(spelled.join(""));
   }
   return false;
 }
@@ -159,9 +219,9 @@ function belongs(chars: string[], i: number): boolean {
 /**
  * `visibleText` for a name in a list: a project, a model, an environment, a
  * note. The same characters show as escapes, except where they are part of the
- * spelling: joiners in Persian, Hindi and other scripts that use them, and what
- * holds an emoji, a keycap or a flag together. Two such names can still look
- * alike, so what an operator approves or sends, and every host, path and raw
+ * spelling: joiners between letters of Persian, Hindi and other scripts that
+ * use them, and what holds an emoji, a keycap or a flag together. Two such names
+ * can still look alike, since a joiner does not change every pair of letters, so what an operator approves or sends, and every host, path and raw
  * message, goes through `visibleText`.
  */
 export function visibleName(name: string): string {
