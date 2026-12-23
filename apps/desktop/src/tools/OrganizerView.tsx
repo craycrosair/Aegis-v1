@@ -10,7 +10,7 @@ import { DataTable, type Column } from "../ui/DataTable";
 import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState } from "../ui/primitives";
 import { notify } from "../ui/toast";
-import { hostPort } from "./text";
+import { hostPort, visibleText } from "./text";
 import "./workbench.css";
 
 const STATES: OrganizerState[] = ["open", "in_progress", "done"];
@@ -32,7 +32,7 @@ const COLUMNS: Column<OrganizerItem>[] = [
     width: "7.5rem",
     render: (it) => <span className={`organizer-chip is-${it.state}`}>{STATE_WORDS[it.state]}</span>,
   },
-  { key: "title", header: "Title", clip: true, render: (it) => it.title },
+  { key: "title", header: "Title", clip: true, render: (it) => visibleText(it.title) },
   { key: "where", header: "Request", clip: true, mono: true, render: location },
 ];
 
@@ -169,7 +169,7 @@ export function OrganizerView(props: {
               <p className="muted">Select an entry to change its state or note. Arrow keys move through the list.</p>
             ) : (
               <>
-                <h2>{current.title}</h2>
+                <h2>{visibleText(current.title)}</h2>
                 <p className="mono organizer-loc">
                   {location(current)}
                   {current.status !== null ? ` · ${current.status}` : ""}

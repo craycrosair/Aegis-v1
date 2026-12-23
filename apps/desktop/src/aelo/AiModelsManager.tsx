@@ -9,6 +9,7 @@ import type { AiModel } from "../bindings/AiModel";
 import type { AiModelInput } from "../bindings/AiModelInput";
 import type { AiProviderKind } from "../bindings/AiProviderKind";
 import type { AiSettings } from "../bindings/AiSettings";
+import { visibleText } from "../tools/text";
 
 interface Preset {
   id: string;
@@ -353,9 +354,9 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
           {state.models.map((m) => (
             <li key={m.id} className="aelo-model-row" data-active={state.active === m.id ? "true" : undefined}>
               <div className="aelo-model-text">
-                <span className="aelo-model-name">{m.name}</span>
+                <span className="aelo-model-name">{visibleText(m.name)}</span>
                 <span className="muted mono aelo-model-detail">
-                  {m.model} · {KIND_NAMES[m.kind]}
+                  {visibleText(m.model)} · {KIND_NAMES[m.kind]}
                 </span>
                 <span className="aelo-model-badges">
                   <span className={`badge ${m.local ? "badge-ok" : "badge-caution"}`}>{m.local ? "On this computer" : "Cloud"}</span>
@@ -369,7 +370,7 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
                     Use
                   </button>
                 )}
-                <button type="button" className="btn btn-sm" aria-label={`Edit ${m.name}`} onClick={() => setEditing(fromModel(m))}>
+                <button type="button" className="btn btn-sm" aria-label={`Edit ${visibleText(m.name)}`} onClick={() => setEditing(fromModel(m))}>
                   Edit
                 </button>
                 {confirmDelete === m.id ? (
@@ -389,7 +390,7 @@ export function AiModelsManager({ compact = false, onChange }: { compact?: boole
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="btn btn-sm" aria-label={`Remove ${m.name}`} onClick={() => setConfirmDelete(m.id)}>
+                  <button type="button" className="btn btn-sm" aria-label={`Remove ${visibleText(m.name)}`} onClick={() => setConfirmDelete(m.id)}>
                     Remove
                   </button>
                 )}

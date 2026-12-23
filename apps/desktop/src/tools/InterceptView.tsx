@@ -20,7 +20,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
 import type { Column } from "../ui/DataTable";
 import { EmptyState, Hint, SplitPane } from "../ui/primitives";
-import { formatTime, restoreLineEndings } from "./text";
+import { formatTime, restoreLineEndings, visibleText } from "./text";
 import { MessageEditor } from "../ui/MessageEditor";
 import { useKept } from "./kept";
 import { VirtualTable } from "./VirtualTable";
@@ -59,7 +59,7 @@ export const INTERCEPT_COLUMNS: Column<HeldItem>[] = [
     flex: true,
     minWidth: 220,
     // Without the scheme the path is in view sooner; the message's heading has it all.
-    render: (h) => <span title={h.url}>{h.url.replace(/^[a-z]+:\/\//i, "")}</span>,
+    render: (h) => <span title={visibleText(h.url)}>{visibleText(h.url).replace(/^[a-z]+:\/\//i, "")}</span>,
   },
   { key: "status", header: "Status", width: "80px", numeric: true, priority: 2, render: (h) => h.status ?? "" },
   { key: "at", header: "Held at", width: "100px", priority: 3, render: (h) => formatTime(h.held_at).slice(11, 19) },
@@ -260,7 +260,7 @@ export function InterceptView(props: { projectId: ProjectId; onOpenProxy: () => 
       <div className="panel">
         <div className="panel-head">
           {HEAD_WORDS[detail.item.direction]}{" "}
-          <span className="mono head-url">{detail.item.url}</span>
+          <span className="mono head-url">{visibleText(detail.item.url)}</span>
         </div>
         {detail.item.binary_body && (
           <div className="notice section-alert" role="status">

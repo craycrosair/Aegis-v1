@@ -8,6 +8,7 @@ import type { ImportPreview } from "../bindings/ImportPreview";
 import type { ImportedRequest } from "../bindings/ImportedRequest";
 import type { ProjectId } from "../bindings/ProjectId";
 import type { RepeaterTabView } from "../bindings/RepeaterTabView";
+import { visibleText } from "./text";
 
 /** Largest description read, the same as the engine's limit. */
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -218,7 +219,7 @@ export function ImportPanel(props: {
       {preview !== null && (
         <div className="import-preview">
           <p role="status">
-            {preview.format}: {preview.title} · {preview.requests.length}{" "}
+            {preview.format}: {visibleText(preview.title)} · {preview.requests.length}{" "}
             {preview.requests.length === 1 ? "request" : "requests"}
           </p>
           {preview.warnings.length > 0 && (
@@ -246,8 +247,8 @@ export function ImportPanel(props: {
                 <label>
                   <input type="checkbox" checked={picked.has(i)} onChange={() => toggle(i)} />
                   <span className="mono import-method">{r.method}</span>
-                  <span className="grow">{r.name}</span>
-                  <span className="mono muted">{r.host}</span>
+                  <span className="grow">{visibleText(r.name)}</span>
+                  <span className="mono muted">{visibleText(r.host)}</span>
                   <span className={r.in_scope === false ? "import-out" : "muted"}>{scopeLabel(r)}</span>
                 </label>
               </li>

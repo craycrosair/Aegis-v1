@@ -5,6 +5,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { diff, TooLargeError, type DiffPart, type DiffResult, type DiffUnit } from "./diff";
 import type { ComparerItem } from "./HistoryView";
+import { visibleText } from "./text";
 import "./workbench.css";
 
 function ItemBox(props: {
@@ -20,7 +21,7 @@ function ItemBox(props: {
         <label htmlFor={id} className="form-label">
           {props.title}
         </label>
-        {props.label !== "" && <span className="muted mono comparer-source">{props.label}</span>}
+        {props.label !== "" && <span className="muted mono comparer-source">{visibleText(props.label)}</span>}
       </div>
       <textarea
         id={id}

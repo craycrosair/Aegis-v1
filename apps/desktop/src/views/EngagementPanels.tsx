@@ -6,7 +6,7 @@
 // (history_query, scan_findings and the project's rules) and refreshes
 // while the Dashboard is open, so it never shows a count that went stale.
 import { closedCounts, foundAgainText, isOpen, useFixedTrail } from "../tools/issueState";
-import { hostPort } from "../tools/text";
+import { hostPort, visibleText } from "../tools/text";
 import { HISTORY_SOURCES } from "../tools/historySources";
 import { useEffect, useRef, useState } from "react";
 import { historyQuery, scanFindings } from "../api";
@@ -143,9 +143,9 @@ export function EngagementPanels(props: {
               {rows.map((r) => (
                 <li key={r.id}>
                   <span className="eng-method mono">{r.method}</span>
-                  <span className="eng-url mono" title={`${hostPort(r.host, r.port, r.scheme)}${r.path}`}>
+                  <span className="eng-url mono" title={`${hostPort(r.host, r.port, r.scheme)}${visibleText(r.path)}`}>
                     {hostPort(r.host, r.port, r.scheme)}
-                    <span className="muted">{r.path}</span>
+                    <span className="muted">{visibleText(r.path)}</span>
                   </span>
                   <span
                     className={`eng-status mono ${
@@ -196,8 +196,8 @@ export function EngagementPanels(props: {
                     <li key={f.id}>
                       <SeverityChip severity={f.severity} />
                       <span className="eng-url">
-                        {f.title}
-                        <span className="muted mono"> {hostPort(f.host, f.port, f.scheme)}{f.path}</span>
+                        {visibleText(f.title)}
+                        <span className="muted mono"> {hostPort(f.host, f.port, f.scheme)}{visibleText(f.path)}</span>
                       </span>
                     </li>
                   ))}
@@ -222,9 +222,9 @@ export function EngagementPanels(props: {
                 <li key={r.id}>
                   <span className="eng-url mono">
                     {r.rule.host_kind === "subdomains" ? "*." : ""}
-                    {r.rule.host}
+                    {visibleText(r.rule.host)}
                     {r.rule.port !== null ? `:${r.rule.port}` : ""}
-                    {r.rule.path_prefix ?? ""}
+                    {visibleText(r.rule.path_prefix ?? "")}
                   </span>
                   <span className="muted">{r.rule.scheme ?? "any"}</span>
                 </li>

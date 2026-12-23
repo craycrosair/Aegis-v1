@@ -18,6 +18,7 @@ import type { UpstreamKind } from "../../bindings/UpstreamKind";
 import type { UpstreamProxy } from "../../bindings/UpstreamProxy";
 import type { UpstreamRuleInput } from "../../bindings/UpstreamRuleInput";
 import type { UpstreamSettings } from "../../bindings/UpstreamSettings";
+import { visibleText } from "../../tools/text";
 
 const KIND_LABELS: Record<UpstreamKind, string> = {
   http: "HTTP proxy",
@@ -118,7 +119,7 @@ function describeProxy(proxy: UpstreamProxy): string {
   const parts = [`${KIND_LABELS[proxy.proxy.kind]}, ${where}:${proxy.proxy.port}`];
   if (proxy.has_credentials) parts.push("user name and password in the keyring");
   if (proxy.proxy.allow_cleartext_credentials) parts.push("password may be sent unencrypted");
-  return parts.join("; ");
+  return visibleText(parts.join("; "));
 }
 
 export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
@@ -218,7 +219,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
     try {
       await upstreamProxyDelete(asked, proxy.id);
       if (current.current !== asked) return;
-      setNotice(`Deleted ${proxy.proxy.name}.`);
+      setNotice(`Deleted ${visibleText(proxy.proxy.name)}.`);
       load();
     } catch (err: unknown) {
       if (current.current !== asked) return;
@@ -332,14 +333,14 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
             {proxies.map((proxy) => (
               <li key={proxy.id} className="settings-row">
                 <div className="settings-row-text">
-                  <strong>{proxy.proxy.name}</strong>
+                  <strong>{visibleText(proxy.proxy.name)}</strong>
                   <div className="muted">{describeProxy(proxy)}</div>
                 </div>
                 <div>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    aria-label={`Edit ${proxy.proxy.name}`}
+                    aria-label={`Edit ${visibleText(proxy.proxy.name)}`}
                     onClick={() => {
                       setFormError(null);
                       setForm(formOf(proxy));
@@ -350,7 +351,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"
-                    aria-label={`Delete ${proxy.proxy.name}`}
+                    aria-label={`Delete ${visibleText(proxy.proxy.name)}`}
                     onClick={() => void deleteProxy(proxy)}
                   >
                     Delete
@@ -377,7 +378,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
       {form !== null && (
         <form className="form-panel" onSubmit={(e) => void submitProxy(e)} noValidate>
           <h3 className="settings-subsection-title">
-            {form.id === null ? "New upstream proxy" : `Edit ${form.name}`}
+            {form.id === null ? "New upstream proxy" : `Edit ${visibleText(form.name)}`}
           </h3>
           {formError !== null && (
             <div className="notice notice-error section-alert" role="alert">
@@ -621,7 +622,7 @@ export function UpstreamSection({ projectId }: { projectId: ProjectId }) {
                   <option value="">Directly</option>
                   {proxies.map((p) => (
                     <option key={p.id} value={String(p.id)}>
-                      Through {p.proxy.name}
+                      Through {visibleText(p.proxy.name)}
                     </option>
                   ))}
                 </select>

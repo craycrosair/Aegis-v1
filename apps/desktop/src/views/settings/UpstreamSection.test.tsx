@@ -178,6 +178,17 @@ describe("Upstream proxy settings (ADR-0044)", () => {
     expect(api.upstreamRulesSet.mock.calls[0]?.[1]).toHaveLength(2);
   });
 
+  it("shows a hidden character in a proxy's name as its code", async () => {
+    const [saved] = SAVED.proxies;
+    if (saved === undefined) throw new Error("no proxy");
+    const name = "corp\u202Eyxorp";
+    api.upstreamSettings.mockResolvedValue({ ...SAVED, proxies: [{ ...saved, proxy: { ...saved.proxy, name } }] });
+    const { container } = render(<UpstreamSection projectId="p1" />);
+    expect(await screen.findByText("corp\\u{202E}yxorp")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete corp\\u{202E}yxorp" })).toBeTruthy();
+    expect(container.innerHTML).not.toContain("\u202E");
+  });
+
   it("does not turn a rule for a deleted proxy into a direct connection", async () => {
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "Add rule" }));

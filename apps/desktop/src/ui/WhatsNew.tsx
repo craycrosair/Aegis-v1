@@ -106,11 +106,15 @@ export function markWhatsNewSeen(): void {
 }
 
 export function WhatsNewSheet({ onClose }: { onClose: () => void }) {
+  const sheetRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
   useEffect(() => {
     opener.current = document.activeElement;
-    closeRef.current?.focus();
+    // The notes themselves, not Got it: that button is at their end, and in a
+    // low window focusing it would open them scrolled past their start. From
+    // here the arrow keys and Page Down read on, and Tab goes to Got it.
+    sheetRef.current?.focus();
     return () => {
       if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
     };
@@ -123,6 +127,8 @@ export function WhatsNewSheet({ onClose }: { onClose: () => void }) {
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         className="sheet whats-new"
         role="dialog"
         aria-modal="true"
@@ -132,9 +138,9 @@ export function WhatsNewSheet({ onClose }: { onClose: () => void }) {
             e.stopPropagation();
             onClose();
           } else if (e.key === "Tab") {
-            // One control: keep focus inside the dialog.
+            // The notes and one control: keep focus inside the dialog.
             e.preventDefault();
-            closeRef.current?.focus();
+            (document.activeElement === closeRef.current ? sheetRef : closeRef).current?.focus();
           }
         }}
       >

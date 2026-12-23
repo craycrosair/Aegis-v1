@@ -8,6 +8,7 @@ import type { EnvironmentView } from "../bindings/EnvironmentView";
 import type { Environments } from "../bindings/Environments";
 import type { ProjectId } from "../bindings/ProjectId";
 import { Icon } from "../ui/Icon";
+import { visibleText } from "./text";
 
 /** The same rule the engine uses; anything else between braces is sent as written. */
 export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
@@ -121,7 +122,7 @@ export function EnvironmentsPanel(props: {
                   aria-pressed={editing.id === env.id}
                   onClick={() => pick(env)}
                 >
-                  {env.name}
+                  {visibleText(env.name)}
                   {environments.active === env.id ? " (active)" : ""}
                 </button>
               </li>
@@ -158,7 +159,7 @@ export function EnvironmentsPanel(props: {
             <tbody>
               {editing.variables.map((v, i) => {
                 const hidden = v.secret && !revealed.has(i);
-                const label = v.name === "" ? `variable ${i + 1}` : v.name;
+                const label = v.name === "" ? `variable ${i + 1}` : visibleText(v.name);
                 return (
                   <tr key={i}>
                     <td>
@@ -242,7 +243,7 @@ export function EnvironmentsPanel(props: {
               (confirmDelete ? (
                 <>
                   <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove()}>
-                    Delete {editing.name}
+                    Delete {visibleText(editing.name)}
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
                     Keep it

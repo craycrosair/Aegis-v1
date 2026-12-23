@@ -11,6 +11,7 @@ import type { Project } from "../bindings/Project";
 import type { ProjectId } from "../bindings/ProjectId";
 import { copyToClipboard } from "../ui/clipboard";
 import { useFocusNext } from "../ui/useFocusNext";
+import { visibleText } from "../tools/text";
 
 const TOOLS: Array<{ name: string; text: string }> = [
   { name: "aegis_status", text: "App version, contract version and the shared project's name." },
@@ -97,7 +98,7 @@ export function AgentsView(props: {
             ? "Checking…"
             : sharedName === null
               ? "No project is shared. Agents can only read the app's status."
-              : `Agents can read ${sharedName} and propose requests in it.`}
+              : `Agents can read ${visibleText(sharedName)} and propose requests in it.`}
         </p>
         <div className="form-actions">
           {props.currentProject !== null && shared !== props.currentProject.id && (
@@ -108,7 +109,7 @@ export function AgentsView(props: {
               disabled={busy || shared === undefined}
               onClick={() => props.currentProject !== null && void share(props.currentProject.id)}
             >
-              Share {props.currentProject.name}
+              Share {visibleText(props.currentProject.name)}
             </button>
           )}
           {shared !== null && shared !== undefined && (

@@ -12,6 +12,7 @@ import { parseTarget } from "../ui/target";
 import { notify } from "../ui/toast";
 import { useFocusNext } from "../ui/useFocusNext";
 import { ImportSummary } from "./ImportSummary";
+import { visibleText } from "../tools/text";
 
 /** Where the workspace opens after the start screen. */
 export type Landing = "traffic" | "scope" | "setup";
@@ -244,7 +245,7 @@ export function StartView({
 
         {importing && brought !== null ? (
           <div className="start-create" role="group" aria-labelledby="start-imported-title">
-            <h2 id="start-imported-title">Imported {brought.project.name}</h2>
+            <h2 id="start-imported-title">Imported {visibleText(brought.project.name)}</h2>
             <ImportSummary imported={brought} />
             <div className="form-actions">
               <button
@@ -382,7 +383,7 @@ export function StartView({
                   onClick={() => void open(last.id)}
                 >
                   <Icon name="play" size={14} />
-                  {openingProjectId === last.id ? "Opening…" : `Continue with ${last.name}`}
+                  {openingProjectId === last.id ? "Opening…" : `Continue with ${visibleText(last.name)}`}
                 </button>
               )}
               <section aria-labelledby="start-recent">
@@ -400,13 +401,13 @@ export function StartView({
                 <ul className="start-list">
                   {recent.map((p) => (
                     <li key={p.id}>
-                      <span className="start-list-name">{p.name}</span>
+                      <span className="start-list-name">{visibleText(p.name)}</span>
                       <span className="muted start-list-date">Created {formatTimestamp(p.created_at)}</span>
                       <button
                         type="button"
                         className="btn btn-sm"
                         disabled={openingProjectId !== null}
-                        aria-label={`Open ${p.name}`}
+                        aria-label={`Open ${visibleText(p.name)}`}
                         onClick={() => void open(p.id)}
                       >
                         {openingProjectId === p.id ? "Opening…" : "Open"}

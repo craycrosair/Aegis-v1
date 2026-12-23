@@ -34,7 +34,7 @@ import { SIDE_BY_SIDE } from "../ui/layout";
 import { EmptyState, SplitPane, Tabs } from "../ui/primitives";
 import { MenuButton, type MenuItem } from "../ui/Menu";
 import { useKept } from "./kept";
-import { formatBytes, formatTime, headerLines, hostPort, startLine } from "./text";
+import { formatBytes, formatTime, headerLines, hostPort, startLine, visibleText } from "./text";
 import { useReportFocus } from "../aelo/context";
 import { VirtualTable } from "./VirtualTable";
 import "./workbench.css";
@@ -221,7 +221,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     // The path always shows: it takes the room the others leave.
     flex: true,
     minWidth: 200,
-    render: (r) => r.path,
+    render: (r) => visibleText(r.path),
   },
   {
     key: "status",
@@ -231,7 +231,7 @@ const COLUMNS: Column<HistoryRow>[] = [
     essential: true,
     render: (r) =>
       r.error !== null ? (
-        <span className="status-error" title={r.error}>
+        <span className="status-error" title={visibleText(r.error)}>
           Error
         </span>
       ) : (
@@ -298,7 +298,7 @@ const COLUMNS: Column<HistoryRow>[] = [
       r.comment === null ? (
         ""
       ) : (
-        <span title={r.comment}>{r.comment.split("\n")[0]}</span>
+        <span title={visibleText(r.comment)}>{visibleText(r.comment).split("\n")[0]}</span>
       ),
   },
 ];
@@ -715,7 +715,7 @@ export function ExchangeDetail(props: {
       </div>
       {view.row.error !== null && (
         <div className="notice notice-error ws-alert" role="status">
-          {view.row.error}
+          {visibleText(view.row.error)}
         </div>
       )}
       {active === "request" && (
@@ -1170,7 +1170,7 @@ export function HistoryView(props: {
       </form>
       <datalist id="history-known-tags">
         {knownTags.map((t) => (
-          <option key={t.tag} value={t.tag}>{`${t.tag} (${t.count})`}</option>
+          <option key={t.tag} value={t.tag}>{`${visibleText(t.tag)} (${t.count})`}</option>
         ))}
       </datalist>
       {problem !== null && (

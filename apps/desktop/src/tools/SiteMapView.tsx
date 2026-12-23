@@ -12,6 +12,7 @@ import type { SiteMapEntry } from "../bindings/SiteMapEntry";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState, SplitPane } from "../ui/primitives";
 import { ExchangeDetail, type ComparerItem } from "./HistoryView";
+import { visibleText } from "./text";
 import "./workbench.css";
 import { SIDE_BY_SIDE } from "../ui/layout";
 import type { ScanHost } from "./ScannerView";
@@ -170,7 +171,7 @@ function TreeBranch(props: {
     <li
       role="treeitem"
       data-key={node.key}
-      aria-label={`${node.label}, ${requests}`}
+      aria-label={`${visibleText(node.label)}, ${requests}`}
       aria-level={props.depth + 1}
       aria-expanded={hasChildren ? expanded : undefined}
       aria-selected={props.selected === node.key}
@@ -190,7 +191,7 @@ function TreeBranch(props: {
         <span className="sitemap-toggle" aria-hidden="true">
           {hasChildren ? (expanded ? "▾" : "▸") : ""}
         </span>
-        <span className="sitemap-label mono">{node.label}</span>
+        <span className="sitemap-label mono">{visibleText(node.label)}</span>
         <span className="muted mono sitemap-count" aria-hidden="true">
           {node.total}
         </span>
@@ -498,7 +499,7 @@ export function SiteMapView(props: {
   const table = (
     <div className="panel">
       <div className="panel-head">
-        {selectedNode === null ? "All endpoints" : selectedNode.label} · {rows.length}{" "}
+        {selectedNode === null ? "All endpoints" : visibleText(selectedNode.label)} · {rows.length}{" "}
         {rows.length === 1 ? "endpoint" : "endpoints"}
         {rows.length > MAX_TABLE_ROWS ? `, first ${MAX_TABLE_ROWS} shown` : ""}
         {scanHost !== null && (
@@ -512,7 +513,7 @@ export function SiteMapView(props: {
         )}
       </div>
       <DataTable
-        label={selectedNode === null ? "All endpoints" : `Endpoints under ${selectedNode.label}`}
+        label={selectedNode === null ? "All endpoints" : `Endpoints under ${visibleText(selectedNode.label)}`}
         columns={ENDPOINT_COLUMNS}
         rows={shown}
         rowId={endpointKey}
@@ -586,7 +587,7 @@ const ENDPOINT_COLUMNS: Column<SiteMapEntry>[] = [
     header: "URL",
     clip: true,
     mono: true,
-    render: (e) => `${origin(e)}${e.path}${e.with_query > 0 ? " ?…" : ""}`,
+    render: (e) => `${origin(e)}${visibleText(e.path)}${e.with_query > 0 ? " ?…" : ""}`,
   },
   { key: "count", header: "Requests", width: "84px", numeric: true, mono: true, render: (e) => e.count },
   { key: "status", header: "Last status", width: "96px", mono: true, render: (e) => e.latest_status ?? "—" },

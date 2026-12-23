@@ -695,6 +695,33 @@ describe("Projects and Scope UI", () => {
     });
   });
 
+  it("shows a hidden character in a project's name as its code, and can still delete it", async () => {
+    const name = "shop\u202Etset";
+    const seen = "shop\\u{202E}tset";
+    const odd = { ...ARCHIVED_PROJECT, name };
+    mockProjectList.mockResolvedValue([{ ...PROJECT_A, name }, odd]);
+    mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);
+    mockProjectOpen.mockResolvedValue(makeDetail({ ...PROJECT_A, name }));
+    render(<App />);
+    await continueWith(seen);
+    const raw = () => document.body.innerHTML.includes("\u202E");
+    for (const view of ["Dashboard", "Target", "Settings", "Projects"]) {
+      fireEvent.click(screen.getByRole("button", { name: view }));
+      await waitFor(() => expect(document.body.textContent).toContain(seen));
+      expect(raw(), view).toBe(false);
+    }
+    // The name is typed as it is shown; the engine gets the real one.
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${seen}` }));
+    const typed = screen.getByLabelText(`Type “${seen}” to confirm`);
+    const confirm = screen.getByRole("button", { name: "Delete permanently" }) as HTMLButtonElement;
+    fireEvent.change(typed, { target: { value: "shoptset" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(typed, { target: { value: seen } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(mockProjectDelete).toHaveBeenCalledWith(odd.id, name));
+  });
+
   it("leaves no project open when the current project is archived", async () => {
     mockProjectList.mockResolvedValue([PROJECT_A]);
     mockProjectLastOpened.mockResolvedValue(PROJECT_A.id);

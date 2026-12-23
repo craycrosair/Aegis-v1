@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "./Icon";
+import { visibleText } from "../tools/text";
 
 export interface PaletteItem {
   id: string;
@@ -188,7 +189,7 @@ export function CommandPalette(props: {
                     }}
                   >
                     <Icon name={it.icon} />
-                    <span className="grow">{it.label}</span>
+                    <span className="grow">{visibleText(it.label)}</span>
                     {it.disabled === true && it.disabledReason !== undefined ? (
                       <span className="muted">{it.disabledReason}</span>
                     ) : (

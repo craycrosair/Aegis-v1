@@ -27,6 +27,7 @@ import type { SessionMacroStep } from "../bindings/SessionMacroStep";
 import type { SessionRule } from "../bindings/SessionRule";
 import { primaryActionKey } from "../ui/primaryAction";
 import { EmptyState, Hint, Tabs } from "../ui/primitives";
+import { visibleText } from "./text";
 import "./workbench.css";
 
 type SessionTab = "rules" | "macros" | "cookies";
@@ -127,10 +128,10 @@ function validitySummary(rule: SessionRule): string {
       parts.push(`Status ${rule.validity.status_codes.join(", ")}`);
     }
     if (rule.validity.redirect_contains !== null) {
-      parts.push(`Redirect "${rule.validity.redirect_contains}"`);
+      parts.push(`Redirect "${visibleText(rule.validity.redirect_contains)}"`);
     }
     if (rule.validity.body_contains !== null) {
-      parts.push(`Body "${rule.validity.body_contains}"`);
+      parts.push(`Body "${visibleText(rule.validity.body_contains)}"`);
     }
   }
   return parts.length > 0 ? parts.join(" · ") : "Cookie jar only";
@@ -503,7 +504,7 @@ export function SessionView({
               >
                 <div className="panel-head">
                   <span>
-                    {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${ruleDraft.name}`}
+                    {ruleDraft.id === 0 ? "New session rule" : `Edit rule: ${visibleText(ruleDraft.name)}`}
                   </span>
                 </div>
                 <div className="session-panel-body">
@@ -542,7 +543,7 @@ export function SessionView({
                         <option value="">None (cookie jar only)</option>
                         {macros.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.name}
+                            {visibleText(m.name)}
                           </option>
                         ))}
                       </select>
@@ -727,8 +728,8 @@ export function SessionView({
                             return (
                               <tr key={r.id}>
                                 <td className="mono">#{idx + 1}</td>
-                                <td>{r.name}</td>
-                                <td className="mono">{r.host_pattern || "All hosts"}</td>
+                                <td>{visibleText(r.name)}</td>
+                                <td className="mono">{visibleText(r.host_pattern) || "All hosts"}</td>
                                 <td>
                                   <div className="session-badges">
                                     {toolSummary(r).map((tool) => (
@@ -741,7 +742,7 @@ export function SessionView({
                                 <td>
                                   <div>
                                     {macroName !== null ? (
-                                      <span className="badge badge-accent">{macroName}</span>
+                                      <span className="badge badge-accent">{visibleText(macroName)}</span>
                                     ) : r.refresh_before_send ? (
                                       <span className="badge badge-caution">Macro missing</span>
                                     ) : (
@@ -754,7 +755,7 @@ export function SessionView({
                                   <button
                                     type="button"
                                     className={`badge ${r.enabled ? "badge-include" : ""}`}
-                                    aria-label={`Toggle ${r.name} ${r.enabled ? "off" : "on"}`}
+                                    aria-label={`Toggle ${visibleText(r.name)} ${r.enabled ? "off" : "on"}`}
                                     disabled={busy}
                                     onClick={() => void handleToggleRuleEnabled(r)}
                                   >
@@ -766,7 +767,7 @@ export function SessionView({
                                     <button
                                       type="button"
                                       className="btn btn-sm"
-                                      aria-label={`Move rule ${r.name} up`}
+                                      aria-label={`Move rule ${visibleText(r.name)} up`}
                                       disabled={busy || idx === 0}
                                       onClick={() => void handleMoveRule(idx, -1)}
                                     >
@@ -775,7 +776,7 @@ export function SessionView({
                                     <button
                                       type="button"
                                       className="btn btn-sm"
-                                      aria-label={`Move rule ${r.name} down`}
+                                      aria-label={`Move rule ${visibleText(r.name)} down`}
                                       disabled={busy || idx === rules.length - 1}
                                       onClick={() => void handleMoveRule(idx, 1)}
                                     >
@@ -817,7 +818,7 @@ export function SessionView({
               >
                 <div className="panel-head">
                   <span>
-                    {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${macroDraft.name}`}
+                    {macroDraft.id === 0 ? "New login macro" : `Edit macro: ${visibleText(macroDraft.name)}`}
                   </span>
                 </div>
                 <div className="session-panel-body">
@@ -1117,7 +1118,7 @@ export function SessionView({
                             );
                             return (
                               <tr key={m.id}>
-                                <td>{m.name}</td>
+                                <td>{visibleText(m.name)}</td>
                                 <td className="mono">{m.steps.length}</td>
                                 <td className="mono">{extractorCount}</td>
                                 <td>
@@ -1158,7 +1159,7 @@ export function SessionView({
 
                   {runningMacroName !== null && (
                     <div className="notice" role="status">
-                      <span>Running macro &ldquo;{runningMacroName}&rdquo;…</span>
+                      <span>Running macro &ldquo;{visibleText(runningMacroName)}&rdquo;…</span>
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
@@ -1185,8 +1186,10 @@ export function SessionView({
                             {macroReport.succeeded ? "Succeeded" : "Failed"}
                           </span>
                           <strong>
-                            {macros.find((m) => m.id === macroReport.macro_id)?.name ??
-                              `Macro #${macroReport.macro_id}`}
+                            {visibleText(
+                              macros.find((m) => m.id === macroReport.macro_id)?.name ??
+                                `Macro #${macroReport.macro_id}`,
+                            )}
                           </strong>
                           <span className="field-hint">
                             {macroReport.cookies_updated} cookies updated
@@ -1212,13 +1215,13 @@ export function SessionView({
                             {s.exchange_id !== null && (
                               <span className="field-hint mono">Exchange #{s.exchange_id}</span>
                             )}
-                            {s.error !== null && <span>{s.error}</span>}
+                            {s.error !== null && <span>{visibleText(s.error)}</span>}
                             {s.extracted.length > 0 && (
                               <span className="session-panel-actions">
                                 <span>extracted:</span>
                                 {s.extracted.map((v) => (
                                   <span key={v.name} className="session-secret-chip">
-                                    {v.name}={revealExtracted ? v.value : "••••••••"}
+                                    {visibleText(v.name)}={revealExtracted ? visibleText(v.value) : "••••••••"}
                                   </span>
                                 ))}
                               </span>
@@ -1430,14 +1433,14 @@ export function SessionView({
                           {filteredCookies.map((c) => (
                             <tr key={c.id}>
                               <td className="mono">
-                                <span>{c.domain}</span>{" "}
+                                <span>{visibleText(c.domain)}</span>{" "}
                                 <span className="badge">
                                   {c.domain.startsWith(".") ? "Domain" : "Host-only"}
                                 </span>
                               </td>
-                              <td className="mono">{c.path}</td>
-                              <td className="mono">{c.name}</td>
-                              <td className="mono">{revealValues ? c.value : "••••••••"}</td>
+                              <td className="mono">{visibleText(c.path)}</td>
+                              <td className="mono">{visibleText(c.name)}</td>
+                              <td className="mono">{revealValues ? visibleText(c.value) : "••••••••"}</td>
                               <td>
                                 {[c.secure ? "Secure" : null, c.http_only ? "HttpOnly" : null]
                                   .filter(Boolean)

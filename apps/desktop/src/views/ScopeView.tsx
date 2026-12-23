@@ -13,6 +13,7 @@ import type { ScopeVerdict } from "../bindings/ScopeVerdict";
 import { Icon } from "../ui/Icon";
 import { EmptyState } from "../ui/primitives";
 import { RuleRow } from "./scope/RuleRow";
+import { visibleText } from "../tools/text";
 import "./scope/scope.css";
 
 interface ScopeViewProps {
@@ -139,7 +140,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
       setAllowPrivate(false);
       setNote("");
       // Ready for the next rule: the form stays, focus goes back to its host.
-      setAdded(`${rule.action === "include" ? "Included" : "Excluded"} ${rule.host}.`);
+      setAdded(`${rule.action === "include" ? "Included" : "Excluded"} ${visibleText(rule.host)}.`);
       document.getElementById("scope-host")?.focus();
     } catch (err: unknown) {
       if (!mountedRef.current) return;
@@ -176,7 +177,7 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
   return (
     <div className="view-container view-container-wide scope-view">
       <header className="view-header">
-        <h1>Scope — {detail.project.name}</h1>
+        <h1>Scope — {visibleText(detail.project.name)}</h1>
       </header>
 
       <div className="scope-summary">
@@ -494,12 +495,12 @@ export function ScopeView({ detail, onAddRule, onRemoveRule }: ScopeViewProps) {
                 <div className="kv-row">
                   <dt>Canonical URL</dt>
                   <dd className={verdict.canonical !== null ? "mono" : "muted"}>
-                    {verdict.canonical ?? "Not a valid URL"}
+                    {visibleText(verdict.canonical ?? "Not a valid URL")}
                   </dd>
                 </div>
                 <div className="kv-row">
                   <dt>Reason</dt>
-                  <dd>{verdict.reason}</dd>
+                  <dd>{visibleText(verdict.reason)}</dd>
                 </div>
               </dl>
             )}

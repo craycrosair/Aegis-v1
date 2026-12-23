@@ -636,7 +636,7 @@ export function RepeaterView(props: {
       redirect !== null && selected === steps.length - 1 ? (
         <div className="panel-pad">
           <p className="muted">
-            It redirects to <code>{redirect.url}</code> with {redirect.method}
+            It redirects to <code>{visibleText(redirect.url)}</code> with {redirect.method}
             {redirect.in_scope ? "." : ", which the scope does not allow, so it is not sent."}
           </p>
           <button
@@ -710,12 +710,12 @@ export function RepeaterView(props: {
                 aria-pressed={t.id === active}
                 onClick={() => setActive(t.id)}
               >
-                {t.title || "Untitled"}
+                {visibleText(t.title) || "Untitled"}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm btn-icon"
-                aria-label={`Close ${t.title || "tab"}`}
+                aria-label={`Close ${visibleText(t.title) || "tab"}`}
                 onClick={() => setClosing(t.id)}
               >
                 <Icon name="close" size={12} />
@@ -737,7 +737,7 @@ export function RepeaterView(props: {
             <option value="">None</option>
             {envs.environments.map((env) => (
               <option key={env.id} value={String(env.id)}>
-                {env.name}
+                {visibleText(env.name)}
               </option>
             ))}
           </select>

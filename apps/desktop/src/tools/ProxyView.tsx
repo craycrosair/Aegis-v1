@@ -23,7 +23,7 @@ import type { ProjectId } from "../bindings/ProjectId";
 import type { ProxyStatus } from "../bindings/ProxyStatus";
 import { Hint } from "../ui/primitives";
 import { useFocusNext } from "../ui/useFocusNext";
-import { parsePort } from "./text";
+import { parsePort, visibleText } from "./text";
 
 const STATUS_POLL_MS = 1000;
 const MIN_PASSPHRASE = 12;
@@ -396,7 +396,7 @@ function ListenerSection(props: {
       {status?.problem != null && (
         <div className="notice notice-error section-alert" role="alert">
           <span className="status-mark status-mark-error" aria-hidden="true" />
-          <span>{status.problem}</span>
+          <span>{visibleText(status.problem)}</span>
         </div>
       )}
       {status?.running === true && status.ca_needed && (
