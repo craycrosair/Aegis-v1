@@ -127,8 +127,8 @@ Everything else is still escaped:
 - the BOM, fillers, and a joiner between Latin letters, where it changes nothing seen and only
   makes look-alike names.
 
-A prototype of this rule left all seven names above as written. It still escaped `corp‮evil`,
-`co‍rp` (ZWJ between Latin letters), a zero-width space, LRM and an isolate pair. Some fonts may
+A prototype of this rule left all seven names above as written. It still escaped `corp` + U+202E + `evil`,
+`co` + ZWJ + `rp` (ZWJ between Latin letters), a zero-width space, LRM and an isolate pair. Some fonts may
 show a ZWNJ between two consonants with no visible effect, so two such names could look alike.
 That is acceptable in a list, because the card and Repeater stay strict.
 
