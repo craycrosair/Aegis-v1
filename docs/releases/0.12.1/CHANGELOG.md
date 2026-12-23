@@ -158,3 +158,23 @@ cut.
   only the owner can accept (`ADR-0045-review.md`). (`91d5d03`, `62235cd`, `2d89775`)
 - Two engine tests check Stop and slow request heads strictly again (R-1, R-2; test-only,
   `0679390`).
+- **What's new opens at its start.** On a window about 720 px high it used to open scrolled to its
+  end. The arrow keys and Page Down now read on, and Tab goes to Got it. (`fcda69c`, Interface)
+- **Hidden characters in names show as codes.** A name, note or address that came from outside
+  Aegis shows hidden characters as codes in every place the window shows it, not only in Repeater
+  and on approval cards: projects, rules, proxies, models, agents, history, the site map, notices,
+  menus and errors. Real spelling stays as written, such as joiners inside Indic words, emoji made
+  of several characters and the flags of England, Scotland and Wales. A project with such a
+  character in its name can be deleted by typing the name as it is shown. A test reads the window's
+  source and lists any place that shows a name without this. (`fcda69c`, `5f494be`, `5d467b5`,
+  Interface)
+- **Scan history leaves out the active scanner's own probes.** A probe repeats a recorded request
+  with values of its own, so one request with a password in its URL counted as 13 sightings, and a
+  probe could reopen an issue marked as fixed. Scan history now reads every source of traffic but
+  the scanner. An issue that only a probe's answer shows, such as a stack trace on an error page,
+  is reported once by the active scan that sent it, with that answer as its evidence. An issue that
+  exists only because the page repeats the probe's own value is left out; an `Origin` sent back
+  with credentials is still reported. Sightings that projects already hold stay (KNOWN_GAPS). The
+  Burp issues export carries the probe and its answer, and the Burp, HTML and XML reports name that
+  exchange beside the recorded one. A database error that an SQL payload brings up is reported as
+  the SQL issue only. (`d336885`, `d47b2c2`, Engine)
