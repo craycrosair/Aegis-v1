@@ -142,6 +142,105 @@ pub(crate) struct ScanState {
     progress: ActiveScanProgress,
 }
 
+/// What a probe's answer showed, as the store takes it: at the recorded
+/// request, with the probe as the evidence.
+fn new_finding(base: &Base, found: PassiveFinding, probe: i64) -> NewFinding {
+    NewFinding {
+        kind: found.kind.to_owned(),
+        severity: found.severity,
+        confidence: found.confidence,
+        title: found.title,
+        detail: found.detail,
+        remediation: found.remediation,
+        scheme: Some(base.scheme),
+        host: base.host.clone(),
+        port: Some(base.port),
+        path: base.path.clone(),
+        point: found.point,
+        exchange_id: Some(base.exchange_id),
+        evidence: found.evidence.as_deref().map(visible),
+        evidence_exchange_id: Some(probe),
+        observed_at: None,
+    }
+}
+
+/// Stores a finding as it is raised, so closing Aegis in the middle of a scan
+/// loses nothing already found (E-18).
+async fn keep(
+    db: &std::sync::Arc<aegis_store::ProjectDb>,
+    finding: NewFinding,
+    findings: &mut Vec<NewFinding>,
+) -> Result<()> {
+    let (store, raised) = (db.clone(), finding.clone());
+    blocking(move || store.scan_upsert(&[raised]).map_err(from_store)).await?;
+    findings.push(finding);
+    Ok(())
+}
+
+/// Where a probe was placed: the page, whatever its query, and the value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Spot {
+    page: (Scheme, String, u16, String),
+    point: (ScanPointKind, String),
+}
+
+/// Error pages that show only a database's message. When the scan has an SQL
+/// issue at the same place, whichever probe came first, they are the same
+/// cause told twice and are never stored; otherwise they are reported.
+#[derive(Debug, Default)]
+struct HeldErrors {
+    sql: std::collections::HashSet<Spot>,
+    errors: Vec<(Spot, NewFinding)>,
+}
+
+impl HeldErrors {
+    fn sql_issue(&mut self, base: &Base, probe: &ActiveProbe) {
+        self.sql.insert(spot(base, probe));
+    }
+
+    /// Holds `error`, the first of its request at this place.
+    fn hold(&mut self, base: &Base, probe: &ActiveProbe, error: NewFinding) {
+        let spot = spot(base, probe);
+        let same = |(s, e): &(Spot, NewFinding)| *s == spot && e.exchange_id == error.exchange_id;
+        if !self.errors.iter().any(same) {
+            self.errors.push((spot, error));
+        }
+    }
+
+    /// The errors that stand by themselves, once no request in `left` can
+    /// still bring up an SQL issue at their place: one for each request, and
+    /// none where `found` already has another error page of that request.
+    fn settled(&mut self, left: &[Base], found: &[NewFinding]) -> Vec<NewFinding> {
+        let (wait, done): (Vec<_>, Vec<_>) = std::mem::take(&mut self.errors)
+            .into_iter()
+            .partition(|(spot, _)| left.iter().any(|base| page(base) == spot.page));
+        self.errors = wait;
+        let mut told: std::collections::HashSet<_> = found
+            .iter()
+            .filter(|f| f.kind == "error-disclosure")
+            .map(|f| f.exchange_id)
+            .collect();
+        done.into_iter()
+            .filter(|(spot, error)| !self.sql.contains(spot) && told.insert(error.exchange_id))
+            .map(|(_, error)| error)
+            .collect()
+    }
+}
+
+/// The page a request asks for, as issues are keyed on it.
+fn page(base: &Base) -> (Scheme, String, u16, String) {
+    let host = base.host.trim_end_matches('.').to_ascii_lowercase();
+    let path = aegis_store::normalise_path(&base.path);
+    (base.scheme, host, base.port, path)
+}
+
+fn spot(base: &Base, probe: &ActiveProbe) -> Spot {
+    Spot {
+        page: page(base),
+        point: (probe.target.kind, probe.target.name.clone()),
+    }
+}
+
 /// The place and check a probe re-tests.
 fn retest_place(base: &Base, probe: &ActiveProbe) -> ScanPlace {
     ScanPlace {
@@ -496,6 +595,9 @@ impl Aegis {
         // hosts; a callback to one later becomes a finding (ADR-0038).
         let oob_domain = self.oob_scan_domain(id);
         let mut planted: u32 = 0;
+        // Database errors on error pages, held until it is known whether this
+        // scan has the SQL issue at the same place, which says the same.
+        let mut held = HeldErrors::default();
         // What this scan shows of the issues it may find gone.
         let mut retests = Retests::default();
         'outer: for (n, base) in bases.iter().enumerate() {
@@ -711,38 +813,27 @@ impl Aegis {
                     ..recorded
                 };
                 let mut by_answer = passive_scan_probe(&recorded, &answered, &probe.value);
-                // The database error an SQL payload brings up is that issue, not
-                // a second one.
                 if by_check.is_some() && probe.check == ActiveCheck::SqlError {
-                    by_answer.retain(|f| f.kind != "error-disclosure");
+                    held.sql_issue(base, &probe);
+                }
+                if let Some(at) = by_answer.iter().position(PassiveFinding::is_database_error) {
+                    let error = by_answer.remove(at);
+                    held.hold(base, &probe, new_finding(base, error, got.exchange_id));
                 }
                 by_answer
                     .retain(|f| told.insert((f.kind, f.point.as_ref().map(|p| p.name.clone()))));
                 for found in by_check.into_iter().chain(by_answer) {
-                    let finding = NewFinding {
-                        kind: found.kind.to_owned(),
-                        severity: found.severity,
-                        confidence: found.confidence,
-                        title: found.title,
-                        detail: found.detail,
-                        remediation: found.remediation,
-                        scheme: Some(base.scheme),
-                        host: base.host.clone(),
-                        port: Some(base.port),
-                        path: base.path.clone(),
-                        point: found.point,
-                        exchange_id: Some(base.exchange_id),
-                        evidence: found.evidence.as_deref().map(visible),
-                        evidence_exchange_id: Some(got.exchange_id),
-                        observed_at: None,
-                    };
-                    // Stored as it is raised, so closing Aegis in the middle
-                    // of a scan loses nothing already found (E-18).
-                    let (store, raised) = (db.clone(), finding.clone());
-                    blocking(move || store.scan_upsert(&[raised]).map_err(from_store)).await?;
-                    findings.push(finding);
+                    let finding = new_finding(base, found, got.exchange_id);
+                    keep(&db, finding, &mut findings).await?;
                 }
             }
+            for error in held.settled(&bases[n + 1..], &findings) {
+                keep(&db, error, &mut findings).await?;
+            }
+        }
+        // A scan that was stopped, or reached its cap, leaves some.
+        for error in held.settled(&[], &findings) {
+            keep(&db, error, &mut findings).await?;
         }
 
         drop(run);

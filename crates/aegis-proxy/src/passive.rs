@@ -44,6 +44,17 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// An error page that shows a database's message and no other error: what
+    /// an SQL issue at the same place already says.
+    #[must_use]
+    pub fn is_database_error(&self) -> bool {
+        self.kind == "error-disclosure"
+            && self
+                .evidence
+                .as_deref()
+                .is_some_and(|e| DATABASE_ERRORS.contains(&e))
+    }
+
     fn at(mut self, kind: ScanPointKind, name: &str) -> Self {
         self.point = Some(ScanPoint {
             kind,
@@ -380,14 +391,19 @@ fn finding(
 /// chosen to be specific enough that an ordinary page does not carry them.
 const ERROR_SIGNATURES: &[&str] = &[
     "traceback (most recent call last)",
-    "you have an error in your sql syntax",
-    "unclosed quotation mark after the character string",
-    "microsoft ole db provider",
-    "system.data.sqlclient.sqlexception",
     "java.lang.nullpointerexception",
     "org.apache.catalina",
     "fatal error: uncaught",
     "warning: include(",
+];
+
+/// Those of a database. They are looked for last, so an issue names one only
+/// when the answer shows no other error.
+const DATABASE_ERRORS: &[&str] = &[
+    "you have an error in your sql syntax",
+    "unclosed quotation mark after the character string",
+    "microsoft ole db provider",
+    "system.data.sqlclient.sqlexception",
 ];
 
 /// The max-age, in seconds, below which an HSTS policy is treated as weak:
@@ -816,7 +832,11 @@ pub fn scan(ob: &Observed) -> Vec<Finding> {
         ));
     }
 
-    if let Some(sig) = ERROR_SIGNATURES.iter().find(|s| body.contains(**s)) {
+    if let Some(sig) = ERROR_SIGNATURES
+        .iter()
+        .chain(DATABASE_ERRORS)
+        .find(|s| body.contains(**s))
+    {
         out.push(finding(
             "error-disclosure",
             ScanSeverity::Medium,
@@ -1122,6 +1142,24 @@ mod tests {
         };
         assert!(kinds(&scan(&filled)).contains(&"password-in-url"));
         assert!(scan_probe(&empty, &filled, "").is_empty());
+    }
+
+    #[test]
+    fn a_database_error_is_named_only_when_no_other_error_shows() {
+        let head = b"HTTP/1.1 500 No\r\nContent-Type: text/plain\r\n\r\n";
+        for (body, database) in [
+            ("You have an error in your SQL syntax", true),
+            ("Microsoft OLE DB Provider for SQL Server", true),
+            ("java.lang.NullPointerException", false),
+            (
+                "You have an error in your SQL syntax\nFatal error: Uncaught x",
+                false,
+            ),
+        ] {
+            let found = scan(&ob(false, head, body.as_bytes()));
+            let error = found.iter().find(|f| f.kind == "error-disclosure").unwrap();
+            assert_eq!(error.is_database_error(), database, "{body}");
+        }
     }
 
     /// E-2 of the review: an issue made only of the value the scanner sent is

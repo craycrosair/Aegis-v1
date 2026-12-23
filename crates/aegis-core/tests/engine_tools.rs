@@ -1363,12 +1363,13 @@ async fn an_active_scan_reports_no_issue_made_of_its_own_value() {
     assert_eq!(named, ["x-powered-by: site/4.2"]);
 }
 
-/// A page of the lab's shop, whose search breaks on a quote.
+/// A page of the lab's shop, whose search breaks on any quote. `/a` shows a
+/// stack trace too, for a file it cannot find.
 fn shop(request: &str) -> Vec<u8> {
     let q = param(target(request), "q");
-    let body = if q == "aegis'\"" {
+    let body = if q.contains('\'') {
         "You have an error in your SQL syntax"
-    } else if q.contains("passwd") {
+    } else if q.contains("passwd") && target(request).starts_with("/a") {
         "Traceback (most recent call last)"
     } else {
         "shoes"
@@ -1376,22 +1377,180 @@ fn shop(request: &str) -> Vec<u8> {
     html(body)
 }
 
-/// One cause, one issue: the database error an SQL payload brings up is not
-/// told a second time as an error page. Another probe's error page still is.
+/// One cause, one issue: a page that breaks on any quote breaks on the
+/// reflection probe too, before the SQL one. Its database error is not told a
+/// second time as an error page; another error of the page still is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_database_error_is_one_issue() {
     let (port, _) = origin(shop).await;
     let lab = lab();
-    let request = format!("GET /a?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
-    lab.send(Scheme::Http, port, false, &request).await;
+    for path in ["/a", "/b"] {
+        let request = format!("GET {path}?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        lab.send(Scheme::Http, port, false, &request).await;
+    }
     let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
     let findings = report.unwrap().findings;
-    assert!(found(&findings, "sql-error").is_some());
-    let page = found(&findings, "error-disclosure").unwrap();
-    assert_eq!(
-        page.evidence.as_deref(),
-        Some("traceback (most recent call last)")
-    );
+    let of = |kind: &str| {
+        let mut of_kind: Vec<_> = findings.iter().filter(|f| f.kind == kind).collect();
+        of_kind.sort_by(|a, b| a.path.cmp(&b.path));
+        of_kind
+    };
+    assert_eq!(of("sql-error").len(), 2);
+    let pages = of("error-disclosure");
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].path, "/a");
+    let trace = "traceback (most recent call last)";
+    assert_eq!(pages[0].evidence.as_deref(), Some(trace));
+}
+
+/// The database's message, where the SQL check does not bring it up, or does
+/// so at another value, is an error page like any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_error_without_an_sql_issue_is_reported() {
+    let (port, _) = origin(|request| {
+        let of = |name| param(target(request), name);
+        let breaks = of("q").contains('<') || of("id").contains('\'');
+        html(if breaks {
+            "You have an error in your SQL syntax"
+        } else if of("file").contains("passwd") {
+            "Traceback (most recent call last)"
+        } else {
+            "shoes"
+        })
+    })
+    .await;
+    let lab = lab();
+    for query in ["q=1", "id=1&q=1", "q=1&file=1"] {
+        let request = format!("GET /{query}?{query} HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        lab.send(Scheme::Http, port, false, &request).await;
+    }
+    let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+    let findings = report.unwrap().findings;
+    let of = |kind: &str| {
+        let mut paths: Vec<_> = findings
+            .iter()
+            .filter(|f| f.kind == kind)
+            .map(|f| f.path.as_str())
+            .collect();
+        paths.sort_unstable();
+        paths
+    };
+    assert_eq!(of("sql-error"), ["/id=1&q=1"]);
+    assert_eq!(of("error-disclosure"), ["/id=1&q=1", "/q=1", "/q=1&file=1"]);
+    // Of two errors of one request, the one that tells more is shown.
+    let both = |f: &&ScanIssue| f.kind == "error-disclosure" && f.path == "/q=1&file=1";
+    let both = findings.iter().find(both).unwrap();
+    let trace = "traceback (most recent call last)";
+    assert_eq!(both.evidence.as_deref(), Some(trace));
+}
+
+/// The SQL issue counts whichever request of the page brings it up, before or
+/// after the one whose error page was seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_error_is_one_issue_over_every_request_of_the_page() {
+    let (port, _) = origin(|request| {
+        let q = param(target(request), "q");
+        let any_quote = request.contains("breaks=1") && q.contains('\'');
+        html(if any_quote || q.contains('<') {
+            "You have an error in your SQL syntax"
+        } else {
+            "shoes"
+        })
+    })
+    .await;
+    let lab = lab();
+    for query in ["/a?q=1&breaks=1", "/a?q=1", "/b?q=1", "/b?q=1&breaks=1"] {
+        let request = format!("GET {query} HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        lab.send(Scheme::Http, port, false, &request).await;
+    }
+    let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+    let findings = report.unwrap().findings;
+    assert_eq!(findings.iter().filter(|f| f.kind == "sql-error").count(), 2);
+    assert!(found(&findings, "error-disclosure").is_none());
+}
+
+/// A scan that is stopped before its SQL check has no SQL issue, so what it
+/// saw is reported as the error page it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_scan_reports_the_database_error_it_saw() {
+    let gate = Gate::default();
+    let _opens = gate.opened_at_the_end();
+    let waiting = Arc::new(AtomicBool::new(false));
+    let waits = waiting.clone();
+    let (port, _) = origin(move |request| {
+        if param(target(request), "q") == "aegis'\"" {
+            waits.store(true, Ordering::SeqCst);
+            gate.wait();
+        }
+        shop(request)
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /a?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let stop = async {
+        let asked = async || waiting.load(Ordering::SeqCst);
+        until("the SQL probe", asked).await;
+        lab.aegis.scan_cancel(&lab.id);
+    };
+    let (report, ()) = tokio::join!(lab.aegis.scan_active(&lab.id, None, None, None), stop);
+    let report = report.unwrap();
+    assert!(report.cancelled);
+    assert!(found(&report.findings, "sql-error").is_none());
+    let page = found(&report.findings, "error-disclosure").unwrap();
+    let message = "you have an error in your sql syntax";
+    assert_eq!(page.evidence.as_deref(), Some(message));
+}
+
+/// An error page that an earlier scan reported stays exactly as it was, with
+/// what the tester did about it, when a later scan has the SQL issue.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_error_page_is_left_as_the_tester_left_it() {
+    let any_quote = Arc::new(AtomicBool::new(false));
+    let now = any_quote.clone();
+    let (port, _) = origin(move |request| {
+        let q = param(target(request), "q");
+        let breaks = q.contains('<') || (now.load(Ordering::SeqCst) && q.contains('\''));
+        html(if breaks {
+            "You have an error in your SQL syntax"
+        } else {
+            "shoes"
+        })
+    })
+    .await;
+    let lab = lab();
+    for path in ["/open", "/dismissed", "/fixed"] {
+        let request = format!("GET {path}?q=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+        lab.send(Scheme::Http, port, false, &request).await;
+    }
+    let pages = async || {
+        let mut issues = lab.aegis.scan_findings(&lab.id).await.unwrap();
+        issues.retain(|f| f.kind == "error-disclosure");
+        issues.sort_by(|a, b| a.path.cmp(&b.path));
+        issues
+    };
+    let scan = async || {
+        let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+        report.unwrap().findings
+    };
+    assert!(found(&scan().await, "sql-error").is_none());
+    let first = pages().await;
+    assert_eq!(first.len(), 3);
+    let of = |path: &str| first.iter().find(|f| f.path == path).unwrap().id;
+    lab.aegis
+        .scan_issue_dismiss(&lab.id, of("/dismissed"), true)
+        .await
+        .unwrap();
+    lab.aegis
+        .scan_issue_mark_fixed(&lab.id, of("/fixed"))
+        .await
+        .unwrap();
+    let before = pages().await;
+
+    any_quote.store(true, Ordering::SeqCst);
+    let findings = scan().await;
+    assert_eq!(findings.iter().filter(|f| f.kind == "sql-error").count(), 3);
+    assert_eq!(format!("{:?}", pages().await), format!("{before:?}"));
 }
 
 /// E-3 of the review: the exports give the request whose answer shows the
