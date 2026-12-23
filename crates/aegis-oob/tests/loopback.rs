@@ -327,7 +327,10 @@ async fn a_connection_that_dawdles_is_closed() {
         }
     };
     let both = async { tokio::join!(closed, answered) };
-    tokio::time::timeout(LONG, both).await.expect("closed");
+    // Well over the 5 seconds a head and a handshake get, and well under the 30
+    // of an answer, which must not be what closes them.
+    let limit = Duration::from_secs(15);
+    tokio::time::timeout(limit, both).await.expect("closed");
     assert!(begun.elapsed() >= Duration::from_secs(4));
     // What came is a callback all the same.
     assert_eq!(interactions.since(0)[0].token.as_deref(), Some("slow"));
