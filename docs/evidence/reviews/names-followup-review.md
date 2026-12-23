@@ -79,3 +79,61 @@ It does not catch a field of a type outside `bindings/`, which its own text says
 
 Its only hand change is the `UpstreamSection.tsx` conflict. It keeps both imports and drops
 `KIND_LABELS`, as recommended in the first review. Every other file merged by itself.
+
+## Delta: `5d467b5` (the fix for L-1)
+
+**Pass.** `tsc` is clean and vitest passes 734.
+
+I ran the same 36 names through `visibleName` twice, with the same result each time:
+
+- in vitest (Node 22);
+- inside the installed Aegis window's own web view (WebKitGTK 2.52.6 on Ubuntu 24.04). For this,
+  `text.ts` was bundled with esbuild and run through WebDriver.
+
+**Ordinary spelling is kept**, next to digits and punctuation too:
+
+| Script | Names |
+|---|---|
+| Persian | `می‌خواهم`, `کتاب‌ها`, `(کتاب‌ها)2` |
+| Urdu | `اہل‌کار` |
+| Hindi | a half form with ZWJ, ZWNJ against a conjunct, and a ZWJ after a virama at a word's end before a full stop |
+| Marathi | eyelash ra `र्‍य` |
+| Bengali | ya-phala `র‍্যাব`, and khanda ta at a word's end before a comma |
+| Tamil | `க்‌ஷ` |
+| Malayalam | `അവന്‍`, `അവന്‍1`, `എന്‍റെ` |
+| Sinhala | `ශ්‍රී`, `ක්‍ය-2` |
+
+**Emoji are kept:** family of four, heart on fire with and without VS16, rainbow flag, a woman
+technologist with a skin tone, a kiss with two skin tones, a man running, red hair, and the
+England flag.
+
+**L-1's look-alikes now show as codes:**
+
+- a ZWNJ at the end of an Arabic-script word;
+- a joiner between an Arabic and a Latin letter;
+- a joiner between a Devanagari and a Latin letter;
+- a ZWJ after a Hindi virama followed by a Latin letter;
+- a ZWNJ between Arabic and Devanagari letters;
+- a ZWJ between two emoji that form no sequence;
+- tags spelling "hello", and the tags of `usca`, which is not one of the three flags;
+- a run of two ZWNJ: both show.
+
+A right-to-left override still shows.
+
+**The web view cannot throw on start.** The only new pattern that an engine may not know is
+`\p{RGI_Emoji_ZWJ_Sequence}` with the `v` flag. It is built with `new RegExp` inside a
+`try`/`catch`, so an engine that lacks either gets `null`, and the module still loads. WebKitGTK
+2.52.6 knows both: the pattern matched the family emoji there. The other patterns are `/u`
+literals with long-standing properties:
+
+- `\p{L}`, `\p{M}`, `\p{Extended_Pictographic}`, `\p{Emoji_Modifier}`, `\p{Emoji_Presentation}`
+  and `\p{Script=Mongolian}`;
+- the eighteen `\p{Script=…}` patterns, made with `new RegExp` once, by valid script names.
+
+WebKitGTK understood all of these before Debian 12. I could not run an older WebKitGTK here.
+
+**Info.** In a web view without the `v` flag, any two emoji may be joined, so `👍` + ZWJ + `👍`
+passes there as the commit says. Direction controls are not affected.
+
+**Flags and the copied host.** Tags are kept only for `gbeng`, `gbsct` and `gbwls`. The notice
+after copying text, which may be a host, uses `visibleText`.
