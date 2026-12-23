@@ -224,8 +224,25 @@ pub struct Probe {
     pub target: ScanPoint,
     /// The request bytes to send.
     pub request: Vec<u8>,
+    /// What stands at the point, before it was encoded for its place.
+    pub value: String,
     /// The unique marker a reflection check looks for, when it has one.
     pub marker: String,
+}
+
+impl Probe {
+    /// A probe that puts `value` at `point` of `request`.
+    #[must_use]
+    pub fn new(check: Check, request: &[u8], point: &Point, value: &str, marker: String) -> Self {
+        Self {
+            check,
+            point: point.label(),
+            target: point.scan_point(),
+            request: place(request, point, value),
+            value: value.to_owned(),
+            marker,
+        }
+    }
 }
 
 /// What a check concluded about one response.
@@ -1048,12 +1065,6 @@ pub fn oob_values(host: &str) -> [(Check, String); 2] {
     ]
 }
 
-/// A copy of `request` with `point`'s value replaced by `raw`, percent-encoded.
-#[must_use]
-pub fn with_value(request: &[u8], point: &Point, raw: &str) -> Vec<u8> {
-    place(request, point, raw)
-}
-
 /// Builds the probes for one request. `seq` makes each reflection marker unique
 /// across the whole run.
 pub fn probes(request: &[u8], seq: &mut u64) -> Vec<Probe> {
@@ -1079,21 +1090,21 @@ pub fn probes_at(request: &[u8], points: &[Point], tier: ScanTier, seq: &mut u64
         ScanTier::Thorough => {
             for point in points {
                 for value in SQL_THOROUGH {
-                    out.push(Probe {
-                        check: Check::SqlError,
-                        point: point.label(),
-                        target: point.scan_point(),
-                        request: place(request, point, value),
-                        marker: String::new(),
-                    });
+                    out.push(Probe::new(
+                        Check::SqlError,
+                        request,
+                        point,
+                        value,
+                        String::new(),
+                    ));
                 }
-                out.push(Probe {
-                    check: Check::PathTraversal,
-                    point: point.label(),
-                    target: point.scan_point(),
-                    request: place(request, point, TRAVERSAL_WINDOWS),
-                    marker: WIN_INI.to_owned(),
-                });
+                out.push(Probe::new(
+                    Check::PathTraversal,
+                    request,
+                    point,
+                    TRAVERSAL_WINDOWS,
+                    WIN_INI.to_owned(),
+                ));
             }
         }
     }
@@ -1109,70 +1120,70 @@ fn probes_normal(request: &[u8], points: &[Point], seq: &mut u64) -> Vec<Probe> 
         // Reflected HTML: the marker plus the characters that would break out
         // of an HTML attribute or element, to see whether they come back raw.
         let reflected_value = reflect::payload(&marker);
-        out.push(Probe {
-            check: Check::ReflectedHtml,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, &reflected_value),
-            marker: marker.clone(),
-        });
+        out.push(Probe::new(
+            Check::ReflectedHtml,
+            request,
+            point,
+            &reflected_value,
+            marker.clone(),
+        ));
         // SQL error: a single quote.
-        out.push(Probe {
-            check: Check::SqlError,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, "aegis'\""),
-            marker: String::new(),
-        });
+        out.push(Probe::new(
+            Check::SqlError,
+            request,
+            point,
+            "aegis'\"",
+            String::new(),
+        ));
         // Template injection: a small arithmetic expression in several template
         // syntaxes. If any engine evaluates it, the product appears in the body.
         let ssti = format!(
             "{marker}${{{SSTI_A}*{SSTI_B}}}{{{{{SSTI_A}*{SSTI_B}}}}}#{{{SSTI_A}*{SSTI_B}}}"
         );
-        out.push(Probe {
-            check: Check::Ssti,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, &ssti),
-            marker: marker.clone(),
-        });
+        out.push(Probe::new(
+            Check::Ssti,
+            request,
+            point,
+            &ssti,
+            marker.clone(),
+        ));
         // Command injection, time-free: shell arithmetic in a substitution. If
         // the value reaches a shell unquoted, the product appears in the body.
         let cmdi = format!("{marker}$(({CMDI_A}*{CMDI_B}))");
-        out.push(Probe {
-            check: Check::CommandInjection,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, &cmdi),
-            marker: marker.clone(),
-        });
+        out.push(Probe::new(
+            Check::CommandInjection,
+            request,
+            point,
+            &cmdi,
+            marker.clone(),
+        ));
         // Header injection: a CRLF and a marked header in the value. place()
         // percent-encodes it to %0D%0A..., so a server that writes the decoded
         // value into a response header lets our header appear in the answer.
         let crlf = format!("{marker}\r\naegiscrlf-{marker}: 1");
-        out.push(Probe {
-            check: Check::HeaderInjection,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, &crlf),
-            marker: marker.clone(),
-        });
+        out.push(Probe::new(
+            Check::HeaderInjection,
+            request,
+            point,
+            &crlf,
+            marker.clone(),
+        ));
         // Path traversal: climb to a file every Unix host has and read it back.
-        out.push(Probe {
-            check: Check::PathTraversal,
-            point: point.label(),
-            target: point.scan_point(),
-            request: place(request, point, TRAVERSAL_UNIX),
-            marker: String::new(),
-        });
+        out.push(Probe::new(
+            Check::PathTraversal,
+            request,
+            point,
+            TRAVERSAL_UNIX,
+            String::new(),
+        ));
         if REDIRECT_NAMES.contains(&point.name.to_ascii_lowercase().as_str()) {
-            out.push(Probe {
-                check: Check::OpenRedirect,
-                point: point.label(),
-                target: point.scan_point(),
-                request: place(request, point, REDIRECT_PROBE),
-                marker: String::new(),
-            });
+            out.push(Probe::new(
+                Check::OpenRedirect,
+                request,
+                point,
+                REDIRECT_PROBE,
+                String::new(),
+            ));
         }
     }
     out
@@ -1788,7 +1799,7 @@ mod tests {
         // The command payload holds the host only as a shell would join it.
         assert_eq!(values[1].1, "$(nslookup tok$(echo enab).cb.example.org)");
         assert!(!values[1].1.contains("tokenab"));
-        let sent = with_value(request, &points[0], &values[1].1);
+        let sent = place(request, &points[0], &values[1].1);
         let text = String::from_utf8(sent).unwrap();
         assert!(
             text.starts_with(
@@ -1908,7 +1919,7 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
         let find = |w: Where| points.iter().find(|p| p.location == w).unwrap();
         let payload = "x\"\\</a>\r\nInjected: 1";
         // JSON: escaped so the body still parses and holds the payload.
-        let sent = with_value(req, find(Where::Json), payload);
+        let sent = place(req, find(Where::Json), payload);
         let body = &sent[sent.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..];
         assert_eq!(body, br#"{"q":"x\"\\</a>\u000d\u000aInjected: 1"}"#);
         // And the reader takes it back as one string value at the same path.
@@ -1919,7 +1930,7 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
                 .any(|p| p.location == Where::Json && p.name == "$.q")
         );
         // Header: no line break gets through.
-        let sent = with_value(req, find(Where::Header), payload);
+        let sent = place(req, find(Where::Header), payload);
         let head = String::from_utf8_lossy(&sent);
         assert!(!head.contains("\r\nInjected: 1"), "{head}");
         assert!(
@@ -1927,9 +1938,9 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
             "{head}"
         );
         // Cookie and path: encoded so the value stays one cookie, one segment.
-        let sent = with_value(req, find(Where::Cookie), "a; b=c");
+        let sent = place(req, find(Where::Cookie), "a; b=c");
         assert!(String::from_utf8_lossy(&sent).contains("Cookie: sid=a%3B%20b%3Dc\r\n"));
-        let sent = with_value(req, find(Where::PathSegment), "../x");
+        let sent = place(req, find(Where::PathSegment), "../x");
         assert!(sent.starts_with(b"POST /..%2Fx/b HTTP/1.1\r\n"));
         // The host line is untouched by every probe of every point.
         let mut seq = 0;
@@ -1996,7 +2007,7 @@ Content-Type: application/json\r\n\r\n{\"q\":\"hi\"}";
             ]
         );
         let id = points.iter().find(|p| p.name == "$.id").unwrap();
-        let sent = with_value(req, id, "aegis'\"");
+        let sent = place(req, id, "aegis'\"");
         assert_eq!(
             body_of(&sent),
             br#"{"id":"aegis'\"","ok":true,"n":null,"list":[1, 2]}"#
@@ -2045,7 +2056,7 @@ Content-Type: image/png\r\n\r\nPNGDATA\r\n\
         );
         // A payload cannot start a new line, so it cannot forge a boundary.
         let title = points.iter().find(|p| p.name == "title").unwrap();
-        let sent = with_value(req, title, "x\r\n--XyZ--\r\n");
+        let sent = place(req, title, "x\r\n--XyZ--\r\n");
         let text = String::from_utf8_lossy(&sent);
         assert!(
             text.contains("\r\n\r\nx%0D%0A--XyZ--%0D%0A\r\n--XyZ\r\n"),
@@ -2110,7 +2121,7 @@ Content-Type: image/png\r\n\r\nPNGDATA\r\n\
         assert_eq!(name.label(), "XML value /order/name");
         assert_eq!(name.scan_point().kind, ScanPointKind::Xml);
         // A payload with markup stays text: escaped, the document still nests.
-        let sent = with_value(req, name, "</name><evil x=\"1\">&\r");
+        let sent = place(req, name, "</name><evil x=\"1\">&\r");
         let text = String::from_utf8_lossy(&sent);
         assert!(
             text.contains("<name> &lt;/name&gt;&lt;evil x=&quot;1&quot;&gt;&amp;&#xd; </name>"),
@@ -2120,7 +2131,7 @@ Content-Type: image/png\r\n\r\nPNGDATA\r\n\
         assert!(again.iter().any(|p| p.name == "/order/name"));
         assert_eq!(again.len(), points.len());
         let attr = points.iter().find(|p| p.name == "/order/@kind").unwrap();
-        let sent = with_value(req, attr, "a' b=\"c");
+        let sent = place(req, attr, "a' b=\"c");
         assert!(
             String::from_utf8_lossy(&sent).contains("kind=\"a&apos; b=&quot;c\""),
             "{}",

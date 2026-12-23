@@ -159,6 +159,8 @@ pub struct HistoryFilter {
     pub source: Option<ExchangeSource>,
     /// Any of these sources; empty for any.
     pub sources: Vec<ExchangeSource>,
+    /// Every source but this one, those a later version adds included.
+    pub not_source: Option<ExchangeSource>,
 }
 
 /// Keyset pagination cursor returned by [`ProjectDb::history`].
@@ -816,6 +818,16 @@ fn build_history_query(
             );
         }
         conditions.push(format!("({})", either.join(" OR ")));
+    }
+    if let Some(source) = filter.not_source {
+        // `IS NOT`, as most rows have no tool.
+        let (column, tool) = source.columns();
+        conditions.push(if tool.is_some() {
+            "e.tool IS NOT ?"
+        } else {
+            "(e.source <> ? OR e.tool IS NOT NULL)"
+        });
+        params.push(Value::Text(tool.unwrap_or(column).to_owned()));
     }
     if let Some(highlight) = filter.highlight {
         conditions.push("e.highlight = ?");

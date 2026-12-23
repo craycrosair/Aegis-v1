@@ -53,7 +53,7 @@ pub use active::{
     Check as ActiveCheck, Hit as ActiveHit, MAX_INSERTION_POINTS, Point as ActivePoint,
     Probe as ActiveProbe, detect as active_detect, detect_against as active_detect_against,
     insertion_points, insertion_points_for, oob_values, probes as active_probes,
-    probes_at as active_probes_at, redirect_probe_refused, with_value,
+    probes_at as active_probes_at, redirect_probe_refused,
 };
 pub use crawl::{
     Link as CrawlLink, extract_links as crawl_links, redirect_link, request_for as crawl_request,
@@ -72,6 +72,7 @@ pub use intruder::{
 pub use issue_types::{ISSUE_TYPES, IssueType, cwe_url, issue_type};
 pub use passive::{
     Finding as PassiveFinding, MAX_PASSIVE_BODY, Observed as PassiveObserved, scan as passive_scan,
+    scan_probe as passive_scan_probe,
 };
 pub use record::{
     BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse,

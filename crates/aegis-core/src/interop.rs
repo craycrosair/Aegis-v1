@@ -1212,11 +1212,21 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         }
         match &f.evidence {
             Some(ev) => {
-                let _ = write!(detail, "Aegis check: {}. Evidence: {ev}", f.kind);
+                let _ = write!(detail, "Aegis check: {}. Evidence", f.kind);
+                if let Some(ex) = f.evidence_exchange_id {
+                    let _ = write!(detail, " (exchange {ex})");
+                }
+                let _ = write!(detail, ": {ev}");
             }
             None => {
                 let _ = write!(detail, "Aegis check: {}.", f.kind);
             }
+        }
+        if f.evidence_deleted {
+            detail.push_str(
+                "\nThe exchange with this evidence was deleted from history. The request shown is \
+                 the recorded one that the scan started from.",
+            );
         }
         let total = u64::from(f.occurrences) + u64::from(f.occurrences_dropped);
         let _ = write!(
@@ -1227,7 +1237,11 @@ pub(crate) fn write_burp_issues(items: &[IssueEvidence], export_time: &str) -> S
         for o in it.occurrences.iter().take(BURP_OCCURRENCES) {
             let _ = write!(detail, "\n- {}", crate::scan::mask_target(&o.target));
             if let Some(ex) = o.exchange_id {
-                let _ = write!(detail, " (exchange {ex})");
+                let _ = write!(detail, " (exchange {ex}");
+                if let Some(probe) = o.evidence_exchange_id {
+                    let _ = write!(detail, ", evidence in exchange {probe}");
+                }
+                detail.push(')');
             }
         }
         let listed = it.occurrences.len().min(BURP_OCCURRENCES) as u64;
@@ -1550,14 +1564,15 @@ impl Aegis {
 }
 
 /// Every finding, with the request and response that show it, in Burp's
-/// issues XML schema.
+/// issues XML schema. For what an active scan found that is the probe, not
+/// the recorded exchange the probe was made from.
 pub(crate) fn burp_issues_xml(
     db: &ProjectDb,
     findings: Vec<crate::report::ReportIssue>,
 ) -> Result<String> {
     let mut items = Vec::with_capacity(findings.len());
     for crate::report::ReportIssue { issue, occurrences } in findings {
-        let detail = match issue.exchange_id {
+        let detail = match issue.evidence_exchange_id.or(issue.exchange_id) {
             Some(ex) => match db.exchange_detail(ex) {
                 Ok(d) => Some(d),
                 Err(aegis_store::StoreError::NotFound) => None,

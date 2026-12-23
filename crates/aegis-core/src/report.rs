@@ -414,7 +414,12 @@ pub(crate) fn render_html(data: &ReportData) -> String {
         if let Some(ev) = &f.evidence {
             let _ = writeln!(
                 out,
-                "<p class=\"sub\">Evidence</p>\n<pre>{}</pre>",
+                "<p class=\"sub\">Evidence{}</p>\n<pre>{}</pre>",
+                match f.evidence_exchange_id {
+                    Some(probe) => format!(" in #{probe}"),
+                    None if f.evidence_deleted => format!(", {PROBE_DELETED}"),
+                    None => String::new(),
+                },
                 escape_html(&shown(ev))
             );
         }
@@ -446,8 +451,7 @@ pub(crate) fn render_html(data: &ReportData) -> String {
                     out,
                     "<tr><td class=\"where\">{}</td><td>{}</td><td>{} · {}</td><td>{}</td></tr>",
                     escape_html(&shown(&crate::scan::mask_target(&o.target))),
-                    o.exchange_id
-                        .map_or_else(|| "deleted".to_owned(), |e| format!("#{e}")),
+                    exchange_cell(o),
                     severity_word(o.severity),
                     confidence_word(o.confidence),
                     escape_html(&shown(o.evidence.as_deref().unwrap_or("")))
@@ -467,6 +471,32 @@ pub(crate) fn render_html(data: &ReportData) -> String {
 
     out.push_str("</body></html>\n");
     out
+}
+
+/// Said where the probe that holds the evidence is no longer in history.
+const PROBE_DELETED: &str = "whose exchange was deleted";
+
+/// The exchanges of a sighting: the recorded one and, for what an active scan
+/// found, the probe whose answer holds the evidence.
+fn exchange_cell(o: &ScanOccurrence) -> String {
+    let recorded = o
+        .exchange_id
+        .map_or_else(|| "deleted".to_owned(), |e| format!("#{e}"));
+    match o.evidence_exchange_id {
+        Some(probe) => format!("{recorded}, evidence in #{probe}"),
+        None if o.evidence_deleted => format!("{recorded}, evidence deleted"),
+        None => recorded,
+    }
+}
+
+/// The attribute of an `evidence` element that names the probe holding it;
+/// nothing where the evidence is in the recorded exchange.
+fn evidence_attribute(probe: Option<i64>, deleted: bool) -> String {
+    match probe {
+        Some(probe) => format!(" exchange=\"{probe}\""),
+        None if deleted => " exchange_deleted=\"true\"".to_owned(),
+        None => String::new(),
+    }
 }
 
 /// Renders the report as an XML document.
@@ -564,7 +594,8 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
         }
         let _ = writeln!(out, "      <detail>{}</detail>", x(&f.detail));
         if let Some(ev) = &f.evidence {
-            let _ = writeln!(out, "      <evidence>{}</evidence>", x(ev));
+            let from = evidence_attribute(f.evidence_exchange_id, f.evidence_deleted);
+            let _ = writeln!(out, "      <evidence{from}>{}</evidence>", x(ev));
         }
         let _ = writeln!(
             out,
@@ -610,7 +641,8 @@ pub(crate) fn render_xml(data: &ReportData) -> String {
                 x(&crate::scan::mask_target(&o.target))
             );
             if let Some(ev) = &o.evidence {
-                let _ = writeln!(out, "          <evidence>{}</evidence>", x(ev));
+                let from = evidence_attribute(o.evidence_exchange_id, o.evidence_deleted);
+                let _ = writeln!(out, "          <evidence{from}>{}</evidence>", x(ev));
             }
             out.push_str("        </occurrence>\n");
         }
@@ -820,6 +852,25 @@ mod tests {
         assert!(xml.contains("project=\"A&amp;B &lt;lab&gt;\""));
         assert!(!xml.contains("<into>"));
         assert!(xml.trim_end().ends_with("</aegis_report>"));
+    }
+
+    #[test]
+    fn a_report_says_when_the_probe_with_the_evidence_was_deleted() {
+        let mut d = data();
+        d.findings[0].issue.evidence_deleted = true;
+        d.findings[0].occurrences[0].evidence_deleted = true;
+        let html = render_html(&d);
+        assert!(html.contains("Evidence, whose exchange was deleted</p>"));
+        assert!(html.contains("<td>#7, evidence deleted</td>"), "{html}");
+        assert!(
+            html.contains("<td>#7</td>"),
+            "the other sighting has its own"
+        );
+        let xml = render_xml(&d);
+        assert_eq!(
+            xml.matches("<evidence exchange_deleted=\"true\">").count(),
+            2
+        );
     }
 
     #[test]
