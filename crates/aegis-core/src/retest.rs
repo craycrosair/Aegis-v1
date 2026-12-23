@@ -312,6 +312,7 @@ mod tests {
                 name: "q".to_owned(),
             },
             request: Vec::new(),
+            value: String::new(),
             marker: marker.to_owned(),
         }
     }

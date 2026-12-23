@@ -407,6 +407,7 @@ pub(crate) fn filter(query: HistoryQuery) -> Result<HistoryFilter, AegisError> {
                 }
                 seen
             }),
+        not_source: None,
     })
 }
 

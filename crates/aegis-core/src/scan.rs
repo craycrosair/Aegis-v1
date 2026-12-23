@@ -13,7 +13,6 @@ use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
     ActiveCheck, ActiveProbe, PassiveFinding, PassiveObserved, active_detect_against,
     active_probes_at, insertion_points_for, oob_values, passive_scan, passive_scan_probe,
-    with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding, RetestOutcome, ScanPlace};
 
@@ -159,16 +158,6 @@ fn retest_place(base: &Base, probe: &ActiveProbe) -> ScanPlace {
 /// past it is not seen, so the check reports rather than stays silent.
 const BASELINE_LIMIT: usize = aegis_proxy::MAX_PASSIVE_BODY;
 
-/// Every source of traffic but the active scanner.
-const NOT_SCANNER: [aegis_store::ExchangeSource; 7] = {
-    use aegis_store::ExchangeSource::{
-        Crawler, Import, Intruder, Operation, Proxy, Repeater, Sequencer,
-    };
-    [
-        Proxy, Repeater, Operation, Import, Intruder, Sequencer, Crawler,
-    ]
-};
-
 /// Traffic the tools generate themselves, which the active scanner skips so it
 /// never probes its own or Intruder's requests.
 fn is_generated(source: aegis_store::ExchangeSource) -> bool {
@@ -215,7 +204,7 @@ impl Aegis {
                 }
                 None => {
                     let filter = HistoryFilter {
-                        sources: NOT_SCANNER.to_vec(),
+                        not_source: Some(aegis_store::ExchangeSource::Scanner),
                         ..HistoryFilter::default()
                     };
                     let mut ids = Vec::new();
@@ -568,13 +557,13 @@ impl Aegis {
                             .map(|(_, v)| v)
                             .unwrap_or_default();
                         planted += 1;
-                        probes.push(ActiveProbe {
+                        probes.push(ActiveProbe::new(
                             check,
-                            point: point.label(),
-                            target: point.scan_point(),
-                            request: with_value(&base.request, point, &value),
-                            marker: String::new(),
-                        });
+                            &base.request,
+                            point,
+                            &value,
+                            String::new(),
+                        ));
                     }
                 }
             }
@@ -721,7 +710,12 @@ impl Aegis {
                     response_body: body,
                     ..recorded
                 };
-                let mut by_answer = passive_scan_probe(&recorded, &answered);
+                let mut by_answer = passive_scan_probe(&recorded, &answered, &probe.value);
+                // The database error an SQL payload brings up is that issue, not
+                // a second one.
+                if by_check.is_some() && probe.check == ActiveCheck::SqlError {
+                    by_answer.retain(|f| f.kind != "error-disclosure");
+                }
                 by_answer
                     .retain(|f| told.insert((f.kind, f.point.as_ref().map(|p| p.name.clone()))));
                 for found in by_check.into_iter().chain(by_answer) {

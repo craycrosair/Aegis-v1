@@ -399,23 +399,141 @@ const HSTS_WEAK_MAX_AGE: u64 = 2_592_000;
 /// does not already say.
 const OWN_ADDRESS: &[&str] = &["session-token-in-url", "password-in-url"];
 
+/// An issue that is the request's own value coming back, whoever wrote it.
+const OWN_VALUE: &str = "cors-reflected-credentials";
+
 /// What the answer to a probe says about itself that the answer to the
 /// recorded request did not: a stack trace, say, or an error page without the
 /// headers that every other page has. The rest is there without a probe, and
 /// is found in the recorded traffic.
+///
+/// `placed` is the value the probe put into the request. An issue that is
+/// there only because the answer repeats it is the scanner's, not the site's.
 #[must_use]
-pub fn scan_probe(recorded: &Observed, probe: &Observed) -> Vec<Finding> {
+pub fn scan_probe(recorded: &Observed, probe: &Observed, placed: &str) -> Vec<Finding> {
     let mut found = scan(probe);
     found.retain(|f| !OWN_ADDRESS.contains(&f.kind));
-    if !found.is_empty() {
-        let known = scan(recorded);
-        found.retain(|f| {
-            !known
-                .iter()
-                .any(|k| (k.kind, &k.point, &k.evidence) == (f.kind, &f.point, &f.evidence))
-        });
+    if found.is_empty() {
+        return found;
     }
+    let known = scan(recorded);
+    let news = |f: &Finding| {
+        !known
+            .iter()
+            .any(|k| (k.kind, &k.point, &k.evidence) == (f.kind, &f.point, &f.evidence))
+    };
+    found.retain(news);
+    if found.is_empty() || placed.is_empty() {
+        return found;
+    }
+    // The same answer without the placed value: what it still shows is the
+    // site's own, with the evidence that stands without the value.
+    let read = probe.response_body.len().min(MAX_PASSIVE_BODY);
+    let (head, body) = (
+        without(probe.response_head, placed),
+        without(&probe.response_body[..read], placed),
+    );
+    let own = scan(&Observed {
+        response_head: &head,
+        response_body: &body,
+        ..*probe
+    });
     found
+        .into_iter()
+        .filter_map(|f| {
+            if f.kind == OWN_VALUE {
+                return Some(f);
+            }
+            own.iter()
+                .find(|o| (o.kind, &o.point) == (f.kind, &f.point))
+                .cloned()
+        })
+        .filter(news)
+        .collect()
+}
+
+/// `text` with a space wherever `value` stands in it, as it is or encoded for
+/// a URL, HTML, JSON or a script. A slash at the end of the value may be
+/// missing, as when a page writes an address its own way.
+fn without(text: &[u8], value: &str) -> Vec<u8> {
+    let trimmed = value.trim_end_matches('/');
+    let value = if trimmed.is_empty() { value } else { trimmed }.as_bytes();
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(&first) = rest.first() {
+        let end = value
+            .iter()
+            .try_fold(0, |at, &want| Some(at + written(&rest[at..], want)?));
+        if let Some(end) = end.filter(|&end| end > 0) {
+            out.push(b' ');
+            rest = &rest[end..];
+        } else {
+            out.push(first);
+            rest = &rest[1..];
+        }
+    }
+    out
+}
+
+/// How many bytes at the start of `text` write the character `want`, in any
+/// case and in the encodings a page may use; None when they write another.
+fn written(text: &[u8], want: u8) -> Option<usize> {
+    let hex = |digits: Option<&[u8]>| {
+        let code = u32::from_str_radix(std::str::from_utf8(digits?).ok()?, 16).ok()?;
+        (code == u32::from(want)).then_some(())
+    };
+    let encoded = match text.first()? {
+        // `%2F`, and `%252F` when it was encoded twice.
+        b'%' => {
+            let twice = usize::from(text.starts_with(b"%25")) * 2;
+            hex(text.get(1 + twice..3 + twice)).map(|()| 3 + twice)
+        }
+        b'\\' => match text.get(1)? {
+            b'u' => hex(text.get(2..6)).map(|()| 6),
+            b'x' => hex(text.get(2..4)).map(|()| 4),
+            b'r' if want == b'\r' => Some(2),
+            b'n' if want == b'\n' => Some(2),
+            &c if c == want && !c.is_ascii_alphanumeric() => Some(2),
+            _ => None,
+        },
+        b'+' if want == b' ' => Some(1),
+        b'&' => entity(text, want),
+        _ => None,
+    };
+    encoded.or_else(|| text[0].eq_ignore_ascii_case(&want).then_some(1))
+}
+
+/// The length of the HTML entity at the start of `text`, when it stands for
+/// `want`. `&amp;lt;`, encoded twice, counts as `&lt;`.
+fn entity(text: &[u8], want: u8) -> Option<usize> {
+    let twice = if want != b'&' && text.starts_with(b"&amp;") {
+        4
+    } else {
+        0
+    };
+    let name = text.get(1 + twice..)?;
+    let len = name.iter().take(10).position(|&b| b == b';')?;
+    let name = std::str::from_utf8(&name[..len]).ok()?.to_ascii_lowercase();
+    let code = match name.as_str() {
+        "amp" => u32::from(b'&'),
+        "lt" => u32::from(b'<'),
+        "gt" => u32::from(b'>'),
+        "quot" => u32::from(b'"'),
+        "apos" => u32::from(b'\''),
+        "sol" => u32::from(b'/'),
+        "bsol" => u32::from(b'\\'),
+        "colon" => u32::from(b':'),
+        "period" => u32::from(b'.'),
+        "nbsp" => u32::from(b' '),
+        n => {
+            let n = n.strip_prefix('#')?;
+            match n.strip_prefix('x') {
+                Some(n) => u32::from_str_radix(n, 16).ok()?,
+                None => n.parse().ok()?,
+            }
+        }
+    };
+    (code == u32::from(want)).then_some(1 + twice + len + 1)
 }
 
 /// Runs every passive check against one exchange.
@@ -973,21 +1091,24 @@ mod tests {
     fn a_probe_reports_only_what_the_recorded_answer_did_not_show() {
         let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: x/1.0\r\n\r\n";
         let recorded = ob(false, head, b"<p>ok</p>");
-        assert!(scan_probe(&recorded, &recorded).is_empty());
+        assert!(scan_probe(&recorded, &recorded, "").is_empty());
         let trace = Observed {
             status: Some(500),
             response_body: b"Traceback (most recent call last)",
             ..recorded
         };
-        assert_eq!(kinds(&scan_probe(&recorded, &trace)), ["error-disclosure"]);
-        assert!(scan_probe(&trace, &trace).is_empty());
+        assert_eq!(
+            kinds(&scan_probe(&recorded, &trace, "")),
+            ["error-disclosure"]
+        );
+        assert!(scan_probe(&trace, &trace, "").is_empty());
         // Another version of the same banner is news.
         let other = Observed {
             response_head: b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: y/2.0\r\n\r\n",
             ..recorded
         };
         assert_eq!(
-            kinds(&scan_probe(&recorded, &other)),
+            kinds(&scan_probe(&recorded, &other, "")),
             ["version-disclosure"]
         );
         // The scanner filled in the password, not the person.
@@ -1000,7 +1121,84 @@ mod tests {
             ..recorded
         };
         assert!(kinds(&scan(&filled)).contains(&"password-in-url"));
-        assert!(scan_probe(&empty, &filled).is_empty());
+        assert!(scan_probe(&empty, &filled, "").is_empty());
+    }
+
+    /// E-2 of the review: an issue made only of the value the scanner sent is
+    /// not the site's, in whichever encoding it comes back.
+    #[test]
+    fn a_probe_reports_nothing_made_of_its_own_value() {
+        const VALUE: &str = "http://tok123.oob.test/";
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n";
+        let recorded = ob(true, head, b"<img src=\"https://cdn.test/a.png\">");
+        let of = |body: &str| {
+            let probe = Observed {
+                response_body: body.as_bytes(),
+                ..recorded
+            };
+            kinds(&scan_probe(&recorded, &probe, VALUE))
+        };
+        for own in [
+            r#"<img src="http://tok123.oob.test/">"#,
+            r#"<img src="http://tok123.oob.test">"#,
+            r#"<img src="http://TOK123.oob.test/logo.png">"#,
+            r#"<img src="http://tok123%2Eoob&#46;test&#x2F;">"#,
+            r#"<img src='http://tok123.oob.test/'><p>https://shop.test/</p>"#,
+            r#"<form action="http://tok123.oob.test/">"#,
+            r#"<link rel="stylesheet" href="http://tok123.oob.test/">"#,
+        ] {
+            assert!(of(own).is_empty(), "{own}: {:?}", of(own));
+        }
+        // The site's own insecure address on the same page still counts, also
+        // where the value stands in it or beside it.
+        for real in [
+            r#"<img src="http://tok123.oob.test/"><img src="http://cdn.test/a.png">"#,
+            r#"<img src="http://cdn.test/?u=http://tok123.oob.test/">"#,
+        ] {
+            assert_eq!(of(real), ["mixed-content"], "{real}");
+        }
+    }
+
+    #[test]
+    fn a_probes_value_is_found_however_it_is_encoded() {
+        let gone = |text: &str, value| String::from_utf8(without(text.as_bytes(), value)).unwrap();
+        for text in [
+            r#"[a'"<\/ b]"#,
+            r#"[a%27%22%3c%5C%2f+b]"#,
+            r#"[a%2527%2522%253C%255C%252F%2520b]"#,
+            r#"[a&#39;&quot;&lt;&#x5c;&#x2F; b]"#,
+            r#"[a&amp;#39;&amp;quot;&amp;lt;&amp;bsol;/ b]"#,
+            r#"[A\'\"\u003c\\\/\x20B]"#,
+        ] {
+            assert_eq!(gone(text, r#"a'"<\/ b"#), "[ ]", "{text}");
+        }
+        assert_eq!(gone("[a&b]", "a&b"), "[ ]");
+        assert_eq!(gone("[a&amp;b]", "a&b"), "[ ]");
+        // Another value, a cut-off escape and an empty value change nothing.
+        for (text, value) in [
+            ("a'c %2", "a'b"),
+            ("%", "/"),
+            ("&#", "<"),
+            ("\\", "x"),
+            ("x", ""),
+        ] {
+            assert_eq!(gone(text, value), text);
+        }
+    }
+
+    /// An Origin that comes back is the issue itself, whoever wrote it.
+    #[test]
+    fn a_probes_origin_that_comes_back_is_still_reported() {
+        let recorded = ob(true, b"HTTP/1.1 204 No\r\n\r\n", b"");
+        let probe = Observed {
+            request_head: b"GET / HTTP/1.1\r\nOrigin: http://tok123.oob.test/\r\n\r\n",
+            response_head: b"HTTP/1.1 204 No\r\nStrict-Transport-Security: max-age=31536000\r\n\
+                Access-Control-Allow-Origin: http://tok123.oob.test/\r\n\
+                Access-Control-Allow-Credentials: true\r\n\r\n",
+            ..recorded
+        };
+        let found = scan_probe(&recorded, &probe, "http://tok123.oob.test/");
+        assert_eq!(kinds(&found), ["cors-reflected-credentials"]);
     }
 
     #[test]

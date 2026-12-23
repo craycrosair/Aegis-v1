@@ -643,3 +643,60 @@ fn schema_21_repairs_connect_rows_and_rows_left_open() {
     assert!(map.iter().all(|e| e.method != "CONNECT"), "{map:?}");
     assert_eq!(map.len(), 3);
 }
+
+/// E-1 of the Scan history review: "every source but one" is a rule, not a
+/// list, so a source this build does not know is met and never passed over
+/// without a word.
+#[test]
+fn history_without_one_source_passes_over_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let project = store.create_project("sources").unwrap();
+    let db = store.open_project(&project.id).unwrap();
+    let all = [
+        ExchangeSource::Proxy,
+        ExchangeSource::Repeater,
+        ExchangeSource::Operation,
+        ExchangeSource::Import,
+        ExchangeSource::Intruder,
+        ExchangeSource::Scanner,
+        ExchangeSource::Sequencer,
+        ExchangeSource::Crawler,
+    ];
+    for source in all {
+        let mut r = request("a.test", "/x", None, "");
+        r.source = source;
+        let id = db.begin_exchange(&r).unwrap();
+        db.complete_exchange(id, &response(200, "text/plain", b"ok", ""))
+            .unwrap();
+    }
+    for left_out in all {
+        let filter = HistoryFilter {
+            not_source: Some(left_out),
+            ..HistoryFilter::default()
+        };
+        let page = db.history(&filter, None, 100).unwrap();
+        let mut got: Vec<_> = page.entries.iter().map(|e| e.source.as_str()).collect();
+        got.sort_unstable();
+        let mut want: Vec<_> = all.iter().map(|s| s.as_str()).collect();
+        want.retain(|s| *s != left_out.as_str());
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
+
+    // A row of a later build's tool.
+    let path = dir.path().join("projects").join(project.id.as_str());
+    let raw = Connection::open(path.join("project.db")).unwrap();
+    raw.execute_batch("PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    let changed = raw.execute(
+        "UPDATE exchange SET tool = 'later' WHERE tool = 'crawler'",
+        [],
+    );
+    assert_eq!(changed.unwrap(), 1);
+    let filter = HistoryFilter {
+        not_source: Some(ExchangeSource::Scanner),
+        ..HistoryFilter::default()
+    };
+    assert!(db.history(&filter, None, 100).is_err());
+}
