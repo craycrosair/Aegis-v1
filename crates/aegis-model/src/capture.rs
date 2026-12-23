@@ -1020,9 +1020,9 @@ pub struct ScanIssue {
     /// reopen it or mark it as fixed, and kept when it is seen again.
     #[ts(type = "number | null")]
     pub dismissed_at: Option<i64>,
-    /// The probe exchange whose response holds the evidence, for an active
-    /// finding: the exact request sent and its answer. None for a passive
-    /// finding, whose evidence is in `exchange_id`.
+    /// The probe exchange whose response holds the evidence, for what an
+    /// active scan found: the exact request sent and its answer. None for what
+    /// was found in recorded traffic, whose evidence is in `exchange_id`.
     #[ts(type = "number | null")]
     pub evidence_exchange_id: Option<i64>,
     /// The probe exchange behind the evidence was deleted from history.

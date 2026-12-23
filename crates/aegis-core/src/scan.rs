@@ -11,8 +11,9 @@ use aegis_model::{
 };
 use aegis_proxy::repeater::{RepeaterError, RepeaterProtocol, RepeaterRequest};
 use aegis_proxy::{
-    ActiveCheck, ActiveProbe, PassiveObserved, active_detect_against, active_probes_at,
-    insertion_points_for, oob_values, passive_scan, with_value,
+    ActiveCheck, ActiveProbe, PassiveFinding, PassiveObserved, active_detect_against,
+    active_probes_at, insertion_points_for, oob_values, passive_scan, passive_scan_probe,
+    with_value,
 };
 use aegis_store::{HistoryFilter, NewFinding, RetestOutcome, ScanPlace};
 
@@ -56,6 +57,21 @@ struct Base {
     /// The recorded response's body, content-decoded and capped, so a check
     /// can tell what the probe caused from what the page always shows.
     baseline: Option<Vec<u8>>,
+}
+
+impl Base {
+    /// The recorded exchange, laid out for the passive checks.
+    fn observed(&self) -> PassiveObserved<'_> {
+        PassiveObserved {
+            https: self.scheme == Scheme::Https,
+            host: &self.host,
+            path: &self.path,
+            status: self.status,
+            request_head: split_message(&self.request).0,
+            response_head: &self.response_head,
+            response_body: self.baseline.as_deref().unwrap_or_default(),
+        }
+    }
 }
 
 /// The first word of a request: its method.
@@ -143,6 +159,16 @@ fn retest_place(base: &Base, probe: &ActiveProbe) -> ScanPlace {
 /// past it is not seen, so the check reports rather than stays silent.
 const BASELINE_LIMIT: usize = aegis_proxy::MAX_PASSIVE_BODY;
 
+/// Every source of traffic but the active scanner.
+const NOT_SCANNER: [aegis_store::ExchangeSource; 7] = {
+    use aegis_store::ExchangeSource::{
+        Crawler, Import, Intruder, Operation, Proxy, Repeater, Sequencer,
+    };
+    [
+        Proxy, Repeater, Operation, Import, Intruder, Sequencer, Crawler,
+    ]
+};
+
 /// Traffic the tools generate themselves, which the active scanner skips so it
 /// never probes its own or Intruder's requests.
 fn is_generated(source: aegis_store::ExchangeSource) -> bool {
@@ -166,6 +192,11 @@ fn split_message(msg: &[u8]) -> (&[u8], &[u8]) {
 impl Aegis {
     /// Scans the given exchanges, or all of history when none is named, and
     /// records what it finds. Returns every finding the project now holds.
+    ///
+    /// All of history leaves out what the active scanner sent: its requests
+    /// repeat one the user made, with values of its own, and would count that
+    /// one's issues again for every probe. What only a probe's answer shows,
+    /// the active scan reports itself.
     pub async fn scan_passive(
         &self,
         id: &ProjectId,
@@ -183,12 +214,14 @@ impl Aegis {
                     v
                 }
                 None => {
+                    let filter = HistoryFilter {
+                        sources: NOT_SCANNER.to_vec(),
+                        ..HistoryFilter::default()
+                    };
                     let mut ids = Vec::new();
                     let mut cursor = None;
                     loop {
-                        let page = db
-                            .history(&HistoryFilter::default(), cursor, 500)
-                            .map_err(from_store)?;
+                        let page = db.history(&filter, cursor, 500).map_err(from_store)?;
                         for entry in &page.entries {
                             ids.push(entry.id);
                         }
@@ -545,6 +578,9 @@ impl Aegis {
                     }
                 }
             }
+            // What the answers to this request's probes said about themselves,
+            // each thing once.
+            let mut told = std::collections::HashSet::new();
             for probe in probes {
                 counts(&tally, sent, findings.len());
                 // Held here while paused: nothing is sent until it resumes
@@ -667,21 +703,42 @@ impl Aegis {
                     ),
                 };
                 retests.record(&retest_place(base, &probe), base.exchange_id, outcome);
-                if let Some(hit) = hit {
+                let by_check = hit.map(|hit| PassiveFinding {
+                    kind: probe.check.kind(),
+                    severity: hit.severity,
+                    confidence: hit.confidence,
+                    title: hit.title,
+                    detail: hit.detail,
+                    remediation: hit.remediation,
+                    evidence: hit.evidence,
+                    point: Some(probe.target.clone()),
+                });
+                let recorded = base.observed();
+                let answered = PassiveObserved {
+                    status: Some(response.status),
+                    request_head: split_message(&probe.request).0,
+                    response_head: head,
+                    response_body: body,
+                    ..recorded
+                };
+                let mut by_answer = passive_scan_probe(&recorded, &answered);
+                by_answer
+                    .retain(|f| told.insert((f.kind, f.point.as_ref().map(|p| p.name.clone()))));
+                for found in by_check.into_iter().chain(by_answer) {
                     let finding = NewFinding {
-                        kind: probe.check.kind().to_string(),
-                        severity: hit.severity,
-                        confidence: hit.confidence,
-                        title: hit.title,
-                        detail: hit.detail,
-                        remediation: hit.remediation,
+                        kind: found.kind.to_owned(),
+                        severity: found.severity,
+                        confidence: found.confidence,
+                        title: found.title,
+                        detail: found.detail,
+                        remediation: found.remediation,
                         scheme: Some(base.scheme),
                         host: base.host.clone(),
                         port: Some(base.port),
                         path: base.path.clone(),
-                        point: Some(probe.target.clone()),
+                        point: found.point,
                         exchange_id: Some(base.exchange_id),
-                        evidence: hit.evidence.as_deref().map(visible),
+                        evidence: found.evidence.as_deref().map(visible),
                         evidence_exchange_id: Some(got.exchange_id),
                         observed_at: None,
                     };

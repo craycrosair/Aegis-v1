@@ -71,6 +71,7 @@ pub use intruder::{
 pub use issue_types::{ISSUE_TYPES, IssueType, cwe_url, issue_type};
 pub use passive::{
     Finding as PassiveFinding, MAX_PASSIVE_BODY, Observed as PassiveObserved, scan as passive_scan,
+    scan_probe as passive_scan_probe,
 };
 pub use record::{
     BODY_KEEP, Body, Origin, RecordError, RecordFuture, RecordedRequest, RecordedResponse,

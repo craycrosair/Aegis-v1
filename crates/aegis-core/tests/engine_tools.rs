@@ -1252,3 +1252,88 @@ async fn an_upstream_rule_removed_during_a_keyring_prompt_stays_removed() {
     assert_eq!(seen.lock().unwrap().len(), 2);
     assert!(carried.lock().unwrap().is_empty());
 }
+
+/// Scan history reads what the person sent. The active scanner's probes repeat
+/// that with values of their own: they are no more sightings of its issues,
+/// and none can open one marked as fixed.
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_history_leaves_out_what_the_scanner_sent() {
+    let (port, _) = origin(|_| html("ok")).await;
+    let lab = lab();
+    let request = format!("GET /in?password=Correct-Horse HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    lab.send(Scheme::Http, port, false, &request).await;
+    let scan = async || {
+        let issues = lab.aegis.scan_passive(&lab.id, None).await.unwrap();
+        ["password-in-url", "csp-missing"].map(|kind| found(&issues, kind).unwrap().clone())
+    };
+    for issue in scan().await {
+        assert_eq!(issue.occurrences, 1, "{}", issue.kind);
+        lab.aegis
+            .scan_issue_mark_fixed(&lab.id, issue.id)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+    assert!(report.unwrap().answered > 1);
+    for issue in scan().await {
+        assert_eq!(issue.occurrences, 1, "{}", issue.kind);
+        assert!(issue.fixed_at.is_some(), "{}", issue.kind);
+    }
+
+    // What the person sends again is read, and is a sighting.
+    lab.send(Scheme::Http, port, false, &request).await;
+    for issue in scan().await {
+        assert_eq!(issue.occurrences, 2, "{}", issue.kind);
+        assert_eq!(issue.fixed_at, None, "{}", issue.kind);
+    }
+}
+
+/// Scan history leaves probes out, so what only the answer to one shows is
+/// reported by the scan that sent it, with that answer as the evidence.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_active_scan_reports_what_only_a_probes_answer_shows() {
+    let (port, _) = origin(|request| {
+        if param(target(request), "n").contains('\'') {
+            let trace = "Traceback (most recent call last)";
+            let head = "HTTP/1.1 500 Oops\r\nContent-Type: text/html\r\nServer: lab/1.2\r\n";
+            format!(
+                "{head}Content-Length: {}\r\nConnection: close\r\n\r\n{trace}",
+                trace.len()
+            )
+            .into_bytes()
+        } else {
+            html("ok")
+        }
+    })
+    .await;
+    let lab = lab();
+    let request = format!("GET /n?n=1 HTTP/1.1\r\nHost: {HOST}:{port}\r\n\r\n");
+    let recorded = lab.send(Scheme::Http, port, false, &request).await;
+    let before = lab.aegis.scan_passive(&lab.id, None).await.unwrap();
+    assert!(found(&before, "error-disclosure").is_none());
+
+    let report = lab.aegis.scan_active(&lab.id, None, None, None).await;
+    let report = report.unwrap();
+    for kind in ["error-disclosure", "version-disclosure"] {
+        let issue = found(&report.findings, kind).unwrap();
+        assert_eq!(issue.occurrences, 1, "{kind}: once for the request");
+        assert_eq!(
+            issue.path.as_str(),
+            if kind == "error-disclosure" { "/n" } else { "" }
+        );
+        assert_eq!(issue.exchange_id, Some(recorded.id));
+        let probe = issue
+            .evidence_exchange_id
+            .expect("the probe is the evidence");
+        let probe = lab.aegis.exchange(&lab.id, probe).unwrap();
+        assert_eq!(probe.row.status, Some(500));
+    }
+    // The page's own issues stay as the recorded traffic showed them.
+    let own = |issues: &[ScanIssue]| {
+        let issue = found(issues, "csp-missing").unwrap();
+        (issue.occurrences, issue.evidence_exchange_id)
+    };
+    assert_eq!(own(&report.findings), own(&before));
+}

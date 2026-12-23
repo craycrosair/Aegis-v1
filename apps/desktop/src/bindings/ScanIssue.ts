@@ -98,9 +98,9 @@ fixed_at: number | null,
  */
 dismissed_at: number | null, 
 /**
- * The probe exchange whose response holds the evidence, for an active
- * finding: the exact request sent and its answer. None for a passive
- * finding, whose evidence is in `exchange_id`.
+ * The probe exchange whose response holds the evidence, for what an
+ * active scan found: the exact request sent and its answer. None for what
+ * was found in recorded traffic, whose evidence is in `exchange_id`.
  */
 evidence_exchange_id: number | null, 
 /**

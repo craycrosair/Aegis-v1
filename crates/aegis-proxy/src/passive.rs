@@ -394,6 +394,30 @@ const ERROR_SIGNATURES: &[&str] = &[
 /// anything under thirty days leaves too wide a window.
 const HSTS_WEAK_MAX_AGE: u64 = 2_592_000;
 
+/// Checks of the request's own address. The scanner writes the values in its
+/// probes itself, so they say nothing of a probe that the recorded request
+/// does not already say.
+const OWN_ADDRESS: &[&str] = &["session-token-in-url", "password-in-url"];
+
+/// What the answer to a probe says about itself that the answer to the
+/// recorded request did not: a stack trace, say, or an error page without the
+/// headers that every other page has. The rest is there without a probe, and
+/// is found in the recorded traffic.
+#[must_use]
+pub fn scan_probe(recorded: &Observed, probe: &Observed) -> Vec<Finding> {
+    let mut found = scan(probe);
+    found.retain(|f| !OWN_ADDRESS.contains(&f.kind));
+    if !found.is_empty() {
+        let known = scan(recorded);
+        found.retain(|f| {
+            !known
+                .iter()
+                .any(|k| (k.kind, &k.point, &k.evidence) == (f.kind, &f.point, &f.evidence))
+        });
+    }
+    found
+}
+
 /// Runs every passive check against one exchange.
 pub fn scan(ob: &Observed) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -943,6 +967,40 @@ mod tests {
         assert!(k.contains(&"content-type-options-missing"));
         assert!(k.contains(&"csp-missing"));
         assert!(k.contains(&"clickjacking"));
+    }
+
+    #[test]
+    fn a_probe_reports_only_what_the_recorded_answer_did_not_show() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: x/1.0\r\n\r\n";
+        let recorded = ob(false, head, b"<p>ok</p>");
+        assert!(scan_probe(&recorded, &recorded).is_empty());
+        let trace = Observed {
+            status: Some(500),
+            response_body: b"Traceback (most recent call last)",
+            ..recorded
+        };
+        assert_eq!(kinds(&scan_probe(&recorded, &trace)), ["error-disclosure"]);
+        assert!(scan_probe(&trace, &trace).is_empty());
+        // Another version of the same banner is news.
+        let other = Observed {
+            response_head: b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: y/2.0\r\n\r\n",
+            ..recorded
+        };
+        assert_eq!(
+            kinds(&scan_probe(&recorded, &other)),
+            ["version-disclosure"]
+        );
+        // The scanner filled in the password, not the person.
+        let empty = Observed {
+            request_head: b"GET /in?password= HTTP/1.1\r\nHost: lab.test\r\n\r\n",
+            ..recorded
+        };
+        let filled = Observed {
+            request_head: b"GET /in?password=aegz1zqx HTTP/1.1\r\nHost: lab.test\r\n\r\n",
+            ..recorded
+        };
+        assert!(kinds(&scan(&filled)).contains(&"password-in-url"));
+        assert!(scan_probe(&empty, &filled).is_empty());
     }
 
     #[test]
