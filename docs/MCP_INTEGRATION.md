@@ -160,7 +160,7 @@ review shell commands during engagements.
 | `aegis_get_exchange` | one exchange, bodies cut, secrets replaced with placeholders |
 | `aegis_check_scope` | whether a URL is in scope; sends nothing |
 | `aegis_propose_request` | queues a request as a card in the Aelo panel; sends nothing |
-| `aegis_action_status` | waiting, approved and being sent, sent (with exchange id), failed, rejected or expired |
+| `aegis_action_status` | waiting, approved and being sent, sent (with exchange id), failed, rejected, or expired with the reason: not decided in time, the scope changed, or the upstream proxy settings would send it another way. It names no proxy |
 
 - **Sharing.** Agents see one project, and only after the operator chooses
   **Share with agents** in the Aelo panel. Sharing is held in memory and ends

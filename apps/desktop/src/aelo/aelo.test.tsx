@@ -66,6 +66,7 @@ const ACTION: AiAction = {
   digest: "ab".repeat(32),
   author: "aelo",
   filled: [],
+  route: { way: "direct" },
   scope_revision: 1,
   expires_at: Date.now() + 15 * 60_000,
   state: "pending",
@@ -339,6 +340,31 @@ describe("AeloPanel", () => {
     expect(screen.getByText("Expired")).toBeTruthy();
     expect(screen.getByText(/scope changed/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Approve and send" })).toHaveLength(1);
+  });
+
+  it("shows on the card how the request travels, and that a proxy can read plain HTTP", async () => {
+    const via = { way: "upstream", name: "jump\u202ehost", kind: "socks5", host: "::1", port: 1080 } as const;
+    const filled = [{ reference: "{{secret:abcdefghjk}}", field: "cookie sid", origin: "http://app.test:80" }];
+    const entry = (id: number, action: Partial<AiAction>) =>
+      ({ id, role: "aelo", author: null, text: "", at: id, action: { ...ACTION, id, title: `card ${id}`, ...action } }) as const;
+    vi.mocked(aiChatGet).mockResolvedValue(
+      chat([
+        entry(1, {}),
+        entry(2, { route: { ...via, readable: false } }),
+        entry(3, { route: { ...via, readable: true } }),
+        entry(4, { route: { ...via, readable: true }, filled }),
+        entry(5, { route: null, kind: "add_scope_rule" }),
+      ]),
+    );
+    render(<AeloPanel projectId={PROJECT} projectName="Alpha" tool="proxy" onClose={() => undefined} />);
+    const text = async (id: number) => (await screen.findByRole("group", { name: new RegExp(`card ${id}$`) })).textContent;
+    expect(await text(1)).toContain("Route: direct, without an upstream proxy.");
+    expect(await text(1)).toContain("exactly this request, by this route, in this project");
+    expect(await text(2)).toContain("Route: through your upstream proxy jump\\u{202E}host (SOCKS5, [::1]:1080).");
+    expect(await text(2)).not.toContain("can read");
+    expect(await text(3)).toContain("that proxy can read and change the request and its answer.");
+    expect(await text(4)).toContain("its answer, including the hidden values Aegis fills in.");
+    expect(await text(5)).not.toContain("oute");
   });
 
   it("shows direction and invisible characters in a card as visible escapes", async () => {

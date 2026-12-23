@@ -138,3 +138,23 @@ scan issues that were open, not found in the last scan and dismissed (`VALIDATIO
 - Aelo's chat is kept only while Aegis is open.
 - A program on this machine can pass on what a local model is sent; Aegis cannot tell (SEC-22).
 - Fixes for F1 and F2 are not yet confirmed on the owner's Kali machine.
+
+## Next release (after 0.12.1)
+
+Merged into `claude/project-thread-765j5h` after the 0.12.1 package was built from `d3acd0b`.
+None of this is in `Aegis_0.12.1_amd64.deb`; the version stays 0.12.1 until the next release is
+cut.
+
+- **Approval cards show their route.** A request that Aelo or an agent proposes, once approved,
+  follows the project's upstream proxies as Repeater does (ADR-0044, decision 6). Its card now
+  says "direct", or the upstream's name, kind and address, never its user name or password; for
+  plain HTTP it says that the proxy can read and change the request, hidden values included. The
+  approval is bound to that route: a settings change that would send the waiting request another
+  way ends its card, and the route is checked again right before connecting, so nothing goes out
+  another way. Reviewed (`approval-route-review.md`). (`07790ee`, Trust and Aelo)
+- **ADR-0045, sending without asking (proposed).** A proposal for a review sheet that shows every
+  waiting request whole before they are approved together, and for an opt-in mode. Its status is
+  Proposed and nothing is built from it; it changes ADR-0006, ADR-0027 and the threat model, which
+  only the owner can accept (`ADR-0045-review.md`). (`91d5d03`, `62235cd`, `2d89775`)
+- Two engine tests check Stop and slow request heads strictly again (R-1, R-2; test-only,
+  `0679390`).

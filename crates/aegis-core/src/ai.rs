@@ -36,9 +36,9 @@ use aegis_ai::{BoxFuture, HttpCall, Provider, ToolSpec, Toolbox, Transport, Turn
 use aegis_ca::{Keyring, KeyringError};
 use aegis_model::{
     AgentStatus, AiAction, AiActionKind, AiActionState, AiAuthor, AiFilledSecret, AiModel,
-    AiModelInput, AiProviderKind, AiSettings, BodyView, ChatContext, ChatEntry, ChatRole, ChatView,
-    ErrorCode, HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion, RuleAction,
-    Scheme, ScopeRuleInput,
+    AiModelInput, AiProviderKind, AiRoute, AiSettings, BodyView, ChatContext, ChatEntry, ChatRole,
+    ChatView, ErrorCode, HistoryQuery, HostKind, ProjectId, RepeaterTabView, RepeaterVersion,
+    RuleAction, Scheme, ScopeRuleInput,
 };
 use aegis_net::{Egress, ServiceCall, ServiceMethod};
 use aegis_redact::{
@@ -50,6 +50,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::policy::ApprovedRoute;
+use crate::upstream::RoutesShown;
 use crate::{Aegis, Result, error};
 
 mod hosted;
@@ -182,6 +184,8 @@ enum Plan {
     Send {
         /// The request as it will be sent: hidden values already filled in.
         tab: RepeaterTabView,
+        /// How it travels, as its card shows.
+        route: AiRoute,
     },
     Rule {
         rule: ScopeRuleInput,
@@ -647,8 +651,8 @@ fn as_sent(text: &str, http2: bool, size: usize) -> String {
     out
 }
 
-/// What approval is bound to: the exact bytes and target that will be used,
-/// the project, the scope revision it was checked against and its expiry.
+/// What approval is bound to: the exact bytes, target and route that will be
+/// used, the project, the scope revision it was checked against and its expiry.
 fn digest(
     project: &ProjectId,
     kind: AiActionKind,
@@ -664,18 +668,34 @@ fn digest(
         hasher.update(u64::try_from(value.len()).unwrap_or(u64::MAX).to_be_bytes());
         hasher.update(value);
     };
-    field("v", b"aegis-action-3");
+    field("v", b"aegis-action-4");
     field("project", project.as_str().as_bytes());
     field("kind", format!("{kind:?}").as_bytes());
     field("title", title.as_bytes());
     match plan {
-        Plan::Send { tab } => {
+        Plan::Send { tab, route } => {
             field("scheme", scheme_name(tab.scheme).as_bytes());
             field("host", tab.host.as_bytes());
             field("port", &tab.port.to_be_bytes());
             field("version", format!("{:?}", tab.version).as_bytes());
             field("request", tab.request.as_bytes());
             field("update_length", &[u8::from(tab.update_length)]);
+            match route {
+                AiRoute::Direct => field("direct", &[]),
+                AiRoute::Upstream {
+                    name,
+                    kind,
+                    host,
+                    port,
+                    readable,
+                } => {
+                    field("upstream_name", name.as_bytes());
+                    field("upstream_kind", kind.as_str().as_bytes());
+                    field("upstream_host", host.as_bytes());
+                    field("upstream_port", &port.to_be_bytes());
+                    field("upstream_readable", &[u8::from(*readable)]);
+                }
+            }
         }
         Plan::Rule { rule } => field("rule", format!("{rule:?}").as_bytes()),
         Plan::AgentTool { agent, raw } => {
@@ -765,17 +785,42 @@ struct Proposed {
 
 /// Where a tab's request goes, path included: what its scope is decided on.
 fn request_url(tab: &RepeaterTabView) -> String {
+    format!("{}{}", server_url(tab), crate::request_path(&tab.request))
+}
+
+fn server_url(tab: &RepeaterTabView) -> String {
     let host = if tab.host.contains(':') {
         format!("[{}]", tab.host)
     } else {
         tab.host.clone()
     };
-    format!(
-        "{}://{host}:{}{}",
-        scheme_name(tab.scheme),
-        tab.port,
-        crate::request_path(&tab.request)
-    )
+    format!("{}://{host}:{}", scheme_name(tab.scheme), tab.port)
+}
+
+/// The server a proposed request goes to, which is all a route depends on.
+fn destination_of(tab: &RepeaterTabView) -> Result<Destination> {
+    Destination::parse(&server_url(tab)).map_err(|e| {
+        error(
+            ErrorCode::InvalidInput,
+            format!("the target is not a URL: {e}"),
+        )
+    })
+}
+
+/// The waiting requests that would no longer take the route their card shows.
+/// `routes` may be missing only where no request waits.
+fn rerouted(chat: &Chat, routes: Option<&RoutesShown>) -> Vec<u32> {
+    chat.plans
+        .iter()
+        .filter(|(_, plan)| match plan {
+            Plan::Send { tab, route } => {
+                let now = routes.zip(destination_of(tab).ok());
+                now.is_none_or(|(routes, to)| routes.route_to(&to) != *route)
+            }
+            Plan::Rule { .. } | Plan::AgentTool { .. } => false,
+        })
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 impl Tools {
@@ -1123,6 +1168,13 @@ impl Tools {
         })
     }
 
+    /// How a proposed request would travel with the upstream settings as they
+    /// are now (ADR-0044).
+    fn route_of(&self, tab: &RepeaterTabView) -> Result<AiRoute> {
+        let routes = self.aegis.routes_shown(&self.project)?;
+        Ok(routes.route_to(&destination_of(tab)?))
+    }
+
     /// Queues an action card. Returns its number.
     fn propose(
         &self,
@@ -1175,6 +1227,10 @@ impl Tools {
                     origin: f.origin.to_string(),
                 })
                 .collect(),
+            route: match &plan {
+                Plan::Send { route, .. } => Some(route.clone()),
+                Plan::Rule { .. } | Plan::AgentTool { .. } => None,
+            },
             scope_revision,
             expires_at,
             state: AiActionState::Pending,
@@ -1324,6 +1380,7 @@ impl Tools {
                     detail,
                     why,
                     Plan::Send {
+                        route: self.route_of(tab)?,
                         tab: proposed.tab.clone(),
                     },
                     &proposed.filled,
@@ -2107,24 +2164,36 @@ impl Aegis {
         Ok(filled)
     }
 
+    /// The routes to compare waiting requests with; `None` when none waits.
+    /// Settings that cannot be read are an error, as an unreadable scope is.
+    fn routes_for_waiting(&self, project: &ProjectId) -> Result<Option<RoutesShown>> {
+        let sends = self.ai()?.read_chat(project, |chat| {
+            chat.plans.values().any(|p| matches!(p, Plan::Send { .. }))
+        });
+        sends.then(|| self.routes_shown(project)).transpose()
+    }
+
     /// Expires pending actions that were not decided in time, or whose scope
-    /// changed since they were proposed. Returns the current scope revision.
+    /// or route changed since they were proposed. Returns the current scope revision.
     pub(crate) fn ai_sweep(&self, project: &ProjectId) -> Result<i64> {
         let revision = self.project_detail(project)?.scope_revision;
         let state = self.ai()?;
         let now = now_ms();
+        let routes = self.routes_for_waiting(project)?;
         let stale = state.read_chat(project, |chat| {
-            chat.entries.iter().any(|e| {
-                e.action.as_ref().is_some_and(|a| {
-                    a.state == AiActionState::Pending
-                        && (a.expires_at <= now || a.scope_revision != revision)
+            !rerouted(chat, routes.as_ref()).is_empty()
+                || chat.entries.iter().any(|e| {
+                    e.action.as_ref().is_some_and(|a| {
+                        a.state == AiActionState::Pending
+                            && (a.expires_at <= now || a.scope_revision != revision)
+                    })
                 })
-            })
         });
         if !stale {
             return Ok(revision);
         }
         let (expired, resume) = state.with_chat(project, |chat| {
+            let rerouted = rerouted(chat, routes.as_ref());
             let mut expired = Vec::new();
             for entry in &mut chat.entries {
                 let Some(action) = entry.action.as_mut() else {
@@ -2137,18 +2206,21 @@ impl Aegis {
                     "The scope changed after this was proposed, so it can no longer be approved. Nothing was sent."
                 } else if action.expires_at <= now {
                     "It was not decided within 15 minutes, so it can no longer be approved. Nothing was sent."
+                } else if rerouted.contains(&action.id) {
+                    ROUTE_CHANGED
                 } else {
                     continue;
                 };
                 action.state = AiActionState::Expired;
                 action.outcome = Some(reason.to_owned());
-                expired.push((action.id, action.author));
+                expired.push((action.id, action.author, reason));
             }
-            for (id, author) in &expired {
+            for (id, author, reason) in &expired {
                 chat.plans.remove(id);
                 if *author == AiAuthor::Aelo {
-                    chat.notes
-                        .push(format!("[Aegis: action #{id} expired without a decision.]"));
+                    chat.notes.push(format!(
+                        "[Aegis: action #{id} expired without a decision. {reason}]"
+                    ));
                 }
             }
             // Aelo held a result back until the last card was decided, and
@@ -2160,7 +2232,7 @@ impl Aegis {
             let (aegis, project) = (self.clone(), project.clone());
             runtime.spawn(async move { aegis.converse(&project, GO_ON.to_owned()).await });
         }
-        let ids: Vec<u32> = expired.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<u32> = expired.iter().map(|(id, _, _)| *id).collect();
         state.drop_permissions(project, Some(&ids));
         for _ in &expired {
             self.audit(
@@ -2573,7 +2645,9 @@ impl Aegis {
         let state = self.ai()?;
         let revision = self.ai_sweep(project)?;
         let now = now_ms();
+        let routes = self.routes_for_waiting(project)?;
         let decided = state.with_chat(project, |chat| -> Result<(Plan, AiAuthor)> {
+            let rerouted = rerouted(chat, routes.as_ref()).contains(&action_id);
             let plan = chat.plans.get(&action_id).cloned();
             let action = chat
                 .action_mut(action_id)
@@ -2617,6 +2691,8 @@ impl Aegis {
                 Some("The scope changed after this was proposed, so it can no longer be approved. Nothing was sent.")
             } else if action.expires_at <= now {
                 Some("It was not decided within 15 minutes, so it can no longer be approved. Nothing was sent.")
+            } else if rerouted {
+                Some(ROUTE_CHANGED)
             } else {
                 None
             };
@@ -2701,7 +2777,7 @@ impl Aegis {
             sends: matches!(plan, Plan::Send { .. }),
         };
         let (result_state, outcome, exchange, report) = match plan {
-            Plan::Send { tab } => {
+            Plan::Send { tab, route } => {
                 let origin = origin_of(tab.scheme, &tab.host, tab.port);
                 let position = self
                     .repeater_tabs(project)
@@ -2711,12 +2787,15 @@ impl Aegis {
                     title: format!("Aelo #{action_id}"),
                     ..tab
                 };
-                // The scope gate runs again inside the send.
+                // The scope gate runs again inside the send, and the route is
+                // checked again right before connecting.
+                let route = Arc::new(ApprovedRoute::new(route));
                 // In a task of its own: if it breaks off, nobody can say
                 // whether the request had gone out.
                 let sending = {
                     let (aegis, project) = (self.clone(), project.clone());
-                    tokio::spawn(async move { aegis.send_tab(&project, tab, false).await })
+                    let route = route.clone();
+                    tokio::spawn(async move { aegis.send_tab(&project, tab, Some(route)).await })
                 };
                 let sent = match sending.await {
                     Ok(sent) => sent.map_err(|e| {
@@ -2737,6 +2816,16 @@ impl Aegis {
                     }
                 };
                 match sent {
+                    // The settings changed after the approval, while it waited
+                    // its turn. History has the attempt, with why it ended.
+                    Ok(result) if route.refused() => (
+                        AiActionState::Expired,
+                        ROUTE_CHANGED_LATE.to_owned(),
+                        Some(result.exchange_id),
+                        format!(
+                            "[Aegis: action #{action_id} was approved but not sent. {ROUTE_CHANGED_LATE}]"
+                        ),
+                    ),
                     Ok(result) => match result.response {
                         Some(response) => {
                             let mut summary = format!(
@@ -2870,6 +2959,13 @@ impl Aegis {
         Ok(state.view(project))
     }
 }
+
+/// Said of a card, and to the model or agent that proposed it. Names no proxy.
+const ROUTE_CHANGED: &str = "The upstream proxy settings changed after this was proposed, and it would now go another way than the card shows, so it can no longer be approved. Nothing was sent.";
+
+/// As [`ROUTE_CHANGED`], where the change came between the approval and the
+/// connection.
+const ROUTE_CHANGED_LATE: &str = "The upstream proxy settings changed after this was approved, and it would now go another way than the card showed. Nothing was sent.";
 
 const MAY_HAVE_BEEN_SENT: &str = "It may have been sent: Aegis failed while sending it. Look in the history before sending it again";
 
@@ -3130,6 +3226,9 @@ impl AgentAccess {
             why.map(|w| format!(" Its reason, in its own words: {}", clip(&w, 300)))
                 .unwrap_or_default()
         );
+        let route = tools
+            .route_of(&proposed.tab)
+            .map_err(|e| tools.shown_error(e))?;
         let id = tools
             .propose(
                 AiActionKind::SendRequest,
@@ -3138,6 +3237,7 @@ impl AgentAccess {
                 note,
                 Plan::Send {
                     tab: proposed.tab.clone(),
+                    route,
                 },
                 &proposed.filled,
             )
@@ -3174,10 +3274,14 @@ impl AgentAccess {
             AiActionState::Expired => "expired; nothing was sent",
         };
         let mut out = format!("Action {action_id}: {state}.");
-        if action.state != AiActionState::Expired
-            && let Some(outcome) = action.outcome
-        {
-            let _ = write!(out, " {outcome}.");
+        if let Some(outcome) = action.outcome {
+            if action.state == AiActionState::Expired {
+                // Already said that nothing was sent.
+                let why = outcome.trim_end_matches(" Nothing was sent.");
+                let _ = write!(out, " {why}");
+            } else {
+                let _ = write!(out, " {outcome}.");
+            }
         }
         if let Some(exchange) = action.exchange_id {
             let _ = write!(
@@ -3402,7 +3506,18 @@ mod tests {
             last_exchange: None,
         };
         let project = ProjectId::parse("7d1f3a52-9c4e-4b8a-8f2d-1e6c5b9a0d34").unwrap();
-        let plan = Plan::Send { tab: tab.clone() };
+        let via = |host: &str, readable| AiRoute::Upstream {
+            name: "corp".into(),
+            kind: aegis_model::UpstreamKind::Socks5,
+            host: host.into(),
+            port: 1080,
+            readable,
+        };
+        let sent_by = |route| Plan::Send {
+            tab: tab.clone(),
+            route,
+        };
+        let plan = sent_by(AiRoute::Direct);
         let base = digest(&project, AiActionKind::SendRequest, "t", &plan, 3, 1000);
         assert_eq!(
             base,
@@ -3414,11 +3529,29 @@ mod tests {
                 request: "GET /x HTTP/1.1\r\nHost: app.test\r\n\r\n".into(),
                 ..tab.clone()
             },
+            route: AiRoute::Direct,
         };
         let other_port = Plan::Send {
-            tab: RepeaterTabView { port: 8443, ..tab },
+            tab: RepeaterTabView {
+                port: 8443,
+                ..tab.clone()
+            },
+            route: AiRoute::Direct,
         };
+        let by = |route| {
+            digest(
+                &project,
+                AiActionKind::SendRequest,
+                "t",
+                &sent_by(route),
+                3,
+                1000,
+            )
+        };
+        assert_ne!(by(via("10.0.0.1", false)), by(via("10.0.0.2", false)));
+        assert_ne!(by(via("10.0.0.1", false)), by(via("10.0.0.1", true)));
         for other in [
+            by(via("10.0.0.1", false)),
             digest(&project, AiActionKind::SendRequest, "t", &changed, 3, 1000),
             digest(
                 &project,

@@ -20,8 +20,9 @@ use std::sync::{Arc, Mutex};
 use aegis_ca::{Keyring, MemoryKeyring};
 use aegis_core::Aegis;
 use aegis_model::{
-    AiActionKind, AiActionState, AiModelInput, AiProviderKind, ChatContext, ChatRole, ErrorCode,
-    HostKind, ProjectId, RuleAction, ScopeRuleInput,
+    AiActionKind, AiActionState, AiModelInput, AiProviderKind, AiRoute, ChatContext, ChatRole,
+    ErrorCode, HostKind, ProjectId, RuleAction, ScopeRuleInput, UpstreamCredentialChange,
+    UpstreamHostMatch, UpstreamKind, UpstreamProxyInput, UpstreamRuleInput,
 };
 use aegis_net::{Egress, Resolver, RootCertStore};
 use serde_json::{Value, json};
@@ -2105,4 +2106,286 @@ async fn agents_are_told_when_an_answer_was_cut_off() {
     );
     let listed = agent.history(None, None, None, None, None).await.unwrap();
     assert!(listed.contains(&why), "{listed}");
+}
+
+/// An HTTP proxy on loopback that answers CONNECT and relays. Returns its port
+/// and the targets it was asked for.
+async fn connect_proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let record = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let record = record.clone();
+            tokio::spawn(async move {
+                let head = read_request(&mut client).await;
+                let to = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                record.lock().unwrap().push(to.clone());
+                let mut target = tokio::net::TcpStream::connect(to).await.unwrap();
+                client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut target).await;
+            });
+        }
+    });
+    (port, asked)
+}
+
+fn corp(port: u16) -> UpstreamProxyInput {
+    UpstreamProxyInput {
+        name: "corp".to_owned(),
+        kind: UpstreamKind::Http,
+        host: "127.0.0.1".to_owned(),
+        port,
+        allow_cleartext_credentials: false,
+    }
+}
+
+/// A rule sending `host` through the upstream, or directly for `None`.
+fn send_host(host: &str, upstream: Option<i64>) -> UpstreamRuleInput {
+    UpstreamRuleInput {
+        host_match: UpstreamHostMatch::Exact,
+        host: host.to_owned(),
+        port: None,
+        upstream,
+        enabled: true,
+    }
+}
+
+async fn save_corp(aegis: &Aegis, id: &ProjectId, saved: Option<i64>, port: u16) -> i64 {
+    aegis
+        .save_upstream_proxy(id, saved, corp(port), UpstreamCredentialChange::Keep)
+        .await
+        .unwrap()
+        .id
+}
+
+/// The card shows the upstream its request goes through, without the password
+/// kept for it, and the approved request goes that way.
+#[tokio::test]
+async fn a_card_shows_the_route_its_request_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.add_rule(&id, &lab("other.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let target = scripted(vec![(200, "hello".to_owned(), "text/plain")]).await;
+    let (port, asked) = connect_proxy().await;
+    let password = UpstreamCredentialChange::Set {
+        user: "alice".to_owned(),
+        password: "pw-9f2k".to_owned(),
+    };
+    let saved = aegis
+        .save_upstream_proxy(&id, None, corp(port), password)
+        .await
+        .unwrap();
+    aegis
+        .set_upstream_rules(&id, vec![send_host("app.test", Some(saved.id))])
+        .unwrap();
+
+    let request = "GET /x HTTP/1.1\nHost: app.test\n";
+    let action = proposed(&aegis, &id, target.port, request).await;
+    let via = |readable| AiRoute::Upstream {
+        name: "corp".to_owned(),
+        kind: UpstreamKind::Http,
+        host: "127.0.0.1".to_owned(),
+        port,
+        readable,
+    };
+    assert_eq!(action.route, Some(via(true)));
+    let shown = serde_json::to_string(&action).unwrap();
+    assert!(!shown.contains("alice") && !shown.contains("pw-9f2k"));
+    // HTTPS stays closed to the proxy, and a host without a rule is direct.
+    let other = |url: &str, host: &str| {
+        let request = format!("GET / HTTP/1.1\nHost: {host}\n");
+        let (aegis, id, url) = (aegis.clone(), id.clone(), url.to_owned());
+        async move {
+            let said = aegis.agent(None).propose(url, request, None, false).await;
+            card(&aegis, &id, action_number(&said.unwrap())).route
+        }
+    };
+    assert_eq!(
+        other("https://app.test", "app.test").await,
+        Some(via(false))
+    );
+    assert_eq!(
+        other("http://other.test", "other.test").await,
+        Some(AiRoute::Direct)
+    );
+
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    let done = card(&aegis, &id, action.id);
+    assert_eq!(done.state, AiActionState::Done);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [format!("127.0.0.1:{}", target.port)]
+    );
+    let row = aegis.exchange(&id, done.exchange_id.unwrap()).unwrap().row;
+    assert_eq!(row.upstream.as_deref(), Some("corp"));
+}
+
+/// Every change that would send a waiting request another way ends its card,
+/// at once and with the reason, and nothing goes out. One that leaves its way
+/// alone does not.
+#[tokio::test]
+async fn a_card_ends_when_its_request_would_go_another_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let target = scripted(vec![(200, "hello".to_owned(), "text/plain")]).await;
+    let (port, asked) = connect_proxy().await;
+    let (moved, asked_moved) = connect_proxy().await;
+    let request = "GET /x HTTP/1.1\nHost: app.test\n";
+    let corp_id = save_corp(&aegis, &id, None, port).await;
+    let through = vec![send_host("app.test", Some(corp_id))];
+
+    for step in 0..4 {
+        let action = proposed(&aegis, &id, target.port, request).await;
+        // The window is already waiting when the settings change.
+        let seen = aegis.ai_chat(&id).unwrap().revision;
+        let watching = tokio::spawn({
+            let (aegis, id) = (aegis.clone(), id.clone());
+            async move { aegis.ai_chat_watch(&id, seen).await.unwrap() }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!watching.is_finished());
+        match step {
+            // Direct when shown, then through the proxy.
+            0 => drop(aegis.set_upstream_rules(&id, through.clone()).unwrap()),
+            // The same proxy by name, now at another address.
+            1 => assert_eq!(save_corp(&aegis, &id, Some(corp_id), moved).await, corp_id),
+            // Its rule switched off.
+            2 => {
+                let mut off = through.clone();
+                off[0].enabled = false;
+                aegis.set_upstream_rules(&id, off).unwrap();
+            }
+            // A direct rule replaced by one for every host.
+            _ => {
+                let every = UpstreamRuleInput {
+                    host_match: UpstreamHostMatch::Any,
+                    host: String::new(),
+                    ..send_host("", Some(corp_id))
+                };
+                aegis.set_upstream_rules(&id, vec![every]).unwrap();
+            }
+        }
+        let view = tokio::time::timeout(std::time::Duration::from_secs(5), watching)
+            .await
+            .expect("the window hears of it at once")
+            .unwrap();
+        let ended = view
+            .entries
+            .iter()
+            .find_map(|e| e.action.clone().filter(|a| a.id == action.id))
+            .unwrap();
+        assert_eq!(ended.state, AiActionState::Expired, "step {step}");
+        let why = ended.outcome.unwrap();
+        assert!(why.contains("upstream proxy settings changed"), "{why}");
+        assert!(why.ends_with("Nothing was sent."), "{why}");
+        // The agent reads the same reason, and not where the proxy is.
+        let status = aegis.agent(None).action_status(action.id).unwrap();
+        assert!(status.contains(why.trim_end_matches(" Nothing was sent.")));
+        assert!(!status.contains("corp") && !status.contains("127.0.0.1"));
+        let refused = aegis
+            .ai_action_decide(&id, action.id, &action.digest, true)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::ApprovalRequired);
+    }
+    assert!(target.requests().is_empty());
+    assert!(asked.lock().unwrap().is_empty() && asked_moved.lock().unwrap().is_empty());
+
+    // A rule for another host, and an upstream that nothing uses, change
+    // nothing for this card.
+    aegis.set_upstream_rules(&id, through.clone()).unwrap();
+    let action = proposed(&aegis, &id, target.port, request).await;
+    let mut more = through;
+    more.push(send_host("other.test", None));
+    aegis.set_upstream_rules(&id, more).unwrap();
+    save_corp_as(&aegis, &id, "spare", port).await;
+    assert_eq!(card(&aegis, &id, action.id).state, AiActionState::Pending);
+    aegis
+        .ai_action_decide(&id, action.id, &action.digest, true)
+        .await
+        .unwrap();
+    assert_eq!(card(&aegis, &id, action.id).state, AiActionState::Done);
+    assert_eq!(asked_moved.lock().unwrap().len(), 1);
+}
+
+async fn save_corp_as(aegis: &Aegis, id: &ProjectId, name: &str, port: u16) {
+    let proxy = UpstreamProxyInput {
+        name: name.to_owned(),
+        ..corp(port)
+    };
+    aegis
+        .save_upstream_proxy(id, None, proxy, UpstreamCredentialChange::Keep)
+        .await
+        .unwrap();
+}
+
+/// The settings change after the approval, while the request waits its turn
+/// under the project's rate: it is not sent by either way, and the card, the
+/// agent and history say so.
+#[tokio::test]
+async fn a_route_change_between_approval_and_connecting_sends_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let aegis = engine(dir.path(), Arc::new(MemoryKeyring::default()));
+    let id = project(&aegis);
+    aegis.add_rule(&id, &lab("app.test")).unwrap();
+    aegis.agent_share(Some(id.clone())).unwrap();
+    let mut settings = aegis.project_detail(&id).unwrap().settings;
+    settings.rate_per_sec = 0.5;
+    aegis.set_settings(&id, settings).unwrap();
+    let target = scripted(vec![
+        (200, "first".to_owned(), "text/plain"),
+        (200, "second".to_owned(), "text/plain"),
+    ])
+    .await;
+    let (port, asked) = connect_proxy().await;
+    let corp_id = save_corp(&aegis, &id, None, port).await;
+    let request = "GET /x HTTP/1.1\nHost: app.test\n";
+    // Takes the turn, so the next one waits about two seconds.
+    let first = proposed(&aegis, &id, target.port, request).await;
+    aegis
+        .ai_action_decide(&id, first.id, &first.digest, true)
+        .await
+        .unwrap();
+    let action = proposed(&aegis, &id, target.port, request).await;
+    assert_eq!(action.route, Some(AiRoute::Direct));
+    let deciding = tokio::spawn({
+        let (aegis, id, action) = (aegis.clone(), id.clone(), action.clone());
+        async move {
+            aegis
+                .ai_action_decide(&id, action.id, &action.digest, true)
+                .await
+        }
+    });
+    while card(&aegis, &id, action.id).state == AiActionState::Pending {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(card(&aegis, &id, action.id).state, AiActionState::Sending);
+    aegis
+        .set_upstream_rules(&id, vec![send_host("app.test", Some(corp_id))])
+        .unwrap();
+    deciding.await.unwrap().unwrap();
+
+    let ended = card(&aegis, &id, action.id);
+    assert_eq!(ended.state, AiActionState::Expired);
+    let why = ended.outcome.unwrap();
+    assert!(why.contains("changed after this was approved"), "{why}");
+    assert!(why.ends_with("Nothing was sent."), "{why}");
+    let status = aegis.agent(None).action_status(action.id).unwrap();
+    assert!(status.contains("changed after this was approved"));
+    assert!(!status.contains("corp"));
+    assert_eq!(target.requests().len(), 1);
+    assert!(asked.lock().unwrap().is_empty());
+    let row = aegis.exchange(&id, ended.exchange_id.unwrap()).unwrap().row;
+    assert_eq!((row.status, row.upstream), (None, None));
 }

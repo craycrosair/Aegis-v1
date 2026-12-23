@@ -57,6 +57,9 @@ describe("Upstream proxy settings (ADR-0044)", () => {
     expect(
       screen.getByText(/model calls and the Collaborator poll do not use an upstream proxy/),
     ).toBeTruthy();
+    expect(
+      screen.getByText(/Requests that Aelo or an agent proposes and you approve use these proxies too/),
+    ).toBeTruthy();
     expect(screen.getByText(/desktop keyring only/)).toBeTruthy();
     expect(screen.getByText(/user name and password in the keyring/)).toBeTruthy();
   });

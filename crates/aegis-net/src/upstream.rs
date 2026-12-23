@@ -84,6 +84,12 @@ impl UpstreamRoute {
     pub fn name(&self) -> &str {
         &self.proxy.name
     }
+
+    /// Its settings, without the user name and password.
+    #[must_use]
+    pub fn proxy(&self) -> &UpstreamProxyInput {
+        &self.proxy
+    }
 }
 
 /// A project's upstream proxies and the rules that choose them. Rules only

@@ -29,6 +29,7 @@ use aegis_store::{
 
 use crate::capture::{StoreRecorder, body_size, exchange_view, filter, header, highlight_in, row};
 use crate::environment::expand;
+use crate::policy::{ApprovedPolicy, ApprovedRoute};
 use crate::session::SessionTool;
 use crate::{Aegis, Inner, Result, error, from_store};
 
@@ -834,17 +835,19 @@ impl Aegis {
         id: &ProjectId,
         tab: RepeaterTabView,
     ) -> Result<RepeaterResult> {
-        self.send_tab(id, tab, true).await
+        self.send_tab(id, tab, None).await
     }
 
-    /// Saves and sends a tab. Without `variables` it is sent exactly as given,
-    /// which is how an action the operator approved by its hash is sent.
+    /// Saves and sends a tab. With `approved` it is an action the operator
+    /// approved by its hash: sent exactly as given, and by the route its card
+    /// showed or not at all.
     pub(crate) async fn send_tab(
         &self,
         id: &ProjectId,
         tab: RepeaterTabView,
-        variables: bool,
+        approved: Option<Arc<ApprovedRoute>>,
     ) -> Result<RepeaterResult> {
+        let variables = approved.is_none();
         let inner = self.inner()?.clone();
         let result = async {
             let egress = inner
@@ -902,13 +905,14 @@ impl Aegis {
                 update_length: saved.update_length,
                 note: None,
             };
-            let policy = self.policy(id)?;
             let recorder = StoreRecorder::new(db.clone(), inner.record_slots.clone());
             let cancel = CancellationToken::new();
-            let sent = if variables {
-                self.send_with_session(id, SessionTool::Repeater, &recorder, request, &[], &cancel)
-                    .await
-            } else {
+            let sent = if let Some(approved) = approved {
+                let policy = ApprovedPolicy {
+                    policy: self.policy(id)?,
+                    scheme: request.scheme,
+                    approved,
+                };
                 repeater::send_as(
                     aegis_proxy::Origin::Repeater,
                     &egress,
@@ -918,6 +922,9 @@ impl Aegis {
                     &cancel,
                 )
                 .await
+            } else {
+                self.send_with_session(id, SessionTool::Repeater, &recorder, request, &[], &cancel)
+                    .await
             }
             .map_err(|e| crate::redirect::sent_error(&e))?;
             // Only the operator's own send follows on its own; a send an agent
