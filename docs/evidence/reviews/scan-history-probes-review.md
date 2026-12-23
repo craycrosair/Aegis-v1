@@ -97,3 +97,96 @@ the evidence exchange where there is one, and number it in the reports.
   - `aegis-core --test ai` passes 36 and `--test engine_tools` passes 19;
   - the `aegis-model` tests pass;
   - `tsc` is clean and vitest passes 733.
+
+## Delta: `d47b2c2` (follow-up to E-1, E-2 and E-3)
+
+**Pass, with one Low finding (F-1).** The author sent no report, so I checked each claim in the
+commit message myself.
+
+Tests:
+
+- **`d47b2c2` alone:** `cargo test --workspace --exclude aegis-desktop` passes 853, fails 0
+  (7 ignored).
+- **Merged with `8ae5e5d` and `5d467b5`:** the merge is clean, and 903 pass, 0 fail.
+
+### E-1: fixed
+
+- Scan history now uses the store's new `not_source` rule. For the scanner this is
+  `e.tool IS NOT 'scanner'`, so no list of sources remains to fall out of date.
+- The new store test builds one row of each of the eight sources and leaves each one out in
+  turn. Each time the other seven come back.
+- **Info.** A row whose `tool` this build doesn't know makes the history read fail as corrupt,
+  so Scan history stops with an error. It doesn't skip the row without a word. Such a row can
+  only come from a later build that adds a tool without a schema change: a newer schema, or a
+  newer archive, is refused on open.
+
+### E-2: fixed
+
+An issue that the probe's answer shows only because the page repeats the probe's value is
+dropped. I checked the opposite error too, with probes that put the value inside a real issue.
+Each real issue is kept with its own evidence:
+
+| Real issue | How the value appears | Kept as |
+|---|---|---|
+| Traceback | the SQL value, raw and HTML-encoded | `error-disclosure` |
+| `include(` warning | the traversal path | `error-disclosure` |
+| HTTP script | the Collaborator address, percent-encoded in its query | `mixed-content` |
+
+A real issue can't be lost because its evidence holds a short, common value, for two reasons:
+
+- Every value the scanner places is its own long string, so no short, common value is ever
+  placed. The values are `aegis'"`, `aegis\`, `aegis')`, a run-unique marker with its suffixes,
+  the traversal paths, the redirect address and the Collaborator values.
+- What is kept is decided by the issue's kind and place in the answer read again without the
+  value, not by matching its evidence text.
+
+The author's tests also show these cases:
+
+- the value in other encodings, including double percent-encoding, `&amp;` entities and JSON and
+  `\x` escapes;
+- an Origin that comes back with credentials is still reported.
+
+### E-3: fixed
+
+The Burp, HTML and XML exports were checked from a scratch engine test, while the probe was kept
+and after it was deleted:
+
+- **Burp issues XML, probe kept:** the issue carries the probe's request and response, so the
+  answer holds the evidence. The detail says "Evidence (exchange N)", and each occurrence line
+  says "exchange R, evidence in exchange N".
+- **Burp issues XML, probe deleted:** the trigger from migration 0018 clears the probe id and
+  marks the evidence gone. The issue then carries the recorded request and response, and the
+  detail says so in a sentence.
+- **HTML report:** shows "Evidence in #N" and "#R, evidence in #N", or "whose exchange was
+  deleted" and "evidence deleted".
+- **XML report:** marks the evidence with `exchange="N"`, or `exchange_deleted="true"`.
+- **Valid XML:** both XML files, and the Burp file, parse with Python's ElementTree in both
+  states. This held with a project name holding `<&>"`.
+- **Still imports:** each Burp request and response decodes from base64. The layout of the
+  issues element is unchanged. Aegis itself imports Burp saved items, not issues XML, so I could
+  not check an import into DefectDojo here.
+- **Redaction: no change.** Occurrence targets are still masked (SEC-9). The raw request in the
+  Burp issues export was never redacted, as in Burp itself, so the probe's request carries the
+  recorded request's cookie and `Authorization` header as before (Info).
+
+### F-1 (Low): an SQL error is still two issues on an ordinary site
+
+The commit drops `error-disclosure` only from the answer to the SQL probe itself. A site that
+breaks on any quote also breaks on the reflected-HTML probe, whose value carries `"'<>`. That
+probe comes first and reports the same database error as `error-disclosure`.
+
+I reproduced this with a scratch lab page that answers "You have an error in your SQL syntax"
+whenever `q` holds a quote. One scan gave:
+
+- `sql-error` in probe 3;
+- `error-disclosure` in probe 2, at the same place, with the same evidence
+  ("you have an error in your sql syntax").
+
+The author's test site errors only on the exact value `aegis'"`, so the test cannot see this.
+
+**Suggested fix:** when the scan reports `sql-error` at a place, drop an `error-disclosure` at
+the same place whose evidence is a database signature, whichever probe's answer it came from.
+Then test against a site that errors on any quote.
+
+**Info.** A second, unrelated error that shows only in the SQL probe's own answer is folded into
+the SQL issue. An error the site shows without a probe is still found in the recorded traffic.
